@@ -857,7 +857,7 @@ export interface PoolRunSlotView {
   readonly project_name: string;
   /** T06268：平台/通道标识，CodeBuddy 网关任务在池中一眼可辨 */
   readonly platform?: string | null;
-  readonly channel?: 'B0' | 'A' | 'D';
+  readonly channel?: 'B0' | 'C' | 'A' | 'D';
 }
 
 export interface PoolStatusView {
@@ -934,8 +934,8 @@ export function PoolPanel(props: PoolPanelProps) {
                   <Loader2 size={12} className="aispin" style={{ color: 'var(--accent)', flexShrink: 0 }} />
                   <span style={{ color: 'var(--accent)', flexShrink: 0 }}>{r.task_no ?? '—'}</span>
                   {r.channel && (
-                    <span style={{ ...PILL, color: r.channel === 'B0' ? 'var(--accent)' : r.channel === 'D' ? 'var(--danger)' : 'var(--warn)', flexShrink: 0 }} title={`平台：${r.platform ?? dispatchChannelName(r.channel)}`}>
-                      {dispatchChannelShortName(r.channel)}{r.channel === 'B0' ? '执行中' : r.channel === 'D' ? '待确认' : '待拉取'}
+                    <span style={{ ...PILL, color: r.channel === 'B0' ? 'var(--accent)' : r.channel === 'C' ? 'var(--success)' : r.channel === 'D' ? 'var(--danger)' : 'var(--warn)', flexShrink: 0 }} title={`平台：${r.platform ?? dispatchChannelName(r.channel)}`}>
+                      {dispatchChannelShortName(r.channel)}{r.channel === 'B0' || r.channel === 'C' ? '执行中' : r.channel === 'D' ? '待确认' : '待拉取'}
                     </span>
                   )}
                   <span title={`${r.title}（${r.project_name}）`} style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

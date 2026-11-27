@@ -2,10 +2,11 @@
  * T06264/T06265/T06266/T06271（十期）：设置 → 派发策略。
  *
  * 页面回答三个问题：
- * 1) 现在能不能派（CodeBuddy 网关 / MCP 就绪池 / 人工确认 状态卡 + 自动是否可运行）；
+ * 1) 现在能不能派（CodeBuddy 网关 / 豆包 CLI / MCP 就绪池 / 人工确认 状态卡 + 自动是否可运行）；
  * 2) 自动派发按什么规则跑（项目范围、默认通道、周期、冷却、上限）；
  * 3) 下一轮会推哪些任务（候选预览 / dry-run / 立即跑一轮）。
  *
+ * T06414：新增豆包 CLI 状态卡、工具选择与独立连接测试。
  * 所有数值范围由服务端再次校验；前端只做输入便利与即时提示。
  */
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
@@ -59,7 +60,7 @@ export function DispatchPolicyPanel() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; channel: string } | null>(null);
   const [candidates, setCandidates] = useState<DispatchCandidateView[] | null>(null);
   const [runResult, setRunResult] = useState<DispatchStatusView['auto']['lastResult'] | null>(null);
 
@@ -76,7 +77,7 @@ export function DispatchPolicyPanel() {
       setStatus(s);
       setConfig(c);
       setProjects(ps.filter((p) => !(p as Project & { archived?: boolean }).archived));
-      setTools(ts.filter((t) => t.type === 'codebuddy-gateway' && t.enabled));
+      setTools(ts.filter((t) => t.enabled));
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -100,6 +101,7 @@ export function DispatchPolicyPanel() {
         autoEnabled: config.autoEnabled,
         defaultChannel: config.defaultChannel,
         b0ToolId: config.b0ToolId,
+        cToolId: config.cToolId,
         scopeProjectIds: config.scopeProjectIds,
         trigger: config.trigger,
         intervalMs: config.intervalMs,
@@ -123,14 +125,14 @@ export function DispatchPolicyPanel() {
     }
   };
 
-  const test = async () => {
-    setBusy('test');
+  const test = async (channel: 'b0' | 'c') => {
+    setBusy(`test-${channel}`);
     setTestResult(null);
     try {
-      const r = await api.post<{ ok: boolean; message: string }>('/dispatch/test', {});
-      setTestResult(r);
+      const r = await api.post<{ ok: boolean; message: string }>('/dispatch/test', { channel });
+      setTestResult({ ...r, channel });
     } catch (e) {
-      setTestResult({ ok: false, message: errText(e) });
+      setTestResult({ ok: false, message: errText(e), channel });
     } finally {
       setBusy('');
     }
@@ -165,7 +167,8 @@ export function DispatchPolicyPanel() {
     }
   };
 
-  const b0Tools = useMemo(() => tools, [tools]);
+  const b0Tools = useMemo(() => tools.filter((t) => t.type === 'codebuddy-gateway'), [tools]);
+  const cTools = useMemo(() => tools.filter((t) => t.type === 'doubao-cli'), [tools]);
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name] as const)), [projects]);
 
   if (loading && !config) {
@@ -192,8 +195,11 @@ export function DispatchPolicyPanel() {
           <b style={{ fontSize: 'var(--fs-m)' }}><Send size={15} style={{ color: 'var(--accent)' }} /> 派发通道状态</b>
           <span style={{ flex: 1 }} />
           <button onClick={() => void load()} style={BTN_SECONDARY_MD} title="刷新状态"><RefreshCw size={12} /> 刷新</button>
-          <button onClick={() => void test()} disabled={busy === 'test' || !status?.b0.configured} style={BTN_SECONDARY_MD} title={status?.b0.configured ? '只探测 health/auth，不发送真实任务' : humanizeDispatchText(status?.b0.reason) || 'CodeBuddy 网关未配置'}>
-            {busy === 'test' ? <Loader2 size={12} className="aispin" /> : <ShieldAlert size={12} />} 测试连接
+          <button onClick={() => void test('b0')} disabled={busy === 'test-b0' || !status?.b0.configured} style={BTN_SECONDARY_MD} title={status?.b0.configured ? '只探测 health/auth，不发送真实任务' : humanizeDispatchText(status?.b0.reason) || 'CodeBuddy 网关未配置'}>
+            {busy === 'test-b0' ? <Loader2 size={12} className="aispin" /> : <ShieldAlert size={12} />} 测网关
+          </button>
+          <button onClick={() => void test('c')} disabled={busy === 'test-c' || !status?.c.configured} style={BTN_SECONDARY_MD} title={status?.c.configured ? '运行 doubao --version，验证本机安装' : humanizeDispatchText(status?.c.reason) || '豆包 CLI 未配置'}>
+            {busy === 'test-c' ? <Loader2 size={12} className="aispin" /> : <ShieldAlert size={12} />} 测豆包 CLI
           </button>
         </div>
         <div style={{ ...hint, marginBottom: 8 }}>通道口径：{DISPATCH_CHANNEL_LEGEND}</div>
@@ -202,6 +208,11 @@ export function DispatchPolicyPanel() {
             <div style={row}><b>CodeBuddy 网关</b><span style={pill(status?.b0.configured ? 'success' : 'danger')}>{status?.b0.configured ? '已配置' : '未配置'}</span></div>
             <div style={{ ...hint, marginTop: 4 }}>{status?.b0.toolName ?? (status?.b0.reason ? humanizeDispatchText(status.b0.reason) : '未配置')}</div>
             <div style={{ ...hint, marginTop: 2, wordBreak: 'break-all' }}>{status?.b0.endpoint || '—'}</div>
+          </div>
+          <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
+            <div style={row}><b>豆包 CLI</b><span style={pill(status?.c.configured ? 'success' : 'danger')}>{status?.c.configured ? '已配置' : '未配置'}</span></div>
+            <div style={{ ...hint, marginTop: 4 }}>{status?.c.toolName ?? (status?.c.reason ? humanizeDispatchText(status.c.reason) : '未配置')}</div>
+            <div style={{ ...hint, marginTop: 2 }}>需要先在终端运行 doubao login 完成扫码认证</div>
           </div>
           <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
             <div style={row}><b>MCP 就绪池</b><span style={pill('warning')}>{status?.a.readyTasks ?? 0} 条待拉取</span></div>
@@ -214,8 +225,8 @@ export function DispatchPolicyPanel() {
           <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
             <div style={row}>
               <b>自动派发</b>
-              <span style={pill(config?.autoEnabled ? (status?.b0.configured && config.scopeProjectIds.length ? 'success' : 'warning') : 'neutral')}>
-                {config?.autoEnabled ? (status?.b0.configured && config.scopeProjectIds.length ? '运行中' : '配置不完整') : '已暂停'}
+              <span style={pill(config?.autoEnabled ? ((status?.b0.configured || status?.c.configured) && config.scopeProjectIds.length ? 'success' : 'warning') : 'neutral')}>
+                {config?.autoEnabled ? ((status?.b0.configured || status?.c.configured) && config.scopeProjectIds.length ? '运行中' : '配置不完整') : '已暂停'}
               </span>
             </div>
             <div style={{ ...hint, marginTop: 4 }}>最近：{fmtTime(status?.auto.lastRunAt)}　下一轮：{fmtTime(status?.auto.nextRunAt)}</div>
@@ -224,7 +235,7 @@ export function DispatchPolicyPanel() {
         </div>
         {testResult && (
           <div style={{ marginTop: 8, padding: '6px 8px', borderRadius: 6, border: `1px solid ${testResult.ok ? 'var(--success)' : 'var(--danger)'}`, color: testResult.ok ? 'var(--success)' : 'var(--danger)', fontSize: 'var(--fs-s)', display: 'flex', gap: 6 }}>
-            {testResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />} {testResult.message}
+            {testResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />} {testResult.channel === 'c' ? '豆包 CLI：' : 'CodeBuddy 网关：'}{testResult.message}
           </div>
         )}
       </div>
@@ -247,9 +258,10 @@ export function DispatchPolicyPanel() {
             </label>
             <label style={{ display: 'flex', flexDirection: 'column' }}>
               <span style={FIELD_LABEL}>默认通道</span>
-              <select value={config.defaultChannel} onChange={(e) => update('defaultChannel', e.target.value as 'auto' | 'b0')} style={SELECT}>
-                <option value="auto">自动（网关 → 就绪池）</option>
+              <select value={config.defaultChannel} onChange={(e) => update('defaultChannel', e.target.value as 'auto' | 'b0' | 'c')} style={SELECT}>
+                <option value="auto">自动（网关 → 豆包 CLI → 就绪池）</option>
                 <option value="b0">仅 CodeBuddy 网关</option>
+                <option value="c">仅豆包 CLI</option>
               </select>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column' }}>
@@ -259,6 +271,14 @@ export function DispatchPolicyPanel() {
                 {b0Tools.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
               {b0Tools.length === 0 && <span style={{ ...hint, color: 'var(--warn)', marginTop: 3 }}>没有已启用的 CodeBuddy 网关工具</span>}
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column' }}>
+              <span style={FIELD_LABEL}>豆包 CLI 工具</span>
+              <select value={config.cToolId} onChange={(e) => update('cToolId', e.target.value)} style={SELECT}>
+                <option value="">未指定（取第一条启用的豆包 CLI）</option>
+                {cTools.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+              {cTools.length === 0 && <span style={{ ...hint, color: 'var(--warn)', marginTop: 3 }}>没有已启用的豆包 CLI 工具，请到「模型管理」选择「豆包 CLI」预制新建</span>}
             </label>
             <label style={{ display: 'flex', flexDirection: 'column' }}>
               <span style={FIELD_LABEL}>触发方式</span>
@@ -274,7 +294,7 @@ export function DispatchPolicyPanel() {
             {numberField('审计保留', config.retentionDays, 1, 365, '天', (n) => update('retentionDays', n), '每天清理一次 dispatch_attempts')}
             <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 'var(--fs-s)' }}>
               <input type="checkbox" checked={config.allowFallbackA} onChange={(e) => update('allowFallbackA', e.target.checked)} />
-              CodeBuddy 网关失败后回落 MCP 就绪池
+              主动通道失败后回落 MCP 就绪池
             </label>
             <div style={{ ...FIELD_CARD, padding: 8, fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>
               自动人工确认：<b style={{ color: 'var(--danger)' }}>关闭（硬边界）</b>。人工确认仅允许在任务详情手动触发。

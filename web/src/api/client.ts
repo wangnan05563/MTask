@@ -632,11 +632,11 @@ export interface Queue {
 
 /* ---------- T06247/T06261：派发菜单、策略与审计 ---------- */
 
-export type DispatchChannel = 'auto' | 'b0' | 'a' | 'd';
+export type DispatchChannel = 'auto' | 'b0' | 'c' | 'a' | 'd';
 export type DispatchState = 'running' | 'done' | 'ready' | 'manual' | 'failed';
 
 export interface DispatchAttemptView {
-  channel: 'B0' | 'A' | 'D';
+  channel: 'B0' | 'C' | 'A' | 'D';
   ok: boolean;
   state: DispatchState;
   detail: string;
@@ -651,7 +651,7 @@ export interface DispatchResultView {
   ok: boolean;
   taskNo: string;
   state: DispatchState;
-  channel: 'B0' | 'A' | 'D';
+  channel: 'B0' | 'C' | 'A' | 'D';
   attempts: DispatchAttemptView[];
   fallbackReason?: string;
   detail: string;
@@ -663,7 +663,7 @@ export interface DispatchAttemptRow {
   id: string;
   task_id: string;
   task_no: string | null;
-  channel: 'B0' | 'A' | 'D' | string;
+  channel: 'B0' | 'C' | 'A' | 'D' | string;
   state: DispatchState | string;
   queue_id: string | null;
   job_id: string | null;
@@ -695,8 +695,9 @@ export interface DispatchCandidateView {
 
 export interface DispatchConfigView {
   autoEnabled: boolean;
-  defaultChannel: 'auto' | 'b0';
+  defaultChannel: 'auto' | 'b0' | 'c';
   b0ToolId: string;
+  cToolId: string;
   scopeProjectIds: string[];
   trigger: 'ready' | 'interval';
   intervalMs: number;
@@ -712,6 +713,12 @@ export interface DispatchConfigView {
     toolId: string | null;
     toolName: string | null;
     endpoint: string;
+    reason: string | null;
+  };
+  c: {
+    configured: boolean;
+    toolId: string | null;
+    toolName: string | null;
     reason: string | null;
   };
   runnable: boolean;
@@ -742,8 +749,9 @@ export interface DispatchRuntimeView {
 
 export interface DispatchAutoStatus extends DispatchRuntimeView {
   enabled: boolean;
-  defaultChannel: 'auto' | 'b0';
+  defaultChannel: 'auto' | 'b0' | 'c';
   b0ToolId: string;
+  cToolId: string;
   scopeProjectIds: string[];
   trigger: 'ready' | 'interval';
   cooldownMs: number;
@@ -752,12 +760,15 @@ export interface DispatchAutoStatus extends DispatchRuntimeView {
   allowFallbackA: boolean;
   allowAutoD: false;
   retentionDays: number;
+  runnable?: boolean;
+  blockedReason?: string;
 }
 
 export interface DispatchStatusView {
   defaultChannel: DispatchChannel;
   order: string[];
   b0: { configured: boolean; toolId: string | null; toolName: string | null; endpoint: string; reason: string | null };
+  c: { configured: boolean; toolId: string | null; toolName: string | null; reason: string | null };
   a: { supervisorEnabled: boolean; readyTasks: number; note: string };
   d: { manualOnly: boolean; failedTasks: number; platform: string };
   auto: DispatchAutoStatus;

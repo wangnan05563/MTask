@@ -22,7 +22,9 @@ import { TaskService, type TaskView } from './TaskService';
 import { dispatchTask, armReady, type RelayDispatchResult } from './RelayDispatchService';
 import { logService } from './LogService';
 import { recordAttempt, findRecentIdempotency } from './DispatchAttempts';
-import { readPolicy, resolveGatewayTool, sanitizeEndpoint, type DispatchPolicy } from './DispatchPolicy';
+import {
+  readPolicy, readConfigView, resolveGatewayTool, resolveCliTool, sanitizeEndpoint, type DispatchPolicy,
+} from './DispatchPolicy';
 import {
   DISPATCH_CHANNEL_CODE,
   DISPATCH_CHANNELS,
@@ -31,11 +33,12 @@ import {
 } from './DispatchChannels';
 
 const GATEWAY_PLATFORM = DISPATCH_PLATFORM.GATEWAY;
+const CLI_PLATFORM = DISPATCH_PLATFORM.CLI;
 const READY_POOL_PLATFORM = DISPATCH_PLATFORM.READY_POOL;
 const MANUAL_PLATFORM = DISPATCH_PLATFORM.MANUAL;
 
 
-export type DispatchChannel = 'auto' | 'b0' | 'a' | 'd';
+export type DispatchChannel = 'auto' | 'b0' | 'c' | 'a' | 'd';
 export type DispatchState = 'running' | 'done' | 'ready' | 'manual' | 'failed';
 export type DispatchActor = 'manual' | 'auto' | 'api';
 
@@ -116,6 +119,15 @@ function classifyGatewayError(detail: string): string {
   return 'B0_UNREACHABLE';
 }
 
+function classifyCliError(detail: string): string {
+  if (/未安装|未找到豆包 CLI|脚本不存在|ENOENT|不是内部或外部命令/i.test(detail)) return 'C_NOT_INSTALLED';
+  if (/未配置|未找到工具|不提供模型列表/i.test(detail)) return 'C_NOT_CONFIGURED';
+  if (/login_required|需要登录|未登录|doubao login|鉴权|认证/i.test(detail)) return 'C_AUTH_FAILED';
+  if (/缺少可用.*工作空间|workspace_path|cwd/i.test(detail)) return 'C_WORKSPACE_MISSING';
+  if (/超时|timeout|ETIMEDOUT/i.test(detail)) return 'C_TIMEOUT';
+  return 'C_UNREACHABLE';
+}
+
 /** 就绪池兜底：把任务放回 MCP 就绪池；若网关失败时 RelayDispatch 已归位，则不重复自增 monitor_retry */
 function fallbackToReadyPool(task: TaskView, reason: string | undefined): DispatchAttempt {
   try {
@@ -186,6 +198,19 @@ function toGatewayAttempt(r: RelayDispatchResult): DispatchAttempt {
     jobId: r.jobId,
     ticket: r.ticket,
     code: r.ok ? undefined : classifyGatewayError(r.detail),
+  };
+}
+
+function toCliAttempt(r: RelayDispatchResult): DispatchAttempt {
+  return {
+    channel: DISPATCH_CHANNEL_CODE.CLI,
+    ok: r.ok,
+    state: r.ok ? r.state : 'failed',
+    detail: r.detail,
+    queueId: r.queueId,
+    jobId: r.jobId,
+    ticket: r.ticket,
+    code: r.ok ? undefined : classifyCliError(r.detail),
   };
 }
 
@@ -271,13 +296,19 @@ export async function dispatch(
   const actor = options.actor ?? 'manual';
   const allowD = options.allowD ?? true;
   const allowFallbackA = options.allowFallbackA ?? true;
+  // 任务显式指定给豆包 CLI 时，自动通道优先走 C，避免又先推 CodeBuddy 网关造成双跑/误派。
+  const preferredRow = getDb().prepare('SELECT monitor_preferred_platform FROM tasks WHERE id = ?').get(task.id) as
+    | { monitor_preferred_platform: string | null }
+    | undefined;
+  const preferred = (preferredRow?.monitor_preferred_platform ?? '').trim().toLowerCase();
+  const routedChannel: DispatchChannel = channel === 'auto' && preferred === CLI_PLATFORM ? 'c' : channel;
 
   const attempts: DispatchAttempt[] = [];
   let fallbackReason: string | undefined;
   let lastAttemptId: string | undefined;
 
   // 1) CodeBuddy 网关主链路
-  if (channel === 'auto' || channel === 'b0') {
+  if (routedChannel === 'auto' || routedChannel === 'b0') {
     const { tool, reason } = resolveGatewayTool();
     if (!tool) {
       fallbackReason = reason ?? 'CodeBuddy 网关工具未配置';
@@ -287,7 +318,7 @@ export async function dispatch(
       attempts.push(persistAttempt(task, a, actor, idem, fallbackReason));
       lastAttemptId = a.attemptId;
       audit({ event: 'dispatch', taskNo: taskLabel(task), channel: DISPATCH_CHANNEL_CODE.GATEWAY, attempt: 1, state: 'ready', fallbackReason, actor });
-      if (channel === 'b0') {
+      if (routedChannel === 'b0') {
         return { ok: false, taskNo: taskLabel(task), state: 'ready', channel: DISPATCH_CHANNEL_CODE.GATEWAY, attempts, fallbackReason, detail: a.detail, code: a.code, attemptId: lastAttemptId };
       }
     } else {
@@ -313,14 +344,58 @@ export async function dispatch(
         };
       }
       fallbackReason = r.detail;
-      if (channel === 'b0') {
+      if (routedChannel === 'b0') {
         return { ok: false, taskNo: taskLabel(task), state: a.state, channel: DISPATCH_CHANNEL_CODE.GATEWAY, attempts, fallbackReason, detail: a.detail, code: a.code, attemptId: lastAttemptId };
       }
     }
   }
 
+  // 1.5) 豆包 CLI 主动通道（T06414）：自动模式下排在 CodeBuddy 网关之后、MCP 就绪池之前。
+  if (routedChannel === 'auto' || routedChannel === 'c') {
+    const { tool, reason } = resolveCliTool();
+    if (!tool) {
+      const cliReason = reason ?? '豆包 CLI 工具未配置';
+      fallbackReason = fallbackReason ? `${fallbackReason}；${cliReason}` : cliReason;
+      const a: DispatchAttempt = {
+        channel: DISPATCH_CHANNEL_CODE.CLI, ok: false, state: 'failed', detail: `豆包 CLI 未派发：${cliReason}`, code: 'C_NOT_CONFIGURED',
+      };
+      attempts.push(persistAttempt(task, a, actor, idem, fallbackReason));
+      lastAttemptId = a.attemptId;
+      audit({ event: 'dispatch', taskNo: taskLabel(task), channel: DISPATCH_CHANNEL_CODE.CLI, attempt: 2, state: 'ready', fallbackReason, actor });
+      if (routedChannel === 'c') {
+        return { ok: false, taskNo: taskLabel(task), state: 'failed', channel: DISPATCH_CHANNEL_CODE.CLI, attempts, fallbackReason, detail: a.detail, code: a.code, attemptId: lastAttemptId };
+      }
+    } else {
+      let r: RelayDispatchResult;
+      try {
+        r = await dispatchTask(task.id, CLI_PLATFORM, tool.id, 'dispatch');
+      } catch (e) {
+        r = {
+          ok: false, state: 'ready', detail: `豆包 CLI 派发异常：${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+      const a = persistAttempt(task, toCliAttempt(r), actor, idem, fallbackReason);
+      lastAttemptId = a.attemptId;
+      attempts.push(a);
+      audit({
+        event: 'dispatch', taskNo: taskLabel(task), channel: DISPATCH_CHANNEL_CODE.CLI, attempt: 2, state: r.state,
+        detail: r.detail, queueId: r.queueId, jobId: r.jobId, ticket: r.ticket, actor,
+      });
+      if (a.ok) {
+        return {
+          ok: true, taskNo: taskLabel(task), state: a.state, channel: DISPATCH_CHANNEL_CODE.CLI,
+          attempts, detail: a.detail, attemptId: lastAttemptId,
+        };
+      }
+      fallbackReason = r.detail;
+      if (routedChannel === 'c') {
+        return { ok: false, taskNo: taskLabel(task), state: a.state, channel: DISPATCH_CHANNEL_CODE.CLI, attempts, fallbackReason, detail: a.detail, code: a.code, attemptId: lastAttemptId };
+      }
+    }
+  }
+
   // 2) MCP 就绪池兜底（拉取式）
-  if ((channel === 'auto' || channel === 'a') && allowFallbackA) {
+  if ((routedChannel === 'auto' || routedChannel === 'a') && allowFallbackA) {
     const a = persistAttempt(task, fallbackToReadyPool(task, fallbackReason), actor, idem, fallbackReason);
     lastAttemptId = a.attemptId;
     attempts.push(a);
@@ -372,6 +447,8 @@ export function dispatchAuto(
 export function status() {
   const policy = readPolicy();
   const gateway = resolveGatewayTool(policy);
+  const cli = resolveCliTool(policy);
+  const view = readConfigView();
   const supervisorEnabled = getSetting('supervisor.enabled') === '1';
   const readyCount = getDb().prepare(
     'SELECT COUNT(*) AS n FROM tasks WHERE monitor_ready = 1 AND archived = 0 AND status = \'todo\'',
@@ -381,7 +458,7 @@ export function status() {
   ).get() as { n: number };
   return {
     defaultChannel: policy.defaultChannel as DispatchChannel,
-    order: [DISPATCH_CHANNEL_CODE.GATEWAY, DISPATCH_CHANNEL_CODE.READY_POOL, DISPATCH_CHANNEL_CODE.MANUAL],
+    order: [DISPATCH_CHANNEL_CODE.GATEWAY, DISPATCH_CHANNEL_CODE.CLI, DISPATCH_CHANNEL_CODE.READY_POOL, DISPATCH_CHANNEL_CODE.MANUAL],
     /** 对外暴露只读命名表：机器值不变，名称可被前端/脚本直接消费 */
     channels: Object.values(DISPATCH_CHANNELS).map(({ code, name, shortName, englishName }) => ({ code, name, shortName, englishName })),
     b0: {
@@ -390,6 +467,12 @@ export function status() {
       toolName: gateway.tool?.name ?? null,
       endpoint: sanitizeEndpoint(gateway.tool?.endpoint),
       reason: gateway.reason ?? null,
+    },
+    c: {
+      configured: Boolean(cli.tool),
+      toolId: cli.tool?.id ?? null,
+      toolName: cli.tool?.name ?? null,
+      reason: cli.reason ?? null,
     },
     a: {
       supervisorEnabled,
@@ -403,9 +486,11 @@ export function status() {
     },
     auto: {
       enabled: policy.autoEnabled,
-      runnable: policy.autoEnabled && policy.scopeProjectIds.length > 0 && Boolean(gateway.tool),
+      runnable: view.runnable,
+      blockedReason: view.blockedReason,
       defaultChannel: policy.defaultChannel,
       b0ToolId: policy.b0ToolId,
+      cToolId: policy.cToolId,
       scopeProjectIds: policy.scopeProjectIds,
       trigger: policy.trigger,
       intervalMs: policy.intervalMs,

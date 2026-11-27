@@ -20,10 +20,11 @@ import { buildQueueWebContext } from './WebSearchService'; // T06076：队列任
 /** 模型未配置时的统一提示，保持与产品语境一致的表达 */
 const MODEL_UNCONFIGURED = '所选模型未配置，请先在「模型管理」为该工具填写默认模型';
 
-/** 取运行时配置并校验模型已配置；未配置则抛错，由上层转成明确提示（避免静默 fallback 到硬编码模型） */
+/** 取运行时配置并校验模型已配置；CLI 型工具不消耗模型额度，允许 model 为空 */
 function runtimeWithModel(toolId: string) {
   const { type, config } = ConfigService.getRuntimeConfig(toolId);
-  if (!config.model) throw new Error(MODEL_UNCONFIGURED);
+  const modelOptional = type === 'cli-process' || type === 'doubao-cli';
+  if (!config.model && !modelOptional) throw new Error(MODEL_UNCONFIGURED);
   return { type, config };
 }
 
@@ -850,11 +851,13 @@ export const AIService = {
       const adapter = getAdapter(type);
       // T05796：CLI 由 MTask 直接 spawn；先按 Relay 同一口径把任务置 running 出池，
       // 再提交，避免任务仍留在 MCP 就绪池被平台重复认领。CodeBuddy 网关的归位由 dispatchTask 负责，不改。
-      if (type === 'cli-process') armTaskRunning(job.task_id, 'cli-process');
+      // T06414：豆包 CLI 同样先出池，平台标记用于并发池/恢复时识别真实执行通道。
+      const cliLike = type === 'cli-process' || type === 'doubao-cli';
+      if (cliLike) armTaskRunning(job.task_id, type === 'doubao-cli' ? 'doubao-cli' : 'cli-process');
       // 异步工具走 submit（受理后返回 ticket）；同步工具回退为一次 send 即时完成
       if (typeof adapter.submit === 'function') {
         const submitted = await adapter.submit(context, config);
-        if (!submitted.ok && type === 'cli-process') {
+        if (!submitted.ok && cliLike) {
           // 同步提交失败（cwd 不存在、prompt 文件生成失败等）不会进入 poll 路径，
           // 这里立即归位 A，避免任务停在 running 而队列 job 已 failed。
           armTaskReady(job.task_id, 'mcp');
@@ -876,18 +879,21 @@ export const AIService = {
         return { status: 'timeout', error: '该工具不支持异步回执轮询' };
       }
       const submitted = job.submitted_at ? new Date(job.submitted_at).getTime() : Date.now();
-      const limit = config.timeoutMs ?? 60000;
+      // 豆包 CLI 是长任务 Agent，默认等待 30 分钟；其它工具沿用配置的 timeoutMs。
+      const limit = type === 'doubao-cli'
+        ? Math.max(config.cli?.timeoutMs ?? 0, 30 * 60 * 1000)
+        : config.timeoutMs ?? 60000;
       const elapsed = Date.now() - submitted;
       // 喂饱平台查询后：仅当仍 running 且已超时才降级为 timeout，避免短暂轮询被误判
       let result = await adapter.poll(ticket, config);
       // T05796：CodeBuddy 网关与 CLI Process 的结果都只存在于适配器内存/进程输出中，QueueService 的
       // autoComplete 只置 done 不写结论；这里统一把最终 Markdown 落到 handle_result。
-      const isAsyncAgent = type === 'codebuddy-gateway' || type === 'cli-process';
+      const isAsyncAgent = type === 'codebuddy-gateway' || type === 'cli-process' || type === 'doubao-cli';
       if (result.status === 'success' && isAsyncAgent) {
         try {
           const content = (result.content ?? '').trim();
           const stamp = new Date().toISOString();
-          const channelLabel = type === 'codebuddy-gateway' ? 'CodeBuddy 网关' : 'CLI Process';
+          const channelLabel = type === 'codebuddy-gateway' ? 'CodeBuddy 网关' : type === 'doubao-cli' ? '豆包 CLI' : 'CLI Process';
           const body = content
             ? `${content}\n\n---\n- 通道：${channelLabel}\n- 回执：\`${ticket}\`\n- 完成时间：${stamp}`
             : `## ${channelLabel}执行完成\n\n未返回文本结果。\n\n- 回执：\`${ticket}\`\n- 完成时间：${stamp}`;
@@ -910,7 +916,7 @@ export const AIService = {
             const reason = result.error ?? `${type} 执行未成功`;
             logService.log('WARN', 'dispatch', JSON.stringify({
               event: 'fallback', taskNo: current.task_no ?? current.id, channel: 'A', attempt: 2,
-              state: 'ready', from: type === 'codebuddy-gateway' ? 'CodeBuddy 网关' : 'CLI', fallbackReason: reason, ticket,
+              state: 'ready', from: type === 'codebuddy-gateway' ? 'CodeBuddy 网关' : type === 'doubao-cli' ? '豆包 CLI' : 'CLI', fallbackReason: reason, ticket,
             }));
             logService.log('WARN', 'ai', `${type} 执行${result.status === 'timeout' ? '超时' : '失败'}，已回退 MCP 就绪池：task=${job.task_id.slice(0, 8)}，${reason}`);
           }

@@ -22,6 +22,9 @@ const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_STDERR_CHARS = 16 * 1024;
 const STATE_TTL_MS = 30 * 60 * 1000;
+/** CLI 常带 ANSI 颜色/光标控制；回写任务结果前剥掉，避免 Markdown 里出现控制串。 */
+// eslint-disable-next-line no-control-regex
+const ANSI_RE = /\x1B\[[0-?]*[ -/]*[@-~]/g;
 
 /**
  * T05796 复审：CLI 只继承进程环境中的非敏感项，令牌/密钥必须由 cli.env 显式注入。
@@ -60,8 +63,12 @@ function ticketFor(taskId: string): string {
 }
 
 function trimForError(value: string, max = 1000): string {
-  const s = value.trim();
+  const s = stripAnsi(value).trim();
   return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+function stripAnsi(value: string): string {
+  return value.replace(ANSI_RE, '');
 }
 
 function cleanupStates(): void {
@@ -157,29 +164,30 @@ function successCodes(config: ToolConfig): number[] {
 }
 
 function parseContent(raw: string, output: string | undefined): { ok: true; content: string } | { ok: false; error: string } {
+  const text = stripAnsi(raw).trim();
   const mode = output ?? 'markdown';
-  if (mode === 'markdown') return { ok: true, content: raw.trim() };
+  if (mode === 'markdown') return { ok: true, content: text };
   if (mode === 'json') {
     try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const parsed = JSON.parse(text) as Record<string, unknown>;
       const content = parsed.content ?? parsed.markdown ?? parsed.text;
       if (typeof content !== 'string' || !content.trim()) return { ok: false, error: 'CLI JSON 输出缺少 content/markdown/text 字段' };
-      return { ok: true, content: content.trim() };
+      return { ok: true, content: stripAnsi(content).trim() };
     } catch (e) {
       return { ok: false, error: `CLI JSON 输出解析失败：${describeError(e)}` };
     }
   }
   // jsonl：取最后一条非空 JSON 的 content/markdown/text；若没有则按原始文本返回。
-  const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
       const parsed = JSON.parse(lines[i]) as Record<string, unknown>;
       const content = parsed.content ?? parsed.markdown ?? parsed.text;
-      if (typeof content === 'string' && content.trim()) return { ok: true, content: content.trim() };
+      if (typeof content === 'string' && content.trim()) return { ok: true, content: stripAnsi(content).trim() };
     } catch { /* 继续找上一条 */ }
   }
-  return raw.trim()
-    ? { ok: true, content: raw.trim() }
+  return text
+    ? { ok: true, content: text }
     : { ok: false, error: 'CLI JSONL 输出无可读内容' };
 }
 

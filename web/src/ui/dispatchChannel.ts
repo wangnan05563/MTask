@@ -1,10 +1,11 @@
 /**
  * T06325：派发通道的前端唯一命名表。
  *
- * 机器值 B0/A/D 来自接口与历史审计，不能改；所有页面必须经本文件转成
- * 「CodeBuddy 网关 / MCP 就绪池 / 人工确认」后再上屏，禁止直接渲染 channel 原值。
+ * 机器值 B0/A/D/C 来自接口与历史审计，不能改；所有页面必须经本文件转成
+ * 「CodeBuddy 网关 / 豆包 CLI / MCP 就绪池 / 人工确认」后再上屏，禁止直接渲染 channel 原值。
+ * T06414：增加豆包 CLI 通道（机器值 C）。
  */
-export type DispatchChannelCode = 'B0' | 'A' | 'D';
+export type DispatchChannelCode = 'B0' | 'C' | 'A' | 'D';
 
 export interface DispatchChannelMeta {
   readonly code: DispatchChannelCode;
@@ -29,6 +30,14 @@ export const DISPATCH_CHANNELS: Record<DispatchChannelCode, DispatchChannelMeta>
     description: '主动推送到 CodeBuddy 本地 run 网关',
     tone: 'var(--accent)',
   },
+  C: {
+    code: 'C',
+    name: '豆包 CLI',
+    shortName: '豆包',
+    englishName: 'DoubaoCli',
+    description: '在本机工作空间内启动豆包 CLI，由 MTask 轮询回执',
+    tone: 'var(--success)',
+  },
   A: {
     code: 'A',
     name: 'MCP 就绪池',
@@ -47,13 +56,13 @@ export const DISPATCH_CHANNELS: Record<DispatchChannelCode, DispatchChannelMeta>
   },
 };
 
-const CHANNEL_KEYS: readonly DispatchChannelCode[] = ['B0', 'A', 'D'];
+const CHANNEL_KEYS: readonly DispatchChannelCode[] = ['B0', 'C', 'A', 'D'];
 
 /**
  * 界面顶部的一行口径说明；所有页面共用，避免各页各写一套。
- * 只出现可读名称，机器代号 B0/A/D 不作为界面文案。
+ * 只出现可读名称，机器代号 B0/C/A/D 不作为界面文案。
  */
-export const DISPATCH_CHANNEL_LEGEND = 'CodeBuddy 网关 = 主动推送；MCP 就绪池 = 等待外部 Agent 拉取；人工确认 = 仅手动标记，不自动打开 GUI';
+export const DISPATCH_CHANNEL_LEGEND = 'CodeBuddy 网关 = 主动推送；豆包 CLI = 本机工作空间主动执行；MCP 就绪池 = 等待外部 Agent 拉取；人工确认 = 仅手动标记，不自动打开 GUI';
 
 export function isDispatchChannelCode(value: string | null | undefined): value is DispatchChannelCode {
   return CHANNEL_KEYS.includes(String(value ?? '').trim().toUpperCase() as DispatchChannelCode);
@@ -79,10 +88,15 @@ export function dispatchChannelTone(code: string | null | undefined, fallback = 
 export function humanizeDispatchText(text: string | null | undefined): string {
   if (!text) return '';
   return text
+    .replace(/auto\/b0\/c\/a\/d/gi, '自动 / CodeBuddy 网关 / 豆包 CLI / MCP 就绪池 / 人工确认')
+    .replace(/B0\s*→\s*C\s*→\s*A\s*→\s*D/g, 'CodeBuddy 网关 → 豆包 CLI → MCP 就绪池 → 人工确认')
+    .replace(/B0\s*→\s*C\s*→\s*A/g, 'CodeBuddy 网关 → 豆包 CLI → MCP 就绪池')
+    .replace(/C\s*→\s*A/g, '豆包 CLI → MCP 就绪池')
     .replace(/auto\/b0\/a\/d/gi, '自动 / CodeBuddy 网关 / MCP 就绪池 / 人工确认')
     .replace(/B0\s*→\s*A\s*→\s*D/g, 'CodeBuddy 网关 → MCP 就绪池 → 人工确认')
     .replace(/B0\s*→\s*A/g, 'CodeBuddy 网关 → MCP 就绪池')
     .replace(/A\s*→\s*D/g, 'MCP 就绪池 → 人工确认')
+    .replace(/B0\/C\/A\/D/g, 'CodeBuddy 网关/豆包 CLI/MCP 就绪池/人工确认')
     .replace(/B0\/A\/D/g, 'CodeBuddy 网关/MCP 就绪池/人工确认')
     .replace(/B0\/A 均不可用/g, 'CodeBuddy 网关与 MCP 就绪池均不可用')
     .replace(/B0\/A/g, 'CodeBuddy 网关/MCP 就绪池')
@@ -92,6 +106,11 @@ export function humanizeDispatchText(text: string | null | undefined): string {
     .replace(/\bB0 派发\b/g, 'CodeBuddy 网关派发')
     .replace(/\bB0 失败\b/g, 'CodeBuddy 网关失败')
     .replace(/\bB0\b/g, 'CodeBuddy 网关')
+    .replace(/\bC 未配置\b/g, '豆包 CLI 未配置')
+    .replace(/\bC 工具\b/g, '豆包 CLI 工具')
+    .replace(/\bC 派发\b/g, '豆包 CLI 派发')
+    .replace(/\bC 失败\b/g, '豆包 CLI 失败')
+    .replace(/\bC 通道\b/g, '豆包 CLI 通道')
     .replace(/\bA 就绪池\b/g, 'MCP 就绪池')
     .replace(/\bA 兜底\b/g, 'MCP 就绪池兜底')
     .replace(/\bA 均不可用\b/g, 'MCP 就绪池均不可用')
@@ -113,6 +132,12 @@ const ERROR_CODE_LABEL: Record<string, string> = {
   B0_TIMEOUT: 'CodeBuddy 网关响应超时',
   B0_STREAM_LOST: 'CodeBuddy 网关结果流中断',
   B0_UNREACHABLE: 'CodeBuddy 网关不可达',
+  C_NOT_CONFIGURED: '豆包 CLI 未配置',
+  C_AUTH_FAILED: '豆包 CLI 未登录或认证失效',
+  C_NOT_INSTALLED: '豆包 CLI 未安装',
+  C_TIMEOUT: '豆包 CLI 执行超时',
+  C_WORKSPACE_MISSING: '项目未配置工作空间',
+  C_UNREACHABLE: '豆包 CLI 执行失败',
   A_NOT_READY: 'MCP 就绪池归位失败',
   D_MANUAL_ONLY: '需人工确认',
   DISPATCH_DUPLICATE: '重复派发已拦截',

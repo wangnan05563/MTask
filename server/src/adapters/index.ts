@@ -7,6 +7,7 @@ import { OllamaAdapter } from './ollama';
 import { WorkBuddyAdapter } from './workbuddy';
 import { CodeBuddyGatewayAdapter } from './codebuddyGateway';
 import { CliProcessAdapter } from './cliProcess';
+import { DoubaoCliAdapter } from './doubaoCli';
 
 const registry: Record<string, AIAdapter> = {
   'openai-compatible': new OpenAICompatAdapter(),
@@ -15,6 +16,7 @@ const registry: Record<string, AIAdapter> = {
   workbuddy: new WorkBuddyAdapter(),
   'codebuddy-gateway': new CodeBuddyGatewayAdapter(),
   'cli-process': new CliProcessAdapter(),
+  'doubao-cli': new DoubaoCliAdapter(),
 };
 
 export function getAdapter(type: string): AIAdapter {

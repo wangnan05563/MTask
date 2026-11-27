@@ -169,24 +169,28 @@ function ToolActionsCell({ tool, testing, probing, fetchingModels, testResult, p
       >
         {testing ? <Loader2 size={13} className="aispin" /> : <PlugZap size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />}
       </button>
-      <button
-        className="abtn" onClick={() => onProbe(tool)}
-        disabled={probing}
-        title={probing ? '实调探测中…' : '实调探测 — 发一条极小真实请求，验证该模型当前能否调用（会消耗少量额度，仅点击时发起）'}
-        aria-label={probing ? '探测中：正在发起最小实调探测' : '实调探测：发一条极小真实请求验证模型可调用'}
-        style={{ fontSize: 'var(--fs-s)', marginRight: 6, display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
-      >
-        {probing ? <Loader2 size={13} className="aispin" /> : <Zap size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />}
-      </button>
-      <button
-        className="abtn" onClick={() => onFetchRowModels(tool)}
-        disabled={fetchingModels}
-        title={fetchingModels ? '获取模型列表中…' : '模型 — 拉取该配置可用的模型列表'}
-        aria-label={fetchingModels ? '获取中：拉取可用模型列表' : '模型：拉取该配置可用的模型列表'}
-        style={{ fontSize: 'var(--fs-s)', marginRight: 6, display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
-      >
-        {fetchingModels ? <Loader2 size={13} className="aispin" /> : <Cpu size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />}
-      </button>
+      {tool.type !== 'doubao-cli' && (
+        <button
+          className="abtn" onClick={() => onProbe(tool)}
+          disabled={probing}
+          title={probing ? '实调探测中…' : '实调探测 — 发一条极小真实请求，验证该模型当前能否调用（会消耗少量额度，仅点击时发起）'}
+          aria-label={probing ? '探测中：正在发起最小实调探测' : '实调探测：发一条极小真实请求验证模型可调用'}
+          style={{ fontSize: 'var(--fs-s)', marginRight: 6, display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
+        >
+          {probing ? <Loader2 size={13} className="aispin" /> : <Zap size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />}
+        </button>
+      )}
+      {tool.type !== 'doubao-cli' && (
+        <button
+          className="abtn" onClick={() => onFetchRowModels(tool)}
+          disabled={fetchingModels}
+          title={fetchingModels ? '获取模型列表中…' : '模型 — 拉取该配置可用的模型列表'}
+          aria-label={fetchingModels ? '获取中：拉取可用模型列表' : '模型：拉取该配置可用的模型列表'}
+          style={{ fontSize: 'var(--fs-s)', marginRight: 6, display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
+        >
+          {fetchingModels ? <Loader2 size={13} className="aispin" /> : <Cpu size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />}
+        </button>
+      )}
       {!tool.isDefaultOrganize && (
         <button
           className="abtn" onClick={() => onSetDefault(tool, 'organize')}
@@ -939,7 +943,7 @@ export function AIToolsPage() {
   async function saveForm() {
     if (!form || saving) return;
     if (!form.name.trim()) return flash('名称必填');
-    if (!form.endpoint.trim()) return flash('Endpoint 必填');
+    if (form.type !== 'doubao-cli' && !form.endpoint.trim()) return flash('Endpoint 必填');
     const maxTokens = Number(form.maxTokens);
     const maxTokensIssue = maxTokensError(form.maxTokens);
     if (maxTokensIssue) {

@@ -70,9 +70,11 @@ export function readPoolStatus(): PoolStatus {
     const platform = (slot.platform ?? '').toLowerCase().trim();
     slot.channel = platform === DISPATCH_PLATFORM.GATEWAY
       ? DISPATCH_CHANNEL_CODE.GATEWAY
-      : platform === DISPATCH_PLATFORM.MANUAL
-        ? DISPATCH_CHANNEL_CODE.MANUAL
-        : DISPATCH_CHANNEL_CODE.READY_POOL;
+      : platform === DISPATCH_PLATFORM.CLI
+        ? DISPATCH_CHANNEL_CODE.CLI
+        : platform === DISPATCH_PLATFORM.MANUAL
+          ? DISPATCH_CHANNEL_CODE.MANUAL
+          : DISPATCH_CHANNEL_CODE.READY_POOL;
   }
   const queued = (
     db.prepare(

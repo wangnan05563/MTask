@@ -4,20 +4,21 @@
  *
  * 该路由只做参数校验与结果透传，挂载点 `api.use('/dispatch', dispatchApi)` 一行接线。
  * 安全：沿用 /api 的 accessTokenGuard；不返回 apiKey/口令，endpoint 只返回 host/path。
- * T06325：机器值仍为 auto/b0/a/d；对外提示使用中文通道名，避免用户只看到代号。
+ * T06325：机器值仍为 auto/b0/c/a/d；对外提示使用中文通道名，避免用户只看到代号。
+ * T06414：增加 c（豆包 CLI）；测试连接既支持网关，也支持本机 CLI。
  */
 import { Router } from 'express';
 import { PushDispatcher, type DispatchChannel } from '../services/PushDispatcher';
 import { ConfigService } from '../services/ConfigService';
 import {
-  readConfigView, savePolicy, sanitizeEndpoint, assertEndpointAllowed, resolveGatewayTool, DispatchConfigConflictError,
+  readConfigView, savePolicy, sanitizeEndpoint, assertEndpointAllowed, resolveGatewayTool, resolveCliTool, DispatchConfigConflictError,
 } from '../services/DispatchPolicy';
 import { DispatchScheduler } from '../services/DispatchScheduler';
 import { listAttempts } from '../services/DispatchAttempts';
 
 export const dispatchApi = Router();
 
-const CHANNELS = new Set<DispatchChannel>(['auto', 'b0', 'a', 'd']);
+const CHANNELS = new Set<DispatchChannel>(['auto', 'b0', 'c', 'a', 'd']);
 
 function fail(res: import('express').Response, status: number, code: string, error: string, detail?: string) {
   res.status(status).json({ error, code, ...(detail ? { detail } : {}) });
@@ -35,6 +36,7 @@ dispatchApi.get('/status', (_req, res) => {
         enabled: base.auto.enabled,
         defaultChannel: base.auto.defaultChannel,
         b0ToolId: base.auto.b0ToolId,
+        cToolId: base.auto.cToolId,
         scopeProjectIds: base.auto.scopeProjectIds,
         trigger: base.auto.trigger,
         intervalMs: base.auto.intervalMs,
@@ -60,7 +62,7 @@ dispatchApi.post('/task', async (req, res) => {
     }
     const rawChannel = String(req.body?.channel ?? readConfigView().defaultChannel).toLowerCase() as DispatchChannel;
     if (!CHANNELS.has(rawChannel)) {
-      fail(res, 400, 'CONFIG_INVALID', `channel 需为「自动 / CodeBuddy 网关 / MCP 就绪池 / 人工确认」之一（机器值 auto/b0/a/d），收到：${rawChannel}`);
+      fail(res, 400, 'CONFIG_INVALID', `channel 需为「自动 / CodeBuddy 网关 / 豆包 CLI / MCP 就绪池 / 人工确认」之一（机器值 auto/b0/c/a/d），收到：${rawChannel}`);
       return;
     }
     const idempotencyKey = String(req.body?.idempotencyKey ?? '').trim();
@@ -128,14 +130,36 @@ dispatchApi.post('/auto/run', async (req, res) => {
 dispatchApi.post('/test', async (req, res) => {
   try {
     const requested = String(req.body?.toolId ?? '').trim();
-    const tool = requested
-      ? ConfigService.getById(requested)
-      : (() => {
-          const resolved = resolveGatewayTool();
-          return resolved.tool ? ConfigService.getById(resolved.tool.id) : null;
-        })();
+    const requestedChannel = String(req.body?.channel ?? '').trim().toLowerCase();
+    const useCli = requestedChannel === 'c' || (requested ? ConfigService.getById(requested)?.type === 'doubao-cli' : false);
+    let tool = requested ? ConfigService.getById(requested) : null;
+    if (!tool && useCli) {
+      const resolved = resolveCliTool();
+      tool = resolved.tool ? ConfigService.getById(resolved.tool.id) : null;
+    }
+    if (!tool && !useCli) {
+      const resolved = resolveGatewayTool();
+      tool = resolved.tool ? ConfigService.getById(resolved.tool.id) : null;
+    }
     if (!tool) {
-      fail(res, 400, 'B0_NOT_CONFIGURED', '未配置可用的 CodeBuddy 网关工具');
+      fail(res, 400, useCli ? 'C_NOT_CONFIGURED' : 'B0_NOT_CONFIGURED', useCli ? '未配置可用的豆包 CLI 工具' : '未配置可用的 CodeBuddy 网关工具');
+      return;
+    }
+    if (useCli) {
+      if (tool.type !== 'doubao-cli') {
+        fail(res, 400, 'C_NOT_CONFIGURED', `工具 type=${tool.type}，不是 doubao-cli`);
+        return;
+      }
+      const result = await ConfigService.testConnection(tool.id);
+      res.json({
+        channel: 'c',
+        configured: true,
+        toolId: tool.id,
+        toolName: tool.name,
+        ok: result.ok,
+        message: result.message,
+        code: result.ok ? undefined : /未登录|login_required|认证|鉴权/i.test(result.message) ? 'C_AUTH_FAILED' : /未安装|未找到豆包 CLI|ENOENT/i.test(result.message) ? 'C_NOT_INSTALLED' : 'C_UNREACHABLE',
+      });
       return;
     }
     if (tool.type !== 'codebuddy-gateway') {

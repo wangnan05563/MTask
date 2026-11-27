@@ -80,6 +80,13 @@ export function queryCandidates(opts: { projectId?: string; limit?: number; poli
   const projectIds = opts.projectId ? policy.scopeProjectIds.filter((id) => id === opts.projectId) : policy.scopeProjectIds;
   if (!projectIds.length) return [];
   const ph = projectIds.map(() => '?').join(',');
+  // 显式平台偏好必须与默认通道兼容：默认仅 B0 时不捞豆包偏好任务，默认仅 C 时不捞网关偏好任务。
+  const preferredAllowed = policy.defaultChannel === 'c'
+    ? ['', 'doubao-cli']
+    : policy.defaultChannel === 'b0'
+      ? ['', 'codebuddy-gateway']
+      : ['', 'codebuddy-gateway', 'doubao-cli'];
+  const preferredPh = preferredAllowed.map(() => '?').join(',');
   const rows = getDb().prepare(`
     SELECT t.id, t.task_no, t.title, t.project_id, p.name AS project_name, t.priority,
            t.created_at, t.dispatch_auto, t.dispatch_last_at, t.dispatch_last_state,
@@ -92,7 +99,7 @@ export function queryCandidates(opts: { projectId?: string; limit?: number; poli
        AND t.monitor_ready = 1
        AND t.project_id IN (${ph})
        AND COALESCE(t.dispatch_auto, 1) = 1
-       AND (t.monitor_preferred_platform IS NULL OR LOWER(TRIM(t.monitor_preferred_platform)) IN ('', 'codebuddy-gateway'))
+       AND (t.monitor_preferred_platform IS NULL OR LOWER(TRIM(t.monitor_preferred_platform)) IN (${preferredPh}))
        AND (COALESCE(t.dispatch_last_at, '') = '' OR t.dispatch_last_at < ?)
        AND NOT EXISTS (
          SELECT 1 FROM queue_jobs j JOIN queues q ON q.id = j.queue_id
@@ -100,7 +107,7 @@ export function queryCandidates(opts: { projectId?: string; limit?: number; poli
        )
      ORDER BY ${PRIORITY_ORDER}, t.created_at ASC
      LIMIT ?
-  `).all(...projectIds, cutoff, Math.max(limit, policy.maxPerTick * 3)) as Omit<DispatchCandidate, 'cooldown_remaining_ms' | 'failed_attempts' | 'eligible' | 'skip_reason'>[];
+  `).all(...projectIds, ...preferredAllowed, cutoff, Math.max(limit, policy.maxPerTick * 3)) as Omit<DispatchCandidate, 'cooldown_remaining_ms' | 'failed_attempts' | 'eligible' | 'skip_reason'>[];
 
   return rows.map((row) => {
     const last = row.dispatch_last_at ? new Date(row.dispatch_last_at).getTime() : 0;
@@ -138,8 +145,16 @@ async function runTick(opts: { force?: boolean; dryRun?: boolean; actor?: Dispat
   const policy = readPolicy();
   if (!policy.autoEnabled && !opts.force && !opts.dryRun) return empty('disabled');
   if (!policy.scopeProjectIds.length) return empty('incomplete');
-  // 试运行只看候选与策略，不要求 CodeBuddy 网关已配好；真实派发必须有可用网关
-  if (!opts.dryRun && !readConfigView().b0.configured) return empty('incomplete');
+  // 试运行只看候选与策略，不要求主动通道已配好；真实派发必须有当前默认通道可用的工具。
+  if (!opts.dryRun) {
+    const view = readConfigView();
+    const activeToolReady = view.defaultChannel === 'b0'
+      ? view.b0.configured
+      : view.defaultChannel === 'c'
+        ? view.c.configured
+        : view.b0.configured || view.c.configured;
+    if (!activeToolReady) return empty('incomplete');
+  }
 
   runtime.running = true;
   try {

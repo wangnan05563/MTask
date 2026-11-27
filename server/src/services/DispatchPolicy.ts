@@ -8,13 +8,15 @@ import { getDb } from '../db/connection';
 import { getSetting, setSetting } from './AppSettings';
 import { ConfigService } from './ConfigService';
 
-export type DispatchDefaultChannel = 'auto' | 'b0';
+export type DispatchDefaultChannel = 'auto' | 'b0' | 'c';
 export type DispatchTrigger = 'ready' | 'interval';
 
 export interface DispatchPolicy {
   autoEnabled: boolean;
   defaultChannel: DispatchDefaultChannel;
   b0ToolId: string;
+  /** T06414：豆包 CLI 工具 id；空=自动取第一条启用的 doubao-cli 工具 */
+  cToolId: string;
   scopeProjectIds: string[];
   trigger: DispatchTrigger;
   intervalMs: number;
@@ -39,6 +41,7 @@ const DEFAULTS: DispatchPolicy = {
   autoEnabled: false,
   defaultChannel: 'auto',
   b0ToolId: '',
+  cToolId: '',
   scopeProjectIds: [],
   trigger: 'ready',
   intervalMs: 30_000,
@@ -55,6 +58,7 @@ const KEYS = {
   autoEnabled: 'dispatch.autoEnabled',
   defaultChannel: 'dispatch.defaultChannel',
   b0ToolId: 'dispatch.b0ToolId',
+  cToolId: 'dispatch.cToolId',
   scopeProjectIds: 'dispatch.scopeProjectIds',
   trigger: 'dispatch.trigger',
   intervalMs: 'dispatch.intervalMs',
@@ -95,12 +99,14 @@ function readScope(): string[] {
 }
 
 export function readPolicy(): DispatchPolicy {
-  const channel = getSetting(KEYS.defaultChannel) === 'b0' ? 'b0' : 'auto';
+  const rawChannel = getSetting(KEYS.defaultChannel);
+  const channel: DispatchDefaultChannel = rawChannel === 'b0' || rawChannel === 'c' ? rawChannel : 'auto';
   const trigger = getSetting(KEYS.trigger) === 'interval' ? 'interval' : 'ready';
   return {
     autoEnabled: readBool(KEYS.autoEnabled, DEFAULTS.autoEnabled),
     defaultChannel: channel,
     b0ToolId: (getSetting(KEYS.b0ToolId) ?? '').trim(),
+    cToolId: (getSetting(KEYS.cToolId) ?? '').trim(),
     scopeProjectIds: readScope(),
     trigger,
     intervalMs: readInt(KEYS.intervalMs, DEFAULTS.intervalMs, 5_000, 3_600_000),
@@ -139,6 +145,23 @@ export function resolveGatewayTool(policy = readPolicy()): { tool: DispatchToolL
   }
   if (!candidates.length) return { tool: null, reason: '未配置 codebuddy-gateway 类型的 AI 工具' };
   return pick(candidates[0]);
+}
+
+export function listCliTools(): DispatchToolLite[] {
+  return (ConfigService.list() as unknown as DispatchToolLite[])
+    .filter((tool) => tool.type === 'doubao-cli' && tool.enabled !== false);
+}
+
+/** 豆包 CLI 工具解析：显式配置优先，否则取第一条启用的 doubao-cli 工具。 */
+export function resolveCliTool(policy = readPolicy()): { tool: DispatchToolLite | null; reason?: string } {
+  const candidates = listCliTools();
+  if (policy.cToolId) {
+    const hit = candidates.find((tool) => tool.id === policy.cToolId);
+    if (!hit) return { tool: null, reason: `已配置的豆包 CLI 工具未找到（dispatch.cToolId=${policy.cToolId}），请检查工具是否启用` };
+    return { tool: hit };
+  }
+  if (!candidates.length) return { tool: null, reason: '未配置 doubao-cli 类型的 AI 工具（模型管理选择「豆包 CLI」预制）' };
+  return { tool: candidates[0] };
 }
 
 /** endpoint 脱敏：只保留 origin + path，丢弃 query/hash/userinfo（口令可能藏在 query）。 */
@@ -218,6 +241,18 @@ function validateGatewayTool(toolId: string): string {
   return trimmed;
 }
 
+function validateCliTool(toolId: string): string {
+  const trimmed = (toolId ?? '').trim();
+  if (!trimmed) return '';
+  const row = getDb().prepare('SELECT type, enabled FROM ai_tools WHERE id = ? AND COALESCE(archived, 0) = 0').get(trimmed) as
+    | { type: string; enabled: number }
+    | undefined;
+  if (!row) throw new Error(`豆包 CLI 工具不存在：${trimmed}`);
+  if (row.type !== 'doubao-cli') throw new Error(`所选工具不是豆包 CLI（type=${row.type}）`);
+  if (!row.enabled) throw new Error('豆包 CLI 工具未启用');
+  return trimmed;
+}
+
 export class DispatchConfigConflictError extends Error {
   readonly code = 'CONFIG_CONFLICT';
   constructor(message = '配置已被其他窗口修改，请刷新后重试') {
@@ -240,15 +275,18 @@ export function savePolicy(input: Record<string, unknown>, expectedUpdatedAt?: s
   if (input.allowAutoD === true || input.allowAutoD === 1 || input.allowAutoD === '1') {
     throw new Error('allowAutoD 必须为 false：人工确认通道仅允许手动触发');
   }
-  const defaultChannel = input.defaultChannel === 'b0' ? 'b0' : input.defaultChannel === 'auto' ? 'auto' : current.defaultChannel;
-  if (input.defaultChannel !== undefined && input.defaultChannel !== 'auto' && input.defaultChannel !== 'b0') {
-    throw new Error(`默认通道仅允许「自动 / CodeBuddy 网关」之一（机器值 auto / b0），收到：${String(input.defaultChannel)}`);
+  const defaultChannel = input.defaultChannel === 'b0' || input.defaultChannel === 'c'
+    ? input.defaultChannel
+    : input.defaultChannel === 'auto' ? 'auto' : current.defaultChannel;
+  if (input.defaultChannel !== undefined && input.defaultChannel !== 'auto' && input.defaultChannel !== 'b0' && input.defaultChannel !== 'c') {
+    throw new Error(`默认通道仅允许「自动 / CodeBuddy 网关 / 豆包 CLI」之一（机器值 auto / b0 / c），收到：${String(input.defaultChannel)}`);
   }
   const trigger = input.trigger === 'interval' ? 'interval' : input.trigger === 'ready' ? 'ready' : current.trigger;
   if (input.trigger !== undefined && input.trigger !== 'ready' && input.trigger !== 'interval') {
     throw new Error('trigger 仅允许 ready / interval');
   }
   const b0ToolId = input.b0ToolId === undefined ? current.b0ToolId : validateGatewayTool(String(input.b0ToolId ?? ''));
+  const cToolId = input.cToolId === undefined ? current.cToolId : validateCliTool(String(input.cToolId ?? ''));
   const scopeProjectIds = validateScope(input.scopeProjectIds);
 
   const intField = (name: keyof DispatchPolicy, key: string, min: number, max: number): number => {
@@ -267,6 +305,7 @@ export function savePolicy(input: Record<string, unknown>, expectedUpdatedAt?: s
     autoEnabled: input.autoEnabled === undefined ? current.autoEnabled : normalizeBool(input.autoEnabled, current.autoEnabled),
     defaultChannel,
     b0ToolId,
+    cToolId,
     scopeProjectIds,
     trigger,
     intervalMs: intField('intervalMs', KEYS.intervalMs, 5_000, 3_600_000),
@@ -284,6 +323,7 @@ export function savePolicy(input: Record<string, unknown>, expectedUpdatedAt?: s
     setSetting(KEYS.autoEnabled, next.autoEnabled ? '1' : '0');
     setSetting(KEYS.defaultChannel, next.defaultChannel);
     setSetting(KEYS.b0ToolId, next.b0ToolId);
+    setSetting(KEYS.cToolId, next.cToolId);
     setSetting(KEYS.scopeProjectIds, JSON.stringify(next.scopeProjectIds));
     setSetting(KEYS.trigger, next.trigger);
     setSetting(KEYS.intervalMs, String(next.intervalMs));
@@ -307,28 +347,55 @@ export interface DispatchConfigView extends DispatchPolicy {
     endpoint: string;
     reason: string | null;
   };
+  c: {
+    configured: boolean;
+    toolId: string | null;
+    toolName: string | null;
+    reason: string | null;
+  };
   runnable: boolean;
   blockedReason: string;
 }
 
 export function readConfigView(): DispatchConfigView {
   const policy = readPolicy();
-  const resolved = resolveGatewayTool(policy);
-  const blocked = !policy.autoEnabled
-    ? '自动派发已暂停'
-    : !policy.scopeProjectIds.length
-      ? '未选择项目范围（空数组=不启用）'
-      : !resolved.tool
-        ? `CodeBuddy 网关配置不完整：${resolved.reason ?? '未配置工具'}`
-        : '';
+  const resolvedB0 = resolveGatewayTool(policy);
+  const resolvedC = resolveCliTool(policy);
+  const b0Configured = Boolean(resolvedB0.tool);
+  const cConfigured = Boolean(resolvedC.tool);
+  const required = policy.defaultChannel === 'b0'
+    ? b0Configured
+    : policy.defaultChannel === 'c'
+      ? cConfigured
+      : b0Configured || cConfigured;
+  let blocked = '';
+  if (!policy.autoEnabled) blocked = '自动派发已暂停';
+  else if (!policy.scopeProjectIds.length) blocked = '未选择项目范围（空数组=不启用）';
+  else if (!required) {
+    const reasons = [
+      `CodeBuddy 网关：${resolvedB0.reason ?? '未配置工具'}`,
+      `豆包 CLI：${resolvedC.reason ?? '未配置工具'}`,
+    ];
+    blocked = policy.defaultChannel === 'b0'
+      ? `CodeBuddy 网关配置不完整：${resolvedB0.reason ?? '未配置工具'}`
+      : policy.defaultChannel === 'c'
+        ? `豆包 CLI 配置不完整：${resolvedC.reason ?? '未配置工具'}`
+        : `没有可用的主动派发工具。${reasons.join('；')}`;
+  }
   return {
     ...policy,
     b0: {
-      configured: Boolean(resolved.tool),
-      toolId: resolved.tool?.id ?? null,
-      toolName: resolved.tool?.name ?? null,
-      endpoint: sanitizeEndpoint(resolved.tool?.endpoint),
-      reason: resolved.reason ?? null,
+      configured: b0Configured,
+      toolId: resolvedB0.tool?.id ?? null,
+      toolName: resolvedB0.tool?.name ?? null,
+      endpoint: sanitizeEndpoint(resolvedB0.tool?.endpoint),
+      reason: resolvedB0.reason ?? null,
+    },
+    c: {
+      configured: cConfigured,
+      toolId: resolvedC.tool?.id ?? null,
+      toolName: resolvedC.tool?.name ?? null,
+      reason: resolvedC.reason ?? null,
     },
     runnable: !blocked,
     blockedReason: blocked,

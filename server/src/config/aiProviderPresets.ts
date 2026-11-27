@@ -239,4 +239,16 @@ export const AI_PROVIDER_PRESETS: readonly AIProviderPreset[] = [
     docs_url: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope',
     description: '阿里云百炼 DashScope 的 Qwen 通义千问 OpenAI 兼容端点；与「阿里云百炼」预制同端点。',
   },
+  {
+    id: 'doubao-cli',
+    provider_name: '豆包 CLI',
+    provider_type: '本地 CLI',
+    adapter_type: 'doubao-cli',
+    base_url: 'doubao://cli',
+    console_url: 'https://www.doubao.com/work/docs/zh-cn/articles/218099810377-cli-quick-start',
+    icon_url: 'https://www.doubao.com/favicon.ico',
+    default_model: '',
+    docs_url: 'https://www.doubao.com/work/docs/zh-cn/articles/218099810377-cli-quick-start',
+    description: '在本机工作空间内调用豆包 CLI；使用前需在终端执行 doubao login 扫码认证。',
+  },
 ] as const;

@@ -1,11 +1,11 @@
 /**
  * T06250/T06251/T06252/T06254（十期）：任务详情「派发」入口。
+ * T06414：增加豆包 CLI（C）通道；自动顺序为 CodeBuddy 网关 → 豆包 CLI → MCP 就绪池 → 人工确认。
  *
  * 交互边界：
  * - 先做前端前置校验（归档/非 todo/running），服务端仍会再校验一次；
- * - 菜单只列当前状态可用的通道；CodeBuddy 网关未配置时禁用并直接显示原因；
- * - 自动通道会展示「CodeBuddy 网关 → MCP 就绪池 → 人工确认」三段 attempts；
- *   自动调度永不自动进入人工确认，手动人工确认必须二次确认；
+ * - 菜单只列当前状态可用的通道；CodeBuddy 网关/豆包 CLI 未配置时禁用并直接显示原因；
+ * - 自动通道会展示完整 attempts；自动调度永不自动进入人工确认，手动人工确认必须二次确认；
  * - 提交中禁用按钮，防止重复点击；请求带 10 分钟桶的幂等键。
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -152,15 +152,18 @@ export function DispatchMenu({ task, onDispatched }: Props) {
 
   const b0Ready = Boolean(status?.b0.configured);
   const gatewayHint = status?.b0.reason ? humanizeDispatchText(status.b0.reason) : '未配置 CodeBuddy 网关工具';
+  const cReady = Boolean(status?.c.configured);
+  const cliHint = status?.c.reason ? humanizeDispatchText(status.c.reason) : '未配置豆包 CLI 工具';
   const channelOptions: Array<{ key: DispatchChannel; label: string; hint: string; disabled?: boolean }> = [
     {
       key: 'auto',
-      label: '自动派发（网关 → 就绪池 → 人工）',
-      hint: b0Ready
-        ? 'CodeBuddy 网关失败先回 MCP 就绪池；均失败转人工确认（仅手动入口，不自动执行）'
-        : 'CodeBuddy 网关未配置，将直接尝试 MCP 就绪池，必要时转人工确认',
+      label: '自动派发（网关 → 豆包 CLI → 就绪池 → 人工）',
+      hint: b0Ready || cReady
+        ? 'CodeBuddy 网关失败后尝试豆包 CLI，再回 MCP 就绪池；均失败转人工确认（仅手动入口，不自动执行）'
+        : '主动通道均未配置，将直接尝试 MCP 就绪池，必要时转人工确认',
     },
     { key: 'b0', label: 'CodeBuddy 网关', hint: b0Ready ? `直推 ${status?.b0.toolName ?? 'CodeBuddy 网关'}` : gatewayHint, disabled: !b0Ready },
+    { key: 'c', label: '豆包 CLI', hint: cReady ? `在本机工作空间执行 ${status?.c.toolName ?? '豆包 CLI'}` : cliHint, disabled: !cReady },
     { key: 'a', label: 'MCP 就绪池', hint: '把任务放回就绪池，等外部 Agent 自己来领' },
     { key: 'd', label: '人工确认', hint: '只标记待人工确认，不自动打开 GUI' },
   ];
@@ -172,7 +175,7 @@ export function DispatchMenu({ task, onDispatched }: Props) {
         type="button"
         onClick={() => setOpen((v) => !v)}
         disabled={Boolean(blockedReason)}
-        title={blockedReason || '派发任务：自动 / CodeBuddy 网关 / MCP 就绪池 / 人工确认'}
+        title={blockedReason || '派发任务：自动 / CodeBuddy 网关 / 豆包 CLI / MCP 就绪池 / 人工确认'}
         aria-label={blockedReason ? `派发不可用：${blockedReason}` : '派发任务'}
         style={{ ...BTN_SECONDARY, display: 'inline-flex', alignItems: 'center', gap: 4, opacity: blockedReason ? 0.5 : 1, cursor: blockedReason ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}
       >
@@ -184,7 +187,7 @@ export function DispatchMenu({ task, onDispatched }: Props) {
           role="dialog"
           aria-label="任务派发"
           style={{
-            position: 'fixed', top: position.top, left: position.left, zIndex: 3000, width: 344,
+            position: 'fixed', top: position.top, left: position.left, zIndex: 3000, width: 340,
             background: 'var(--card-bg)', border: '1px solid var(--border-strong)', borderRadius: 10,
             boxShadow: '0 12px 34px rgba(0,0,0,.22)', padding: 10, color: 'var(--text)',
           }}

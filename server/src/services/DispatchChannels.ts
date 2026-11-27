@@ -1,16 +1,18 @@
 /**
  * T06325：派发通道的唯一命名表。
  *
- * 机器值（B0 / A / D）仍是 dispatch_attempts、REST 响应与历史数据的稳定契约，
+ * 机器值（B0 / A / D / C）仍是 dispatch_attempts、REST 响应与历史数据的稳定契约，
  * 不随展示名变化；面向用户的文案、日志与代码标识统一使用本文件的中文主名/英文短名。
  *
- * 语义（来自九期 PRD §6.1）：
+ * 语义（来自九期 PRD §6.1，T06414 增补 C）：
  * - B0 = CodeBuddy 网关（主动推送，Gateway）
+ * - C  = 豆包 CLI（本机子进程主动执行，DoubaoCli）
  * - A  = MCP 就绪池（等外部 Agent 拉取，ReadyPool）
  * - D  = 人工确认（只标记待人工处理，不自动开 GUI，Manual）
  */
 export const DISPATCH_CHANNEL_CODE = {
   GATEWAY: 'B0',
+  CLI: 'C',
   READY_POOL: 'A',
   MANUAL: 'D',
 } as const;
@@ -20,6 +22,7 @@ export type DispatchChannelCode = (typeof DISPATCH_CHANNEL_CODE)[keyof typeof DI
 /** 落库/审计用的平台标识；与展示名解耦，改名不得影响历史数据。 */
 export const DISPATCH_PLATFORM = {
   GATEWAY: 'codebuddy-gateway',
+  CLI: 'doubao-cli',
   READY_POOL: 'mcp',
   MANUAL: 'd-gui',
 } as const;
@@ -43,6 +46,13 @@ export const DISPATCH_CHANNELS: Record<DispatchChannelCode, DispatchChannelMeta>
     shortName: '网关',
     englishName: 'Gateway',
     description: '主动推送到 CodeBuddy 本地 run 网关',
+  },
+  C: {
+    code: 'C',
+    name: '豆包 CLI',
+    shortName: '豆包',
+    englishName: 'DoubaoCli',
+    description: '在本机工作空间内启动豆包 CLI，由 MTask 轮询回执',
   },
   A: {
     code: 'A',
