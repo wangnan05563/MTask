@@ -28,7 +28,21 @@ interface ArchivedPrdDoc {
   archived_at: string | null;
 }
 
-/** T05080：归档需求跟踪矩阵行（归档菜单「归档需求跟踪矩阵」区） */
+/** T06482：归档批次（测试资产 sheet）——按项目批次展示地图/草稿/任务/运行统计 */
+interface TestArchiveBatch {
+  id: string;
+  project_id: string;
+  project_name: string;
+  state: 'active' | 'snapshotted' | 'archived' | 'purged';
+  snapshot_at: string | null;
+  archived_at: string | null;
+  purged_at: string | null;
+  stats: {
+    overall: { maps: number; nodes: number; scenarios: number; drafts: number; testTasks: number; runs: number; reports: number; lastRunAt: string | null };
+  };
+}
+
+
 interface ArchivedReqRow {
   id: string;
   project_id: string;
@@ -132,6 +146,9 @@ export function ArchivePage() {
   const [promptPage, setPromptPage] = useState(1); // T00872：归档提示词分页页脚
   // T05775：归档类型 sheet 页签（任务/计划/提示词/通用需求/PRD/矩阵/测试用例）
   const [archiveTab, setArchiveTab] = useSessionState<string>('archive.tab', 'tasks');
+  // T06482（M2.3 续1 / FR-ARCH-02）：测试资产 sheet——按项目归档批次
+  const [testBatches, setTestBatches] = useState<TestArchiveBatch[]>([]);
+  const [testBatchErr, setTestBatchErr] = useState('');
 
   // T04099：命令面板「归档中另有 N 条」带过来的关键词——挂载时消费一次（读到即删）。
   // 意图只做一次性覆盖（searchKw），不写回 `archive.kw`：否则下次不经面板进入页面还会看到上次的关键词。
@@ -654,10 +671,22 @@ export function ArchivePage() {
     { key: 'prd', label: 'PRD 文档', count: prdDocsArchivedView.phase === 'error' ? '—' : archivedPrdDocs.length },
     { key: 'matrix', label: '需求跟踪矩阵', count: reqMatrixArchivedView.phase === 'error' ? '—' : archivedMatrixReqs.length },
     { key: 'cases', label: '测试用例', count: casesArchivedView.phase === 'error' ? '—' : archivedCases.length },
+    { key: 'test-assets', label: '测试资产', count: testBatchErr ? '—' : testBatches.length },
   ];
   // T05775 复审：archive.tab 是持久化自由字符串；旧版本/手工写入的未知 key 会让所有 sheet 同时 display:none。
   // 渲染前收敛到已知页签，未知值按「任务」兜底，保证至少有一个可见内容区。
   const archiveTabSafe = archiveTabs.some((t) => t.key === archiveTab) ? archiveTab : 'tasks';
+
+  // T06482：进入测试资产 sheet 时拉取归档批次；已完成/彻底删除批次只在审计筛选中显示
+  useEffect(() => {
+    if (archiveTabSafe !== 'test-assets') return;
+    let alive = true;
+    setTestBatchErr('');
+    void api.get<{ data: TestArchiveBatch[] }>('/test/archive-batches')
+      .then((r) => { if (alive) setTestBatches(Array.isArray(r?.data) ? r.data : []); })
+      .catch((e) => { if (alive) { setTestBatches([]); setTestBatchErr(e instanceof Error ? e.message : String(e)); } });
+    return () => { alive = false; };
+  }, [archiveTabSafe]);
 
   // T06000：页签切换联动筛选——隐藏的筛选项回默认值；分页与多选选择一并复位，避免跨页签残留。
   const switchArchiveTab = (key: string) => {
@@ -939,6 +968,32 @@ export function ArchivePage() {
           </li>
         ))}
       </ul>
+      </div>
+
+      <div id="archive-panel-test-assets" role="tabpanel" aria-labelledby="archive-tab-test-assets" data-t05775="archive-section" data-archive-type="test-assets" data-t06482="test-assets" style={{ display: archiveTabSafe === 'test-assets' ? 'block' : 'none' }}>
+      {/* T06482（FR-ARCH-02）：测试资产 sheet——按项目归档批次展示地图/草稿/任务/运行统计 */}
+      {testBatchErr && <p role="alert" style={{ color: 'var(--danger)' }}>{`加载测试资产批次失败：${testBatchErr}`}</p>}
+      {!testBatchErr && testBatches.length === 0 && (
+        <p style={{ color: 'var(--text-muted)' }}>暂无沉淀/归档的测试资产批次。项目沉淀到历史资产后，这里会出现该项目的测试统计。</p>
+      )}
+      <div style={{ display: 'grid', gap: 8 }}>
+        {testBatches.map((b) => {
+          const s = b.stats?.overall;
+          const stateLabel = b.state === 'snapshotted' ? '已沉淀' : b.state === 'archived' ? '已归档' : b.state;
+          return (
+            <div key={b.id} className="snap-card" data-test-batch-id={b.id} style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg)', padding: '10px 12px' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <strong>{b.project_name || b.project_id}</strong>
+                <span style={{ fontSize: 'var(--fs-xs)', padding: '1px 6px', borderRadius: 10, border: '1px solid var(--border-strong)', color: 'var(--text-secondary)' }}>{stateLabel}</span>
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{relTime(b.snapshot_at ?? b.archived_at)}</span>
+              </div>
+              <div style={{ marginTop: 6, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>
+                {`地图 ${s?.maps ?? 0} · 节点 ${s?.nodes ?? 0} · 草稿 ${s?.drafts ?? 0} · 测试任务 ${s?.testTasks ?? 0} · 运行 ${s?.runs ?? 0} · 报告 ${s?.reports ?? 0}${s?.lastRunAt ? ` · 最近运行 ${relTime(s.lastRunAt)}` : ''}`}
+              </div>
+            </div>
+          );
+        })}
+      </div>
       </div>
     </section>
   );
