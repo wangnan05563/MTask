@@ -17,7 +17,7 @@ import { getDb } from '../db/connection';
 import { discoverNestedRepos, type NestedRepo } from './nestedRepos';
 import { AIService } from './AIService';
 import { ConfigService } from './ConfigService';
-import { TEST_TYPES, type TestType } from '../domain/testEnums';
+import { TEST_TYPES, normalizeNodeKey, type TestType } from '../domain/testEnums';
 
 export type AnalysisJobStatus = 'running' | 'done' | 'failed';
 
@@ -75,6 +75,8 @@ export interface ParsedNode {
   sortOrder: number;
   /** AI 语义补全后置信度不足 0.6 / 证据薄弱时置 1，供人工复核（PRD §4.3.2） */
   needsReview?: boolean;
+  /** 页面内小节标题（能力图归并证据，不落库正文） */
+  headings?: string[];
 }
 
 export interface ParsedMap {
@@ -82,7 +84,15 @@ export interface ParsedMap {
   baseCommit: Record<string, string>;
   workspaceFingerprint: string;
   nodes: ParsedNode[];
+  edges: ParsedEdge[];
   stats: { nodes: number; menus: number; pages: number; functions: number; capabilities: number };
+}
+
+/** 能力图边（PRD §4.3.3）：capability --covers--> page/function。 */
+export interface ParsedEdge {
+  fromCode: string;
+  toCode: string;
+  type: 'covers' | 'belongs_to' | 'depends_on' | 'shares_component';
 }
 
 const sha1 = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex');
@@ -464,6 +474,84 @@ async function indexPages(pagesDir: string): Promise<Map<string, { file: string;
 
 const stripHtml = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
 
+/** 提取页面内小节标题（h1~h3 可见文案），作为能力图归并证据。 */
+export function extractHeadings(content: string): string[] {
+  const out: string[] = [];
+  for (const m of content.matchAll(/<h[1-3]\b[^>]*>([\s\S]{0,120}?)<\/h[1-3]>/g)) {
+    const text = stripHtml(m[1] ?? '');
+    if (text && text.length <= 40) out.push(text);
+  }
+  return [...new Set(out)].slice(0, 20);
+}
+
+/**
+ * 能力图归并（PRD §4.3.3 / §6.2）：capability 不挂树，只通过 covers 边关联页面。
+ * 证据不足 2 个节点不建 capability（硬规则）；本实现取：
+ *  - 导航组（≥2 页面）→「{组}能力域」，作为结构可证的兜底能力；
+ *  - 页面小节标题在 ≥2 个页面出现 → 该标题作为跨页面业务能力。
+ */
+export function buildCapabilities(nodes: ParsedNode[]): ParsedEdge[] {
+  const byCode = new Map(nodes.map((n) => [n.code, n]));
+  const edges: ParsedEdge[] = [];
+  const usedCodes = new Set(nodes.map((n) => n.code));
+  const titles = new Set<string>();
+  let sort = nodes.reduce((max, n) => Math.max(max, n.sortOrder), 0) + 1;
+
+  const addCapability = (title: string, evidence: ParsedNode[], confidence: number) => {
+    if (evidence.length < 2 || titles.has(normalizeNodeKey(title))) return;
+    const base = `cap:${normalizeNodeKey(title)}`;
+    let code = base;
+    let i = 2;
+    while (usedCodes.has(code)) code = `${base}-${i++}`;
+    usedCodes.add(code);
+    titles.add(normalizeNodeKey(title));
+    const refs = [...new Set(evidence.flatMap((e) => e.sourceRefs))].slice(0, 5);
+    nodes.push({
+      code,
+      level: 'capability',
+      title,
+      parentCode: null,
+      route: '',
+      entry: title,
+      description: `能力域：${title}（覆盖 ${evidence.length} 个节点）`,
+      sourceRefs: refs,
+      fingerprint: sha1(`cap|${title}|${evidence.map((e) => e.code).sort().join(',')}`),
+      confidence,
+      sortOrder: sort++,
+    });
+    for (const e of evidence) edges.push({ fromCode: code, toCode: e.code, type: 'covers' });
+  };
+
+  // 1) 导航组能力域：以「组 → 页签 → 页面」的父子链判定归属
+  const groups = nodes.filter((n) => n.level === 'menu' && !n.parentCode);
+  for (const group of groups) {
+    const pages = nodes.filter((n) => {
+      if (n.level !== 'page') return false;
+      const tab = n.parentCode ? byCode.get(n.parentCode) : undefined;
+      return tab?.parentCode === group.code;
+    });
+    if (pages.length >= 2) addCapability(`${group.title}能力域`, pages, 0.75);
+  }
+
+  // 2) 跨页面小节标题
+  const headingPages = new Map<string, ParsedNode[]>();
+  for (const page of nodes.filter((n) => n.level === 'page')) {
+    for (const h of page.headings ?? []) {
+      const key = normalizeNodeKey(h);
+      if (!key) continue;
+      const list = headingPages.get(key) ?? [];
+      list.push(page);
+      headingPages.set(key, list);
+    }
+  }
+  for (const [key, pages] of headingPages) {
+    const title = pages[0]?.headings?.find((h) => normalizeNodeKey(h) === key) ?? key;
+    if (pages.length >= 2) addCapability(title, pages, 0.7);
+  }
+
+  return edges;
+}
+
 /** 解析工作空间并生成节点（纯函数式：不写库，便于单测）。 */
 export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   const project = loadProject(projectId);
@@ -553,6 +641,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
           fingerprint: sha1(`page|${tab.key}|${pageEntry.component}|${sha1(pageEntry.content)}`),
           confidence: 0.9,
           sortOrder: sort++,
+          headings: extractHeadings(pageEntry.content),
         });
 
         const fns = extractFunctions(relFile, pageEntry.content);
@@ -595,6 +684,9 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
     return { ...n, code };
   });
 
+  // 能力图归并（双地图之二）：capability 节点 + covers 边；证据不足不建
+  const edges = buildCapabilities(cleaned);
+
   const stats = {
     nodes: cleaned.length,
     menus: cleaned.filter((n) => n.level === 'menu').length,
@@ -608,6 +700,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
     baseCommit,
     workspaceFingerprint: sha1(fileHashes.sort().join('|')),
     nodes: cleaned,
+    edges,
     stats,
   };
 }
@@ -778,6 +871,18 @@ function persistMap(
         ts,
       );
       idsByCandidateCode.set(node.code, id);
+    }
+
+    // 能力图边：capability --covers--> page/function（两端节点必须已落库）
+    const edgeInsert = db.prepare(
+      `INSERT OR IGNORE INTO test_map_edges (id, test_type, map_id, from_node_id, to_node_id, type, created_at)
+       VALUES (?,?,?,?,?,?,?)`,
+    );
+    for (const edge of parsed.edges) {
+      const fromId = idsByCandidateCode.get(edge.fromCode);
+      const toId = idsByCandidateCode.get(edge.toCode);
+      if (!fromId || !toId) continue;
+      edgeInsert.run(uuidv4(), opts.testType, mapId, fromId, toId, edge.type, ts);
     }
 
     db.prepare(`UPDATE test_maps SET status='draft', updated_at=? WHERE id=?`).run(ts, mapId);
@@ -951,4 +1056,94 @@ export function getMapNodes(mapId: string, testType?: TestType): Array<Record<st
   }
   sql += ' ORDER BY sort_order ASC, code ASC';
   return db.prepare(sql).all(...args) as Array<Record<string, unknown>>;
+}
+
+/* ------------------------------------------------------------------ *
+ * T06472（M1.3）：双地图版本发布事务与差异对比
+ * ------------------------------------------------------------------ */
+
+export class TestMapError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+    this.name = 'TestMapError';
+  }
+}
+
+function writeAudit(testType: TestType, action: string, targetId: string, detail: Record<string, unknown>): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO test_audit_logs (id, test_type, at, actor_type, actor_id, action, target_type, target_id, detail_json, result, created_at)
+     VALUES (?,?,?,'system','map-service',?, 'map',?,?,'ok',?)`,
+  ).run(uuidv4(), testType, now(), action, targetId, JSON.stringify(detail), now());
+}
+
+/**
+ * 发布地图版本（PRD §4.3.2 第 9 步）：
+ * BEGIN IMMEDIATE → 本版本必须 draft → 同 scope+testType 旧 active 置 archived/0
+ * → 本版本 published/active=1 → 审计 → 提交；任一步失败整体回滚。
+ */
+export function publishMap(mapId: string, actor = 'local'): Record<string, unknown> {
+  const db = getDb();
+  const map = getMap(mapId);
+  if (!map) throw new TestMapError('TEST_404_MAP', `地图不存在：${mapId}`);
+  const testType = map.test_type as TestType;
+  if (map.status !== 'draft') {
+    throw new TestMapError('TEST_422_STATE', `仅草稿版本可发布，当前状态：${String(map.status)}`);
+  }
+  const tx = db.transaction(() => {
+    const ts = now();
+    db.prepare(
+      `UPDATE test_maps SET is_active = 0, status = 'archived', updated_at = ?
+       WHERE scope_key = ? AND test_type = ? AND is_active = 1 AND id <> ?`,
+    ).run(ts, String(map.scope_key), testType, mapId);
+    db.prepare(
+      `UPDATE test_maps SET status = 'published', is_active = 1, published_at = ?, updated_at = ? WHERE id = ?`,
+    ).run(ts, ts, mapId);
+    writeAudit(testType, 'map.publish', mapId, { version: map.version, actor, scopeKey: map.scope_key });
+  });
+  try {
+    tx.immediate();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/UNIQUE constraint failed/i.test(msg)) {
+      throw new TestMapError('TEST_409_MAP_ACTIVE_EXISTS', '同一范围已存在生效版本，并发发布被拒绝');
+    }
+    throw e;
+  }
+  return getMap(mapId) ?? {};
+}
+
+/** 版本差异（PRD FR-MAP-06）：按 node_code 对比新增/删除/改名/路由变更。 */
+export function diffMaps(mapId: string, baseId: string): {
+  added: Array<{ code: string; title: string; level: string }>;
+  removed: Array<{ code: string; title: string; level: string }>;
+  renamed: Array<{ code: string; from: string; to: string }>;
+  routeChanged: Array<{ code: string; from: string; to: string }>;
+} {
+  const current = getMapNodes(mapId);
+  const base = getMapNodes(baseId);
+  if (current.length === 0 && base.length === 0) throw new TestMapError('TEST_404_MAP', '版本不存在或为空');
+  const baseByCode = new Map(base.map((n) => [String(n.code), n]));
+  const currentCodes = new Set(current.map((n) => String(n.code)));
+  const added = current
+    .filter((n) => !baseByCode.has(String(n.code)))
+    .map((n) => ({ code: String(n.code), title: String(n.title), level: String(n.level) }));
+  const removed = base
+    .filter((n) => !currentCodes.has(String(n.code)))
+    .map((n) => ({ code: String(n.code), title: String(n.title), level: String(n.level) }));
+  const renamed: Array<{ code: string; from: string; to: string }> = [];
+  const routeChanged: Array<{ code: string; from: string; to: string }> = [];
+  for (const cur of current) {
+    const prev = baseByCode.get(String(cur.code));
+    if (!prev) continue;
+    if (String(prev.title) !== String(cur.title)) {
+      renamed.push({ code: String(cur.code), from: String(prev.title), to: String(cur.title) });
+    }
+    if (String(prev.route) !== String(cur.route)) {
+      routeChanged.push({ code: String(cur.code), from: String(prev.route), to: String(cur.route) });
+    }
+  }
+  return { added, removed, renamed, routeChanged };
 }

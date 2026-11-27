@@ -6,8 +6,11 @@ import {
   getMap,
   getMapNodes,
   listMaps,
+  publishMap,
+  diffMaps,
   startAnalyze,
   subscribeJob,
+  TestMapError,
   type AnalysisJobView,
 } from '../services/TestMapAnalyzeService';
 import { TEST_TYPES, normalizeEnum, type TestType } from '../domain/testEnums';
@@ -138,5 +141,30 @@ testApi.post('/maps/:id/reanalyze', (req, res) => {
     res.status(202).json({ data: job, streamUrl: `/api/test/maps/analyze/${job.jobId}/stream` });
   } catch (e) {
     fail(res, 400, 'TEST_422_ANALYZE_START', e instanceof Error ? e.message : String(e));
+  }
+});
+
+/** 发布版本（事务；同范围已有 active 返回 409 TEST_409_MAP_ACTIVE_EXISTS）。 */
+testApi.post('/maps/:id/publish', (req, res) => {
+  try {
+    const map = publishMap(req.params.id, String((req.body as Record<string, unknown>)?.actor ?? 'local'));
+    notifyChange('projects');
+    res.json({ data: map });
+  } catch (e) {
+    if (e instanceof TestMapError) {
+      const status = e.code === 'TEST_404_MAP' ? 404 : e.code === 'TEST_409_MAP_ACTIVE_EXISTS' ? 409 : 422;
+      return fail(res, status, e.code, e.message);
+    }
+    fail(res, 500, 'TEST_500_PUBLISH', e instanceof Error ? e.message : String(e));
+  }
+});
+
+/** 版本差异。 */
+testApi.get('/maps/:id/diff/:baseId', (req, res) => {
+  try {
+    res.json({ data: diffMaps(req.params.id, req.params.baseId) });
+  } catch (e) {
+    if (e instanceof TestMapError) return fail(res, e.code === 'TEST_404_MAP' ? 404 : 422, e.code, e.message);
+    fail(res, 500, 'TEST_500_DIFF', e instanceof Error ? e.message : String(e));
   }
 });
