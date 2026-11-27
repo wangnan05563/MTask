@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, XCircle, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
 import { api } from '../../api/client';
-import { readTestRunId, readTestTaskNo, openTestDeepLink } from '../../ui/testDeepLink';
+import { readTestRunId, readTestTaskNo, readTestTaskType, openTestDeepLink } from '../../ui/testDeepLink';
 import { useActiveScope } from '../../ui/activeScope';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 import { saveBlob } from '../../utils/download';
@@ -618,6 +618,7 @@ interface RunRow {
   id: string;
   task_no?: string;
   task_title?: string;
+  test_type?: string;
   status: string;
   phase?: string;
   progress?: number;
@@ -628,6 +629,11 @@ interface RunRow {
   node_title?: string;
   created_at?: string;
   heartbeat_at?: string;
+  p50_ms?: number | null; p95_ms?: number | null; p99_ms?: number | null;
+  throughput_rps?: number | null; error_rate?: number | null;
+  requests?: number; failed_requests?: number; resource_json?: string | null;
+  metrics_at?: string | null; metrics_incomplete?: number;
+  regression_status?: string | null; baseline_run_id?: string | null;
 }
 
 const RUN_STATUS: Record<string, { label: string; color: string }> = {
@@ -689,7 +695,7 @@ export function TestRunsPage() {
             <tbody>{rows.map((r) => (
               <tr key={r.id} data-run-id={r.id} style={{ borderTop: '1px solid var(--border)' }}>
                 <td style={{ padding: 6 }}>
-                  {r.task_no ? <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: r.task_no! })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{r.task_no}</button> : '—'}
+                  {r.task_no ? <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: r.task_no!, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{r.task_no}</button> : '—'}
                   <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{r.task_title || r.node_title || ''}</div>
                 </td>
                 <td><StatusChip status={r.status} /></td>
@@ -1080,7 +1086,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
       )}
       {run.taskNo && (
         <div style={{ marginTop: 14 }}>
-          <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: run.taskNo! })} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', background: 'var(--surface)', cursor: 'pointer' }}>返回任务监控</button>
+          <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: run.taskNo!, testType: run.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', background: 'var(--surface)', cursor: 'pointer' }}>返回任务监控</button>
         </div>
       )}
     </PageShell>
@@ -1103,6 +1109,7 @@ interface MonitorView {
 
 export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   const no = taskNo || readTestTaskNo();
+  const deepType = readTestTaskType();
   const [view, setView] = useState<MonitorView | null>(null);
   const [error, setError] = useState('');
   const [issueBusy, setIssueBusy] = useState('');
@@ -1114,7 +1121,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
-        const r = await api.get<{ data: MonitorView }>(`/test/tasks/${encodeURIComponent(no)}/monitor?testType=ui`);
+        const r = await api.get<{ data: MonitorView }>(`/test/tasks/${encodeURIComponent(no)}/monitor?testType=${deepType}`);
         if (!alive) return;
         setView(r.data); setError('');
         if (r.data.live) timer = setTimeout(load, 2000);
@@ -1132,7 +1139,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   const updateIssue = async (issueId: string, status: string) => {
     setIssueBusy(issueId);
     try {
-      await api.patch(`/test/issues/${encodeURIComponent(issueId)}?testType=ui`, {
+      await api.patch(`/test/issues/${encodeURIComponent(issueId)}?testType=${encodeURIComponent(view.meta.test_type)}`, {
         status,
         regressionRunId: status === 'verified' ? view.latestRun?.status === 'passed' ? view.latestRun.id : undefined : undefined,
       });
@@ -1203,6 +1210,17 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
               <span>心跳 {view.latestRun!.heartbeat_at ? new Date(view.latestRun!.heartbeat_at).toLocaleTimeString() : '—'}</span>
               <button onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: view.latestRun!.id })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer' }}>打开运行详情</button>
             </div>
+            {view.meta.test_type === 'performance' ? (
+              <div style={{ marginTop: 10, display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 13 }} data-t06500="monitor-perf">
+                <span>{`P50/P95/P99：${Number(view.latestRun!.p50_ms ?? 0)} / ${Number(view.latestRun!.p95_ms ?? 0)} / ${Number(view.latestRun!.p99_ms ?? 0)} ms`}</span>
+                <span>{`吞吐：${Number(view.latestRun!.throughput_rps ?? 0)} req/s`}</span>
+                <span>{`错误率：${(Number(view.latestRun!.error_rate ?? 0) * 100).toFixed(2)}%`}</span>
+                <span>{`资源：${(() => { try { return Object.keys(JSON.parse(String(view.latestRun!.resource_json ?? '{}'))).length; } catch { return 0; } })()} 项`}</span>
+                <span style={{ color: 'var(--text-muted)' }}>{`最后采样：${view.latestRun!.metrics_at ? new Date(view.latestRun!.metrics_at).toLocaleTimeString() : '暂无采样'}`}</span>
+                {Number(view.latestRun!.metrics_incomplete) === 1 ? <span style={{ color: 'var(--warning)' }}>指标不完整（不得建基线/通过质量门）</span> : null}
+                <span style={{ color: 'var(--text-secondary)' }}>{`回归：${view.latestRun!.regression_status ?? 'none'}`}</span>
+              </div>
+            ) : null}
           </div>
           <div style={card} data-t06483="run-history">
             <strong>全部运行（{view.runs.length}）</strong>

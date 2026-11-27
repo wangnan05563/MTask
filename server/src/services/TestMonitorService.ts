@@ -39,6 +39,8 @@ const RUN_COLUMNS = `r.id, r.test_type, r.task_id, r.project_id, r.node_id, r.ma
   r.progress, r.heartbeat_at, r.lease_expire_at, r.live_url, r.started_at, r.ended_at, r.duration_ms,
   r.total_cases, r.passed, r.failed, r.blocked, r.skipped, r.assertions_total, r.assertions_passed,
   r.assertions_failed, r.optimize_rounds, r.quality_score, r.tokens, r.cost, r.summary, r.error_code,
+  r.p50_ms, r.p95_ms, r.p99_ms, r.throughput_rps, r.error_rate, r.requests, r.failed_requests, r.resource_json,
+  r.metrics_at, r.metrics_incomplete, r.regression_status, r.baseline_run_id,
   r.created_at, r.updated_at`;
 
 function passRateOf(run: { passed: number; failed: number; blocked?: number }): number | null {
@@ -117,7 +119,6 @@ function nodePathOf(nodeId: string): string {
 /** 任务专属监控页聚合。无 test_task_meta → 404 TEST_404_TEST_TASK。 */
 export function getTaskMonitor(taskNo: string, testTypeRaw?: string): TaskMonitorView {
   const db = getDb();
-  const testType = resolveTestType(testTypeRaw, { fallback: 'ui' }) as TestType;
   const task = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(String(taskNo ?? '').trim()) as
     | Record<string, unknown> & { id: string; project_id: string }
     | undefined;
@@ -125,6 +126,9 @@ export function getTaskMonitor(taskNo: string, testTypeRaw?: string): TaskMonito
   const meta = db.prepare('SELECT * FROM test_task_meta WHERE task_id = ?').get(task.id) as
     | (Record<string, unknown> & { test_type: string; node_id: string | null; map_id: string | null })
     | undefined;
+  // T06500/AC-46：未显式传 testType 时以任务 meta 为准，性能任务深链不再被默认 ui 拦成 404。
+  const effectiveType = String(testTypeRaw ?? '').trim() || (meta?.test_type ?? 'ui');
+  const testType = resolveTestType(effectiveType, { fallback: 'ui' }) as TestType;
   if (!meta) {
     // T06485 / L-03：purge 后 meta 已删，但批次审计仍保留任务清单 → 返回 deleted 占位，不报 404 死链。
     const deleted = purgedAssetOfTask(task.id, task.project_id);
