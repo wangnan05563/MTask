@@ -35,6 +35,7 @@ import {
   purgePreview,
   TestArchiveError,
 } from '../services/TestArchiveService';
+import { createDraft, getDraft, listDrafts, TestDraftError, type SplitGranularity } from '../services/TestDraftService';
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -71,6 +72,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestRunError || e instanceof TestIssueError || e instanceof TestArchiveError) {
     return fail(res, e.status, e.code, e.message);
   }
+  if (e instanceof TestDraftError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -289,6 +291,60 @@ testApi.get('/maps/:mapId/tombstones', (req, res) => {
     res.json({ data: listTombstones(req.params.mapId) });
   } catch (e) {
     handleError(res, e, 'TEST_500_TOMBSTONE');
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * T06476（M1.6）：拆分粒度与草稿生成
+ * ------------------------------------------------------------------ */
+
+/** 生成草稿：基于 active 已发布地图，按 menu/page/function 粒度各节点 1 条。写接口：testType 必填。 */
+testApi.post('/drafts', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const mapId = String(body.mapId ?? '').trim();
+    if (!mapId) return fail(res, 400, 'TEST_422_MAP_REQUIRED', '必须指定 mapId');
+    const result = createDraft({
+      mapId,
+      testType,
+      granularity: String(body.granularity ?? '') as SplitGranularity,
+      coverageMode: String(body.coverageMode ?? 'full') === 'incremental' ? 'incremental' : 'full',
+      name: body.name === undefined ? undefined : String(body.name),
+      targetProjectId: body.targetProjectId === undefined ? undefined : String(body.targetProjectId),
+      createdBy: body.createdBy === undefined ? undefined : String(body.createdBy),
+    });
+    emitTestChange('drafts', testType, { kind: 'draft', id: String(result.draft.id) }, { dimension: 'project' });
+    res.status(201).json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_CREATE');
+  }
+});
+
+/** 草稿列表（test_type 下推 SQL，缺省 ui）。 */
+testApi.get('/drafts', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    res.json({
+      data: listDrafts({
+        testType,
+        mapId: String(req.query.mapId ?? '').trim() || undefined,
+        projectId: String(req.query.projectId ?? '').trim() || undefined,
+        status: String(req.query.status ?? '').trim() || undefined,
+        limit: Number(req.query.limit ?? 50) || 50,
+      }),
+    });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_LIST');
+  }
+});
+
+/** 草稿详情 + 条目（跨类型 404）。 */
+testApi.get('/drafts/:id', (req, res) => {
+  try {
+    res.json({ data: getDraft(req.params.id, requestTestType(req, false, 'ui')) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_DETAIL');
   }
 });
 
