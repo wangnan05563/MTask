@@ -45,6 +45,7 @@ import {
   type SplitGranularity,
 } from '../services/TestDraftService';
 import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../services/TestTaskTemplateService';
+import { listProductScopes, resolveScope } from '../services/TestScopeService';
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -327,6 +328,32 @@ testApi.post('/drafts', (req, res) => {
     res.status(201).json({ data: result });
   } catch (e) {
     handleError(res, e, 'TEST_500_DRAFT_CREATE');
+  }
+});
+
+/** T06480（M2.2）：作用域目录——产品列表来自活跃项目 product_key ∪ 已有产品地图。 */
+testApi.get('/scopes', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    res.json({ data: { products: listProductScopes(testType) } });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_SCOPES');
+  }
+});
+
+/** 解析当前业务作用域（项目/产品/聚合态 + 可写性 + 原因）。 */
+testApi.get('/scopes/resolve', (req, res) => {
+  try {
+    res.json({
+      data: resolveScope({
+        dimension: String(req.query.dimension ?? ''),
+        projectId: String(req.query.projectId ?? ''),
+        productKey: String(req.query.productKey ?? ''),
+        testType: String(req.query.testType ?? ''),
+      }),
+    });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_SCOPE_RESOLVE');
   }
 });
 

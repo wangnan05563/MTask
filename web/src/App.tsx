@@ -30,7 +30,8 @@ import { usePrdGen } from './stores/prdGenStore'; // T01038：原始需求生成
 import { aiImportStore } from './stores/aiImportStore'; // T01038：项目计划/PRD 导入运行态
 
 import { TABS, type Tab } from './ui/tabs'; // T03184（PM-102）：一级导航单源——命令面板页面列表同源生成
-import { ProjectSwitcher } from './ui/nav/ProjectSwitcher'; // T06329：顶栏项目/工作区切换器
+import { ScopeSwitcher } from './ui/nav/ScopeSwitcher'; // T06480：项目/产品互斥维度切换（内嵌 ProjectSwitcher）
+import { collapseToProjectDimension } from './ui/activeScope';
 import { PrimaryNav } from './ui/nav/PrimaryNav'; // T06289：左侧 5 项一级导航
 import { NAV_GROUPS, navGroupForTab, visibleNavTabs } from './ui/nav/primaryNavGroups';
 import { TestDashboardPage, TestMapPage, TestRunDetailPage, TestRunsPage, TestTaskMonitorPage, TestTasksPage } from './pages/test/TestModulePages';
@@ -118,6 +119,7 @@ function Shell() {
   const [tab, setTab] = useState<Tab>('dashboard');
   // T06479：测试深链实体（runId / taskNo）；页面通过 prop 或 sessionStorage 读取
   const [testDeep, setTestDeep] = useState<TestDeepLink | null>(null);
+  const [scopeNotice, setScopeNotice] = useState('');
   const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('mtask.nav.collapsed') === '1'; } catch { return false; }
   });
@@ -323,6 +325,17 @@ function Shell() {
   const workbenchRunning = rs.streaming || pg.streaming || aiImp.busy;
   const activeGroup = navGroupForTab(tab); // T06289：顶栏只展示当前一级入口下的二级页签
 
+  // T06480（AC-34）：产品维度仅作用于测试 group；离开测试页自动收敛回项目维度并提示
+  useEffect(() => {
+    if (activeGroup.key === 'test') return;
+    if (collapseToProjectDimension()) setScopeNotice('产品维度仅用于测试模块，已切回项目维度');
+  }, [activeGroup.key]);
+  useEffect(() => {
+    if (!scopeNotice) return;
+    const t = globalThis.setTimeout(() => setScopeNotice(''), 4000);
+    return () => globalThis.clearTimeout(t);
+  }, [scopeNotice]);
+
   // 连接状态三态（未知/正常/异常）的色值与文案：用 if 显式分支而非嵌套三元，可读性更好
   let statusColor = 'var(--text-muted)';
   let statusText = '连接后端中…';
@@ -519,7 +532,8 @@ function Shell() {
         <main className="mt-app-main" style={{ flex: 1, minWidth: 0, minHeight: '100vh' }}>
           <header className="mt-top-switcher" aria-label="页面切换">
             <span className="mt-top-group">{activeGroup.label}</span>
-            <ProjectSwitcher />
+            {scopeNotice && <span role="status" data-t06480="scope-collapsed" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warning)' }}>{scopeNotice}</span>}
+            <ScopeSwitcher testGroupActive={activeGroup.key === 'test'} />
             <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
             {visibleNavTabs(activeGroup).length > 1 && (
               <div className="mt-top-tabs" role="tablist" aria-label={`${activeGroup.label}子页面`}>

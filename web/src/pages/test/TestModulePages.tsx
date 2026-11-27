@@ -6,6 +6,47 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle } from 'lucide-react';
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo } from '../../ui/testDeepLink';
+import { useActiveScope } from '../../ui/activeScope';
+
+interface ResolvedScope {
+  dimension: 'project' | 'product';
+  projectId: string;
+  productKey: string;
+  scopeKey: string;
+  aggregate: boolean;
+  readOnly: boolean;
+  projectIds: string[];
+  reason?: string;
+}
+
+/** T06480：测试页统一作用域横幅——数据随项目/产品维度切换，聚合态明确只读原因。 */
+function TestScopeBanner() {
+  const [scope] = useActiveScope();
+  const [resolved, setResolved] = useState<ResolvedScope | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const q = new URLSearchParams({ dimension: scope.dimension, testType: 'ui' });
+    if (scope.dimension === 'product') q.set('productKey', scope.lastProductKey);
+    else q.set('projectId', scope.lastProjectId);
+    void api.get<{ data: ResolvedScope }>(`/test/scopes/resolve?${q.toString()}`)
+      .then((r) => { if (alive) setResolved(r?.data ?? null); })
+      .catch(() => { if (alive) setResolved(null); });
+    return () => { alive = false; };
+  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey]);
+
+  const label = resolved?.aggregate
+    ? (scope.dimension === 'product' ? '全部产品' : '全部项目')
+    : (scope.dimension === 'product' ? `产品 ${resolved?.productKey ?? ''}` : '当前项目');
+  return (
+    <div data-t06480="scope-banner" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface-2)', fontSize: 'var(--fs-s)' }}>
+      <strong>{`作用域：${label}`}</strong>
+      <span style={{ color: 'var(--text-secondary)' }}>{`${resolved?.projectIds?.length ?? 0} 个活跃项目`}</span>
+      {resolved?.readOnly && (
+        <span data-t06480="scope-readonly" style={{ color: 'var(--warning)' }}>{`只读：${resolved.reason ?? '聚合态不可写'}`}</span>
+      )}
+    </div>
+  );
+}
 
 function PageShell({ title, subtitle, icon, children }: { title: string; subtitle: string; icon: ReactNode; children?: ReactNode }) {
   return (
@@ -14,7 +55,8 @@ function PageShell({ title, subtitle, icon, children }: { title: string; subtitl
         {icon}
         <h1 style={{ margin: 0, fontSize: 'var(--fs-xl)' }}>{title}</h1>
       </header>
-      <p style={{ margin: '0 0 16px', color: 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>{subtitle}</p>
+      <p style={{ margin: '0 0 12px', color: 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>{subtitle}</p>
+      <TestScopeBanner />
       {children}
     </section>
   );
