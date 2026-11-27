@@ -2,6 +2,13 @@ import { Router } from 'express';
 import { getDb } from '../db/connection';
 import { notifyChange } from '../services/ChangeBus';
 import {
+  getTestContext,
+  listReadyTestTasks,
+  claimTestTask,
+  reportTestRun,
+  TestAgentError,
+} from '../services/TestAgentService';
+import {
   addManualNode,
   listTombstones,
   patchMapNode,
@@ -92,6 +99,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestMonitorError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestPermissionError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestScopeError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestAgentError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -677,7 +685,72 @@ testApi.get('/archive-batches', (req, res) => {
   }
 });
 
-/** purge 影响预览（地图/节点/草稿/任务/运行/证据计数 + 明确保留对象）。 */
+/** T06489：CLI 薄通道（与 MCP mtask_test_* 同源服务层）。 */
+testApi.get('/agent/ready', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const tasks = listReadyTestTasks({
+      testType,
+      projectId: String(req.query.projectId ?? '').trim() || undefined,
+      granularity: String(req.query.granularity ?? '').trim() || undefined,
+      limit: Number(req.query.limit ?? 50) || 50,
+      platform: String(req.query.platform ?? '').trim() || undefined,
+    });
+    res.json({ data: { testType, tasks } });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_READY'); }
+});
+
+testApi.get('/agent/context', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const data = getTestContext({
+      taskNo: String(req.query.taskNo ?? '').trim() || undefined,
+      taskId: String(req.query.taskId ?? '').trim() || undefined,
+      testType,
+      includeHistory: String(req.query.includeHistory ?? '') !== '0',
+    });
+    res.json({ data });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_CONTEXT'); }
+});
+
+testApi.post('/agent/claim', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const testType = resolveTestType(body.testType, { required: true, fallback: 'ui' });
+    res.json({
+      data: claimTestTask({
+        taskNo: String(body.taskNo ?? ''),
+        testType,
+        platform: String(body.platform ?? ''),
+        sessionId: String(body.sessionId ?? ''),
+        leaseMinutes: body.leaseMinutes === undefined ? undefined : Number(body.leaseMinutes),
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_CLAIM'); }
+});
+
+testApi.post('/agent/report', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const testType = resolveTestType(body.testType, { required: true, fallback: 'ui' });
+    res.json({
+      data: reportTestRun({
+        runId: String(body.runId ?? ''),
+        testType,
+        status: String(body.status ?? 'running'),
+        phase: body.phase === undefined ? undefined : String(body.phase),
+        pct: body.pct === undefined ? undefined : Number(body.pct),
+        counts: body.counts as Record<string, number> | undefined,
+        metrics: body.metrics as Record<string, unknown> | undefined,
+        model: body.model === undefined ? undefined : String(body.model),
+        tokens: body.tokens === undefined ? undefined : Number(body.tokens),
+        cost: body.cost === undefined ? undefined : Number(body.cost),
+        summary: body.summary === undefined ? undefined : String(body.summary),
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_REPORT'); }
+});
+
 testApi.get('/archive-batches/:id/preview', (req, res) => {
   try {
     res.json({ data: purgePreview(req.params.id) });

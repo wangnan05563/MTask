@@ -43,7 +43,7 @@ export function mcpRouter(): Router {
         const sid = transport?.sessionId;
         if (sid) transports.delete(sid);
       };
-      const server = await createMCPServer();
+      const server = await createMCPServer((req.headers['x-access-token'] as string | undefined)?.trim());
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (e) {

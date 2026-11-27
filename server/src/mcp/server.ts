@@ -28,6 +28,8 @@ import { CASE_PRIORITY, CASE_TYPE, CASE_METHOD, CASE_STATUS, CASE_RESULT } from 
 import { ArchiveService } from '../services/ArchiveService';
 import { EstimateService, ESTIMATE_META, ESTIMATE_PHASES, ESTIMATE_SOURCES } from '../services/EstimateService'; // T02044：估算 MCP 工具（枚举单源，zod 不许自造第二套词表）
 import { expected, sigma } from '../services/estimate-engine'; // T02044：回写后回执里的 E/σ 由引擎给，MCP 层不重算三点
+import { getTestContext, listReadyTestTasks, claimTestTask, reportTestRun } from '../services/TestAgentService'; // T06489（M3.2）：测试 Agent 协议工具
+import { assertToolScope } from '../services/TestTokenService'; // T06489：MCP 工具 test:read/write/admin 鉴权
 import { ESTIMATE_ARTIFACT_FORMATS, buildEstimateArtifact, estimatesSnapshot, parseAudience, parsePhases, parseScope } from '../routes/estimates'; // T02044：与 REST 同一份取数与导出流水线
 import {
   gatherReportData,
@@ -307,7 +309,7 @@ function findDuplicateTask(pid: string, title: string): Record<string, unknown> 
 }
 
 /** 创建 MCP server 并注册全部工具 */
-export async function createMCPServer(): Promise<McpServer> {
+export async function createMCPServer(accessToken?: string): Promise<McpServer> {
   const server = new McpServer({ name: 'mtask', version: '1.0.0' });
 
   // ---------------- 任务管理 ----------------
@@ -2127,6 +2129,99 @@ ${a.result}`;
       const rows = listPendingMemories(scope.productKey, a.limit);
       return ok(json(rows), { ok: true, memories: rows });
     } catch (e) { return err((e as Error).message); }
+  });
+
+  // ---------------- T06489（M3.2）：测试 Agent 协议工具 ----------------
+  const TEST_TYPE_ENUM = z.enum(['ui', 'performance']);
+  const testGuard = (tool: string): string | null => {
+    try { assertToolScope(accessToken ?? '', tool); return null; } catch (e) {
+      const code = (e as { code?: string }).code ?? 'TEST_403_SCOPE';
+      return `${code}: ${(e as Error).message}`;
+    }
+  };
+
+  server.registerTool('mtask_test_get_context', {
+    title: '拉取测试任务上下文',
+    description: '返回任务/地图节点/验收/环境/最近失败历史；响应 ≤8KB，敏感字段脱敏；需 test:read。',
+    inputSchema: {
+      taskNo: z.string().optional().describe('任务编号（与 taskId 二选一）'),
+      taskId: z.string().optional().describe('任务 UUID'),
+      testType: TEST_TYPE_ENUM.describe('ui | performance，必须与任务 meta 一致'),
+      includeHistory: z.boolean().optional().describe('默认 true，最多 3 条失败历史'),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_get_context');
+    if (denied) return err(denied);
+    try {
+      const data = getTestContext({ taskNo: a.taskNo, taskId: a.taskId, testType: a.testType, includeHistory: a.includeHistory });
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_CONTEXT'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_list_ready', {
+    title: '列出可领取测试任务',
+    description: '仅返回已确认、todo、未归档、同 testType 且无活跃 run 的任务；需 test:read。',
+    inputSchema: {
+      testType: TEST_TYPE_ENUM,
+      projectId: z.string().optional(),
+      granularity: z.enum(['menu', 'page', 'function', 'scenario']).optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+      platform: z.string().optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_list_ready');
+    if (denied) return err(denied);
+    try {
+      const tasks = listReadyTestTasks({ testType: a.testType, projectId: a.projectId, granularity: a.granularity, limit: a.limit, platform: a.platform });
+      return ok(json({ testType: a.testType, tasks }), { testType: a.testType, tasks });
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_READY'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_claim', {
+    title: '领取测试任务并创建 run',
+    description: '事务原子领取；创建 running run（默认租约 90 分钟），只改 tasks.ai_state=running，不改 status；需 test:write。重复领取 409。',
+    inputSchema: {
+      taskNo: z.string(),
+      testType: TEST_TYPE_ENUM,
+      platform: z.string().describe('执行平台，如 chrome / android'),
+      sessionId: z.string().describe('Agent 会话 ID'),
+      leaseMinutes: z.number().int().min(5).max(1440).optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_claim');
+    if (denied) return err(denied);
+    try {
+      const data = claimTestTask({ taskNo: a.taskNo, testType: a.testType, platform: a.platform, sessionId: a.sessionId, leaseMinutes: a.leaseMinutes });
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? 'TEST_500_CLAIM';
+      return err(`${code}: ${(e as Error).message}`);
+    }
+  });
+
+  server.registerTool('mtask_test_report_run', {
+    title: '上报测试运行进度',
+    description: '按 runId 回写状态/阶段/进度/心跳/计数/性能指标；只接受 running/optimizing/failed/blocked；需 test:write。',
+    inputSchema: {
+      runId: z.string(),
+      testType: TEST_TYPE_ENUM,
+      status: z.enum(['running', 'optimizing', 'failed', 'blocked']),
+      phase: z.string().optional(),
+      pct: z.number().min(0).max(100).optional(),
+      counts: z.record(z.string(), z.number()).optional(),
+      metrics: z.record(z.string(), z.unknown()).optional(),
+      model: z.string().optional(),
+      tokens: z.number().optional(),
+      cost: z.number().optional(),
+      summary: z.string().optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_report_run');
+    if (denied) return err(denied);
+    try {
+      const data = reportTestRun({ runId: a.runId, testType: a.testType, status: a.status, phase: a.phase, pct: a.pct, counts: a.counts, metrics: a.metrics, model: a.model, tokens: a.tokens, cost: a.cost, summary: a.summary });
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_REPORT'}: ${(e as Error).message}`); }
   });
 
   return server;
