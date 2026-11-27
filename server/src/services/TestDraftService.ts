@@ -10,6 +10,9 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { getDb } from '../db/connection';
+import { nextTaskNo } from './TaskService';
+import { notifyChange } from './ChangeBus';
+import { emitTestChange } from './TestProtocolService';
 import { normalizeNodeKey, type TestType } from '../domain/testEnums';
 import { assertEntityTestType } from './TestProtocolService';
 
@@ -421,4 +424,257 @@ export function getDraft(draftId: string, testType: TestType): { draft: Record<s
     )
     .all(draftId, testType);
   return { draft, items };
+}
+
+/* ------------------------------------------------------------------ *
+ * T06477（M1.7）：草稿审查与确认生成任务（PRD §4.4.7、FR-SPLIT-05/06/08、AC-09/10/11）
+ * ------------------------------------------------------------------ */
+
+export interface DraftItemPatch {
+  itemId: string;
+  selected?: boolean;
+  title?: string;
+  description?: string;
+  priority?: string;
+  rejectReason?: string;
+  rejected?: boolean;
+}
+
+export interface UpdateDraftInput {
+  status?: 'reviewing' | 'draft' | 'discarded';
+  items?: DraftItemPatch[];
+}
+
+const ITEM_PRIORITIES = new Set(['low', 'normal', 'high', 'urgent']);
+
+/** 草稿审查：勾选/编辑/驳回（驳回必填原因）；仅 draft/reviewing 可改。 */
+export function updateDraft(draftId: string, testType: TestType, input: UpdateDraftInput): { draft: Record<string, unknown>; items: unknown[] } {
+  const db = getDb();
+  const draft = db.prepare('SELECT * FROM test_drafts WHERE id = ?').get(draftId) as Record<string, unknown> | undefined;
+  if (!draft) throw new TestDraftError('TEST_404_DRAFT', 404, `草稿不存在：${draftId}`);
+  assertEntityTestType(draft.test_type, testType, '草稿');
+  if (!['draft', 'reviewing'].includes(String(draft.status))) {
+    throw new TestDraftError('TEST_409_DRAFT_IMMUTABLE', 409, `草稿已定稿（${String(draft.status)}），不可再编辑`);
+  }
+  if (input.status && !['reviewing', 'draft', 'discarded'].includes(input.status)) {
+    throw new TestDraftError('TEST_422_DRAFT_STATUS', 422, `非法草稿状态：${input.status}`);
+  }
+  const ts = now();
+  const tx = db.transaction(() => {
+    for (const patch of input.items ?? []) {
+      const item = db
+        .prepare('SELECT * FROM test_draft_items WHERE id = ? AND draft_id = ?')
+        .get(patch.itemId, draftId) as Record<string, unknown> | undefined;
+      if (!item) throw new TestDraftError('TEST_404_DRAFT_ITEM', 404, `草稿条目不存在：${patch.itemId}`);
+      if (String(item.status) !== 'pending') continue;
+      const set: string[] = [];
+      const args: unknown[] = [];
+      if (patch.rejected) {
+        const reason = String(patch.rejectReason ?? '').trim();
+        if (!reason) throw new TestDraftError('TEST_422_REJECT_REASON', 422, '驳回必须填写原因');
+        set.push("status='rejected'", 'reject_reason=?', 'selected=0');
+        args.push(reason.slice(0, 200));
+        if (patch.title !== undefined) {
+          set.push('title=?');
+          args.push(String(patch.title).trim().slice(0, 120));
+        }
+      } else {
+        if (patch.title !== undefined) {
+          const title = String(patch.title).trim();
+          if (!title) throw new TestDraftError('TEST_422_TITLE_REQUIRED', 422, '条目标题不能为空');
+          set.push('title=?');
+          args.push(title.slice(0, 120));
+        }
+        if (patch.description !== undefined) {
+          set.push('description_md=?');
+          args.push(String(patch.description).slice(0, 6000));
+        }
+        if (patch.priority !== undefined) {
+          if (!ITEM_PRIORITIES.has(String(patch.priority))) {
+            throw new TestDraftError('TEST_422_PRIORITY', 422, `非法优先级：${String(patch.priority)}`);
+          }
+          set.push('priority=?');
+          args.push(String(patch.priority));
+        }
+        if (patch.selected !== undefined) {
+          set.push('selected=?');
+          args.push(patch.selected ? 1 : 0);
+        }
+      }
+      if (set.length === 0) continue;
+      set.push('updated_at=?');
+      args.push(ts, patch.itemId, draftId);
+      db.prepare(`UPDATE test_draft_items SET ${set.join(', ')} WHERE id=? AND draft_id=?`).run(...args);
+    }
+    const itemCount = Number((db.prepare('SELECT COUNT(*) AS c FROM test_draft_items WHERE draft_id=?').get(draftId) as { c: number }).c);
+    const selectedCount = Number(
+      (db.prepare("SELECT COUNT(*) AS c FROM test_draft_items WHERE draft_id=? AND selected=1 AND status='pending'").get(draftId) as { c: number }).c,
+    );
+    const status = input.status === 'discarded' ? 'discarded' : input.status ?? 'reviewing';
+    db.prepare('UPDATE test_drafts SET status=?, item_count=?, selected_count=?, updated_at=? WHERE id=?').run(
+      status,
+      itemCount,
+      selectedCount,
+      ts,
+      draftId,
+    );
+  });
+  tx();
+  return getDraft(draftId, testType) as { draft: Record<string, unknown>; items: unknown[] };
+}
+
+export interface ConfirmDraftResult {
+  draftId: string;
+  alreadyConfirmed: boolean;
+  created: Array<{ itemId: string; taskId: string; taskNo: string }>;
+  skipped: Array<{ itemId: string; reason: string }>;
+  createdCount: number;
+  skippedCount: number;
+}
+
+/** 确认草稿：事务锁内建任务 + 标签 + test_task_meta + test_task_dedupe；幂等重放返回首次结果。 */
+export function confirmDraft(draftId: string, testType: TestType, actor = 'local'): ConfirmDraftResult {
+  const db = getDb();
+  const draft = db.prepare('SELECT * FROM test_drafts WHERE id = ?').get(draftId) as Record<string, unknown> | undefined;
+  if (!draft) throw new TestDraftError('TEST_404_DRAFT', 404, `草稿不存在：${draftId}`);
+  assertEntityTestType(draft.test_type, testType, '草稿');
+
+  if (draft.status === 'confirmed') {
+    let stored: ConfirmDraftResult | null = null;
+    try {
+      stored = JSON.parse(String(draft.result_json || 'null')) as ConfirmDraftResult;
+    } catch {
+      stored = null;
+    }
+    return {
+      draftId,
+      alreadyConfirmed: true,
+      created: stored?.created ?? [],
+      skipped: stored?.skipped ?? [],
+      createdCount: stored?.createdCount ?? 0,
+      skippedCount: stored?.skippedCount ?? 0,
+    };
+  }
+  if (draft.status === 'discarded') {
+    throw new TestDraftError('TEST_409_DRAFT_DISCARDED', 409, '草稿已放弃，不能确认');
+  }
+  const items = db
+    .prepare("SELECT * FROM test_draft_items WHERE draft_id=? AND test_type=? AND selected=1 AND status='pending'")
+    .all(draftId, testType) as Array<Record<string, unknown>>;
+  if (items.length === 0) throw new TestDraftError('TEST_422_NO_SELECTION', 422, '至少勾选 1 条草稿条目');
+
+  const map = db.prepare('SELECT * FROM test_maps WHERE id = ?').get(String(draft.map_id)) as
+    | { id: string; version: string; product_key: string }
+    | undefined;
+  const created: ConfirmDraftResult['created'] = [];
+  const skipped: ConfirmDraftResult['skipped'] = [];
+  const ts = now();
+
+  const tx = db.transaction(() => {
+    for (const item of items) {
+      const dedupeKey = String(item.dedupe_key);
+      const occupation = db
+        .prepare('SELECT task_id FROM test_task_dedupe WHERE dedupe_key = ?')
+        .get(dedupeKey) as { task_id: string } | undefined;
+      if (occupation) {
+        const taskNo = String(
+          (db.prepare('SELECT task_no FROM tasks WHERE id = ?').get(occupation.task_id) as { task_no: string | null } | undefined)?.task_no ??
+            occupation.task_id.slice(0, 8),
+        );
+        db.prepare(`UPDATE test_draft_items SET status='skipped', reject_reason=?, updated_at=? WHERE id=?`).run(
+          `已存在（${taskNo}）`,
+          ts,
+          String(item.id),
+        );
+        skipped.push({ itemId: String(item.id), reason: `已存在（${taskNo}）` });
+        continue;
+      }
+      const taskId = randomUUID();
+      const taskNo = nextTaskNo();
+      const title = String(item.title).replace(/（已存在 [^）]+）$/, '').slice(0, 120);
+      db.prepare(
+        `INSERT INTO tasks (id, task_no, project_id, title, description, priority, status, created_at, updated_at)
+         VALUES (?,?,?,?,?,?, 'todo', ?, ?)`,
+      ).run(taskId, taskNo, String(item.target_project_id), title, String(item.description_md ?? ''), String(item.priority ?? 'normal'), ts, ts);
+
+      // 并发防重：主键冲突则回滚本任务并标 skipped
+      const dedupeInsert = db
+        .prepare(
+          `INSERT OR IGNORE INTO test_task_dedupe
+           (dedupe_key,task_id,test_type,node_id,scenario_id,fingerprint,granularity,target_project_id,product_key,map_scope,draft_item_id,created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          dedupeKey,
+          taskId,
+          testType,
+          String(item.node_id),
+          null,
+          String((db.prepare('SELECT fingerprint FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { fingerprint: string } | undefined)?.fingerprint ?? ''),
+          String(draft.granularity),
+          String(item.target_project_id),
+          String(map?.product_key ?? ''),
+          'project',
+          String(item.id),
+          ts,
+        );
+      if (Number(dedupeInsert.changes ?? 0) === 0) {
+        db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
+        const winner = db.prepare('SELECT task_id FROM test_task_dedupe WHERE dedupe_key = ?').get(dedupeKey) as { task_id: string } | undefined;
+        const reason = `并发草稿已创建 ${winner ? String((db.prepare('SELECT task_no FROM tasks WHERE id=?').get(winner.task_id) as { task_no: string | null } | undefined)?.task_no ?? '') : ''}`;
+        db.prepare(`UPDATE test_draft_items SET status='skipped', reject_reason=?, updated_at=? WHERE id=?`).run(reason, ts, String(item.id));
+        skipped.push({ itemId: String(item.id), reason });
+        continue;
+      }
+
+      db.prepare('INSERT OR IGNORE INTO task_tags (task_id, tag, created_at) VALUES (?,?,?)').run(taskId, '测试', ts);
+      db.prepare('INSERT OR IGNORE INTO task_tags (task_id, tag, created_at) VALUES (?,?,?)').run(
+        taskId,
+        testType === 'performance' ? '性能测试' : 'UI自动化',
+        ts,
+      );
+      db.prepare(
+        `INSERT INTO test_task_meta
+         (task_id,test_type,draft_item_id,node_id,map_id,product_key,granularity,test_kind,fingerprint,dedupe_key,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        taskId,
+        testType,
+        String(item.id),
+        String(item.node_id),
+        String(draft.map_id),
+        String(map?.product_key ?? ''),
+        String(draft.granularity),
+        testType === 'performance' ? 'performance' : 'ui_e2e',
+        String((db.prepare('SELECT fingerprint FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { fingerprint: string } | undefined)?.fingerprint ?? ''),
+        dedupeKey,
+        ts,
+        ts,
+      );
+      db.prepare(`UPDATE test_draft_items SET status='task_created', task_id=?, updated_at=? WHERE id=?`).run(taskId, ts, String(item.id));
+      created.push({ itemId: String(item.id), taskId, taskNo: String(taskNo) });
+    }
+
+    const result: ConfirmDraftResult = {
+      draftId,
+      alreadyConfirmed: false,
+      created,
+      skipped,
+      createdCount: created.length,
+      skippedCount: skipped.length,
+    };
+    const itemCount = Number((db.prepare('SELECT COUNT(*) AS c FROM test_draft_items WHERE draft_id=?').get(draftId) as { c: number }).c);
+    db.prepare(
+      `UPDATE test_drafts SET status='confirmed', item_count=?, selected_count=?, confirmed_at=?, confirmed_by=?, result_json=?, updated_at=? WHERE id=?`,
+    ).run(itemCount, created.length, ts, actor, JSON.stringify(result), ts, draftId);
+    db.prepare(
+      `INSERT INTO test_audit_logs (id,test_type,at,actor_type,actor_id,action,target_type,target_id,detail_json,result,created_at)
+       VALUES (?,?,?, 'user',?, 'draft.confirm','draft',?,?,'ok',?)`,
+    ).run(randomUUID(), testType, ts, actor, draftId, JSON.stringify({ created: created.length, skipped: skipped.length, version: map?.version ?? '' }), ts);
+    return result;
+  });
+  const result = tx.immediate();
+  notifyChange('tasks');
+  emitTestChange('drafts', testType, { kind: 'draft', id: draftId }, { dimension: 'project' });
+  return result;
 }

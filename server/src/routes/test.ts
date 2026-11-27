@@ -35,7 +35,15 @@ import {
   purgePreview,
   TestArchiveError,
 } from '../services/TestArchiveService';
-import { createDraft, getDraft, listDrafts, TestDraftError, type SplitGranularity } from '../services/TestDraftService';
+import {
+  confirmDraft,
+  createDraft,
+  getDraft,
+  listDrafts,
+  TestDraftError,
+  updateDraft,
+  type SplitGranularity,
+} from '../services/TestDraftService';
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -345,6 +353,45 @@ testApi.get('/drafts/:id', (req, res) => {
     res.json({ data: getDraft(req.params.id, requestTestType(req, false, 'ui')) });
   } catch (e) {
     handleError(res, e, 'TEST_500_DRAFT_DETAIL');
+  }
+});
+
+/** 草稿审查：勾选/编辑/驳回（驳回必填原因）；仅 draft/reviewing。写接口：testType 必填。 */
+testApi.patch('/drafts/:id', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const items = Array.isArray(body.items)
+      ? (body.items as Array<Record<string, unknown>>).map((it) => ({
+          itemId: String(it.itemId ?? ''),
+          selected: it.selected === undefined ? undefined : Boolean(it.selected),
+          title: it.title === undefined ? undefined : String(it.title),
+          description: it.description === undefined ? undefined : String(it.description),
+          priority: it.priority === undefined ? undefined : String(it.priority),
+          rejectReason: it.rejectReason === undefined ? undefined : String(it.rejectReason),
+          rejected: it.rejected === undefined ? undefined : Boolean(it.rejected),
+        }))
+      : undefined;
+    const result = updateDraft(req.params.id, testType, {
+      status: body.status === undefined ? undefined : (String(body.status) as 'reviewing' | 'draft' | 'discarded'),
+      items,
+    });
+    res.json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_UPDATE');
+  }
+});
+
+/** 确认草稿：事务内建任务 + 标签 + test_task_meta + dedupe 占用；幂等重放返回首次结果。写接口：testType 必填。 */
+testApi.post('/drafts/:id/confirm', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = confirmDraft(req.params.id, testType, String(body.actor ?? 'local'));
+    notifyChange('tasks');
+    res.json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_CONFIRM');
   }
 });
 
