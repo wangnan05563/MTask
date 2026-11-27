@@ -24,6 +24,19 @@ export function setAccessToken(token: string): void {
   try { token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY); } catch { /* 忽略 */ }
 }
 
+/** 带 HTTP 状态的错误：T01115 合并预览需要识别 409 幂等命中并复用既有结果。 */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly body: unknown;
+
+  constructor(message: string, status: number, body: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.body = body;
+  }
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(`${apiBase}${path}`, {
     headers: { 'Content-Type': 'application/json', ...(accessToken ? { 'X-Access-Token': accessToken } : {}) },
@@ -47,7 +60,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       }
     }
   }
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new ApiError((body as { error?: string }).error ?? `HTTP ${res.status}`, res.status, body);
   return body as T;
 }
 
@@ -293,6 +306,8 @@ export interface Task {
   category_id: string | null;
   /** T00450：父任务 id（epic→task 两级层级） */
   parent_id: string | null;
+  /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */
+  merged_into?: string | null;
   /** T00490：记录字体颜色（Excel 风格颜色按钮），空串=默认色 */
   color?: string;
   /** 八期 §3.1.6：`GET /tasks` 内联的本任务**最新一条**关联提交（无关联为空数组；裸数组契约不变） */
@@ -1067,6 +1082,8 @@ export interface Prompt {
   archived_at?: string | null;
   /** T03248（AI-104③）：模板累计成功发起次数（老库补列前为 0；失败预检不计数，可归零） */
   usage_count?: number;
+  /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */
+  merged_into?: string | null;
 }
 
 export interface ReqCategory {
@@ -1099,9 +1116,42 @@ export interface ReqEntry {
   color?: string;
   created_at: string;
   updated_at: string;
+  /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */
+  merged_into?: string | null;
 }
 
-// T06303（REQ-009 / PRD §B1）：保存视图——只保存视图配置，不复制任务数据
+// T01115：任务/通用需求/提示词 AI 合并
+export type MergeModule = 'task' | 'req' | 'prompt';
+export interface MergeUsage { model: string; durationMs: number; tokens: number }
+export interface MergeSource { id: string; label: string; title: string; content: string }
+export interface MergePreviewResult {
+  mergeId: string;
+  title: string;
+  content: string;
+  usage: MergeUsage;
+  sources: MergeSource[];
+  status: 'pending' | 'applied';
+  idempotent?: boolean;
+}
+export interface MergeConfirmResult { newRecord: Record<string, unknown> }
+export interface MergeLog {
+  id: string;
+  merge_key: string;
+  module: MergeModule;
+  ids_json: string;
+  ids: string[];
+  tool_id: string | null;
+  model: string | null;
+  title: string;
+  content: string;
+  input_digest: string;
+  duration_ms: number;
+  tokens: number;
+  status: 'pending' | 'applied';
+  new_task_no: string | null;
+  new_record_id: string | null;
+  created_at: string;
+}
 export type SavedViewType = 'list' | 'board' | 'table' | 'calendar';
 export type SavedViewVisibility = 'private' | 'project';
 

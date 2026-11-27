@@ -18,6 +18,7 @@ import { OPTIMIZE_EMPTY_MESSAGE, resolveOptimizeInput } from '../ui/optimizeInpu
 import { comparePrompts, type PromptSortKey } from '../ui/promptSort'; // T03248（AI-104④）：排序单源（含使用次数）
 import { missingPromptVars, parsePromptVars } from '../ui/promptTemplate'; // T03247（AI-104①②）：{{变量}} 解析（与服务端同口径）
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06288：核心页统一页面壳、页头与吸顶筛选条
+import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：提示词多选 AI 合并
 
 /** T00636：剥离大模型常见 ``` 代码围栏（仅整段包裹时），供提示词优化结果回写前清洗 */
 function stripFence(text: string): string {
@@ -913,6 +914,23 @@ export function PromptsPage() {
   // T03683：「显示范围=收藏」在通用需求分类筛选之后叠加——两轴是 AND 关系（归属 × 收藏）
   const scopePrompts = viewScope === 'fav' ? reqScopedPrompts.filter((p) => Boolean(p.is_favorited)) : reqScopedPrompts;
   const sortedPrompts = [...scopePrompts].sort((a, b) => comparePrompts(a, b, sortKey, sortDir));
+  // T01115：当前列表内多选 + AI 合并
+  const merge = useMergeSelection(sortedPrompts.map((p) => p.id));
+  const [mergeOpen, setMergeOpen] = useState(false);
+  function openMerge() {
+    const notice = mergeLimitNotice(merge.selectedIds.size);
+    if (notice) { flash(notice); return; }
+    setMergeOpen(true);
+  }
+  async function handleMergeApplied(newRecord: Record<string, unknown>) {
+    const newId = String(newRecord.id ?? '');
+    const count = merge.selectedIds.size;
+    merge.clear();
+    setMergeOpen(false);
+    await loadPrompts(activeCat, search);
+    if (newId) setFlashAt((prev) => ({ ...prev, [newId]: Date.now() }));
+    flash(`AI 合并完成：${count} 条提示词已生成新记录`);
+  }
   const listFailed = categoriesView.phase === 'error' || promptsView.phase === 'error';
   const emptyListHint = describeEmptyList({
     categoryCount: categories.length, search, reqFilter, viewScope, allFav: isAllFav(activeCat),
@@ -1095,6 +1113,11 @@ export function PromptsPage() {
           createPrompt={createPrompt} optimizing={optimizing} optimizeContent={optimizeContent} setCreating={setCreating} />
       )}
 
+      {/* T01115：多选与 AI 合并入口（全选当前筛选结果，最多合并 10 条） */}
+      <AiMergeToolbar total={sortedPrompts.length} selectedCount={merge.selectedIds.size}
+        allSelected={merge.allSelected} someSelected={merge.someSelected}
+        onSelectAll={merge.selectAll} onClear={merge.clear} onMerge={openMerge} />
+
       {/* 提示词列表 */}
       {sortedPrompts.length === 0 && !listFailed && (
         <p style={{ color: 'var(--text-muted)' }}>
@@ -1167,6 +1190,7 @@ export function PromptsPage() {
                         视觉位置仍是标题左侧。
                         T03683：收藏星标与置顶图标并列在标题左侧（同一 T02146 约束，button 不能套 button），
                         星标在前、置顶在后；FavoriteToggle 同样自带 stopPropagation。 */}
+                    <MergeRowCheckbox checked={merge.selectedIds.has(p.id)} onChange={() => merge.toggle(p.id)} label={`提示词 ${p.title}`} />
                     <FavoriteToggle favorited={Boolean(p.is_favorited)} onToggle={() => void toggleFavorite(p)} />
                     <PinToggle pinned={Boolean(p.pinned)} onToggle={() => void togglePin(p)} />
                     <button
@@ -1292,6 +1316,12 @@ export function PromptsPage() {
           values={launchVars} onValue={(name, v) => setLaunchVars((prev) => ({ ...prev, [name]: v }))}
           tools={toolsView.data ?? []} toolId={launchToolId} onToolId={setLaunchToolId}
           busy={launchBusy} onCancel={() => { if (!launchBusy) setLaunchTarget(null); }} onConfirm={() => void confirmLaunch()} />
+      )}
+      {/* T01115：提示词 AI 合并预览/确认 */}
+      {mergeOpen && (
+        <AiMergeDialog open module="prompt" ids={[...merge.selectedIds]}
+          sourceRecords={mergeSourceList(sortedPrompts.filter((p) => merge.selectedIds.has(p.id)))}
+          onClose={() => setMergeOpen(false)} onApplied={handleMergeApplied} onNotice={flash} />
       )}
     </PageShell>
   );

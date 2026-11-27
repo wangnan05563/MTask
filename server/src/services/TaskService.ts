@@ -62,6 +62,8 @@ export interface TaskRow {
   verified: number;
   archived: number;
   archived_at: string | null;
+  /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */
+  merged_into: string | null;
   /** T00589：历史资产时间（非空即已沉淀至历史资产，与归档独立） */
   history_at: string | null;
   ai_summary: string | null;
@@ -115,6 +117,8 @@ export interface TaskView {
   verified: boolean;
   archived: boolean;
   archived_at: string | null;
+  /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */
+  merged_into: string | null;
   /** T00589：历史资产时间（非空即已沉淀，与归档独立） */
   history_at: string | null;
   ai_summary: string | null;
@@ -465,7 +469,7 @@ function buildTaskFilter(opts: TaskListOptions): { where: string[]; values: unkn
   if (opts.outOfSight) {
     // T03983：「可见范围之外」计数——归档 ∪ 历史资产 ∪ 搁置三态取并集。这里必须整段替换默认的
     // 「archived=? + history_at 空 + shelved 空」三行排除，否则三者互相抵消，计数恒为 0。
-    where.push("(archived = 1 OR COALESCE(history_at, '') <> '' OR COALESCE(shelved, 0) = 1)");
+    where.push("(archived = 1 OR COALESCE(history_at, '') <> '' OR COALESCE(shelved, 0) = 1 OR COALESCE(merged_into, '') <> '')");
   } else {
     where.push('archived = ?');
     values.push(opts.archived ? 1 : 0);
@@ -475,6 +479,8 @@ function buildTaskFilter(opts: TaskListOptions): { where: string[]; values: unkn
     // 搁置列表（shelved=true）只返回搁置任务；归档列表不过滤（先搁置后归档的任务仍可在归档区找到）
     if (opts.shelved) where.push('shelved = 1');
     else if (!opts.archived) where.push('COALESCE(shelved, 0) = 0');
+    // T01115：AI 合并产物替代原记录——活跃列表默认隐藏已合并任务；归档/详情仍可见
+    if (!opts.archived) where.push("COALESCE(merged_into, '') = ''");
   }
   if (opts.projectId) { where.push('project_id = ?'); values.push(opts.projectId); }
   pushKeywordFilter(opts, where, values);

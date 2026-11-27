@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
-import { api } from '../api/client';
+import { api, type MergeLog } from '../api/client';
 import { askConfirm, askInput } from '../ui/dialogs';
 import { Database, Download, FileUp, Pencil, Plus, RefreshCw, Search, Table2, Trash2, X } from 'lucide-react';
 import { SettingsHelpIcon } from '../ui/settingsHelp'; // T06019：子页说明文字改为语义图标
@@ -195,6 +195,21 @@ export function DbAdminTab() {
     }
   }, []);
   useEffect(() => { void loadBackups(); }, [loadBackups]);
+
+  // T01115：AI 合并审计（只读）——入参摘要、出参全文、耗时与 Token
+  const [mergeLogs, setMergeLogs] = useState<MergeLog[]>([]);
+  const [mergeLogsLoading, setMergeLogsLoading] = useState(true);
+  const loadMergeLogs = useCallback(async () => {
+    setMergeLogsLoading(true);
+    try {
+      setMergeLogs(await api.get<MergeLog[]>('/merge/logs?limit=50'));
+    } catch (e) {
+      flash(`合并记录加载失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setMergeLogsLoading(false);
+    }
+  }, []);
+  useEffect(() => { void loadMergeLogs(); }, [loadMergeLogs]);
   async function backupNow() {
     setBkBusy('now');
     try {
@@ -494,6 +509,65 @@ export function DbAdminTab() {
             立即清理
           </button>
         </div>
+      </div>
+
+      {/* T01115：AI 合并审计（P2 只读）——看最近 50 次合并的入参摘要、出参全文、耗时与 Token */}
+      <div style={{ border: '1px solid var(--border-strong)', borderRadius: 8, padding: 12, marginBottom: 16 }} data-merge-logs>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 'var(--fs-l)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Table2 size={14} /> AI 合并记录
+          </div>
+          <span style={{ fontSize: 'var(--fs-m)', color: 'var(--text-secondary)' }}>
+            最近 {mergeLogs.length} 条 · 任务 / 通用需求 / 提示词三模块共用审计
+          </span>
+          <span style={{ flex: 1 }} />
+          <button onClick={() => void loadMergeLogs()} disabled={mergeLogsLoading} title="刷新合并记录" aria-label="刷新 AI 合并记录"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--fs-m)', padding: '5px 10px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)', cursor: mergeLogsLoading ? 'wait' : 'pointer' }}>
+            <RefreshCw size={13} /> {mergeLogsLoading ? '加载中…' : '刷新'}
+          </button>
+        </div>
+        {!mergeLogsLoading && mergeLogs.length === 0 && (
+          <p style={{ margin: '8px 0 0', fontSize: 'var(--fs-m)', color: 'var(--text-muted)' }}>暂无 AI 合并记录。完成一次合并后，这里会留下审计行。</p>
+        )}
+        {mergeLogs.length > 0 && (
+          <div style={{ marginTop: 8, maxHeight: 360, overflow: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-s)' }}>
+              <thead>
+                <tr style={{ textAlign: 'left', color: 'var(--text-muted)' }}>
+                  <th style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>时间</th>
+                  <th style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>模块</th>
+                  <th style={{ padding: '4px 6px' }}>标题 / 入参摘要</th>
+                  <th style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>状态</th>
+                  <th style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>耗时</th>
+                  <th style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>Tokens</th>
+                  <th style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>产物</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mergeLogs.map((l) => (
+                  <tr key={l.id} style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top' }}>
+                    <td style={{ padding: '5px 6px', whiteSpace: 'nowrap' }}>{l.created_at.slice(0, 19).replace('T', ' ')}</td>
+                    <td style={{ padding: '5px 6px', whiteSpace: 'nowrap' }}>{l.module === 'task' ? '任务' : l.module === 'req' ? '通用需求' : '提示词'}</td>
+                    <td style={{ padding: '5px 6px' }}>
+                      <div style={{ fontWeight: 600 }}>{l.title || '（未生成）'}</div>
+                      <div style={{ color: 'var(--text-muted)' }} title={l.input_digest}>{l.input_digest}</div>
+                      {l.content && (
+                        <details style={{ marginTop: 2 }}>
+                          <summary style={{ cursor: 'pointer', color: 'var(--accent)' }}>出参全文</summary>
+                          <pre style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 180, overflow: 'auto', fontFamily: 'inherit', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>{l.content}</pre>
+                        </details>
+                      )}
+                    </td>
+                    <td style={{ padding: '5px 6px', whiteSpace: 'nowrap', color: l.status === 'applied' ? 'var(--success, var(--accent))' : 'var(--text-muted)' }}>{l.status === 'applied' ? '已落库' : '待确认'}</td>
+                    <td style={{ padding: '5px 6px', whiteSpace: 'nowrap' }}>{(l.duration_ms / 1000).toFixed(1)}s</td>
+                    <td style={{ padding: '5px 6px', whiteSpace: 'nowrap' }}>{l.tokens.toLocaleString()}</td>
+                    <td style={{ padding: '5px 6px', whiteSpace: 'nowrap' }}>{l.new_task_no || l.new_record_id || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="dbadmin-layout" style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>

@@ -94,7 +94,7 @@ export const ReqCategoryService = {
     // 但删除分类是级联物理删除，已归档条目也会一起消失：另带 archivedCount 供确认文案提示影响面
     const counts = getDb().prepare(
       `SELECT category_id,
-              SUM(CASE WHEN archived = 0 THEN 1 ELSE 0 END) AS c,
+              SUM(CASE WHEN archived = 0 AND COALESCE(merged_into, '') = '' THEN 1 ELSE 0 END) AS c,
               SUM(CASE WHEN archived = 1 THEN 1 ELSE 0 END) AS archived_c
        FROM req_entries GROUP BY category_id`,
     ).all() as { category_id: string; c: number; archived_c: number }[];
@@ -139,6 +139,8 @@ export const ReqEntryService = {
     const values: unknown[] = [];
     // T03685：归档轴默认只列未归档（软删语义），显式 archived=true 才进归档视图——同 GET /prompts
     where.push(archived ? 'archived = 1' : 'archived = 0');
+    // T01115：活跃列表默认隐藏已合并记录；归档区仍可查
+    if (!archived) where.push("COALESCE(merged_into, '') = ''");
     if (categoryId) { where.push('category_id = ?'); values.push(categoryId); }
     // keyword 显式收窄为 string：query 值可能是数组/对象，避免污染 LIKE 条件
     if (typeof keyword === 'string' && keyword) {

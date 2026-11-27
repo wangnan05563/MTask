@@ -53,6 +53,7 @@ import { getDefaultNoteProjectId, getSetting, INBOX_PROJECT_ID, setSetting } fro
 import { getConfig as getUpdateConfig, saveConfig as saveUpdateConfig, testConfig as testUpdateConfig, checkUpdate, currentVersion as currentAppVersion } from '../services/UpdateService';
 import { logService } from '../services/LogService';
 import { dbAdminApi } from './dbadmin';
+import { mergeApi } from './merge'; // T01115：任务/通用需求/提示词 AI 合并
 import { memoriesApi } from './memories'; // T04151（PRD MEM-402）：长期记忆 REST 出口
 import { planApi } from './plans';
 import { modelRoutingApi } from './modelRouting'; // T06311（REQ-038 / PRD §B9）：模型路由与成本预算
@@ -3641,7 +3642,7 @@ api.get('/prompt-categories', (_req, res) => {
   const cached = cacheGet<unknown[]>('prompt-categories');
   if (cached) return res.json(cached);
   const cats = getDb().prepare('SELECT * FROM prompt_categories ORDER BY sort_weight, created_at').all() as { id: string }[];
-  const counts = getDb().prepare('SELECT category_id, COUNT(*) AS c FROM prompts WHERE archived = 0 GROUP BY category_id').all() as { category_id: string; c: number }[];
+  const counts = getDb().prepare("SELECT category_id, COUNT(*) AS c FROM prompts WHERE archived = 0 AND COALESCE(merged_into, '') = '' GROUP BY category_id").all() as { category_id: string; c: number }[];
   const countMap = new Map(counts.map((r) => [r.category_id, r.c]));
   const out = cats.map((c) => ({ ...c, promptCount: countMap.get(c.id) ?? 0 }));
   cacheSet('prompt-categories', out, LIST_TTL_MS);
@@ -3686,6 +3687,8 @@ api.get('/prompts', (req, res) => {
   // 注意：不能用「archived=1 即不加过滤」——那会连未归档的一起返回，导致归档页混入全部数据。
   const inArchive = archived === '1' || archived === 'true';
   where.push(inArchive ? 'archived = 1' : 'archived = 0');
+  // T01115：提示词活跃列表默认隐藏已合并记录；归档页不受影响
+  if (!inArchive) where.push("COALESCE(merged_into, '') = ''");
   if (categoryId) { where.push('category_id = ?'); values.push(categoryId); }
   // T03683：收藏筛选是「显式才收窄」的可选轴——传 favorited=1 只看已收藏，不传保持全量，
   // 使 CommandPalette / 移动端等既有无分页消费方行为逐字不变。
@@ -4095,6 +4098,8 @@ api.post('/update/check', async (req, res) => {
 
 // ---------- 数据库维护（设置 > 数据维护 Tab） ----------
 api.use('/dbadmin', dbAdminApi);
+// ---------- T01115：AI 合并预览/确认/审计 ----------
+api.use('/merge', mergeApi);
 
 // ---------- 项目计划（T00431，菜单位于周报前） ----------
 api.use('/plans', planApi);

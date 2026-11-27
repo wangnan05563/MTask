@@ -45,6 +45,7 @@ import { WorkspaceSelect } from '../ui/WorkspaceSelect'; // T00771：工作空�
 import { WorkspaceSearchPanel } from '../ui/WorkspaceSearchPanel'; // T00786：工作空间全文检索面板（partial 提示）
 import { WorkspaceAskPanel } from '../ui/WorkspaceAskPanel'; // T03250：工作空间只读问答（引用可跳转）
 import { AiPolishButton } from '../ui/AiPolishButton'; // T00796 二轮：正文 AI 美化（反馈/处理结果共用）
+import { AiMergeDialog, mergeLimitNotice, mergeSourceList } from '../ui/aiMerge'; // T01115：任务多选 AI 合并
 import { AiUnavailableHint, aiBlocked, aiBlockedTitle, useAiReadiness, type AiReadiness } from '../ui/aiReadiness'; // T03176（D-14）：AI 不可用入口可见但禁用 + 原因/修复动作
 import { classifyResultMessage, createClassifyStore, runClassifyBatch, type ClassifyResponse, type ClassifyStoreState } from './tasksClassifyBatch'; // T02307：批量分类三态分流 + 账户级门禁/连续失败熔断
 import { Badge, IconButton, Table, Tooltip, type BadgeTone, type TableColumn } from '../ui/components'; // T06301：表格视图复用 Design System 原语；T06334：摘要入口复用 IconButton + Tooltip
@@ -2009,7 +2010,8 @@ export function TasksPage() {
   const [csvMeta, setCsvMeta] = useState<{ source: 'github' | 'jira' | 'generic'; headers: string[]; mapping: Record<string, string> } | null>(null);
   const [csvRaw, setCsvRaw] = useState<ArrayBuffer | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  // T02213：选中集清空后撤掉校验失败提示——否则下次勾选会把上一次的失败原因原样带出来
+  /** T01115：AI 合并预览弹窗开关（选中集合沿用任务页既有 selectedIds） */
+  const [mergeOpen, setMergeOpen] = useState(false);  // T02213：选中集清空后撤掉校验失败提示——否则下次勾选会把上一次的失败原因原样带出来
   useEffect(() => { if (selectedIds.size === 0) setPruneError(''); }, [selectedIds]);
   // T01065-FR1.6：批量操作撤销快照栈（操作前旧值；栈顶=最近一次；归档类不入栈，归档页可自行恢复）
   // T01065 后续：由「只留最近一次」改为最多 MAX_UNDO_STEPS 级的栈——连续多次批量操作可逐级回退，
@@ -3280,6 +3282,19 @@ export function TasksPage() {
     );
   }
 
+  /** T01115：合并成功——清空多选、刷新列表、置顶高亮并直接打开新任务详情。 */
+  function handleMergeApplied(newRecord: Record<string, unknown>) {
+    const task = newRecord as unknown as Task;
+    const count = selectedIds.size;
+    setSelectedIds(new Set());
+    setMergeOpen(false);
+    setDrawerTask(task);
+    setLocateFlashId(task.id);
+    globalThis.setTimeout(() => setLocateFlashId((cur) => (cur === task.id ? '' : cur)), 1500);
+    void loadTasks(task.project_id || activeProject);
+    flash(`AI 合并完成：${count} 条任务已生成新任务 ${task.task_no ?? ''}`);
+  }
+
   /** 批量操作条：multiSelect 且有选中时浮出（样式与任务行一致） */
   function renderBatchBar() {
     if (!multiSelect || selectedIds.size === 0) return null;
@@ -3360,6 +3375,17 @@ export function TasksPage() {
         {/* T01065 后续：撤销入口已移出批量条——见 renderUndoBar。
             原因：批量操作完成后会清空选中（selectedIds → 空），批量条随之收起，
             挂在批量条里的撤销按钮也就一并消失，等于「刚做完就撤不了」。 */}
+        {/* T01115：AI 合并——选中 2~10 条任务生成一条新任务；超过 10 条点击给出明确提示 */}
+        <button onClick={() => {
+          const notice = mergeLimitNotice(selectedIds.size);
+          if (notice) { flash(notice); return; }
+          setMergeOpen(true);
+        }} disabled={batchOpBusy || selectedIds.size < 2} className="tbtn-anim"
+          title={selectedIds.size < 2 ? '至少选择 2 条任务才能 AI 合并' : 'AI 合并 — 把选中任务合并成一条新任务'}
+          aria-label="AI 合并选中任务"
+          style={{ cursor: selectedIds.size < 2 ? 'not-allowed' : 'pointer', padding: '2px 4px', display: 'inline-flex', alignItems: 'center', gap: 4, color: selectedIds.size < 2 ? 'var(--text-muted)' : 'var(--accent)' }}>
+          <Sparkles size={14} /> AI 合并
+        </button>
         <button onClick={() => setSelectedIds(new Set())} disabled={batchOpBusy} className="tbtn-anim"
           title="取消选择" aria-label="取消选择"
           style={{ cursor: 'pointer', padding: '2px 4px', marginLeft: 'auto', display: 'inline-flex', alignItems: 'center' }}>
@@ -6244,6 +6270,13 @@ export function TasksPage() {
           onGitLinksChanged={() => { gitSummaries.refresh(); void loadTasks(activeProject); }}
           flash={flash}
         />
+      )}
+
+      {/* T01115：任务 AI 合并预览/确认（沿用批量条 selectedIds；确认后打开新任务详情） */}
+      {mergeOpen && (
+        <AiMergeDialog open module="task" ids={[...selectedIds]} toolId={organizeToolId}
+          sourceRecords={mergeSourceList([...todo, ...done].filter((t) => selectedIds.has(t.id)))}
+          onClose={() => setMergeOpen(false)} onApplied={handleMergeApplied} onNotice={flash} />
       )}
 
       {/* 八期 §3.1.5：未回写「手动关联」逐条补录队列——见 renderManualGitLinkQueue */}

@@ -42,6 +42,9 @@ const TABLE_LABELS: Record<string, string> = {
   queue_jobs: '队列作业',
   prompt_categories: '提示词分类',
   prompts: '提示词',
+  req_categories: '通用需求分类',
+  req_entries: '通用需求',
+  merge_logs: 'AI 合并记录',
   app_settings: '应用设置',
 };
 

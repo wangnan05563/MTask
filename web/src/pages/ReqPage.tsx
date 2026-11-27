@@ -19,6 +19,7 @@ import { OPTIMIZE_SCOPE_REQ, useOptimizeStore } from '../stores/optimizeStore'; 
 import { relTime } from '../ui/format';
 import { useActiveProject } from '../ui/activeProject'; // T06329：转计划默认项目跟随顶栏全局上下文
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统一页面壳、页头与吸顶筛选条
+import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：通用需求多选 AI 合并
 
 type ReqSortKey = 'updated_at' | 'created_at' | 'title' | 'manual';
 
@@ -522,6 +523,24 @@ export function ReqPage() {
    *  收藏视图下禁用拖拽（draggable 判定见列表行）：拖拽提交的 orderedIds 只覆盖子集，
    *  重排语义会作用不到未显示的兄弟条目，容易把权重写得与用户所见不符。 */
   const visibleEntries = viewScope === 'fav' ? sortedEntries.filter((p) => Boolean(p.is_favorited)) : sortedEntries;
+  // T01115：多选 + AI 合并弹窗；只对当前离线列表内的条目生效
+  const merge = useMergeSelection(visibleEntries.map((p) => p.id));
+  const [mergeOpen, setMergeOpen] = useState(false);
+  function openMerge() {
+    const notice = mergeLimitNotice(merge.selectedIds.size);
+    if (notice) { flash(notice); return; }
+    setMergeOpen(true);
+  }
+  /** T01115：确认后刷新当前分类，置顶高亮新记录并清空多选。 */
+  async function handleMergeApplied(newRecord: Record<string, unknown>) {
+    const newId = String(newRecord.id ?? '');
+    const count = merge.selectedIds.size;
+    merge.clear();
+    setMergeOpen(false);
+    await loadEntries(activeCat, search);
+    if (newId) setFlashAt((prev) => ({ ...prev, [newId]: Date.now() }));
+    flash(`AI 合并完成：${count} 条通用需求已生成新记录`);
+  }
 
   /** 全部展开/收起的当前判定：列表非空且每行都已展开才显示「收起」（标题与图标共用同一结果） */
   const allExpanded = entries.length > 0 && entries.every((x) => expandedIds[x.id]);
@@ -724,6 +743,11 @@ export function ReqPage() {
         </div>
       )}
 
+      {/* T01115：多选与 AI 合并入口（全选当前筛选结果，最多合并 10 条） */}
+      <AiMergeToolbar total={visibleEntries.length} selectedCount={merge.selectedIds.size}
+        allSelected={merge.allSelected} someSelected={merge.someSelected}
+        onSelectAll={merge.selectAll} onClear={merge.clear} onMerge={openMerge} />
+
       {/* 条目列表 */}
       {visibleEntries.length === 0 && (
         <p style={{ color: 'var(--text-muted)' }}>
@@ -812,6 +836,7 @@ export function ReqPage() {
                         视觉位置仍是标题左侧。 */}
                     {/* T03683：收藏星标与置顶图标并列标题左侧（同 T02146 约束：button 不能套 button），
                         星标在前；两者都自带 stopPropagation，与「展开/收起」互不干扰 */}
+                    <MergeRowCheckbox checked={merge.selectedIds.has(p.id)} onChange={() => merge.toggle(p.id)} label={`通用需求 ${p.title}`} />
                     <FavoriteToggle favorited={Boolean(p.is_favorited)} onToggle={() => void toggleFavorite(p)} />
                     <PinToggle pinned={Boolean(p.pinned)} onToggle={() => void togglePin(p)} />
                     <button
@@ -1028,6 +1053,12 @@ export function ReqPage() {
             </div>
           </div>
         </div>
+      )}
+      {/* T01115：通用需求 AI 合并预览/确认 */}
+      {mergeOpen && (
+        <AiMergeDialog open module="req" ids={[...merge.selectedIds]}
+          sourceRecords={mergeSourceList(visibleEntries.filter((p) => merge.selectedIds.has(p.id)))}
+          onClose={() => setMergeOpen(false)} onApplied={handleMergeApplied} onNotice={flash} />
       )}
     </PageShell>
   );
