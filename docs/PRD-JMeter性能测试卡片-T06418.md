@@ -1,6 +1,6 @@
 # PRD：MTask「JMeter 性能测试」能力卡片（T06418）
 
-> 版本：v1.0 ｜ 日期：2026-11-27 ｜ 状态：待评审 ｜ 作者：产品（AI 辅助）｜ 任务：T06418
+> 版本：v1.1 ｜ 日期：2026-11-27 ｜ 状态：评审后修订（修订依据：`docs/评审报告-JMeter卡片PRD-DEMO-T06418.md`）｜ 作者：产品（AI 辅助）｜ 任务：T06418
 >
 > 关联文档：`PRD-测试菜单模块-T06393.md`（测试菜单四页与运行数据口径）、`用户手册-八期-Git徽标与Sonar质量扫描.md`（卡片三段式范式）
 >
@@ -14,7 +14,8 @@
 
 | 版本 | 日期 | 修订人 | 变更说明 | 关联任务 |
 |---|---|---|---|---|
-| v1.0 | 2026-11-27 | 产品（AI 辅助） | 首版：竞品调研（8 个 OSS / SaaS / MCP 项目）+ 卡片三段式定义 + 实时指标与阶段机 + 结果/报告/基线对比 + 回写联动 + 22 条 AC | T06418 |
+| v1.0 | 2026-11-27 | 产品（AI 辅助） | 首版：竞品调研（8 个 OSS / SaaS / MCP 项目）+ 卡片三段式定义 + 实时指标与阶段机 + 结果/报告/基线对比 + 回写联动 + 28 条 AC | T06418 |
+| v1.1 | 2026-11-27 | 产品/架构（AI 辅助，评审后修订） | ① 新增 §6.10 跨模块联动契约 L-01~L-10；② 阶段 ② `selftest` 按模式分叉（原生=JMX 结构预检）；③ §12 文件清单换真实落点（`ArchiveService`／`mcp/server.ts`／`db/perfSchema.ts`）；④ 错误码补 `PERF_AGGREGATE_FAILED`／`PERF_RUN_STALE`；⑤ DDL 补 `linked_task_id`/`deleted_at`/`auth_ref`，补 `DELETE /perf/run/:id`；⑥ 请求体补 `auth`；⑦ 术语拆分 `scenario`（场景）与 `stage`（执行阶段）；⑧ 数值统一（P95 410ms、+54.9%）；⑨ 徽标 `blocked` 与灰卡语义拆分；⑩ P0/P1 出口与 AC 数订正 | T06418 |
 
 ---
 
@@ -56,7 +57,7 @@ MTask 已具备「AI 编码 → 采集 → Sonar 扫描 → 缺陷回写」的�
 
 ### 3.1 调研范围与方法
 
-- 检索 GitHub 与主流技术社区，取 **8 个**与 JMeter 性能测试直接相关的项目/产品，覆盖四类形态：**基座（JMeter 本体）**、**编排封装（Taurus）**、**AI/Agent 接入（MCP server 系）**、**现代化 fork（BreakTest）**，并以 **k6 / Gatling / Locust** 与 **BlazeMeter / OctoPerf / LoadNinja** 作横向对照。
+- 检索 GitHub 与主流技术社区，直接相关取 **5 个**（apache/jmeter、Blazemeter/taurus、两个 jmeter-mcp-server、Breaking-IT/breaktest），并以 **k6 / Gatling / Locust** 作横向对照（合计 8 个 OSS），另补 **BlazeMeter / OctoPerf / LoadNinja** 3 个商业产品；覆盖四类形态：**基座（JMeter 本体）**、**编排封装（Taurus）**、**AI/Agent 接入（MCP server 系）**、**现代化 fork（BreakTest）**。
 - 星标 / Fork / 语言 / 最近推送时间取自 GitHub REST API（2026-11-27 快照），不引用二手榜单数字。
 - 五维对比口径：架构设计、技术实现、客户体验、功能扩展、UI。
 
@@ -154,7 +155,7 @@ MTask 卡片的机会点：**不追求通用压测平台的广度，而追求"�
 | QA Lead | 建压测、判读过程、出报告 | 发起/中止、回写缺陷、删除自己的 run |
 | 研发（Dev） | 复现慢端点、看 before/after | 只读 + 发起（同项目） |
 | PM | 看结论与门禁是否通过 | 只读 |
-| AI Agent | 通过 `perf.*` 工具起跑、读结果、回写 | token scopes 限 `perf:run` / `perf:read` |
+| AI Agent | 通过 `perf.*` 工具起跑、读结果、回写 | 读/写权限（按 L-10 方案 A） |
 
 ### 4.2 核心场景
 
@@ -162,7 +163,7 @@ MTask 卡片的机会点：**不追求通用压测平台的广度，而追求"�
 打开「汇报」页第 12 张卡 → 展开面板 → 选项目与 `base_url` → 选脚本 `reads.jmx` → 模式留 `auto` → 档位选 `load50` → 开始。预检通过后进冒烟，实时曲线起来；2 分钟后出结论，报告下载。
 
 **S2 回归基线对比（Dev）**
-优化了批量端点，用同一份 JMX 复跑 → 打开「基线对比」开关指向上一轮 → 结果区出现 before/after 表：TPS 从 412 → 638（+55%），P95 从 910ms → 402ms；端点集合一致，标注「apple-to-apple」。
+优化了批量端点，用同一份 JMX 复跑 → 打开「基线对比」开关指向上一轮 → 结果区出现 before/after 表：TPS 从 412 → 638（+54.9%），P95 从 910ms → 410ms（-54.9%）；端点集合一致，标注「apple-to-apple」。
 
 **S3 门禁阻断（CI / PM）**
 配置「错误率 ≤ 1% 且 P95 ≤ 800ms」。本轮 P95 1.2s → 结果区标红「未通过门禁」，不回写成功结论，卡片徽标置 `blocked`，供发布决策引用。
@@ -184,7 +185,7 @@ Agent 通过 MCP `perf.run.start` 起跑 `smoke` 档 → `perf.run.status` 轮�
 
 - **位置**：「汇报」页能力卡片墙，第 12 张，紧随「Sonar 质量扫描」之后（互斥展开，同时只展开一张）。
 - **不消耗 AI 额度**（`needsAi: false`）：压测是确定性执行，不调用模型。
-- **状态徽标**：`idle` / `running`（转圈）/ `passed`（绿）/ `blocked`（黄，门禁未过或环境缺失）/ `failed`（红）。
+- **状态徽标**：只映射 run 终态——`idle` / `running`（转圈）/ `passed`（绿）/ `blocked`（黄，**仅指门禁未过关**）/ `failed`（红）/ `aborted`（灰，已确认中止）。**环境缺失不产生 run，不进徽标**，走卡墙灰卡 `blockedVisual` + 面板内黄条（两者语义不同，禁止混用）。
 - **徽标可找回**：进入页面先读 `GET /perf/run/running`，SSE 断了但服务端仍在跑时徽标不丢（与 Sonar 的「刷新回徽标」同口径）。
 
 卡片字段（与 Sonar 卡同结构）：
@@ -230,7 +231,7 @@ Agent 通过 MCP `perf.run.start` 起跑 `smoke` 档 → `perf.run.status` 轮�
 | FR-1.2 | 目标地址 | 文本 + 校验（必须 http/https）；支持 `http://127.0.0.1:{port}` 占位，沙箱开启时自动替换为沙箱端口 |
 | FR-1.3 | 执行模式 | 三选一 `auto` / `jmeter` / `python_replay`，默认 `auto`；`auto` 的探测结果在段落右上角常显（`JMeter 5.6.3 / Java 21` 或 `未检测到 JMeter → 将回退回放`） |
 | FR-1.4 | 沙箱 | 开关 + 端口 + 工作目录；开启时展示三色提示「沙箱端口 8011 ≠ 生产 8001 ≠ dev 3000」；端口占用时给 `port_kill_retries` 处置结果 |
-| FR-1.5 | 环境探测 | 进入面板即 `GET /perf/env?projectIds=`，返回 `{ java, jmeter, mode, sandbox, jmxCount, limits }`；探测失败置 `ok=false` 且按钮禁用，不装作可用 |
+| FR-1.5 | 环境探测 | 进入面板即 `GET /perf/env?projectIds=`，返回 `{ ok, java, jmeter, mode, sandbox, jmx[], jmxCount, limits, busyBy }`（`jmxCount` 由 `jmx[].length` 派生；`busyBy` 见 L-04）；探测失败置 `ok=false` 且按钮禁用，不装作可用 |
 | FR-1.6 | 鉴权 | 令牌来源 `env / file / literal` 三选一；literal 仅在本地显示一次，不落库明文（存引用 id） |
 
 ### 6.2 脚本与场景（FR-2）
@@ -247,7 +248,7 @@ Agent 通过 MCP `perf.run.start` 起跑 `smoke` 档 → `perf.run.status` 轮�
 
 | 编号 | 需求 | 细则 |
 |---|---|---|
-| FR-3.1 | 线程档 | chips：`smoke(1/30s)` `load10(10/120s)` `load50(50/60s)` `load100(100/60s)` `custom`；选择即写 `threads_override` / `duration_override` |
+| FR-3.1 | 线程档 | chips：P0 固定四档 `smoke(1/30s)` `load10(10/120s)` `load50(50/60s)` `load100(100/60s)`；`custom`（自由线程/时长）归 P1。选择即写 `threads_override` / `duration_override` |
 | FR-3.2 | 爬坡 | ramp 秒数，默认按档位；> 时长 1/2 时提示「爬坡过长会导致稳态样本不足」 |
 | FR-3.3 | 门禁阈值 | 两个输入：`错误率 ≤ n%`（默认 1%）、`P95 ≤ n ms`（默认 800）；未填即不门禁。判定用**真实缺陷率**，避免断言口径污染 |
 | FR-3.4 | 数据有效性 | 展示 `min_output_lines`（默认 10）与「样本不足自动重跑一次」说明；429 占比 > 0 时结论首行标「限流污染」 |
@@ -258,12 +259,14 @@ Agent 通过 MCP `perf.run.start` 起跑 `smoke` 档 → `perf.run.status` 轮�
 
 ### 6.4 执行与阶段机（FR-4）
 
+> **术语（v1.1 统一）**：`stage` = 执行阶段（`preflight → … → report`）；`scenario` = 压测场景（`reads` / `writes`，配置键沿用技能既有的 `phases[]` 不改名）。正文不再用"阶段"指代场景，避免两义混用。
+
 阶段定义（与技能决策树一一对应，改这里要同时改服务端 `perfRun.ts`）：
 
 | # | 阶段 key | 名称 | 失败出口 |
 |---|---|---|---|
 | 1 | `preflight` | 预检 | 无 Java/JMeter 且 `mode=jmeter` → `PERF_ENV_MISSING`；目标不可达 → `PERF_TARGET_UNREACHABLE` |
-| 2 | `selftest` | 脚本自检 | 采样器不支持 / hashTree 配对异常 → `PERF_JMX_UNSUPPORTED` |
+| 2 | `selftest` | 脚本自检 | **按模式分叉**：`python_replay` → `python_replay_engine.py --selftest`（解析自检，不发请求）；`jmeter` 原生 → **JMX 结构预检**（XML 解析 + hashTree 配对 + 采样器白名单），无 CLI 对应项。两种模式失败出口同为 `PERF_JMX_UNSUPPORTED`，文案点名具体采样器 |
 | 3 | `sandbox` | 沙箱起服 | 端口占用不可清 / 新实例校验失败 → `PERF_SANDBOX_FAILED` |
 | 4 | `smoke` | 冒烟 | 429 占比 > 0 → `PERF_RATE_LIMITED` 中止；样本 < `min_output_lines` → 自动重跑一次，仍不足 → `PERF_SAMPLE_LOW` |
 | 5 | `load` | 全量 | 同上；JTL 写入失败 / 磁盘不足 → `PERF_IO_FAILED` |
@@ -326,6 +329,8 @@ Agent 通过 MCP `perf.run.start` 起跑 `smoke` 档 → `perf.run.status` 轮�
 | `PERF_SANDBOX_FAILED` | 端口不可清 / 非新实例 | 「沙箱端口 8011 被非本次拉起的进程占用（pid xxx）。已尝试清理 N 次；请换端口或先停旧实例」 |
 | `PERF_409_RUN_BUSY` | 并发超限 | 「已有压测在跑（上限 1），超限不排队」 |
 | `PERF_IO_FAILED` | 磁盘不足 / JTL 写失败 | 「结果写入失败（剩余 N GB）。HTML 报告额外占用，可先只跑 `-l` 不带报告」 |
+| `PERF_AGGREGATE_FAILED` | 原始样本缺失/截断，退化逐行正则仍失败 | 「聚合失败：样本文件缺失或截断（N 行）。可重跑；或先只跑 `-l` 保留原始样本再聚合」 |
+| `PERF_RUN_STALE` | `running` 超 30 分钟无心跳（系统级） | 「本轮超 30 分钟未心跳，服务端已回收为 failed；进程/端口状态请刷新核对」 |
 
 ### 6.8 回写与联动（FR-8）
 
@@ -335,18 +340,36 @@ Agent 通过 MCP `perf.run.start` 起跑 `smoke` 档 → `perf.run.status` 轮�
 | FR-8.2 | 汇总单 | 超过 50 条合并 1 条 `【性能】本轮 N 个端点异常`，正文给 Top 5 端点 |
 | FR-8.3 | 结论写回任务 | 若 run 由任务发起（`taskId` 非空），结论摘要写入该任务 result 的「验证」段，不覆盖既有内容 |
 | FR-8.4 | 事件广播 | `perf:run`（started/stage/finished/aborted/failed）、`perf:report`（生成完成）；卡片与历史页订阅，跨页不手动刷新 |
-| FR-8.5 | 历史资产 | run 结论 + 报告随项目沉淀/归档（复用 `§4.12` 生命周期）；purge 时 `perf_*` 一并删除，任务上的「性能」标签移除 |
+| FR-8.5 | 历史资产 | run 结论 + 报告随项目沉淀/归档（复用 `ArchiveService` 的沉淀/归档/purge 链路）；purge 时 `perf_*` 三表一并删除、报告文件保留 7 天、任务上的「性能」标签移除 |
 | FR-8.6 | 测试菜单联动 | 若脚本按 `node_code` 关联测试节点（P1），run 结果作为该节点「性能体检」数据源；不写 `test_runs`，避免两套运行语义混用 |
 
 ### 6.9 权限与审计（FR-9）
 
 | 动作 | 权限 | 审计 |
 |---|---|---|
-| 发起 run | 项目成员及以上；token 需 `perf:run` | `perf.run.start`（含目标地址、脚本指纹、档位、模式） |
+| 发起 run | 项目成员及以上；token 需具备写权限（按 L-10 方案 A，与 `tasks:write` 同级） | `perf.run.start`（含目标地址、脚本指纹、档位、模式） |
 | 中止 run | 发起人或管理员 | `perf.run.abort`（含是否服务端确认） |
 | 回写缺陷 | `tasks:write` | `perf.issue.writeback`（数量/去重/失败点名） |
 | 删除 run | 管理员 | `perf.run.purge`（软删 + 报告文件保留 7 天） |
 | 读取 | 项目可见范围 | 不审计（读量大） |
+
+### 6.10 跨模块联动契约（L-01~L-10）
+
+> 本节为 v1.1 新增，是**实现期的接口文档**：改代码前逐条核销，改完在 PR 描述里引用编号。编号体系沿用 T06393 的 L-xx 约定。
+
+| ID | 断点 | 契约（实现口径） | 落位文件 |
+|---|---|---|---|
+| **L-01** | 卡墙顺序/收藏/拖拽 | ① 新卡注册即进 `defaultCardKeys`；② 用户 `cardOrder` 不含新卡时**追加末尾**（不强行插到 Sonar 后，避免覆盖手工排序）；③ `cardFavorites` 不预置，收藏默认关闭；④ 拖拽/收藏/恢复默认顺序与现有 11 张卡同一套行为，不新增交互 | `web/src/pages/ReportPage.tsx`（`reportCards`、`orderedReportCards`） |
+| **L-02** | 互斥展开 | 三处同时落位：`panelSetters` 加 `jmeterPerf: setShowJmeterPerf`、`panelOpen` 加同名、`PanelKey` 由 `keyof` 自动扩展；状态用 `useSessionState('report.showJmeterPerf', false)`；展开本卡即收起其余 11 张 | `ReportPage.tsx`（1326-1365 的 `panelSetters`/`panelOpen`/`togglePanel`） |
+| **L-03** | 共享 `git.scope` 的变更联动 | ① 范围变更 → **300ms 防抖**后重拉 `/perf/env` 与 `/perf/jmx`；② 已选脚本不在新列表 → 清空并提示「脚本已不在当前范围」；③ 跨空间**不阻断执行**（压测不依赖仓库），但卡墙仍按 `gitEnvBlocked` 呈灰卡——灰卡只表示"面板内有配置入口"，开始按钮在面板内独立判定；④ 文案复用 `envUnreadyText()` | `ReportPage.tsx`（`gitEnvBlocked/onSonarEnvDown` 同款上抛）、`JmeterPerfPanel.tsx` |
+| **L-04** | 与 Sonar 卡的资源竞争 | 同项目**互斥**：`GET /perf/env` 返回 `busyBy: 'sonar' \| 'perf' \| null`；Sonar 扫描中 → 开始按钮禁用 + 「扫描进行中，压测 P95 会失真」；压测中 → Sonar 卡同样提示。服务端 `POST /perf/run` 再校验一次（防前端绕过） | `PerfRunService.ts`、`SonarScanPanel.tsx`（读 `busyBy`） |
+| **L-05** | 缺陷回写缺派生溯源 | 待办必带 `derivedFrom`（源任务 id，无则项目 id）、标题前缀 `【性能】`、描述含 `runId / 样本路径 / 码分布 / 双口径 / runId 深链`；`perf_runs.linked_task_id` 回填；result 的「本次回写」写明建单编号；7 天内同指纹不重复 | `PerfWriteback.ts`、`TaskService.ts` |
+| **L-06** | 历史资产联动 | 复用 `ArchiveService`；`perf_*` 三表随项目 purge 删除、报告文件保留 7 天、任务「性能」标签移除；归档后 `perf_runs` 只读，不可再写回 | `ArchiveService.ts`、`routes/history.ts` |
+| **L-07** | 与测试菜单 | 关联来源=**脚本显式映射**：`phases[].node_code`（可选）。缺省则不做联动，禁止用 path 猜测；联动时只作「性能体检」数据源展示，**不写 `test_runs`**（避免两套运行语义混用） | `jmeter-config.yml`（`phases[].node_code`）、`JmeterPerfResult.tsx` |
+| **L-08** | 设置页与配置文件双真值 | 划清边界：**环境类**（JMeter 路径、`JAVA_HOME`、默认沙箱端口）存 `AppSettings`，属机器环境，可在 `settings?tab=perf` 改；**压测参数类**（线程档/门禁/缺陷码/端点组/百分位）只读 `jmeter-config.yml`，UI 仅展示生效值，**不提供编辑入口** | `settingsTabs.ts`、`perfSettings`（新增）、`SettingsService.ts` |
+| **L-09** | SSE 事件命名空间 | `/perf/run/stream` 事件统一加前缀 `perf.`（`perf.job` / `perf.stage` / `perf.metric` / `perf.log` / `perf.done` / `perf.aborted` / `perf.error`），payload 带 `feature:'perf'`；前端按 URL 分流，**不复用** Sonar 的 store/reducer | `routes/perf.ts`、`web/src/api/sse.ts` |
+| **L-10** | 权限 scope 体系 | 二选一并写死：**A（推荐，0 改动）** 沿用现有 token 权限模型，`perf.run.start` 要求与 `tasks:write` 同级写权限；**B** 新增 `perf:run`/`perf:read` scope，需同步改鉴权中间件（+0.5 天）。选 A 则 §6.9 的 scope 列按此改写 | `server/src/mcp/server.ts`、鉴权中间件 |
+
 
 ---
 
@@ -360,11 +383,13 @@ CREATE TABLE perf_runs (
   id                TEXT PRIMARY KEY,
   project_id        TEXT NOT NULL,
   task_id           TEXT,                    -- 由任务发起时非空
+  linked_task_id    TEXT,                    -- 缺陷回写后回填的待办（FR-8.1）
+  auth_ref          TEXT,                    -- 令牌引用 id（env/file/literal 三选一，明文不落库）
   mode              TEXT NOT NULL,           -- auto|jmeter|python_replay（记录最终生效值）
   target_base_url   TEXT NOT NULL,
   sandbox_enabled   INTEGER NOT NULL DEFAULT 0,
   sandbox_port      INTEGER,
-  phase             TEXT NOT NULL,           -- reads/writes/...
+  phase             TEXT NOT NULL,           -- scenario：reads/writes/...（非执行阶段）
   jmx_path          TEXT NOT NULL,
   jmx_sha256        TEXT NOT NULL,           -- 脚本指纹
   threads           INTEGER NOT NULL,
@@ -391,6 +416,7 @@ CREATE TABLE perf_runs (
   resource_csv      TEXT,
   created_by        TEXT NOT NULL,
   created_at        TEXT NOT NULL,
+  deleted_at        TEXT,                    -- 软删时间（FR-9 删除 run；报告文件保留 7 天）
   archived          INTEGER NOT NULL DEFAULT 0,
   history_at        TEXT
 );
@@ -442,6 +468,7 @@ CREATE INDEX idx_perf_ep_run ON perf_endpoints(run_id);
 | GET | `/perf/run/:id` | 单次详情（含端点表、阶段耗时、声明） |
 | GET | `/perf/run/:id/report?format=md\|csv\|json` | 导出 |
 | POST | `/perf/run/:id/writeback` | 回写缺陷（`{ threshold:['000','405','5xx'], max:50 }`） |
+| DELETE | `/perf/run/:id` | 软删（管理员；`deleted_at` 置位，报告文件保留 7 天，`perf_*` 行归档） |
 
 ### 7.3 发起请求体（与配置分区一一对应）
 
@@ -450,6 +477,7 @@ CREATE INDEX idx_perf_ep_run ON perf_endpoints(run_id);
   "projectId": "prj_mtask",
   "taskId": null,
   "targetBaseUrl": "http://127.0.0.1:{port}",
+  "auth": { "from": "env", "ref": null },
   "mode": "auto",
   "sandbox": { "enabled": true, "port": 8011, "cwd": "perf/sandbox" },
   "phase": "reads",
@@ -477,14 +505,14 @@ CREATE INDEX idx_perf_ep_run ON perf_endpoints(run_id);
 
 ### 7.5 MCP 工具（供 Agent，与卡片同一份 run 记录）
 
-| 工具 | 作用 | scope |
+| 工具 | 作用 | 权限（按 L-10 方案 A） |
 |---|---|---|
-| `perf.env` | 环境探测 | `perf:read` |
-| `perf.run.start` | 发起压测 | `perf:run` |
-| `perf.run.status` | 状态 + 阶段 + 最近指标 | `perf:read` |
-| `perf.run.report` | 结论（总览/端点/门禁/声明） | `perf:read` |
-| `perf.run.abort` | 中止 | `perf:run` |
-| `perf.issue.writeback` | 回写缺陷 | `tasks:write` |
+| `perf.env` | 环境探测 | 读 |
+| `perf.run.start` | 发起压测 | 写（与 `tasks:write` 同级） |
+| `perf.run.status` | 状态 + 阶段 + 最近指标 | 读 |
+| `perf.run.report` | 结论（总览/端点/门禁/声明） | 读 |
+| `perf.run.abort` | 中止 | 写 |
+| `perf.issue.writeback` | 回写缺陷 | 写 |
 
 ---
 
@@ -498,6 +526,7 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 ```
 
 - `aborted` 未获确认时不改终态，落 `failed` 并在 result 里写明「中止状态未知」（禁止谎报已回收）。
+- 徽标映射：`passed`→绿、`blocked`→黄、`failed`→红、`aborted`→灰、`running`→转圈；**环境缺失不产生 run，不进徽标**（走卡墙灰卡，见 L-03）。
 - `running` 超 30 分钟无心跳 → 服务端置 `failed`（`PERF_RUN_STALE`），前端徽标同步。
 - 阶段机不可回退：`stage_idx` 单调递增；重试新开 runId，不复活旧记录。
 
@@ -519,7 +548,7 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 │ ⚡ JMeter 性能测试      ⓘ 原生JMeter 5.6.3/Java21  [重探] [×] │
 ├───────────────────────────────┬──────────────────────────────┤
 │ ① 压测范围                     │ ③ 执行                       │
-│  项目 ●MTask ○AutoClicker     │  [▶ 开始压测] [重试]         │
+│  项目 ●MTask ○AutoClicker     │ [▶开始] [■中止] [↻重试] [↓导出]│
 │  目标 http://127.0.0.1:8011   │  阶段 ①预检 ②自检 ③沙箱 …    │
 │  脚本 reads.jmx · 4采样/3断言 │  ┌ 实时指标 ───────────────┐ │
 │  模式 ◉auto ○jmeter ○回放     │  │ TPS 638  RT 402  P95 410 │ │
@@ -527,7 +556,7 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 │                               │  └────────────────────────┘ │
 │ ② 参数与门禁                  │  控制台 ▸                   │
 │  档位 smoke/load10/load50/…   │  ┌ 结果 ───────────────────┐│
-│  门禁 错误率≤1% P95≤800ms     │  │ 门禁 通过 · TPS +55%     ││
+│  门禁 错误率≤1% P95≤800ms     │  │ 门禁 通过 · TPS +54.9%  ││
 │  资源监控 ☑  基线对比 ☑       │  │ 总览 / 关键端点 / 全端点 ││
 │  缺陷回写 ☑ 000/405/5xx       │  └────────────────────────┘ │
 └───────────────────────────────┴──────────────────────────────┘
@@ -551,15 +580,17 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 
 ### 9.4 动效规范（DEMO 与实现一致）
 
-| 元素 | 动效 | 时长/曲线 |
-|---|---|---|
-| 卡片展开 | 面板高度 + 淡入上移 | 280ms `cubic-bezier(.22,.8,.36,1)` |
-| 阶段徽标切换 | 当前项脉冲 + 前项打勾弹入 | 220ms |
-| 实时数字 | `tabular-nums` + 颜色过渡 | 120ms |
-| 曲线追加 | 新点从 0.6 缩放淡入，线段描线（`stroke-dashoffset`） | 400ms / 1.1s |
-| 门禁结果 | 红/绿条从左展开 | 320ms |
-| 中止未确认 | 文案黄→红呼吸一次（不循环） | 600ms 单次 |
-| 降级 | `prefers-reduced-motion` 全部时长置 0.01ms | — |
+| 元素 | 动效 | 时长/曲线 | DEMO v1.0 现状 |
+|---|---|---|---|
+| 卡片展开 | 面板高度 + 淡入上移 | 280ms `cubic-bezier(.22,.8,.36,1)` | ✅ `panelIn` |
+| 阶段徽标切换 | 当前项脉冲 + 前项打勾弹入 | 220ms | ⚠️ 有 pulse，缺打勾弹入 |
+| 实时数字 | `tabular-nums` + 颜色过渡 | 120ms | ❌ 直接替换文本，无过渡 |
+| 曲线追加 | 新点从 0.6 缩放淡入，线段描线（`stroke-dashoffset`） | 400ms / 1.1s | ❌ 整条重绘，无描线 |
+| 门禁结果 | 红/绿条从左展开 | 320ms | ✅ `gateIn`（scaleX） |
+| 中止未确认 | 文案黄→红呼吸一次（不循环） | 600ms 单次 | ❌ 缺该动效 |
+| 降级 | `prefers-reduced-motion` 全部时长置 0.01ms | — | ✅ 已实现 |
+
+> DEMO v1.1 目标：补齐上表三处 ❌/⚠️（数字插值、曲线描线、打勾弹入、中止呼吸），详见评审报告 §7 P0-3 / P1-5 / P1-7。
 
 ### 9.5 移动端
 
@@ -603,7 +634,7 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 | AC-08 | 正常执行 | 环境就绪 | 开始（load50） | 7 阶段依次点亮；实时 6 项指标刷新；控制台尾部滚动；完成后结论四块齐全 |
 | AC-09 | 实时指标正确 | 运行中 | 读 5s 窗口 | TPS 与「样本数增量/秒」一致（±5%）；P95 与报告同算法 |
 | AC-10 | 双口径错误率 | 注入 5xx | 完成 | 断言错误率与真实缺陷率分列显示，数值可不同；不合并为单列 |
-| AC-11 | 门禁通过 | 错误率 0.4%、P95 402ms、阈值 1%/800ms | 完成 | 结论顶部绿色「门禁通过」；卡片徽标 `passed` |
+| AC-11 | 门禁通过 | 真实缺陷率 0.31%、P95 410ms、阈值 1%/800ms | 完成 | 结论顶部绿色「门禁通过」；卡片徽标 `passed` |
 | AC-12 | 门禁未通过 | P95 1.2s | 完成 | 红色「未通过」列出 P95 超限；徽标 `blocked`；不回写成功结论 |
 | AC-13 | 中止确认 | 运行中 | 点中止 | 服务端 `aborted` 帧到达 → 「已中止，沙箱与进程已回收」 |
 | AC-14 | 中止未确认 | 断流 + 15s 超时 | 点中止 | 文案为「状态未知，请刷新核对」；**不出现「已回收」** |
@@ -630,7 +661,7 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 
 | 阶段 | 范围 | 工期 | 出口 |
 |---|---|---|---|
-| P0 | 卡片 + 三段式面板 + 7 阶段机 + 实时指标 + 结果四块 + 门禁 + 中止语义 + 缺陷回写 | 3.5 周 | AC-01~AC-18、AC-22~AC-28 |
+| P0 | 卡片 + 三段式面板 + 7 阶段机 + 实时指标 + 结果四块 + 门禁 + 中止语义 + 缺陷回写 | 3.5 周 | AC-01~AC-18、AC-22~AC-24、AC-26~AC-28 |
 | P1 | 基线对比 + 资源监控 sidecar + 历史 10 条 + MCP 工具 + 场景生成 | 1.5 周 | AC-19~AC-21、AC-25 |
 | P2 | 端点 ↔ 测试节点联动、报告曲线图、暗色主题细化、移动端 | 1 周 | 后置验收 |
 
@@ -638,14 +669,17 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 
 | 文件 | 改动 |
 |---|---|
-| `server/src/services/PerfRunService.ts` | 新增：阶段机、SSE 广播、并发闸、中止确认、run 落库 |
-| `server/src/services/PerfEngine.ts` | 新增：封装 `jmeter-performance-test` 技能（调用 `python_replay_engine.py` / `run-jmeter.ps1`，`--selftest` / `--phase` / `--report`） |
+| `server/src/services/PerfRunService.ts` | 新增：阶段机、SSE 广播、并发闸（含 L-04 与 Sonar 互斥）、中止确认、run 落库 |
+| `server/src/services/PerfEngine.ts` | 新增：封装技能——`python_replay_engine.py`（`--selftest/--phase/--all/--report`）与 `run-jmeter.ps1`（`-TestPlan/-Threads/-RampUp/-Duration/-JMeterPath/-OutputDir/-GenerateReport`）；**两套 CLI 参数不同，禁止共用一套 argv 拼装** |
 | `server/src/services/PerfAggregator.ts` | 新增：从 jsonl/jtl 聚合端点与百分位（与 `analyze_jtl.py` 同算法），双口径错误率 |
-| `server/src/routes/perf.ts` | 新增：§7.2 全部路由 + SSE |
-| `server/src/services/PerfWriteback.ts` | 新增：缺陷 → 待办（复用 `TaskService` 去重与标签） |
+| `server/src/routes/perf.ts` | 新增：§7.2 全部路由 + SSE（事件带 `perf.` 前缀，见 L-09）；在 `routes/index.ts` 以 `import { perfApi } from './perf'` 注册（沿用现有子路由模式） |
+| `server/src/services/PerfWriteback.ts` | 新增：缺陷 → 待办（复用 `TaskService` 去重与标签，带 `derivedFrom`，见 L-05） |
+| `server/src/services/PerfSettings.ts` | 新增：环境类设置（JMeter 路径 / `JAVA_HOME` / 默认沙箱端口），与 §L-08 边界一致 |
 | `server/src/services/ChangeBus.ts` | 追加 `perf:run` / `perf:report` |
-| `server/src/services/HistoryService.ts` | 增量：沉淀/归档/purge 覆盖 `perf_*` |
-| `server/src/mcp/perfTools.ts` | 新增：§7.5 六个工具 + scope 校验 |
+| `server/src/services/ArchiveService.ts` | 增量：沉淀/归档/purge 覆盖 `perf_*`（**不是 `HistoryService.ts`——该文件不存在**） |
+| `server/src/db/perfSchema.ts` | 新增：三表 DDL，在 `server/src/db/schema.ts` 里拼装（沿用现有 `*Schema.ts` 模块化模式，勿直接塞进 `schema.ts`） |
+| `server/src/mcp/server.ts` | **集中注册**（现有 40+ 工具都在此文件 `server.registerTool`）：追加 §7.5 六个工具 + 权限校验；如需分文件，先抽 `perfTools.ts` 再 import 注册，二者择一并写进 PR |
+| `server/src/db/schema.ts` | 增量：引入 `perfSchema`（一行拼装） |
 
 ### 12.3 前端
 
@@ -654,7 +688,7 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 | `web/src/pages/JmeterPerfPanel.tsx` | 新增：三段式面板（范围/参数/执行） |
 | `web/src/pages/JmeterPerfResult.tsx` | 新增：结果四块 + 分组折叠 + 门禁条 |
 | `web/src/ui/perfChart.tsx` | 新增：TPS / P95 双折线（SVG，零依赖），环形缓冲 120 点 |
-| `web/src/pages/ReportPage.tsx` | 增量：第 12 张卡（`jmeter-perf`）、`showJmeterPerf` 会话态、互斥 toggle、envDown 上抛 |
+| `web/src/pages/ReportPage.tsx` | 增量：第 12 张卡（`jmeter-perf`）、`useSessionState('report.showJmeterPerf')`、**`panelSetters`/`panelOpen`/`PanelKey` 三处落位**、互斥 toggle、`onPerfEnvDown` 上抛（L-01/L-02/L-03） |
 | `web/src/ui/ReportCardIcon.tsx` | 增量：`jmeter-perf` 图标 |
 | `web/src/api/sse.ts` | 复用 `streamEvents`；新增 `perf` 事件类型 |
 | `web/src/ui/settingsTabs.ts` | 增量：`perf` 页签（JMeter 路径 / JAVA_HOME / 沙箱端口） |
@@ -676,6 +710,8 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 4. **报告格式**：原生模式必须保证 `jmeter.save.saveservice.output_format=csv` 写入 `bin/user.properties`（`-J` 无效）。
 5. **关停**：只走 `process_match` 定向；`never_global_kill` 为强制，代码层不提供全局杀路径。
 6. **沙箱端口三分**：沙箱 / dev / 生产端口互不相同，服务端校验。
+7. **两套 CLI 不共用 argv**：`python_replay_engine.py`（`--selftest/--phase/--all/--report`）与 `run-jmeter.ps1`（`-TestPlan/-Threads/-RampUp/-Duration/-JMeterPath/-OutputDir/-GenerateReport`）参数体系不同，`PerfEngine` 必须分支拼装，禁止把 `--selftest` 传给 ps1。
+8. **同项目互斥**：压测与 Sonar 扫描不得同时跑（L-04），前端禁用只是提示，`POST /perf/run` 必须服务端再校验。
 
 ---
 

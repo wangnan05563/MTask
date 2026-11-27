@@ -654,6 +654,29 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
   /* ---------------- run engine ---------------- */
   function currentProfile(){ return PROFILES[state.prof]; }
 
+  /** 门禁阈值：空输入 = 未启用该项门禁（FR-3.3「未填即不门禁」），不能按 Number("")=0 处理 */
+  function gateLimit(id){
+    const raw = $(id).value.trim();
+    return raw === "" ? null : Number(raw);
+  }
+  function gateEval(prof){
+    const limErr = gateLimit("#gateErr"), limP95 = gateLimit("#gateP95");
+    const items = [];
+    if (limErr !== null && prof.defect > limErr) items.push(`真实缺陷率 ${prof.defect}% 超限 ${limErr}%`);
+    if (limP95 !== null && prof.p95 > limP95) items.push(`P95 ${prof.p95}ms 超限 ${limP95}ms`);
+    return { pass: items.length === 0, items, limErr, limP95 };
+  }
+  /** 端点表唯一数据源：页面与导出共用，按缺陷率降序（FR-6.4） */
+  function buildEndpoints(total){
+    const p = currentProfile();
+    return [
+      { label: "GET /api/parse", grp: "重计算读", smp: Math.round(total * .38), err: 0.12, p95: Math.round(p.p95 * .92) },
+      { label: "GET /api/diff", grp: "重计算读", smp: Math.round(total * .34), err: 0.08, p95: Math.round(p.p95 * .88) },
+      { label: "GET /api/batch", grp: "其它", smp: Math.round(total * .16), err: state.prof === "load100" ? 18.4 : 0.6, p95: state.prof === "load100" ? 1980 : Math.round(p.p95 * .74) },
+      { label: "POST /api/resource", grp: "AI/导出", smp: Math.round(total * .12), err: state.prof === "load100" ? 3.1 : 0.0, p95: Math.round(p.p95 * 1.22) },
+    ].sort((a, b) => b.err - a.err);
+  }
+
   function resetRunUI(){
     state.series = []; state.samples = 0;
     clearStages();
@@ -681,7 +704,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
     const p = currentProfile();
     const mode = state.mode === "auto" ? "jmeter" : state.mode;
     state.meta = {
-      mode, prof: state.prof, threads: Number($("#threads").value) || p.threads,
+      mode, prof: state.prof, phase: "reads", threads: Number($("#threads").value) || p.threads,
       ramp: Number($("#ramp").value) || p.ramp, duration: Number($("#duration").value) || p.duration,
       project: PROJS[proj], jmx: $("#jmxSel").value + ".jmx",
       gateErr: Number($("#gateErr").value), gateP95: Number($("#gateP95").value),
@@ -786,6 +809,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
     const total = Number(state.meta.threads);
     const tick = 700;
     const ticks = Math.max(6, Math.round(totalMs / tick));
+    const limErr = gateLimit("#gateErr"), limP95 = gateLimit("#gateP95");
     let n = 0;
     $("#conDot").className = "dot live";
     state.timer = setInterval(() => {
@@ -803,8 +827,8 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
       if (state.series.length > MAXPTS) state.series.shift();
       kpi("tps").set(tps, "req/s");
       kpi("avg").set(avg, "ms");
-      kpi("p95").set(p95, "ms", p95 > Number($("#gateP95").value) ? "warn" : "");
-      kpi("err").set(err.toFixed(2), "%", err > Number($("#gateErr").value) ? "bad" : "");
+      kpi("p95").set(p95, "ms", limP95 !== null && p95 > limP95 ? "warn" : "");
+      kpi("err").set(err.toFixed(2), "%", limErr !== null && err > limErr ? "bad" : "");
       kpi("act").set(active, "");
       kpi("smp").set(state.samples.toLocaleString(), "");
       drawChart();
@@ -831,7 +855,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
       PERF_ENV_MISSING: ["未找到 Java/JMeter。可切换 auto 用内置回放引擎等价重放，或去设置页配置路径。", "warn"],
     };
     const [msg, tone] = errMap[kind] || ["压测失败：" + kind, "err"];
-    showGate(false, "❌ " + kind + " · 无有效结论", msg, "var(--red)");
+    showGate(false, kind + " · 无有效结论", msg, "var(--red)");
     $("#result").classList.add("show");
     $("#sumTable").innerHTML = `<tr><th>项目</th><th>值</th></tr>
       <tr><td>失败阶段</td><td>${STAGE_LABEL[STAGES[Math.max(0, state.stageIdx)]]}</td></tr>
@@ -860,7 +884,8 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
     $("#conDot").className = "dot";
     const p = currentProfile();
     const m = state.meta;
-    const gatePass = p.defect <= m.gateErr && p.p95 <= m.gateP95;
+    const g = gateEval(p);
+    const gatePass = g.pass;
     state.phase = gatePass ? "passed" : "blocked";
 
     $("#startBtn").disabled = false; $("#startTxt").textContent = "开始压测"; $("#startIco").textContent = "▶";
@@ -868,17 +893,27 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
     $("#exportBtn").disabled = false;
 
     if (gatePass) {
-      setDot("pass"); setCardState("门禁通过", "green"); $("#runStateTip").textContent = "passed";
-      showGate(true, "门禁通过", `真实缺陷率 ${p.defect}% ≤ ${m.gateErr}% · P95 ${p.p95}ms ≤ ${m.gateP95}ms`);
-      log(`门禁通过：defect ${p.defect}% ≤ ${m.gateErr}% 且 P95 ${p.p95}ms ≤ ${m.gateP95}ms`, "ok");
+      setDot("pass"); setCardState("门禁通过", "green"); $("#runStateTip").textContent = "门禁通过";
+      const passParts = [];
+      if (g.limErr !== null) passParts.push(`真实缺陷率 ${p.defect}% ≤ ${g.limErr}%`);
+      if (g.limP95 !== null) passParts.push(`P95 ${p.p95}ms ≤ ${g.limP95}ms`);
+      showGate(true, "门禁通过", passParts.length ? passParts.join(" · ") : "未设置门禁阈值（仅执行，不做判定）");
+      log(`门禁通过：${passParts.length ? passParts.join(" 且 ") : "未设置阈值，按 pass 收口"}`, "ok");
     } else {
-      setDot("block"); setCardState("门禁未通过", "amber"); $("#runStateTip").textContent = "blocked";
-      showGate(false, "门禁未通过", `P95 ${p.p95}ms 超限 ${m.gateP95}ms · 真实缺陷率 ${p.defect}% 超限 ${m.gateErr}%`);
-      log(`门禁未通过：P95 ${p.p95}ms > ${m.gateP95}ms · defect ${p.defect}% > ${m.gateErr}%`, "err");
+      setDot("block"); setCardState("门禁未通过", "amber"); $("#runStateTip").textContent = "门禁未通过";
+      showGate(false, "门禁未通过", g.items.join(" · "));
+      log(`门禁未通过：${g.items.join(" · ")}`, "err");
     }
 
     // 总览
     const totalSamples = Math.round(p.tps * p.duration);
+    // KPI 定格为终态值：避免「顶部最后一帧抖动值(677/441) 与总览终态值(638/410) 同屏不一致」
+    kpi("tps").set(p.tps, "req/s");
+    kpi("avg").set(p.avg, "ms");
+    kpi("p95").set(p.p95, "ms", g.limP95 !== null && p.p95 > g.limP95 ? "warn" : "");
+    kpi("err").set((p.err + 0.05).toFixed(2), "%", g.limErr !== null && (p.err + 0.05) > g.limErr ? "bad" : "");
+    kpi("act").set(m.threads, "");
+    kpi("smp").set(totalSamples.toLocaleString(), "");
     const p99 = Math.round(p.p95 * 1.62);
     const p50 = Math.round(p.avg * .78);
     const modeText = m.mode === "python_replay" ? "Python 回放（非原生）" : "原生 JMeter 5.6.3 (JVM)";
@@ -919,14 +954,10 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
       $("#cmpNote").textContent = "基线对比未开启；如需对比请打开开关并选择上一轮 run。";
     }
 
-    // 端点表
-    const eps = [
-      { label: "GET /api/parse", grp: "重计算读", smp: Math.round(totalSamples * .38), err: 0.12, p95: Math.round(p.p95 * .92) },
-      { label: "GET /api/diff", grp: "重计算读", smp: Math.round(totalSamples * .34), err: 0.08, p95: Math.round(p.p95 * .88) },
-      { label: "GET /api/batch", grp: "其它", smp: Math.round(totalSamples * .16), err: state.prof === "load100" ? 18.4 : 0.6, p95: state.prof === "load100" ? 1980 : Math.round(p.p95 * .74) },
-      { label: "POST /api/resource", grp: "AI/导出", smp: Math.round(totalSamples * .12), err: state.prof === "load100" ? 3.1 : 0.0, p95: Math.round(p.p95 * 1.22) },
-    ];
-    const rows = eps.map((e) => `<tr><td title="${e.label}">${e.label}</td><td>${e.smp.toLocaleString()}</td><td class="${e.err > m.gateErr ? "neg" : "pos"}">${e.err.toFixed(2)}%</td><td>${e.p95}</td></tr>`).join("");
+    // 端点表（与导出共用同一数据源，按缺陷率降序）
+    const eps = buildEndpoints(totalSamples);
+    const limErrTxt = g.limErr === null ? null : g.limErr;
+    const rows = eps.map((e) => `<tr><td title="${e.label}">${e.label}</td><td>${e.smp.toLocaleString()}</td><td class="${limErrTxt !== null && e.err > limErrTxt ? "neg" : "pos"}">${e.err.toFixed(2)}%</td><td>${e.p95}</td></tr>`).join("");
     $("#epTable").innerHTML = `<tr><th>端点</th><th>样本</th><th>缺陷率</th><th>P95</th></tr>${rows}`;
     $("#epNote").textContent = m.res
       ? "资源峰值：RSS 1.94 GB（逼近 -Xmx 2048m）· CPU 92% · sidecar 每 2s 采样"
@@ -957,7 +988,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
       $("#retryBtn").disabled = false;
       if (cut) {
         state.phase = "failed";
-        setDot("fail"); setCardState("中止未确认", "red"); $("#runStateTip").textContent = "aborted?";
+        setDot("fail"); setCardState("中止未确认", "red"); $("#runStateTip").textContent = "中止未确认";
         showGate(false, "中止状态未知", "已发出中止指令，15 秒内未获服务端确认；请刷新核对是否仍在运行。");
         log("中止未获确认：15s 超时。按「状态未知」收口，不谎报已回收。", "err");
         $("#result").classList.add("show");
@@ -971,7 +1002,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
       } else {
         state.phase = "aborted";
         setDot(""); setCardState("已中止", "");
-        $("#runStateTip").textContent = "aborted";
+        $("#runStateTip").textContent = "已中止";
         showGate(true, "已中止", "服务端已确认：进程（pid 48212 树）与沙箱端口 8011 已回收。");
         log("已中止：进程树与沙箱已回收（确认帧到达）", "ok");
         $("#result").classList.add("show");
@@ -995,16 +1026,25 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
   $("#reportCsv").addEventListener("click", () => downloadReport("csv"));
   $("#reportJson").addEventListener("click", () => downloadReport("json"));
 
+  /**
+   * 报告/导出的唯一数据源：请求数必须与页面总览同源（tps × 时长），
+   * 不能用实时累计 state.samples（它只覆盖演示压缩后的几秒，会与总览差 10 倍以上）。
+   */
   function buildReport(){
     const p = currentProfile();
     const m = state.meta || {};
-    const total = state.samples || Math.round(p.tps * p.duration);
+    const duration = m.duration || p.duration;
+    const total = Math.round(p.tps * duration);
+    const g = gateEval(p);
+    const eps = buildEndpoints(total);
+    const jmxBase = String(m.jmx || "reads.jmx").replace(/\.jmx$/i, "");
+    const epRows = eps.map((e) => `| ${e.label} | ${e.smp.toLocaleString()} | ${e.err.toFixed(2)}% | ${e.p95} ms |`).join("\n");
     const md = `# JMeter 性能压测报告
 
 - 项目：${PROJS[proj]}
 - 脚本：${m.jmx || "-"}（sha256 前 8 位 ${m.jmx === "writes.jmx" ? "9f8e7d6c" : "a1b2c3d4"}）
 - 模式：${m.mode === "python_replay" ? "python_replay（回放，非原生）" : "jmeter 原生 5.6.3"}
-- 档位：${state.prof}（${m.threads} 线程 / ramp ${m.ramp}s / ${m.duration}s）
+- 档位：${state.prof}（${m.threads} 线程 / ramp ${m.ramp}s / ${duration}s）
 - 目标：${$("#baseUrl").value}
 
 ## 一、总览
@@ -1017,7 +1057,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
 | 断言错误率 | ${(p.err + .05).toFixed(2)}% |
 | 真实缺陷率 | ${p.defect.toFixed(2)}% |
 | 429 占比 | 0.00% |
-| 门禁 | ${p.defect <= m.gateErr && p.p95 <= m.gateP95 ? "通过" : "未通过（P95 / 缺陷率超限）"} |
+| 门禁 | ${g.pass ? "通过" : "未通过（" + g.items.join(" · ") + "）"} |
 
 ## 二、关键端点
 
@@ -1027,38 +1067,47 @@ table.tb{width:100%;border-collapse:collapse;font-size:10px}
 | GET /api/diff | ${Math.round(total*.34).toLocaleString()} | 0.08% | ${Math.round(p.p95*.88)} ms |
 | POST /api/resource | ${Math.round(total*.12).toLocaleString()} | ${state.prof === "load100" ? "3.10%" : "0.00%"} | ${Math.round(p.p95*1.22)} ms |
 
-## 三、声明
+## 三、全端点表（按缺陷率降序）
+
+| 端点 | 样本 | 缺陷率 | P95 |
+|---|---|---|---|
+${epRows}
+
+## 四、声明
 
 - 错误率从原始响应码重算，不信任 JTL \`success\` 字段。
 - 断言错误率与真实缺陷率分列，\`expected_codes\`（404）不计缺陷。
 - ${m.base ? (state.prof === "load100" ? "基线含已消失端点，**非 apple-to-apple**，仅作趋势参考。" : "端点集合一致，可与基线直接对比。") : "未开启基线对比。"}
-- 样本文件：results/${state.prof}_${m.threads}_202611271145.jtl
+- 样本文件：results/${jmxBase}_${m.threads}_202611271145.jtl
+- 报告路径：output/results/perf-${m.phase || "reads"}-${m.threads}-202611271146.md
 `;
-    return { md, p, total, m };
+    return { md, p, total, m, eps, g };
   }
 
   function downloadReport(fmt){
     const r = buildReport();
+    const phase = r.m.phase || "reads";
+    const stamp = "202611271146";
+    const threads = r.m.threads || "";
     let content, name, type;
-    if (fmt === "md") { content = r.md; name = "perf-reads-50-202611271146.md"; type = "text/markdown"; }
+    if (fmt === "md") { content = r.md; name = `perf-${phase}-${threads}-${stamp}.md`; type = "text/markdown"; }
     else if (fmt === "csv") {
-      content = "endpoint,samples,defect_rate,p95_ms\n" +
-        `GET /api/parse,${Math.round(r.total*.38)},0.12,${Math.round(r.p.p95*.92)}\n` +
-        `GET /api/diff,${Math.round(r.total*.34)},0.08,${Math.round(r.p.p95*.88)}\n` +
-        `GET /api/batch,${Math.round(r.total*.16)},${r.m.prof === "load100" ? "18.40" : "0.60"},${Math.round(r.p.p95*.74)}\n` +
-        `POST /api/resource,${Math.round(r.total*.12)},${r.m.prof === "load100" ? "3.10" : "0.00"},${Math.round(r.p.p95*1.22)}\n`;
-      name = "perf-reads-50-endpoints.csv"; type = "text/csv";
+      // 与页面端点表同源、同序，避免「页面 4 行 / CSV 列不同」的偏差（AC-23）
+      content = "endpoint,group,samples,defect_rate,p95_ms\n" +
+        r.eps.map((e) => `${e.label},${e.grp},${e.smp},${e.err.toFixed(2)},${e.p95}`).join("\n") + "\n";
+      name = `perf-${phase}-${threads}-endpoints.csv`; type = "text/csv";
     } else {
       content = JSON.stringify({
-        project: PROJS[proj], phase: "reads", profile: state.prof, mode: r.m.mode,
+        project: PROJS[proj], phase, profile: state.prof, mode: r.m.mode,
         threads: r.m.threads, rampSec: r.m.ramp, durationSec: r.m.duration,
         samples: r.total, tps: r.p.tps,
         p50: Math.round(r.p.avg*.78), p95: r.p.p95, p99: Math.round(r.p.p95*1.62),
         errRateAssert: +(r.p.err + .05).toFixed(2), errRateDefect: r.p.defect, rateLimit429: 0,
-        gate: { errPct: r.m.gateErr, p95Ms: r.m.gateP95, result: (r.p.defect <= r.m.gateErr && r.p.p95 <= r.m.gateP95) ? "pass" : "fail" },
+        gate: { errPct: r.g.limErr, p95Ms: r.g.limP95, result: r.g.pass ? "pass" : "fail", reasons: r.g.items },
+        endpoints: r.eps.map((e) => ({ label: e.label, group: e.grp, samples: e.smp, defectRate: e.err, p95: e.p95 })),
         modeLabel: r.m.mode === "python_replay" ? "python_replay" : "jmeter",
       }, null, 2);
-      name = "perf-reads-50-202611271146.json"; type = "application/json";
+      name = `perf-${phase}-${threads}-${stamp}.json`; type = "application/json";
     }
     const blob = new Blob([content], { type: type + ";charset=utf-8" });
     const a = document.createElement("a");
