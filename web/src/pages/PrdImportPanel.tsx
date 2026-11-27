@@ -757,7 +757,9 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
   const [reqs, setReqs] = useSessionState<PrdReq[]>('prd-import.reqs', []);
   const [plans, setPlans] = useSessionState<PrdPlan[]>('prd-import.plans', []);
   // T00841：待解析的已选 PRD 文件——选择仅追加到列表，用户点「确认」才触发 parseAll；确认前可增删
-  const [pickedFiles, setPickedFiles] = useState<File[]>([]);
+  // T06424：改挂模块级 store——切换能力卡片会卸载本面板，useState 随之清空会导致「确认」按钮消失
+  const pickedFiles = snap.prdPickedFiles;
+  const setPickedFiles = aiImportStore.setPrdPickedFiles;
   /** T03185（UX-07②）：解析进度（已完成文件数/总数）——只在面板内显示"跑到第几个文件"，取消入口据此可见 */
   const [parseProgress, setParseProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -791,7 +793,9 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
   // T04897：关联设计/测试文档——默认只归档不参与 AI 解析，手动选文件读内容后随主 PRD 一起落 prd_docs（docKind 标注类型）
   // T05570：加 includeInParse 开关（默认 false 保留 T04897 行为）——勾选后该 design/test 文档也逐文件送解析接口，
   // 其 D/R/T/N/代码锚点等独有条目进入 WBS；同时保留 file 对象供勾选参与解析时复用。
-  const [designDocs, setDesignDocs] = useState<Array<{ name: string; text: string; docKind: 'design' | 'test'; includeInParse?: boolean; file?: File }>>([]);
+  // T06424：确认前草稿同样挂模块级 store——切卡后已添加的关联文档不能丢
+  const designDocs = snap.prdDesignDocs;
+  const setDesignDocs = aiImportStore.setPrdDesignDocs;
   // 2026-11-10 质量复核优化⑦：质量自检快照只在「解析完成 / 预演」时重算，
   // 避免编辑表格时对每个按键都全文扫描源文档（单次扫描约 10 万字 × 8 组标识符）。
   const [qualitySnapshot, setQualitySnapshot] = useState<QualitySummary | null>(null);
@@ -1025,7 +1029,7 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
    *  单文件失败记录日志并跳过其余继续；合并后统一重编号，供下方交互表格编辑/勾选 */
   const parseAll = useCallback(async (files: File[]) => {
     if (!canStartParse(projectId, toolId, files.length)) return;
-    aiImportStore.reset('prd');
+    aiImportStore.reset('prd', { preservePrdDraft: true });
     setPrdSources([]); // T00908：重新解析即作废上一批暂存的 PRD 全文
     setFailedShards([]); // T03700+：上一轮的缺失分片随重新解析作废
     const total = files.length;

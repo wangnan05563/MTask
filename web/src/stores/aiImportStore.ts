@@ -27,6 +27,12 @@ export interface AiImportDraftRow {
   rowKey: string;
 }
 
+/** T06424：PRD 导入面板未提交的选择态——File 不能 JSON 序列化，随模块级 store 存活，切卡/切页不丢 */
+export interface PrdImportDesignDocDraft {
+  name: string; text: string; docKind: 'design' | 'test'; includeInParse?: boolean; file?: File;
+}
+export type DraftUpdater<T> = T | ((prev: T) => T);
+
 interface AiImportState {
   /** T00662：当前导入类型——控制台 tab 标题随类型变化（plan=AI 项目计划导入 / prd=从 PRD 导入） */
   kind: 'plan' | 'prd';
@@ -48,6 +54,13 @@ interface AiImportState {
    */
   canCancel?: boolean;
   /**
+   * T06424：已选但未点「确认」的 PRD 文件。置于模块级而非组件 state——切换能力卡片会卸载面板，
+   * 原实现随组件销毁，切回后「确认」按钮因文件列表为空而消失。File 体积大且不可序列化，不落 sessionStorage。
+   */
+  prdPickedFiles: File[];
+  /** T06424：关联设计/测试文档同样是确认前草稿，与 pickedFiles 同生命周期（避免切卡后已添加文档丢失） */
+  prdDesignDocs: PrdImportDesignDocDraft[];
+  /**
    * T00982：解析结果完成戳（ms）——解析结果写入会话存储后递增。
    * 解析期间切换页面会让面板组件卸载，若解析在卸载之后才完成，已挂载的实例看不到那次 setState；
    * 面板据此戳重新从会话存储载入结果，避免"控制台显示解析完成、结果却一条都没有"。
@@ -55,7 +68,10 @@ interface AiImportState {
   parseStamp?: number;
 }
 
-const initial: AiImportState = { kind: 'plan', busy: false, fileName: '', error: '', logs: [], rows: [], lastSaved: 0, startedAt: undefined };
+const initial: AiImportState = {
+  kind: 'plan', busy: false, fileName: '', error: '', logs: [], rows: [], lastSaved: 0, startedAt: undefined,
+  prdPickedFiles: [], prdDesignDocs: [],
+};
 
 // T01038+：kind 随运行态持久化——刷新水合 finalElapsed 后成功徽标才能挂对卡片（plan/prd 两卡片共用本 store）
 const KIND_KEY = 'mtask.run.aiimport.kind';
@@ -122,9 +138,30 @@ export const aiImportStore = {
     state = { ...state, rows };
     emit();
   },
-  /** 重置执行区（保留面板选择态，如项目由会话级状态承载）。T00662：可指定导入类型。 */
-  reset(kind: AiImportState['kind'] = 'plan'): void {
-    state = { ...initial, kind };
+  /** T06424：已选 PRD 文件的草稿更新；支持函数式更新，调用处语义与 useState 一致 */
+  setPrdPickedFiles(next: DraftUpdater<File[]>): void {
+    const prev = state.prdPickedFiles;
+    const files = typeof next === 'function' ? next(prev) : next;
+    if (files === prev) return;
+    state = { ...state, prdPickedFiles: files };
+    emit();
+  },
+  /** T06424：关联设计/测试文档草稿更新；面板卸载后重新挂载仍可恢复 */
+  setPrdDesignDocs(next: DraftUpdater<PrdImportDesignDocDraft[]>): void {
+    const prev = state.prdDesignDocs;
+    const docs = typeof next === 'function' ? next(prev) : next;
+    if (docs === prev) return;
+    state = { ...state, prdDesignDocs: docs };
+    emit();
+  },
+  /** 重置执行区（保留面板选择态，如项目由会话级状态承载）。T00662：可指定导入类型。
+   *  T06424：解析开始时（parseAll 已通过确认消费掉 pickedFiles）需保留确认前添加的关联文档草稿，
+   *  否则解析后到最终导入之间 designDocs 被清空，随主 PRD 归档的设计/测试文档会丢。 */
+  reset(kind: AiImportState['kind'] = 'plan', opts: { preservePrdDraft?: boolean } = {}): void {
+    const preserved = opts.preservePrdDraft
+      ? { prdPickedFiles: state.prdPickedFiles, prdDesignDocs: state.prdDesignDocs }
+      : {};
+    state = { ...initial, kind, ...preserved };
     abortFn = null; // 重置即「本轮没有在跑」，避免留下指向上一轮的取消句柄
     persistKind(kind);
     clearRun('aiimport');
