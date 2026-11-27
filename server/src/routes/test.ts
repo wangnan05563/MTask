@@ -74,6 +74,7 @@ import { getSetting, setSetting } from '../services/AppSettings';
 import { assertTestTokenAccess, TestScopeError } from '../services/TestTokenService'; // T06488：test:read/write/admin
 import { analyzeIncremental, getIncrementalFeedbackStats, TestIncrementalError } from '../services/TestIncrementalService'; // T06495：增量分析/误报统计
 import { attachmentHeader, exportDraft, exportMap } from '../services/TestExportService'; // T06497：地图/草稿导出
+import { budgetUsage, getTestBudget, TestBudgetError, updateTestBudget } from '../services/TestBudgetService'; // T06503：预算/熔断
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -122,6 +123,10 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestPermissionError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestScopeError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestAgentError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestBudgetError) {
+    res.status(e.status).json({ error: e.message, code: e.code, ...(e.detail ? { details: e.detail } : {}) });
+    return;
+  }
   if (e instanceof TestStepError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestPerformanceError) {
     res.status(e.status).json({ error: e.message, code: e.code, details: e.details ?? [] });
@@ -144,6 +149,7 @@ function testActionOf(method: string, path: string): TestAction | null {
   const m = method.toUpperCase();
   const p = path.replace(/\/+$/, '') || '/';
   if (m === 'GET') return 'view';
+  if (p.startsWith('/budget')) return 'config.budget';
   if (p.startsWith('/maps/analyze')) return 'map.analyze';
   if (p.includes('/incremental')) return 'map.analyze';
   if (p.includes('/publish') || p.includes('/rollback')) return 'map.publish';
@@ -678,6 +684,28 @@ testApi.get('/audits', (req, res) => {
     });
   } catch (e) {
     handleError(res, e, 'TEST_500_AUDITS');
+  }
+});
+
+/** T06503：分析与执行预算/熔断（FR-PERM-03）。配置修改仅 config.budget；GET 返回配置+当前用量。 */
+testApi.get('/budget', (req, res) => {
+  try {
+    const projectId = String(req.query.projectId ?? '').trim();
+    const testType = req.query.testType === 'performance' ? 'performance' : 'ui';
+    const usage = projectId ? budgetUsage(projectId, testType) : { config: getTestBudget() };
+    res.json({ data: usage });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_BUDGET');
+  }
+});
+
+testApi.put('/budget', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const actor = actorOf(req);
+    res.json({ data: updateTestBudget(body, actor.id) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_BUDGET');
   }
 });
 

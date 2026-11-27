@@ -14,6 +14,7 @@ import type { TestType } from '../domain/testEnums';
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
 import { redactSensitive } from './TestPermissionService';
 import { assertRunnableScenario } from './TestPerformanceService'; // T06493：性能 claim 前二次校验场景
+import { assertCanClaim } from './TestBudgetService'; // T06503：执行成本/并发/熔断
 
 export class TestAgentError extends Error {
   code: string;
@@ -174,6 +175,7 @@ export function claimTestTask(input: { taskNo: string; testType: TestType; platf
   const { task, meta } = loadTestTask(input.taskNo, input.testType);
   if (String(task.status) !== 'todo') throw new TestAgentError('TEST_409_TASK_NOT_READY', 409, `任务状态 ${String(task.status)} 不可领取`);
   if (Number(task.archived) === 1) throw new TestAgentError('TEST_409_TASK_ARCHIVED', 409, '任务已归档');
+  assertCanClaim(String(task.project_id), input.testType, input.sessionId || 'agent');
   let scenario: Record<string, unknown> | null = null;
   if (input.testType === 'performance') {
     if (!meta.scenario_id) throw new TestAgentError('TEST_422_SCENARIO_CONFIG', 422, '性能任务缺少 scenario_id，不能启动运行');

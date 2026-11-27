@@ -91,6 +91,16 @@ interface OverviewData {
   performance: null | { scenarios: number; scenarioCoverage: Array<{ level: string; total: number; covered: number; rate: number | null }>; p95: number | null; throughput: number | null; errorRate: number | null; regressedCount: number; baselineCount: number };
 }
 
+interface BudgetData {
+  activeRuns: number;
+  monthlyCost: number;
+  consecutiveFailures: number;
+  circuitOpen: boolean;
+  remainingRuns: number;
+  remainingCost: number;
+  config: { analysisMaxNodes: number; analysisTimeoutMs: number; analysisMaxTokens: number; runMaxConcurrent: number; runMonthlyCost: number; circuitFailureThreshold: number };
+}
+
 const kpiText = (k: KpiBox | null | undefined): string => {
   if (!k || k.value === null || k.value === undefined) return 'N/A';
   if (k.unit === '%') return `${(k.value * 100).toFixed(1)}%`;
@@ -118,6 +128,7 @@ export function TestDashboardPage() {
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<{ totalRejects: number; falsePositive: number; falsePositiveRate: number } | null>(null);
+  const [budget, setBudget] = useState<BudgetData | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -139,6 +150,17 @@ export function TestDashboardPage() {
     return () => { alive = false; };
   }, [scope.dimension, scope.lastProjectId]);
 
+  useEffect(() => {
+    let alive = true;
+    const projectId = scope.dimension === 'project' ? scope.lastProjectId ?? '' : '';
+    if (!projectId) { setBudget(null); return; }
+    const q = new URLSearchParams({ projectId, testType });
+    void api.get<{ data: BudgetData }>(`/test/budget?${q.toString()}`)
+      .then((r) => { if (alive) setBudget(r.data); })
+      .catch(() => { if (alive) setBudget(null); });
+    return () => { alive = false; };
+  }, [scope.dimension, scope.lastProjectId, testType, tick]);
+
   const fpRate = feedback?.falsePositiveRate === undefined ? '—' : `${(feedback.falsePositiveRate * 100).toFixed(1)}%`;
   const trendMax = Math.max(1, ...(data?.trend.map((t) => t.passRate ?? 0) ?? [0]));
   return (
@@ -152,6 +174,15 @@ export function TestDashboardPage() {
         <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }}>刷新</button>
       </div>
       {error ? <div style={{ ...card, color: 'var(--danger)' }} data-t06501="error">{`看板加载失败：${error}`}</div> : null}
+      {budget ? (
+        <div style={{ ...card, display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'center' }} data-t06503="budget">
+          <span style={{ fontWeight: 700 }}>预算与熔断</span>
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`并发 ${budget.activeRuns}/${budget.config.runMaxConcurrent} · 当月成本 ¥${budget.monthlyCost.toFixed(2)}/${budget.config.runMonthlyCost}`}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`剩余并发 ${budget.remainingRuns} · 剩余预算 ¥${budget.remainingCost}`}</span>
+          <span style={{ fontSize: 12, color: budget.circuitOpen ? 'var(--danger)' : 'var(--text-secondary)' }}>{budget.circuitOpen ? `熔断中：连续失败 ${budget.consecutiveFailures} 次` : `连续失败 ${budget.consecutiveFailures}/${budget.config.circuitFailureThreshold}`}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{`分析上限 ${budget.config.analysisMaxNodes} 节点 / ${Math.round(budget.config.analysisTimeoutMs / 1000)}s / ${budget.config.analysisMaxTokens.toLocaleString()} tok`}</span>
+        </div>
+      ) : null}
       {!data ? <div style={card}>加载中…</div> : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>

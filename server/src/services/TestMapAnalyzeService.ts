@@ -18,6 +18,7 @@ import { discoverNestedRepos, type NestedRepo } from './nestedRepos';
 import { AIService } from './AIService';
 import { ConfigService } from './ConfigService';
 import { TEST_TYPES, normalizeNodeKey, type TestType } from '../domain/testEnums';
+import { assertAnalysisBudget, withAnalysisDeadline } from './TestBudgetService'; // T06503：分析预算/超时熔断
 import {
   loadManualSnapshot,
   writeTestAudit,
@@ -1079,13 +1080,15 @@ export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
 async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: ProjectRow): Promise<void> {
   const db = getDb();
   progress(job, JOB_PHASES.discover, 10);
-  const parsed = await parseWorkspaceMap(project.id);
+  const parsed = await withAnalysisDeadline(parseWorkspaceMap(project.id), project.id, opts.createdBy ?? 'agent');
+  // T06503：静态解析后先做节点/估算 token 预算闸门，再进入 AI 补全（超限即中止并保留 failed 原因）
+  assertAnalysisBudget(project.id, parsed.nodes.length, parsed.nodes.length * 400, opts.createdBy ?? 'agent');
 
   progress(job, JOB_PHASES.parse, 40);
   progress(job, JOB_PHASES.functions, 55);
 
   progress(job, JOB_PHASES.ai, 60);
-  const ai = await enrichNodesWithAi(parsed.nodes, project.name);
+  const ai = await withAnalysisDeadline(enrichNodesWithAi(parsed.nodes, project.name), project.id, opts.createdBy ?? 'agent');
 
   progress(job, JOB_PHASES.evidence, 75);
   const evidence = validateEvidenceAgainstWorkspace(parsed.nodes, parsed.workspacePath);
