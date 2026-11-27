@@ -99,6 +99,17 @@ function ensureInboxColumns(db: Database.Database): void {
       if (!Number.isNaN(at)) setExpiry.run(new Date(at + 30 * 60_000).toISOString(), claim.id);
     }
   }
+  // T06486（M2.6）：测试通知类型隔离——test_type / test_kind / deep_link 与既有收件箱共用一张表，
+  // 不新建通知系统；老库按空字符串补列，非测试通知不受影响。
+  if (!cols.some((c) => c.name === 'test_type')) {
+    db.exec("ALTER TABLE inbox_items ADD COLUMN test_type TEXT NOT NULL DEFAULT ''");
+  }
+  if (!cols.some((c) => c.name === 'test_kind')) {
+    db.exec("ALTER TABLE inbox_items ADD COLUMN test_kind TEXT NOT NULL DEFAULT ''");
+  }
+  if (!cols.some((c) => c.name === 'deep_link')) {
+    db.exec("ALTER TABLE inbox_items ADD COLUMN deep_link TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 /**

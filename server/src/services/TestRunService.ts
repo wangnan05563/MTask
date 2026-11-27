@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
+import { notifyTestEvent } from './TestNotificationService'; // T06486：run 失败站内信（按 testType 隔离）
 
 export type TerminalRunStatus = 'passed' | 'failed' | 'blocked' | 'aborted';
 export type NodeHealth = 'untested' | 'green' | 'red' | 'flaky' | 'stale';
@@ -166,6 +167,19 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
   });
   const result = tx();
   emitTestChange('runs', input.testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
+  if (input.status === 'failed') {
+    const task = db.prepare('SELECT task_no,title FROM tasks WHERE id = ?').get(run.task_id) as { task_no?: string; title?: string } | undefined;
+    notifyTestEvent({
+      kind: 'test.run.failed',
+      testType: input.testType,
+      entityId: runId,
+      projectId: run.project_id,
+      title: `${task?.task_no ?? run.task_id} 测试运行失败`,
+      body: `${task?.title ?? ''}${task?.title ? ' · ' : ''}${input.summary ?? '运行收口为 failed'}`,
+      deepLink: `/test-runs/${encodeURIComponent(runId)}?testType=${input.testType}&dimension=project&projectId=${encodeURIComponent(run.project_id)}`,
+      severity: 'danger',
+    });
+  }
   return { runId, status: input.status, alreadyFinished: false, ...result };
 }
 

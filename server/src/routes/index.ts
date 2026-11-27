@@ -974,7 +974,9 @@ api.get('/search', (req, res) => {
     const q = scalarText(req.query.q ?? '').slice(0, 200);
     const limit = Math.min(25, Math.max(1, Math.floor(Number(req.query.limit) || 10)));
     const types = parseSearchTypes(req.query.type);
-    res.json(new GlobalSearchService().search(q, { limit, types }));
+    // T06486（AC-43）：测试 Run 搜索严格按 testType 隔离，非法值回落 ui。
+    const testType = req.query.testType === 'performance' ? 'performance' : 'ui';
+    res.json(new GlobalSearchService().search(q, { limit, types, testType }));
   } catch (e) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
   }

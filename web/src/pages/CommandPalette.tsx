@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CornerDownLeft, Search } from 'lucide-react';
 import { api, type Prompt, type SearchHit, type SearchOutOfSight, type SearchResponse } from '../api/client';
+import { openTestDeepLink } from '../ui/testDeepLink'; // T06486：测试 Run 搜索结果深链到运行详情
 import { focusTaskByNo } from '../ui/focusTask'; // T02162：对齐通知中心：点击任务走同一套「解析→写键→派发 mtaskFocusTask→开抽屉」定位逻辑
 import { focusExecSession } from '../ui/focusExecSession'; // T06296：Run 命中后直达执行会话卡片
 import { loadProjectList, ProjectListHint, useProjectList } from '../ui/projectList'; // T02201：项目取数走统一容错层
@@ -85,6 +86,15 @@ function buildSearchItems(hits: readonly SearchHit[], onNavigate: (tab: Tab) => 
         hint: hit.subtitle || '打开任务',
         snippet: hit.snippet,
         action: () => { void focusTaskByNo(hit.taskNo ?? hit.title, 'notice'); },
+      };
+    }
+    if (hit.source === 'test_run') {
+      return {
+        group: 'Run',
+        label: hit.title,
+        hint: `${hit.subtitle || '测试运行'}${hit.testType === 'performance' ? ' · 性能' : ' · UI'}`,
+        snippet: hit.snippet,
+        action: () => { openTestDeepLink({ tab: 'test-run-detail', runId: hit.id }); },
       };
     }
     if (hit.source === 'exec_session') {

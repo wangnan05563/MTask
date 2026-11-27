@@ -21,7 +21,7 @@ import { compileTaskQuery, parseTaskQuery, TaskQuerySyntaxError, type TaskQueryN
  */
 
 export type SearchHitType = 'task' | 'run';
-export type SearchHitSource = 'task' | 'agent_run' | 'exec_session';
+export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run';
 export type SearchMatch = 'exact' | 'prefix' | 'contains' | 'recent';
 
 export interface SearchHit {
@@ -37,6 +37,8 @@ export interface SearchHit {
   readonly projectName: string;
   readonly updatedAt: string | null;
   readonly source: SearchHitSource;
+  /** T06486：测试类实体的类型维度（ui/performance），任务/Run 为空。 */
+  readonly testType?: 'ui' | 'performance' | null;
   readonly match: SearchMatch;
   readonly score: number;
 }
@@ -74,6 +76,8 @@ export interface SearchOptions {
   readonly limit?: number;
   /** 外部显式指定对象组；与查询里的 type: 同时存在时取交集。 */
   readonly types?: readonly SearchHitType[];
+  /** T06486：测试 Run 搜索类型上下文，缺省 ui；不同时索引另一类型。 */
+  readonly testType?: 'ui' | 'performance';
 }
 
 interface ParsedInput {
@@ -108,6 +112,24 @@ interface NativeRunRawRow {
   updated_at: string;
   legacy_source: string;
   legacy_ref: string;
+  task_no: string | null;
+  task_title: string | null;
+  project_id: string | null;
+  project_name: string | null;
+}
+
+interface TestRunRawRow {
+  id: string;
+  status: string;
+  phase: string | null;
+  progress: number | null;
+  summary: string | null;
+  error_code: string | null;
+  platform: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  task_id: string | null;
+  test_type: 'ui' | 'performance';
   task_no: string | null;
   task_title: string | null;
   project_id: string | null;
@@ -291,6 +313,10 @@ export class GlobalSearchService {
     const taskIdsForRun = taskRows.slice(0, 12).map((r) => r.id);
     const native = types.includes('run') ? this.searchNativeRuns(input.q, limit) : { total: 0, rows: [] };
     const exec = types.includes('run') ? this.searchExecSessions(input.q, taskIdsForRun, limit) : { total: 0, rows: [] };
+    // T06486：测试 Run 并入 run 组，严格按 testType 取数；已沉淀/归档项目由 SQL 排除。
+    const testRuns = types.includes('run')
+      ? this.searchTestRuns(input.q, options.testType ?? 'ui', limit)
+      : { total: 0, rows: [] as TestRunRawRow[] };
 
     const nativeHits = native.rows.map((r) => this.nativeHit(r, input.q));
     const nativeLegacyRefs = new Set(
@@ -299,6 +325,7 @@ export class GlobalSearchService {
         .map((r) => r.legacy_ref),
     );
     const execHits = this.execHits(exec.rows, input.q, nativeLegacyRefs);
+    const testHits = testRuns.rows.map((r) => this.testRunHit(r, input.q));
 
     const groups: SearchGroup[] = [];
     if (types.includes('task')) {
@@ -310,8 +337,8 @@ export class GlobalSearchService {
       });
     }
     if (types.includes('run')) {
-      const items = [...nativeHits, ...execHits].sort((a, b) => a.score - b.score || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, limit);
-      groups.push({ type: 'run', label: TYPE_LABEL.run, total: native.total + exec.total, items });
+      const items = [...nativeHits, ...execHits, ...testHits].sort((a, b) => a.score - b.score || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, limit);
+      groups.push({ type: 'run', label: TYPE_LABEL.run, total: native.total + exec.total + testRuns.total, items });
     }
 
     const outOfSight = types.includes('task') && input.q
@@ -436,6 +463,35 @@ export class GlobalSearchService {
     };
   }
 
+  /** T06486（AC-43/L-09）：测试 Run 仅索引活跃项目、且严格匹配 testType；沉淀/归档/purged 项目不进全局索引。 */
+  private searchTestRuns(q: string, testType: 'ui' | 'performance', limit: number): { total: number; rows: TestRunRawRow[] } {
+    const where: string[] = [
+      'r.test_type = ?',
+      "EXISTS (SELECT 1 FROM projects pj WHERE pj.id = r.project_id AND COALESCE(pj.history_at,'') = '' AND pj.archived = 0)",
+    ];
+    const values: unknown[] = [testType];
+    if (q.trim()) {
+      const pattern = likeContains(q);
+      where.push(String.raw`(r.id LIKE ? ESCAPE '\' OR COALESCE(t.task_no,'') LIKE ? ESCAPE '\'
+        OR COALESCE(t.title,'') LIKE ? ESCAPE '\' OR COALESCE(r.summary,'') LIKE ? ESCAPE '\' OR COALESCE(r.error_code,'') LIKE ? ESCAPE '\')`);
+      values.push(pattern, pattern, pattern, pattern, pattern);
+    }
+    const whereSql = where.join(' AND ');
+    const total = (this.db.prepare(`
+      SELECT COUNT(*) AS c FROM test_runs r LEFT JOIN tasks t ON t.id = r.task_id WHERE ${whereSql}
+    `).get(...values) as { c: number }).c;
+    const rows = this.db.prepare(`
+      SELECT r.id, r.status, r.phase, r.progress, r.summary, r.error_code, r.platform, r.created_at, r.updated_at,
+             r.task_id, r.test_type, t.task_no, t.title AS task_title, t.project_id, p.name AS project_name
+        FROM test_runs r
+        LEFT JOIN tasks t ON t.id = r.task_id
+        LEFT JOIN projects p ON p.id = r.project_id
+       WHERE ${whereSql}
+       ORDER BY r.created_at DESC LIMIT ?
+    `).all(...values, limit) as TestRunRawRow[];
+    return { total, rows };
+  }
+
   private searchNativeRuns(q: string, limit: number): { total: number; rows: NativeRunRawRow[] } {
     if (!this.hasTable('agent_runs')) return { total: 0, rows: [] };
     const where: string[] = [];
@@ -543,6 +599,29 @@ export class GlobalSearchService {
       projectName: r.project_name ?? '',
       updatedAt: r.updated_at,
       source: 'task',
+      match,
+      score,
+    };
+  }
+
+  private testRunHit(r: TestRunRawRow, q: string): SearchHit {
+    const title = `${r.task_no ? `${r.task_no} ` : ''}${r.task_title ?? ''}`.trim() || `测试运行 ${r.id.slice(0, 8)}`;
+    const { match, score } = runMatch(r.id, null, title, q);
+    const statusLabel = RUN_STATUS_LABEL[r.status] ?? r.status;
+    return {
+      type: 'run',
+      id: r.id,
+      title,
+      subtitle: [r.project_name ?? '未分配项目', r.test_type === 'performance' ? '性能测试' : 'UI 自动化', statusLabel, r.platform].filter(Boolean).join(' · '),
+      snippet: r.summary || (r.error_code ? `错误码：${r.error_code}` : `测试运行 ${r.phase ?? ''}`),
+      status: r.status,
+      taskId: r.task_id,
+      taskNo: r.task_no,
+      projectId: r.project_id,
+      projectName: r.project_name ?? '',
+      source: 'test_run',
+      testType: r.test_type,
+      updatedAt: r.updated_at ?? r.created_at,
       match,
       score,
     };

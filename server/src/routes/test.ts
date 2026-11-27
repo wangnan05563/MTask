@@ -48,6 +48,7 @@ import {
 import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../services/TestTaskTemplateService';
 import { listProductScopes, resolveScope } from '../services/TestScopeService';
 import { getTaskMonitor, listRuns, TestMonitorError } from '../services/TestMonitorService';
+import { listTestNotifications } from '../services/TestNotificationService'; // T06486：测试通知按类型隔离
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -472,6 +473,23 @@ testApi.get('/tasks/:taskNo/monitor', (req, res) => {
     res.json({ data: getTaskMonitor(req.params.taskNo, String(req.query.testType ?? '') || undefined) });
   } catch (e) {
     handleError(res, e, 'TEST_500_TASK_MONITOR');
+  }
+});
+
+/** T06486：测试通知列表——testType 严格隔离，另一类型通知不可见。 */
+testApi.get('/notifications', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    res.json({
+      data: listTestNotifications({
+        testType,
+        projectId: String(req.query.projectId ?? '').trim() || undefined,
+        status: String(req.query.status ?? '').trim() || undefined,
+        limit: Number(req.query.limit ?? 50) || 50,
+      }),
+    });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_NOTIFICATIONS');
   }
 });
 
