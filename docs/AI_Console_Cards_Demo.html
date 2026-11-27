@@ -75,8 +75,66 @@
   .group-count{font-size:10px;color:var(--faint);border:1px solid var(--border);border-radius:999px;padding:0 6px;line-height:16px;}
   .group-line{flex:1;height:1px;background:linear-gradient(90deg,var(--border),transparent);}
 
-  .cap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
-  .cap-grid[data-cols="2"]{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .cap-grid{display:grid;grid-template-columns:repeat(3,minmax(220px,1fr));gap:10px;}
+  .cap-grid[data-cols="2"]{grid-template-columns:repeat(2,minmax(220px,1fr));}
+  .cap{min-height:96px;}
+  .cap[data-state="busy"]{border-color:#bfdbfe;background:linear-gradient(135deg,#fff 0%,#f8fbff 100%);}
+  .cap[data-state="error"]{border-color:#fde68a;}
+  .cap[data-state="confirm"]{border-color:#ddd6fe;}
+  .cap[data-active="true"]{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12),0 6px 18px rgba(37,99,235,.10);}
+  .cap:active{transform:translateY(0);}
+  .cap:disabled:hover{transform:none;}
+  .cap:disabled .cap-run{display:none;}
+  .cap-icon[data-tone="governance"]{color:var(--violet);background:#f5f3ff;}
+  .cap-icon[data-tone="free"]{color:#0891b2;background:#ecfeff;}
+  .cap-sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;min-height:30px;}
+  .cap-foot{bottom:8px;}
+  .cap-state-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .cap-run{flex:0 0 auto;}
+  .scenario-wrap{position:relative;}
+  .scenario-menu{
+    position:absolute;right:0;top:calc(100% + 8px);width:250px;padding:6px;background:#fff;
+    border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.14);z-index:40;
+  }
+  .scenario-menu[hidden]{display:none;}
+  .scenario-menu button{
+    width:100%;display:flex;align-items:center;gap:8px;padding:8px;border:0;border-radius:7px;background:#fff;
+    color:var(--text);font-size:12px;text-align:left;cursor:pointer;
+  }
+  .scenario-menu button:hover,.scenario-menu button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);}
+  .scenario-menu small{display:block;margin-top:2px;color:var(--muted);font-size:10px;font-weight:400;}
+  .unavailable-banner{
+    display:flex;align-items:flex-start;gap:8px;margin:0 0 12px;padding:9px 11px;border:1px solid #fde68a;
+    border-radius:9px;background:#fffbeb;color:#92400e;font-size:11px;line-height:1.5;
+  }
+  .unavailable-banner[hidden]{display:none;}
+  .unavailable-banner b{display:block;font-size:12px;}
+  .stream-status{
+    display:flex;align-items:center;gap:7px;margin:0 0 10px;padding:7px 9px;border:1px solid #dbeafe;
+    border-radius:8px;background:var(--accent-soft);color:var(--accent);font-size:11px;
+  }
+  .stream-status .spinner{width:11px;height:11px;border:2px solid #bfdbfe;border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;}
+  .stream-cursor{display:inline-block;width:5px;height:12px;margin-left:2px;vertical-align:-2px;background:var(--accent);animation:blink .8s steps(1) infinite;}
+  .task-error{
+    border:1px solid #fecaca;background:#fef2f2;border-radius:10px;padding:12px;color:#991b1b;font-size:12px;line-height:1.6;
+  }
+  .task-error b{display:block;margin-bottom:4px;}
+  .task-error .mini-btn{margin-top:10px;}
+  .out-meta{max-width:150px;}
+  .con-body{scroll-behavior:smooth;}
+  .tab{position:relative;padding-right:20px;}
+  .tab .t-x{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:14px;height:18px;display:inline-flex;align-items:center;justify-content:center;}
+  .tab:focus-visible,.icon-btn:focus-visible,.ghost-btn:focus-visible,.mini-btn:focus-visible,.seg button:focus-visible,.scenario-menu button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+  .modal-card,.legacy-card{max-height:92vh;display:flex;flex-direction:column;}
+  .modal-body,.legacy-body{overflow:auto;}
+  .modal-foot,.legacy-foot{flex:0 0 auto;}
+  .console.is-fullscreen{position:fixed;inset:0;z-index:55;border-left:0;}
+  .console.is-fullscreen .con-body{max-width:980px;width:100%;margin:0 auto;}
+  .console.is-fullscreen .composer{width:100%;max-width:980px;margin:0 auto;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  @keyframes blink{50%{opacity:0;}}
+
+  /* ---------- 动效 ---------- */
 
   .cap{
     position:relative;overflow:hidden;text-align:left;
@@ -440,6 +498,17 @@
   <div class="scope" title="当前分析范围">
     <span class="dot"></span>AirMirror三期
   </div>
+  <div class="scenario-wrap">
+    <button class="ghost-btn" id="btnScenario" type="button" aria-expanded="false" aria-controls="scenarioMenu" title="切换 DEMO 异常场景">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="#fff"/><circle cx="15" cy="17" r="2" fill="#fff"/></svg>
+      演示场景
+    </button>
+    <div class="scenario-menu" id="scenarioMenu" hidden role="group" aria-label="演示场景">
+      <button type="button" data-scenario="normal" aria-pressed="true">正常流程<small>所有能力可用，模拟流式分析</small></button>
+      <button type="button" data-scenario="unavailable" aria-pressed="false">AI 不可用<small>7 张卡禁用并显示原因</small></button>
+      <button type="button" data-scenario="error" aria-pressed="false">下次分析失败<small>演示失败态与点击重试</small></button>
+    </div>
+  </div>
   <button class="ghost-btn" id="btnLegacy" type="button" title="查看改造前的操作路径">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
     改造前
@@ -457,6 +526,10 @@
       <span class="section-title">AI 分析能力</span>
       <span class="section-count" id="capCount">7 项</span>
       <span class="section-hint">点卡片直接开始 <span class="kbd">Enter</span></span>
+    </div>
+    <div class="unavailable-banner" id="unavailableBanner" role="status" hidden>
+      <span aria-hidden="true">!</span>
+      <span><b>AI 分析暂不可用</b>未配置可用模型服务，请先前往 AI 配置检查工具状态。能力卡不会发起请求。</span>
     </div>
 
     <div id="capGroups"></div>
@@ -529,7 +602,7 @@
 
     <div class="composer" id="composer" hidden>
       <div class="box">
-        <textarea id="customInput" placeholder="用自己的问题直接提问，例如「本周有哪些可能延期的任务？」" aria-label="自定义提问"></textarea>
+        <textarea id="customInput" rows="3" placeholder="用自己的问题直接提问，例如「本周有哪些可能延期的任务？」" aria-label="自定义提问"></textarea>
         <div class="row">
           <span class="tip">直接对话，不套用模板；Enter 发送，Shift+Enter 换行</span>
           <span class="grow"></span>
@@ -592,7 +665,7 @@
 <div class="drawer" id="acDrawer" data-open="false" role="dialog" aria-modal="true" aria-label="验收标准对照">
   <div class="drawer-head">
     <h3>验收对照</h3>
-    <span class="sub">PRD §9 · 20 条</span>
+    <span class="sub">PRD §9 · 25 条</span>
     <span class="grow"></span>
     <button class="icon-btn" id="btnACClose" type="button" aria-label="关闭">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -744,8 +817,10 @@
   const toastWrap = $('#toastWrap');
 
   let period = 'week';
-  let state = { running:null, tasks:[], activeId:'__report__' };
+  let scenario = 'normal';
+  let state = { tasks:[], activeId:'__report__' };
   let seq = 0;
+  const taskTimers = new Map();
 
   /* ============ 渲染卡片 ============ */
   function iconSvg(key){
@@ -758,15 +833,15 @@
       return '<div class="group" data-group="' + g.key + '">' +
         '<div class="group-head"><span class="group-name">' + g.name + '</span>' +
         '<span class="group-count">' + items.length + '</span><span class="group-line"></span></div>' +
-        '<div class="cap-grid" role="list">' + items.map(capHtml).join('') + '</div>' +
+        '<div class="cap-grid" role="group" aria-label="' + g.name + '">' + items.map(capHtml).join('') + '</div>' +
       '</div>';
     }).join('');
   }
 
   function capHtml(c){
     const periodBadge = c.usesPeriod ? '<span class="period-badge" data-period-badge>' + PERIOD_LABEL[period] + '</span>' : '';
-    return '<button class="cap" type="button" role="listitem" data-key="' + c.key + '" data-state="idle" aria-label="' + c.label + '：' + c.sub + '">' +
-      '<span class="cap-icon">' + iconSvg(c.key) + '</span>' +
+    return '<button class="cap" type="button" data-key="' + c.key + '" data-state="idle" aria-label="' + c.label + '：' + c.sub + '">' +
+      '<span class="cap-icon" data-tone="' + c.group + '">' + iconSvg(c.key) + '</span>' +
       '<span class="cap-body">' +
         '<span class="cap-name"><span class="cap-name-text">' + c.label + '</span>' + periodBadge + '</span>' +
         '<span class="cap-sub">' + c.sub + '</span>' +
@@ -792,17 +867,30 @@
   }
 
   function syncFromTasks(){
-    // 卡片状态只从 tasks 派生（PRD FR-03）
     CAPS.forEach(c => {
-      const list = state.tasks.filter(t => t.category === c.key);
+      const list = state.tasks.filter(t => t.category === c.key).sort((a,b)=>b.startAt-a.startAt);
       const running = list.find(t => t.status === 'busy');
-      const done = list.filter(t => t.status === 'done').sort((a,b)=>b.startAt-a.startAt)[0];
-      const err = list.find(t => t.status === 'error');
-      if (running) setCardState(c.key, 'busy', '分析中 · ' + elapsed(running.startAt));
-      else if (err) setCardState(c.key, 'error', '失败 · 点击重试');
-      else if (done) setCardState(c.key, 'done', ago(done.startAt) + '完成');
+      const latest = list[0];
+      const card = cardOf(c.key);
+      if (card) {
+        card.disabled = scenario === 'unavailable';
+        card.setAttribute('aria-disabled', card.disabled ? 'true' : 'false');
+      }
+      if (scenario === 'unavailable') setCardState(c.key, 'idle', '暂不可用');
+      else if (running) setCardState(c.key, 'busy', '分析中 · ' + elapsed(running.startAt));
+      else if (latest?.status === 'error') setCardState(c.key, 'error', '失败 · 点击重试');
+      else if (latest?.cleanState === 'confirm') setCardState(c.key, 'confirm', '待确认 · 清洗方案');
+      else if (latest?.cleanState === 'merged') setCardState(c.key, 'done', '已合并 ' + latest.mergedCount + ' 组');
+      else if (latest?.status === 'done') setCardState(c.key, 'done', ago(latest.endAt || latest.startAt) + '完成');
       else setCardState(c.key, 'idle', '待命');
     });
+  }
+
+  function syncActive(){
+    const task = state.tasks.find(t => t.id === state.activeId);
+    cards().forEach(c => c.dataset.active = task && c.dataset.key === task.category ? 'true' : 'false');
+    if (task) setChip(task.status, task.category === 'custom' ? '自定义提问' : task.title);
+    else setChip('idle', '待命');
   }
 
   function setChip(s, label){
@@ -853,11 +941,14 @@
       el.dataset.active = state.activeId === t.id ? 'true' : 'false';
       el.setAttribute('role','tab');
       el.setAttribute('aria-selected', state.activeId === t.id ? 'true' : 'false');
-      el.title = t.title;
-      el.innerHTML = '<span class="t-dot"></span><span class="t-label">' + escapeHtml(t.title) + '</span><span class="t-x" role="button" aria-label="关闭任务">×</span>';
+      el.title = t.title + '（Delete 关闭）';
+      el.innerHTML = '<span class="t-dot"></span><span class="t-label">' + escapeHtml(t.title) + '</span><span class="t-x" aria-hidden="true">×</span>';
       el.addEventListener('click', (e) => {
         if (e.target.closest('.t-x')) { e.stopPropagation(); closeTask(t.id); return; }
         selectTab(t.id);
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeTask(t.id); }
       });
       tabsEl.appendChild(el);
     });
@@ -868,14 +959,23 @@
     renderTabs();
     if (id === '__report__') {
       renderReportTab();
+      syncActive();
       return;
     }
     const t = state.tasks.find(x => x.id === id);
     if (t) renderTask(t);
+    syncActive();
+  }
+
+  function clearTaskTimers(id){
+    const timers = taskTimers.get(id) || [];
+    timers.forEach(clearTimeout);
+    taskTimers.delete(id);
   }
 
   function closeTask(id){
     const idx = state.tasks.findIndex(t => t.id === id);
+    clearTaskTimers(id);
     state.tasks = state.tasks.filter(t => t.id !== id);
     if (state.activeId === id) {
       const next = state.tasks[idx] || state.tasks[idx - 1] || null;
@@ -911,54 +1011,54 @@
     clearOut();
     const head = document.createElement('div');
     head.className = 'out-head';
-    head.innerHTML = '<h2>' + escapeHtml(t.title) + '</h2><div class="out-meta">' +
-      (t.status === 'busy' ? '运行中 · <span class="live-elapsed">' + elapsed(t.startAt) + '</span>' : '完成 · ' + ago(t.startAt)) +
-      '<br/>' + PERIOD_LABEL[t.period || period] + ' · ' + escapeHtml(t.model) + '</div>';
+    const meta = t.status === 'busy' ? '运行中 · <span class="live-elapsed">' + elapsed(t.startAt) + '</span>' :
+      t.status === 'error' ? '执行失败' : '完成 · ' + ago(t.endAt || t.startAt);
+    const scope = t.period ? PERIOD_LABEL[t.period] + ' · AirMirror三期' : '全量任务 · 不按周期';
+    head.innerHTML = '<h2>' + escapeHtml(t.title) + '</h2><div class="out-meta">' + meta +
+      '<br/>' + scope + '<br/>' + escapeHtml(t.model) + '</div>';
     conBody.appendChild(head);
 
     if (t.status === 'busy') {
-      const typing = document.createElement('div');
-      typing.className = 'typing';
-      typing.innerHTML = '正在分析 <i></i><i></i><i></i>';
-      conBody.appendChild(typing);
+      const status = document.createElement('div');
+      status.className = 'stream-status';
+      status.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>正在分析，结果将逐段显示…</span>';
+      conBody.appendChild(status);
+      const lines = document.createElement('div');
+      lines.className = 'out-lines';
+      lines.id = 'streamLines';
+      conBody.appendChild(lines);
+      appendStreamRows(t, lines);
       return;
     }
     if (t.status === 'error') {
       const err = document.createElement('div');
-      err.className = 'ln';
-      err.innerHTML = '<p><span class="pill high">失败</span>分析任务执行失败：模型服务超时。可点击左侧卡片重试。</p>';
+      err.className = 'task-error';
+      err.setAttribute('role', 'alert');
+      err.innerHTML = '<b>分析任务执行失败</b>模型服务超时，本次未产生结果。任务数据未被修改。' +
+        '<br/><button class="mini-btn" type="button" data-act="retry">重新分析</button>';
       conBody.appendChild(err);
+      $('[data-act="retry"]', err).addEventListener('click', () => retryTask(t));
       return;
     }
 
-    // 已完成：逐行浮现
     const lines = document.createElement('div');
     lines.className = 'out-lines';
     conBody.appendChild(lines);
+    const rows = t.answer || OUTPUT[t.category] || [];
+    rows.forEach((html, i) => appendLine(lines, html, i));
 
-    const rows = OUTPUT[t.category] || [];
-    rows.forEach((html, i) => {
-      const el = document.createElement('div');
-      el.className = 'ln';
-      el.style.animationDelay = (i * 70) + 'ms';
-      el.innerHTML = html;
-      lines.appendChild(el);
-    });
-
-    // 清洗：附「生成清洗方案」
-    if (t.category === 'clean' && !t.cleanOpened) {
+    if (t.category === 'clean') {
       const foot = document.createElement('div');
       foot.className = 'out-foot';
+      const action = t.cleanState === 'merged' ? '<span class="ok">已合并 ' + t.mergedCount + ' 组</span>' :
+        '<button class="mini-btn primary" type="button" data-act="clean">' + (t.cleanOpened ? '查看清洗方案' : '生成清洗方案') + '</button>';
       foot.innerHTML = '<span class="ok">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg>分析完成</span>' +
-        '<span class="grow"></span>' +
-        '<button class="mini-btn" type="button" data-act="preview">预览</button>' +
-        '<button class="mini-btn primary" type="button" data-act="clean">生成清洗方案</button>';
+        '<span class="grow"></span><button class="mini-btn" type="button" data-act="preview">预览</button>' +
+        '<button class="mini-btn" type="button" data-act="restart">重新分析</button>' + action;
       conBody.appendChild(foot);
-      $('[data-act="clean"]', foot).addEventListener('click', () => {
-        t.cleanOpened = true;
-        openClean();
-      });
+      $('[data-act="clean"]', foot)?.addEventListener('click', () => { t.cleanOpened = true; openClean(t); });
+      $('[data-act="restart"]', foot).addEventListener('click', () => retryTask(t));
     } else {
       const foot = document.createElement('div');
       foot.className = 'out-foot';
@@ -966,17 +1066,84 @@
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg>分析完成</span>' +
         '<span class="grow"></span>' +
         '<button class="mini-btn" type="button" data-act="preview">预览</button>' +
-        '<button class="mini-btn" type="button" data-act="save">转存需求</button>';
+        '<button class="mini-btn" type="button" data-act="save">转存需求</button>' +
+        '<button class="mini-btn" type="button" data-act="restart">重新分析</button>';
       conBody.appendChild(foot);
       $('[data-act="save"]', foot).addEventListener('click', () => toast('演示：转存入口保持现状（未实现）'));
       $('[data-act="preview"]', foot).addEventListener('click', () => toast('演示：预览弹层保持现状（未实现）'));
+      $('[data-act="restart"]', foot).addEventListener('click', () => retryTask(t));
     }
+  }
+
+  function appendLine(lines, html, index){
+    const el = document.createElement('div');
+    el.className = 'ln';
+    el.style.animationDelay = Math.min(index * 45, 180) + 'ms';
+    el.innerHTML = html;
+    lines.appendChild(el);
+  }
+
+  function appendStreamRows(t, lines){
+    const rows = t.answer || OUTPUT[t.category] || [];
+    const count = Math.min(t.streamed || 0, rows.length);
+    if (lines.children.length >= count) return;
+    while (lines.children.length < count) appendLine(lines, rows[lines.children.length], lines.children.length);
+    if (count > 0 && count === rows.length) {
+      const cursor = document.createElement('span');
+      cursor.className = 'stream-cursor';
+      cursor.setAttribute('aria-label', '正在生成');
+      lines.lastElementChild.appendChild(cursor);
+    }
+  }
+
+  function finishTask(t){
+    if (!state.tasks.some(x => x.id === t.id)) return;
+    t.status = 'done';
+    t.endAt = Date.now();
+    t.streamed = (t.answer || OUTPUT[t.category] || []).length;
+    clearTaskTimers(t.id);
+    renderTabs();
+    if (state.activeId === t.id) renderTask(t);
+    syncFromTasks();
+    syncActive();
+    toast('「' + t.title + '」分析完成');
+  }
+
+  function failTask(t){
+    if (!state.tasks.some(x => x.id === t.id)) return;
+    t.status = 'error';
+    t.endAt = Date.now();
+    clearTaskTimers(t.id);
+    renderTabs();
+    if (state.activeId === t.id) renderTask(t);
+    syncFromTasks();
+    syncActive();
+    toast('「' + t.title + '」分析失败，可点击卡片重试');
+  }
+
+  function scheduleTask(t, delay, fn){
+    const timer = setTimeout(fn, delay);
+    taskTimers.set(t.id, [...(taskTimers.get(t.id) || []), timer]);
+  }
+
+  function streamTask(t){
+    const rows = t.answer || OUTPUT[t.category] || [];
+    const total = t.category === 'clean' ? 4200 : 3200;
+    const step = Math.max(160, Math.floor(total / Math.max(rows.length, 1)));
+    rows.forEach((_, i) => scheduleTask(t, step * (i + 1), () => {
+      if (t.status !== 'busy') return;
+      t.streamed = i + 1;
+      const lines = $('#streamLines');
+      if (state.activeId === t.id && lines) appendStreamRows(t, lines);
+      if (i === rows.length - 1) scheduleTask(t, 220, () => finishTask(t));
+    }));
   }
 
   /* ============ 点击能力卡 ============ */
   function runCap(key){
     const cap = CAPS.find(c => c.key === key);
     if (!cap) return;
+    if (scenario === 'unavailable') { toast('AI 分析暂不可用，请先检查模型配置'); return; }
     const card = cardOf(key);
     if (card) {
       const r = document.createElement('span');
@@ -1004,9 +1171,9 @@
       return;
     }
 
-    const done = state.tasks.filter(t => t.category === key && t.status === 'done').sort((a,b)=>b.startAt-a.startAt)[0];
-    if (done) {
-      selectTab(done.id);
+    const latest = state.tasks.filter(t => t.category === key).sort((a,b)=>b.startAt-a.startAt)[0];
+    if (latest?.status === 'done') {
+      selectTab(latest.id);
       toast('已打开最近一次结果，未重新运行');
       return;
     }
@@ -1014,7 +1181,7 @@
     startTask(cap, cap.label);
   }
 
-  function startTask(cap, title, customText){
+  function startTask(cap, title, customText, answer){
     const id = 't' + (++seq);
     const task = {
       id,
@@ -1024,7 +1191,12 @@
       startAt: Date.now(),
       period: cap.usesPeriod ? period : null,
       model: 'agnes-3.0-flash',
-      customText: customText || ''
+      customText: customText || '',
+      answer: answer || null,
+      streamed: 0,
+      cleanState: cap.key === 'clean' ? 'analyzed' : null,
+      cleanOpened: false,
+      mergedCount: 0
     };
     state.tasks.push(task);
     state.activeId = id;
@@ -1034,19 +1206,23 @@
     renderTabs();
     renderTask(task);
     syncFromTasks();
-    setChip('busy', cap.label);
-    cards().forEach(c => c.dataset.active = c.dataset.key === cap.key ? 'true' : 'false');
+    syncActive();
 
-    // 模拟耗时：一键 3.2s；清洗 4.2s
-    const dur = cap.key === 'clean' ? 4200 : 3200;
-    setTimeout(() => {
-      task.status = 'done';
-      renderTabs();
-      if (state.activeId === id) renderTask(task);
-      syncFromTasks();
-      setChip('done', cap.label);
-      toast('「' + cap.label + '」分析完成');
-    }, dur);
+    if (scenario === 'error') {
+      scenario = 'normal';
+      updateScenarioUi();
+      scheduleTask(task, 900, () => failTask(task));
+      return;
+    }
+    streamTask(task);
+  }
+
+  function retryTask(t){
+    if (scenario === 'unavailable') { toast('AI 分析暂不可用，请先检查模型配置'); return; }
+    const cap = CAPS.find(c => c.key === t.category);
+    clearTaskTimers(t.id);
+    state.tasks = state.tasks.filter(x => x.id !== t.id);
+    startTask(cap, t.title, t.customText, t.answer);
   }
 
   /* ============ 自定义提问 ============ */
@@ -1061,7 +1237,7 @@
     }
     if (e.key === 'Escape') {
       composer.hidden = true;
-      setChip(state.running ? 'busy' : 'idle', '待命');
+      syncActive();
     }
   });
   sendBtn.addEventListener('click', sendCustom);
@@ -1069,30 +1245,9 @@
   function sendCustom(){
     const q = customInput.value.trim();
     if (!q) { toast('请先输入问题'); return; }
+    if (scenario === 'unavailable') { toast('AI 分析暂不可用，请先检查模型配置'); return; }
     const cap = CAPS.find(c => c.key === 'custom');
-    const id = 't' + (++seq);
-    const task = {
-      id, category:'custom', title:'自定义：' + q.slice(0, 18),
-      status:'busy', startAt:Date.now(), period:null, model:'agnes-3.0-flash', customText:q
-    };
-    state.tasks.push(task);
-    state.activeId = id;
-    composer.hidden = true;
-    customInput.value = '';
-    updateSend();
-    renderTabs();
-    renderTask(task);
-    syncFromTasks();
-    setChip('busy', '自定义提问');
-    setTimeout(() => {
-      task.status = 'done';
-      // 覆盖输出内容为真实问题的回答（用自定义模板）
-      OUTPUT.custom = CUSTOM_ANSWER(q);
-      renderTabs();
-      if (state.activeId === id) renderTask(task);
-      syncFromTasks();
-      setChip('done', '自定义提问');
-    }, 2600);
+    startTask(cap, '自定义：' + q.slice(0, 18), q, CUSTOM_ANSWER(q));
   }
 
   /* ============ 事件：卡片 ============ */
@@ -1119,19 +1274,51 @@
     });
   });
 
+  /* ============ 场景切换 ============ */
+  const scenarioMenu = $('#scenarioMenu');
+  const btnScenario = $('#btnScenario');
+  function closeScenarioMenu(){
+    scenarioMenu.hidden = true;
+    btnScenario.setAttribute('aria-expanded', 'false');
+  }
+  function updateScenarioUi(){
+    $('#unavailableBanner').hidden = scenario !== 'unavailable';
+    scenarioMenu.querySelectorAll('[data-scenario]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scenario === scenario ? 'true' : 'false'));
+    btnScenario.title = scenario === 'normal' ? '切换 DEMO 异常场景' : scenario === 'unavailable' ? '当前场景：AI 不可用' : '当前场景：下次分析失败';
+    syncFromTasks();
+  }
+  btnScenario.addEventListener('click', () => {
+    scenarioMenu.hidden = !scenarioMenu.hidden;
+    btnScenario.setAttribute('aria-expanded', String(!scenarioMenu.hidden));
+  });
+  scenarioMenu.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-scenario]');
+    if (!btn) return;
+    scenario = btn.dataset.scenario;
+    updateScenarioUi();
+    closeScenarioMenu();
+    toast(scenario === 'normal' ? '已切换为正常流程' : scenario === 'unavailable' ? '已模拟 AI 不可用，7 张卡已禁用' : '下一次分析将模拟失败');
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.scenario-wrap')) closeScenarioMenu(); });
+
   /* ============ 重置 / 全屏 ============ */
   $('#btnReset').addEventListener('click', () => {
+    state.tasks.forEach(t => clearTaskTimers(t.id));
     state.tasks = [];
     state.activeId = '__report__';
     composer.hidden = true;
     renderTabs();
     renderReportTab();
     syncFromTasks();
-    cards().forEach(c => c.dataset.active = 'false');
-    setChip('idle', '待命');
+    syncActive();
     toast('已重置（演示：清空任务与卡片状态）');
   });
-  $('#btnFull').addEventListener('click', () => toast('演示：全屏切换沿用现有实现'));
+  const consoleEl = $('.console');
+  $('#btnFull').addEventListener('click', () => {
+    const full = consoleEl.classList.toggle('is-fullscreen');
+    $('#btnFull').setAttribute('aria-pressed', String(full));
+    $('#btnFull').title = full ? '还原并排布局' : '全屏展示 AI 控制台';
+  });
 
   /* ============ 功能卡折叠 ============ */
   const fnHead = $('#fnHead');
@@ -1146,29 +1333,76 @@
   fnHead.addEventListener('click', toggleFn);
   fnHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFn(); } });
 
+  /* ============ 键盘与焦点管理 ============ */
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!scenarioMenu.hidden) { closeScenarioMenu(); btnScenario.focus(); }
+      if (cleanModal.dataset.open === 'true') closeClean(false);
+      if (legacyMask.dataset.open === 'true') closeLegacy();
+      if (acDrawer.dataset.open === 'true') closeAc();
+      if (consoleEl.classList.contains('is-fullscreen')) {
+        consoleEl.classList.remove('is-fullscreen');
+        $('#btnFull').setAttribute('aria-pressed', 'false');
+      }
+    }
+    if (e.key !== 'Tab') return;
+    const dialog = cleanModal.dataset.open === 'true' ? cleanModal :
+      legacyMask.dataset.open === 'true' ? legacyMask : acDrawer.dataset.open === 'true' ? acDrawer : null;
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]'))
+      .filter(el => el.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
   /* ============ 改造前对照 ============ */
   const legacyMask = $('#legacyMask');
-  $('#btnLegacy').addEventListener('click', () => legacyMask.dataset.open = 'true');
-  $('#btnLegacyClose').addEventListener('click', () => legacyMask.dataset.open = 'false');
-  $('#btnLegacyBack').addEventListener('click', () => legacyMask.dataset.open = 'false');
-  legacyMask.addEventListener('click', (e) => { if (e.target === legacyMask) legacyMask.dataset.open = 'false'; });
+  function closeLegacy(){ legacyMask.dataset.open = 'false'; $('#btnLegacy').focus(); }
+  $('#btnLegacy').addEventListener('click', () => { legacyMask.dataset.open = 'true'; $('#btnLegacyClose').focus(); });
+  $('#btnLegacyClose').addEventListener('click', closeLegacy);
+  $('#btnLegacyBack').addEventListener('click', closeLegacy);
+  legacyMask.addEventListener('click', (e) => { if (e.target === legacyMask) closeLegacy(); });
 
   /* ============ 清洗弹窗 ============ */
   const cleanModal = $('#cleanModal');
-  function openClean(){
+  let cleanTask = null;
+  let lastFocus = null;
+  function openClean(t){
+    cleanTask = t;
+    t.cleanState = 'confirm';
+    lastFocus = document.activeElement;
     cleanModal.dataset.open = 'true';
-    setCardState('clean', 'confirm', '待确认 · 清洗方案');
+    syncFromTasks();
+    $('#btnCleanClose').focus();
   }
-  function closeClean(){ cleanModal.dataset.open = 'false'; }
-  $('#btnCleanClose').addEventListener('click', () => { closeClean(); setCardState('clean', 'done', '分析完成 · 未合并'); });
-  $('#btnCleanCancel').addEventListener('click', () => { closeClean(); setCardState('clean', 'done', '分析完成 · 未合并'); toast('已取消，未修改任何任务'); });
+  function closeClean(merged){
+    if (!cleanTask) return;
+    cleanModal.dataset.open = 'false';
+    cleanTask.cleanState = merged ? 'merged' : 'analyzed';
+    if (merged) cleanTask.mergedCount = cleanModal.querySelectorAll('input[type="checkbox"]:checked').length;
+    syncFromTasks();
+    if (state.activeId === cleanTask.id) renderTask(cleanTask);
+    if (lastFocus?.isConnected) lastFocus.focus();
+    else cardOf(cleanTask?.category || 'clean')?.focus();
+    cleanTask = null;
+  }
+  $('#btnCleanClose').addEventListener('click', () => { closeClean(false); toast('已关闭，未修改任何任务'); });
+  $('#btnCleanCancel').addEventListener('click', () => { closeClean(false); toast('已取消，未修改任何任务'); });
   $('#btnCleanOk').addEventListener('click', () => {
     const n = cleanModal.querySelectorAll('input[type="checkbox"]:checked').length;
-    closeClean();
+    closeClean(true);
     toast('已合并 ' + n + ' 组（演示：静默模拟写入）');
-    setCardState('clean', 'done', '已合并 ' + n + ' 组');
   });
-  cleanModal.addEventListener('click', (e) => { if (e.target === cleanModal) closeClean(); });
+  cleanModal.addEventListener('click', (e) => { if (e.target === cleanModal) closeClean(false); });
+  cleanModal.addEventListener('change', (e) => {
+    if (e.target.matches('input[type="checkbox"]')) {
+      const n = cleanModal.querySelectorAll('input[type="checkbox"]:checked').length;
+      $('#btnCleanOk').textContent = '合并并归档（' + n + ' 组）';
+      $('#btnCleanOk').disabled = n === 0;
+    }
+  });
 
   /* ============ 验收抽屉 ============ */
   const AC = [
@@ -1184,14 +1418,19 @@
     ['AC-10','点击自定义卡展开输入区并聚焦，不发请求','demo'],
     ['AC-11','自定义空输入时发送禁用','demo'],
     ['AC-12','输入后 Enter 发起，tab 标题为「自定义：…」','demo'],
-    ['AC-13','无可用 AI 工具时 7 卡禁用并显示原因','part'],
-    ['AC-14','失败卡显示「失败 · 点击重试」','part'],
+    ['AC-13','AI 不可用时 7 卡禁用并显示原因（演示场景可切换）','demo'],
+    ['AC-14','失败卡显示「失败 · 点击重试」（演示场景可切换）','demo'],
     ['AC-15','键盘 Tab + Enter 触发，焦点环可见','demo'],
-    ['AC-16','减少动效模式下无脉冲/位移','part'],
+    ['AC-16','减少动效模式下无脉冲/位移','demo'],
     ['AC-17','1024px 宽卡区两列、控制台不重叠','demo'],
-    ['AC-18','768px 宽卡区单列横向滚动、控制台全宽在下方','demo'],
-    ['AC-19','11 张功能卡行为不变','part'],
-    ['AC-20','后端零改动、ai-live 与清洗逻辑零改动','na']
+    ['AC-18','768px 宽卡区单列、无横向滚动、控制台全宽在下方','demo'],
+    ['AC-19','11 张功能卡折叠行为保持可用','part'],
+    ['AC-20','后端 / ai-live / clean 确认逻辑零改动','na'],
+    ['AC-21','清洗弹窗焦点循环、Esc/遮罩关闭并归还焦点','demo'],
+    ['AC-22','两个自定义任务并行，回答互不污染','demo'],
+    ['AC-23','后台完成不强切当前 tab、chip 与卡片高亮','demo'],
+    ['AC-24','控制台全屏与 Esc 还原','demo'],
+    ['AC-25','StrictMode 下 effect 重入不重复发起','na']
   ];
   const FLAG = { demo:['演示','demo'], part:['部分','part'], na:['未演示','na'] };
   $('#acBody').innerHTML = '<div class="drawer-group-title">交互与视觉</div>' + AC.map(([id,text,flag]) => {
@@ -1201,9 +1440,9 @@
     '<p class="ac-text" style="color:var(--muted)">「部分」表示 DEMO 只演示了前端表现的一半（如禁用态无真实 AI 配置、响应式只验证两个断点）；「未演示」为纯后端/代码审查项。</p>';
 
   const acDrawer = $('#acDrawer');
-  $('#btnAC').addEventListener('click', () => acDrawer.dataset.open = 'true');
-  $('#btnACClose').addEventListener('click', () => acDrawer.dataset.open = 'false');
-  acDrawer.addEventListener('click', (e) => { /* 抽屉内点击不关闭 */ });
+  function closeAc(){ acDrawer.dataset.open = 'false'; $('#btnAC').focus(); }
+  $('#btnAC').addEventListener('click', () => { acDrawer.dataset.open = 'true'; $('#btnACClose').focus(); });
+  $('#btnACClose').addEventListener('click', closeAc);
 
   /* ============ toast ============ */
   function toast(msg){
