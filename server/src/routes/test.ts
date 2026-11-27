@@ -44,7 +44,7 @@ import {
   TestProtocolError,
 } from '../services/TestProtocolService';
 import type { TestType } from '../domain/testEnums';
-import { abortRun, finishRun, TestRunError, type TerminalRunStatus } from '../services/TestRunService';
+import { abortRun, finishRun, markRunPassed, redispatchRun, TestRunError, type TerminalRunStatus } from '../services/TestRunService';
 import { createIssueFromRun, TestIssueError, updateIssueStatus, type IssueSeverity, type IssueStatus } from '../services/TestIssueService';
 import {
   listBatches,
@@ -151,7 +151,7 @@ function testActionOf(method: string, path: string): TestAction | null {
   if (p.startsWith('/drafts')) return m === 'POST' ? 'draft.create' : 'draft.confirm';
   if (p.includes('/claim')) return 'run.claim';
   if (p.includes('/abort')) return 'run.abort';
-  if (p.includes('/redispatch')) return 'run.redispatch';
+  if (p.includes('/redispatch') || p.includes('/mark-passed')) return 'run.redispatch';
   if (p.includes('/issues')) return m === 'POST' ? 'issue.create' : 'issue.close';
   if (p.includes('/reports') && m === 'POST') return 'report.retry';
   if (p.includes('/purge')) return 'archive.purge';
@@ -723,6 +723,25 @@ testApi.post('/runs/:runId/abort', (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     res.json({ data: abortRun(req.params.runId, testType, String(body.reason ?? '用户中止')) });
   } catch (e) { handleError(res, e, 'TEST_500_RUN_ABORT'); }
+});
+
+/** T06498/FR-MON-07：重派——终止当前非终态 run，任务回 ready 等待重新 claim。 */
+testApi.post('/runs/:runId/redispatch', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json({ data: redispatchRun(req.params.runId, testType, String(body.reason ?? '人工重派')) });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_REDISPATCH'); }
+});
+
+/** T06498/FR-MON-07：人工标记通过（必须给原因），覆盖 failed/aborted 并重算质量门。 */
+testApi.post('/runs/:runId/mark-passed', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const actor = actorOf(req);
+    res.json({ data: markRunPassed(req.params.runId, testType, String(body.reason ?? ''), actor.id) });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_MARK_PASSED'); }
 });
 
 /** 失败运行转缺陷（同一 run+step 幂等；createTask=true 建缺陷任务）。写接口：testType 必填。 */

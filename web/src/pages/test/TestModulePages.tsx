@@ -754,6 +754,8 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   const [reports, setReports] = useState<RunReportRow[]>([]);
   const [reportMsg, setReportMsg] = useState('');
   const [busyReport, setBusyReport] = useState('');
+  const [runMsg, setRunMsg] = useState('');
+  const [busyRun, setBusyRun] = useState('');
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:reports'] });
   useEffect(() => {
     if (!id) return;
@@ -814,6 +816,20 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     } finally { setBusyStep(''); }
   };
 
+  const runAction = async (action: 'abort' | 'redispatch' | 'mark-passed') => {
+    const reason = window.prompt(action === 'mark-passed' ? '标记通过原因（必填）' : '操作原因', action === 'abort' ? '人工中止' : '人工重派');
+    if (reason === null) return;
+    if (action === 'mark-passed' && !reason.trim()) { setRunMsg('标记通过必须填写原因'); return; }
+    setBusyRun(action); setRunMsg('');
+    try {
+      const r = await api.post<{ data: Record<string, unknown> }>(`/test/runs/${encodeURIComponent(run.id)}/${action}?testType=${testType}`, { reason });
+      setRunMsg(action === 'mark-passed' ? `已标记通过（质量门 ${r.data.qualityGatePassed ? '通过' : '未通过'}）` : action === 'abort' ? '运行已终止' : '已重派，任务回到 ready');
+      setTick((n) => n + 1);
+    } catch (e) {
+      setRunMsg(`操作失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusyRun(''); }
+  };
+
   const createReport = async (format: string) => {
     setBusyReport(format); setReportMsg('');
     try {
@@ -845,8 +861,17 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
           <span style={{ color: tone.color, background: tone.bg, borderRadius: 999, padding: '3px 10px', fontSize: 'var(--fs-s)', fontWeight: 600 }}>{tone.label}</span>
           <strong style={{ fontSize: 'var(--fs-l)' }}>{run.taskNo} {run.taskTitle}</strong>
           <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{`run ${run.id.slice(0, 8)} · ${run.platform ?? ''} · ${run.test_type ?? testType}`}</span>
-          {live && <span style={{ marginLeft: 'auto', color: 'var(--accent)', fontSize: 'var(--fs-xs)' }}>2s 轮询中</span>}
+          {live && (
+            <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }} data-t06498="run-ops">
+              <button disabled={busyRun !== ''} onClick={() => void runAction('abort')} style={issueBtn}>终止</button>
+              <button disabled={busyRun !== ''} onClick={() => void runAction('redispatch')} style={issueBtn}>重派</button>
+            </span>
+          )}
+          {!live && run.status !== 'passed' && (
+            <button disabled={busyRun !== ''} onClick={() => void runAction('mark-passed')} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06498="run-mark-passed">标记通过</button>
+          )}
         </div>
+        {runMsg && <div data-t06498="run-msg" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: runMsg.includes('失败') || runMsg.includes('必须') ? 'var(--danger)' : 'var(--success)' }}>{runMsg}</div>}
         <div style={{ marginTop: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-s)', marginBottom: 4 }}>
             <span>{`阶段：${run.phase || (live ? '等待上报' : '已收口')}`}</span>

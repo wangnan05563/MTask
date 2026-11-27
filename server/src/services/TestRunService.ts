@@ -83,6 +83,8 @@ export interface FinishRunInput {
     resource?: Record<string, unknown>; metricsIncomplete?: boolean;
   };
   metricsIncomplete?: boolean;
+  /** T06498：人工标记通过允许覆盖终态（PRD 运行状态机「终态不可回退，除人工重开」）。 */
+  force?: boolean;
 }
 
 export interface FinishRunResult {
@@ -113,15 +115,17 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
     throw new TestRunError('TEST_422_RUN_STATUS', 422, '性能运行 aborted 只能通过 abort 接口产生');
   }
   if (TERMINAL.has(run.status)) {
-    return {
-      runId,
-      status: run.status,
-      alreadyFinished: true,
-      nodeHealth: run.node_id ? (computeNodeHealth(run.node_id, input.testType) as NodeHealth) : null,
-      taskHealth: null,
-      qualityGatePassed: null,
-      taskCompleted: false,
-    };
+    if (!(input.force === true && input.status === 'passed')) {
+      return {
+        runId,
+        status: run.status,
+        alreadyFinished: true,
+        nodeHealth: run.node_id ? (computeNodeHealth(run.node_id, input.testType) as NodeHealth) : null,
+        taskHealth: null,
+        qualityGatePassed: null,
+        taskCompleted: false,
+      };
+    }
   }
   if (input.testType === 'performance' && !input.metrics && !input.metricsIncomplete) {
     throw new TestRunError('TEST_422_METRICS_REQUIRED', 422, '性能运行收口必须带 metrics 或 metricsIncomplete=true');
@@ -320,5 +324,59 @@ export function abortRun(runId: string, testType: TestType, reason = '用户中�
   emitTestChange('runs', testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
   if (testType === 'performance') queueAutomaticReport(runId, 'performance');
   return db.prepare('SELECT * FROM test_runs WHERE id=?').get(runId) as Record<string, unknown>;
+}
+
+/** T06498/FR-MON-07：人工标记通过——必须给原因；允许覆盖 failed/aborted 终态，重算质量门。 */
+export function markRunPassed(runId: string, testType: TestType, reason: string, actor = 'local'): Record<string, unknown> {
+  const db = getDb();
+  const run = db.prepare('SELECT * FROM test_runs WHERE id=?').get(runId) as RunRow | undefined;
+  if (!run) throw new TestRunError('TEST_404_RUN', 404, `运行不存在：${runId}`);
+  assertEntityTestType(run.test_type, testType, '运行');
+  if (run.status === 'passed') return { ...run, alreadyFinished: true, reason: '' };
+  const extra = run as unknown as Record<string, unknown>;
+  const text = String(reason ?? '').trim();
+  if (!text) throw new TestRunError('TEST_422_MARK_REASON', 422, '人工标记通过必须填写原因');
+  const total = Math.max(1, Number(extra.total_cases ?? 0));
+  const result = finishRun(runId, {
+    testType,
+    status: 'passed',
+    force: true,
+    durationMs: Number(extra.duration_ms ?? 0),
+    counts: { totalCases: total, passed: total, failed: 0, blocked: 0, skipped: 0, assertionsTotal: Number(extra.assertions_total ?? 0), assertionsPassed: Number(extra.assertions_total ?? 0), assertionsFailed: 0 },
+    summary: `${String(run.summary ?? '')}${run.summary ? ' · ' : ''}[人工通过] ${text}`,
+    optimizeRounds: Number(extra.optimize_rounds ?? 0),
+  });
+  const ts = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO test_audit_logs (id,test_type,at,actor_type,actor_id,action,target_type,target_id,detail_json,result,created_at)
+     VALUES (?,?,?, 'user',?,'run.mark_passed','run',?,?,'ok',?)`,
+  ).run(randomUUID(), testType, ts, actor, runId, JSON.stringify({ reason: text, previousStatus: run.status, qualityGatePassed: result.qualityGatePassed }), ts);
+  emitTestChange('runs', testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
+  return { ...(db.prepare('SELECT * FROM test_runs WHERE id=?').get(runId) as Record<string, unknown>), markPassed: true, reason: text, qualityGatePassed: result.qualityGatePassed, taskCompleted: result.taskCompleted };
+}
+
+/** T06498/FR-MON-07：重派——终止当前非终态 run（若有），清任务 ai_state，让任务回到 ready 由 Agent 重新 claim。 */
+export function redispatchRun(runId: string, testType: TestType, reason = '人工重派'): Record<string, unknown> {
+  const db = getDb();
+  const run = db.prepare('SELECT * FROM test_runs WHERE id=?').get(runId) as RunRow | undefined;
+  if (!run) throw new TestRunError('TEST_404_RUN', 404, `运行不存在：${runId}`);
+  assertEntityTestType(run.test_type, testType, '运行');
+  const ts = new Date().toISOString();
+  const previous = String(run.status);
+  const tx = db.transaction(() => {
+    if (!TERMINAL.has(previous)) {
+      db.prepare("UPDATE test_runs SET status='aborted', ended_at=?, summary=?, error_code='TEST_REDISPATCH', updated_at=? WHERE id=?")
+        .run(ts, `${String(run.summary ?? '')}${run.summary ? ' · ' : ''}${reason}`, ts, runId);
+    }
+    db.prepare("UPDATE tasks SET ai_state='', ai_state_at=?, updated_at=? WHERE id=?").run(ts, ts, run.task_id);
+    db.prepare(
+      `INSERT INTO test_audit_logs (id,test_type,at,actor_type,actor_id,action,target_type,target_id,detail_json,result,created_at)
+       VALUES (?,?,?, 'user','local','run.redispatch','run',?,?,'ok',?)`,
+    ).run(randomUUID(), testType, ts, runId, JSON.stringify({ reason, previousStatus: previous, taskId: run.task_id }), ts);
+  });
+  tx.immediate();
+  emitTestChange('runs', testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
+  const task = db.prepare('SELECT task_no FROM tasks WHERE id=?').get(run.task_id) as { task_no?: string } | undefined;
+  return { runId, taskNo: String(task?.task_no ?? ''), previousStatus: previous, status: 'ready', reason };
 }
 
