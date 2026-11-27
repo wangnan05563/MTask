@@ -27,6 +27,14 @@ import {
   TestProtocolError,
 } from '../services/TestProtocolService';
 import type { TestType } from '../domain/testEnums';
+import { finishRun, TestRunError, type TerminalRunStatus } from '../services/TestRunService';
+import { createIssueFromRun, TestIssueError, updateIssueStatus, type IssueSeverity, type IssueStatus } from '../services/TestIssueService';
+import {
+  listBatches,
+  purgeBatch,
+  purgePreview,
+  TestArchiveError,
+} from '../services/TestArchiveService';
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -60,6 +68,9 @@ function loadMapOfType(req: import('express').Request, mapId: string, required: 
 
 function handleError(res: import('express').Response, e: unknown, fallbackCode: string): void {
   if (e instanceof TestProtocolError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestRunError || e instanceof TestIssueError || e instanceof TestArchiveError) {
+    return fail(res, e.status, e.code, e.message);
+  }
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -278,5 +289,111 @@ testApi.get('/maps/:mapId/tombstones', (req, res) => {
     res.json({ data: listTombstones(req.params.mapId) });
   } catch (e) {
     handleError(res, e, 'TEST_500_TOMBSTONE');
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * T06475（M1.5 续1）：运行收口 / 缺陷联动 / 测试资产归档
+ * ------------------------------------------------------------------ */
+
+/** 运行收口（幂等）：写终态 + 统计 + 节点健康度。写接口：testType 必填。 */
+testApi.post('/runs/:runId/finish', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const counts = (body.counts ?? {}) as Record<string, unknown>;
+    const result = finishRun(req.params.runId, {
+      testType,
+      status: String(body.status ?? '') as TerminalRunStatus,
+      durationMs: body.durationMs === undefined ? undefined : Number(body.durationMs),
+      summary: body.summary === undefined ? undefined : String(body.summary),
+      qualityScore: body.qualityScore === undefined ? undefined : Number(body.qualityScore),
+      counts: {
+        totalCases: counts.totalCases === undefined ? undefined : Number(counts.totalCases),
+        passed: counts.passed === undefined ? undefined : Number(counts.passed),
+        failed: counts.failed === undefined ? undefined : Number(counts.failed),
+        blocked: counts.blocked === undefined ? undefined : Number(counts.blocked),
+        skipped: counts.skipped === undefined ? undefined : Number(counts.skipped),
+        assertionsTotal: counts.assertionsTotal === undefined ? undefined : Number(counts.assertionsTotal),
+        assertionsPassed: counts.assertionsPassed === undefined ? undefined : Number(counts.assertionsPassed),
+        assertionsFailed: counts.assertionsFailed === undefined ? undefined : Number(counts.assertionsFailed),
+      },
+    });
+    res.json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_RUN_FINISH');
+  }
+});
+
+/** 失败运行转缺陷（同一 run+step 幂等；createTask=true 建缺陷任务）。写接口：testType 必填。 */
+testApi.post('/runs/:runId/issues', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = createIssueFromRun(req.params.runId, {
+      testType,
+      stepSeq: body.stepSeq === undefined ? undefined : Number(body.stepSeq),
+      title: String(body.title ?? ''),
+      severity: (body.severity === undefined ? 'P2' : String(body.severity)) as IssueSeverity,
+      detail: body.detail === undefined ? undefined : String(body.detail),
+      createTask: body.createTask === undefined ? true : Boolean(body.createTask),
+      actor: body.actor === undefined ? undefined : String(body.actor),
+    });
+    res.status(result.created ? 201 : 200).json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_ISSUE_CREATE');
+  }
+});
+
+/** 缺陷状态流转；verified 必须绑定 passed 回归 run，失败回归回退 open。写接口：testType 必填。 */
+testApi.patch('/issues/:issueId', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const issue = updateIssueStatus(req.params.issueId, {
+      testType,
+      status: String(body.status ?? '') as IssueStatus,
+      regressionRunId: body.regressionRunId === undefined ? undefined : String(body.regressionRunId),
+    });
+    res.json({ data: issue });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_ISSUE_UPDATE');
+  }
+});
+
+/** 测试资产归档批次列表（默认 snapshotted/archived；purged 仅审计筛选）。 */
+testApi.get('/archive-batches', (req, res) => {
+  try {
+    const testType = req.query.testType === undefined ? undefined : requestTestType(req, false, 'ui');
+    res.json({
+      data: listBatches({
+        state: String(req.query.state ?? '').trim() || undefined,
+        testType,
+        productKey: String(req.query.productKey ?? '').trim() || undefined,
+        includePurged: String(req.query.includePurged ?? '') === '1' || String(req.query.state ?? '') === 'purged',
+        limit: Number(req.query.limit ?? 50) || 50,
+      }),
+    });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_ARCHIVE_LIST');
+  }
+});
+
+/** purge 影响预览（地图/节点/草稿/任务/运行/证据计数 + 明确保留对象）。 */
+testApi.get('/archive-batches/:id/preview', (req, res) => {
+  try {
+    res.json({ data: purgePreview(req.params.id) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_ARCHIVE_PREVIEW');
+  }
+});
+
+/** 彻底删除测试资产（仅 snapshotted/archived；幂等；不触碰任务/计划/PRD/需求/手工用例）。 */
+testApi.delete('/archive-batches/:id', (req, res) => {
+  try {
+    requestTestType(req, false, 'ui');
+    res.json({ data: purgeBatch(req.params.id, String((req.body as Record<string, unknown>)?.actor ?? 'archive')) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_ARCHIVE_PURGE');
   }
 });

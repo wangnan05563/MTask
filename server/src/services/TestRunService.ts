@@ -1,0 +1,171 @@
+/**
+ * T06475（十一期 M1.5 续1）：运行收口与节点健康度回写（PRD §4.7、§4.8、FR-CLOSE-02）。
+ *
+ * 口径：
+ *  - 终态不可回退；重复收口返回 alreadyFinished；
+ *  - 节点 health：近 3 次 pass/fail 混合 → flaky；否则最近 1 次 passed → green、failed → red；无运行 → untested；
+ *  - testType 必须与 run 一致，跨类型 404 TEST_404_TEST_TYPE_MISMATCH。
+ */
+import { randomUUID } from 'node:crypto';
+import { getDb } from '../db/connection';
+import type { TestType } from '../domain/testEnums';
+import { assertEntityTestType, emitTestChange } from './TestProtocolService';
+
+export type TerminalRunStatus = 'passed' | 'failed' | 'blocked' | 'aborted';
+export type NodeHealth = 'untested' | 'green' | 'red' | 'flaky' | 'stale';
+
+export class TestRunError extends Error {
+  code: string;
+  status: number;
+  constructor(code: string, status: number, message: string) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.name = 'TestRunError';
+  }
+}
+
+interface RunRow {
+  id: string;
+  test_type: string;
+  task_id: string;
+  project_id: string;
+  node_id: string | null;
+  map_id: string | null;
+  status: string;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+/** 按最近 3 次终态运行计算节点健康度（§4.7 规则）。 */
+export function computeNodeHealth(nodeId: string, testType: TestType): NodeHealth {
+  const db = getDb();
+  const last3 = db
+    .prepare(
+      `SELECT status, mode FROM test_runs WHERE node_id = ? AND test_type = ? AND status IN ('passed','failed')
+       ORDER BY COALESCE(ended_at, updated_at) DESC LIMIT 3`,
+    )
+    .all(nodeId, testType) as Array<{ status: string; mode: string }>;
+  if (last3.length === 0) return 'untested';
+  // 回归运行是修复后的裁决：直接按回归结果定色，不把修复前的失败计入 flaky
+  if (last3[0].mode === 'regression') return last3[0].status === 'passed' ? 'green' : 'red';
+  const hasPass = last3.some((r) => r.status === 'passed');
+  const hasFail = last3.some((r) => r.status === 'failed');
+  if (hasPass && hasFail) return 'flaky';
+  return last3[0].status === 'passed' ? 'green' : 'red';
+}
+
+export interface FinishRunInput {
+  testType: TestType;
+  status: TerminalRunStatus;
+  durationMs?: number;
+  counts?: {
+    totalCases?: number;
+    passed?: number;
+    failed?: number;
+    blocked?: number;
+    skipped?: number;
+    assertionsTotal?: number;
+    assertionsPassed?: number;
+    assertionsFailed?: number;
+  };
+  summary?: string;
+  qualityScore?: number;
+}
+
+export interface FinishRunResult {
+  runId: string;
+  status: string;
+  alreadyFinished: boolean;
+  nodeHealth: NodeHealth | null;
+  taskHealth: NodeHealth | null;
+}
+
+const TERMINAL = new Set(['passed', 'failed', 'blocked', 'aborted']);
+
+/** 运行收口：写终态 + 统计 + 节点健康度 + test_task_meta.health（幂等）。 */
+export function finishRun(runId: string, input: FinishRunInput): FinishRunResult {
+  const db = getDb();
+  const run = db.prepare('SELECT * FROM test_runs WHERE id = ?').get(runId) as RunRow | undefined;
+  if (!run) throw new TestRunError('TEST_404_RUN', 404, `运行不存在：${runId}`);
+  assertEntityTestType(run.test_type, input.testType, '运行');
+  if (!TERMINAL.has(String(input.status))) {
+    throw new TestRunError('TEST_422_RUN_STATUS', 422, `非法终态：${String(input.status)}`);
+  }
+  if (TERMINAL.has(run.status)) {
+    return {
+      runId,
+      status: run.status,
+      alreadyFinished: true,
+      nodeHealth: run.node_id ? (computeNodeHealth(run.node_id, input.testType) as NodeHealth) : null,
+      taskHealth: null,
+    };
+  }
+
+  const ts = new Date().toISOString();
+  const c = input.counts ?? {};
+  const tx = db.transaction(() => {
+    db.prepare(
+      `UPDATE test_runs SET status=?, ended_at=?, duration_ms=?, total_cases=?, passed=?, failed=?, blocked=?, skipped=?,
+        assertions_total=?, assertions_passed=?, assertions_failed=?, summary=?, quality_score=?, updated_at=?
+       WHERE id=?`,
+    ).run(
+      input.status,
+      ts,
+      Math.max(0, Number(input.durationMs ?? 0)),
+      Number(c.totalCases ?? (Number(c.passed ?? 0) + Number(c.failed ?? 0))),
+      Number(c.passed ?? 0),
+      Number(c.failed ?? 0),
+      Number(c.blocked ?? 0),
+      Number(c.skipped ?? 0),
+      Number(c.assertionsTotal ?? 0),
+      Number(c.assertionsPassed ?? 0),
+      Number(c.assertionsFailed ?? 0),
+      String(input.summary ?? ''),
+      input.qualityScore === undefined ? null : Number(input.qualityScore),
+      ts,
+      runId,
+    );
+
+    let nodeHealth: NodeHealth | null = null;
+    let taskHealth: NodeHealth | null = null;
+    if (run.node_id) {
+      nodeHealth = computeNodeHealth(run.node_id, input.testType);
+      db.prepare('UPDATE test_map_nodes SET health=?, updated_at=? WHERE id=? AND test_type=?').run(
+        nodeHealth,
+        ts,
+        run.node_id,
+        input.testType,
+      );
+      const taskMeta = db.prepare('SELECT task_id FROM test_task_meta WHERE task_id = ? AND test_type = ?').get(
+        run.task_id,
+        input.testType,
+      ) as { task_id: string } | undefined;
+      if (taskMeta) {
+        taskHealth = nodeHealth;
+        db.prepare('UPDATE test_task_meta SET health=?, updated_at=? WHERE task_id=? AND test_type=?').run(
+          taskHealth,
+          ts,
+          run.task_id,
+          input.testType,
+        );
+      }
+    }
+    db.prepare(
+      `INSERT INTO test_audit_logs (id,test_type,at,actor_type,actor_id,action,target_type,target_id,detail_json,result,created_at)
+       VALUES (?,?,?, 'system','run-service','run.finish','run',?,?,'ok',?)`,
+    ).run(
+      randomUUID(),
+      input.testType,
+      ts,
+      runId,
+      JSON.stringify({ status: input.status, nodeHealth, counts: c }),
+      ts,
+    );
+    return { nodeHealth, taskHealth };
+  });
+  const result = tx();
+  emitTestChange('runs', input.testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
+  return { runId, status: input.status, alreadyFinished: false, ...result };
+}
+

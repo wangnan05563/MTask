@@ -3,6 +3,7 @@ import { getDb } from '../db/connection';
 import { notifyChange } from '../services/ChangeBus';
 import { cacheClear } from '../util/ttl-cache';
 import { ACTIVE_PROJECT_WHERE, findProjectNameOwners } from '../util/projectRouting'; // T02938：现行项目判据单源；T02943：快照恢复前的同名现行项目检查
+import { archiveProject, restoreProject, snapshotProject } from '../services/TestArchiveService'; // T06475：测试资产随项目生命周期联动
 
 function now(): string {
   return new Date().toISOString();
@@ -110,7 +111,10 @@ historyApi.post('/transfer', (req, res) => {
   const t = now();
   const tasks = (db.prepare('SELECT COUNT(*) AS c FROM tasks WHERE project_id = ?').get(projectId) as { c: number }).c;
   const plans = (db.prepare('SELECT COUNT(*) AS c FROM plan_tasks WHERE project_id = ?').get(projectId) as { c: number }).c;
-  db.prepare('UPDATE projects SET history_at = ?, updated_at = ? WHERE id = ?').run(t, t, projectId);
+  db.transaction(() => {
+    db.prepare('UPDATE projects SET history_at = ?, updated_at = ? WHERE id = ?').run(t, t, projectId);
+    snapshotProject(projectId); // T06475：批次 snapshotted + 阻塞在途 run + 产品地图 stale（同一事务）
+  })();
   cacheClear('projects'); // 项目列表 5s TTL 缓存即时失效——沉淀后立即从任务/计划菜单的项目列表消失
   notifyChange('projects');
   notifyChange('tasks');
@@ -135,7 +139,11 @@ historyApi.post('/restore', (req, res) => {
         + '恢复该快照会造出同名多行现行项目——请先给现行项目改名，或把快照行改名后再恢复',
     });
   }
-  const r = db.prepare('UPDATE projects SET history_at = NULL, updated_at = ? WHERE id = ?').run(now(), projectId);
+  const r = db.transaction(() => {
+    const updated = db.prepare('UPDATE projects SET history_at = NULL, updated_at = ? WHERE id = ?').run(now(), projectId);
+    if (updated.changes > 0) restoreProject(projectId); // T06475：批次 active + 产品地图 stale
+    return updated;
+  })();
   if (r.changes === 0) return res.status(400).json({ error: '项目不存在或未沉淀' });
   cacheClear('projects');
   notifyChange('projects');
@@ -162,10 +170,50 @@ historyApi.post('/to-archive', (req, res) => {
     requirements = db.prepare('UPDATE prd_requirements SET archived = 1, archived_at = ? WHERE project_id = ? AND archived = 0').run(t, projectId).changes;
     cases = db.prepare('UPDATE test_cases SET archived = 1, archived_at = ? WHERE project_id = ? AND archived = 0').run(t, projectId).changes;
     db.prepare('UPDATE projects SET archived = 1, history_at = NULL, updated_at = ? WHERE id = ?').run(t, projectId);
+    archiveProject(projectId); // T06475：批次 archived + 阻塞在途 run + 产品地图 stale（同一事务）
   })();
   cacheClear('projects');
   notifyChange('projects');
   notifyChange('tasks');
   if (plans > 0) notifyChange('plans');
   res.json({ ok: true, tasks, plans, prds, requirements, cases });
+});
+
+/** T06475：归档 → 活跃（归档 sheet「恢复项目及全部资产」），测试资产随项目一并恢复；被阻塞 run 保持终态。 */
+historyApi.post('/restore-archived', (req, res) => {
+  const { projectId } = (req.body ?? {}) as { projectId?: unknown };
+  if (typeof projectId !== 'string' || !projectId) return res.status(400).json({ error: 'projectId 必填' });
+  const db = getDb();
+  const self = db.prepare('SELECT id, name, archived FROM projects WHERE id = ?').get(projectId) as
+    | { id: string; name: string; archived: number }
+    | undefined;
+  if (!self) return res.status(400).json({ error: '项目不存在' });
+  if (!self.archived) return res.status(409).json({ code: 'TEST_409_PROJECT_NOT_ARCHIVED', error: '项目未归档，无需恢复' });
+  const clash = findProjectNameOwners(self.name, { excludeId: projectId, activeOnly: true }, db);
+  if (clash.length > 0) {
+    return res.status(409).json({
+      code: 'TEST_409_PROJECT_NAME_CONFLICT',
+      error: `项目名「${self.name}」已有 ${clash.length} 行现行项目，恢复会造出同名多行——请先改名`,
+    });
+  }
+  const t = now();
+  let tasks = 0;
+  let plans = 0;
+  let prds = 0;
+  let requirements = 0;
+  let cases = 0;
+  db.transaction(() => {
+    tasks = db.prepare('UPDATE tasks SET archived = 0, archived_at = NULL, updated_at = ? WHERE project_id = ? AND archived = 1').run(t, projectId).changes;
+    plans = db.prepare('UPDATE plan_tasks SET archived = 0, archived_at = NULL, updated_at = ? WHERE project_id = ? AND archived = 1').run(t, projectId).changes;
+    prds = db.prepare('UPDATE prd_docs SET archived = 0, archived_at = NULL WHERE project_id = ? AND archived = 1').run(projectId).changes;
+    requirements = db.prepare('UPDATE prd_requirements SET archived = 0, archived_at = NULL WHERE project_id = ? AND archived = 1').run(projectId).changes;
+    cases = db.prepare('UPDATE test_cases SET archived = 0, archived_at = NULL WHERE project_id = ? AND archived = 1').run(projectId).changes;
+    db.prepare('UPDATE projects SET archived = 0, history_at = NULL, updated_at = ? WHERE id = ?').run(t, projectId);
+    restoreProject(projectId);
+  })();
+  cacheClear('projects');
+  notifyChange('projects');
+  notifyChange('tasks');
+  if (plans > 0) notifyChange('plans');
+  res.json({ ok: true, projects: 1, tasks, plans, prds, requirements, cases });
 });
