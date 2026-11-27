@@ -8,6 +8,7 @@ import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, openTestDeepLink } from '../../ui/testDeepLink';
 import { useActiveScope } from '../../ui/activeScope';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
+import { saveBlob } from '../../utils/download';
 
 interface ResolvedScope {
   dimension: 'project' | 'product';
@@ -231,6 +232,15 @@ export function TestMapPage() {
       setTick((n) => n + 1);
     } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
   };
+  const exportMapNow = async (format: 'md' | 'json' | 'csv') => {
+    if (!activeId) return;
+    setBusy(true); setMsg('');
+    try {
+      const r = await api.getDownload(`/test/maps/${encodeURIComponent(activeId)}/export?testType=performance&format=${format}`);
+      saveBlob(r.blob, r.filename || `test-map.${format}`);
+      setMsg(`已导出 ${format.toUpperCase()}：${r.filename}`);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
 
   return (
     <PageShell title="测试地图" subtitle="双地图浏览 / 编辑 / 版本 / 重分析（M3.6 性能地图与场景已接入）" icon={<MapIcon size={18} />}>
@@ -248,6 +258,9 @@ export function TestMapPage() {
         <button disabled={busy} onClick={() => setShowBuild((v) => !v)} style={btn('#475467')}>{showBuild ? '收起生成' : '生成地图'}</button>
         <button disabled={busy || !active} onClick={() => void validateMap()} style={btn('#2f6fed')}>校验</button>
         <button disabled={busy || !active || active.status !== 'draft'} onClick={() => void publishMapNow()} style={btn('#12a150')}>发布</button>
+        {(['md', 'json', 'csv'] as const).map((fmt) => (
+          <button key={fmt} disabled={busy || !activeId} onClick={() => void exportMapNow(fmt)} style={btn('#8a94a6')} data-t06497="map-export">{`导出 ${fmt.toUpperCase()}`}</button>
+        ))}
       </div>
 
       {showBuild ? (
@@ -459,8 +472,18 @@ export function TestTasksPage() {
       setMsg(`保存失败：${e instanceof Error ? e.message : String(e)}`);
     } finally { setBusy(false); }
   };
-  const confirm = async () => {
+  const exportDraftNow = async () => {
     if (!active) return;
+    setBusy(true);
+    try {
+      const r = await api.getDownload(`/test/drafts/${active.id}/export?testType=ui&format=csv`);
+      saveBlob(r.blob, r.filename || 'test-draft.csv');
+      setMsg(`已导出草稿 CSV：${r.filename}`);
+    } catch (e) {
+      setMsg(`导出失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+  const confirm = async () => {    if (!active) return;
     setBusy(true);
     try {
       const r = await api.post<{ data: { createdCount: number; skippedCount: number; skipped: Array<{ reason: string }> } }>(
@@ -518,8 +541,9 @@ export function TestTasksPage() {
           {drafts.length === 0 ? <option value="">暂无草稿</option> : drafts.map((d) => <option key={d.id} value={d.id}>{`${d.name} · ${d.status} · ${d.selected_count}/${d.item_count}`}</option>)}
         </select>
         <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>共 {drafts.length} 份</span>
+        {active ? <button disabled={busy} onClick={() => void exportDraftNow()} style={{ marginLeft: 'auto', padding: '5px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer' }} data-t06497="draft-export">导出草稿 CSV</button> : null}
         {active && ['draft', 'reviewing'].includes(active.status) ? (
-          <button disabled={busy} onClick={() => void confirm()} style={{ marginLeft: 'auto', padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }}>确认生成任务</button>
+          <button disabled={busy} onClick={() => void confirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }}>确认生成任务</button>
         ) : null}
       </div>
       {msg ? <div style={{ ...card, color: msg.includes('失败') ? '#d92d20' : '#12a150', fontSize: 13 }} data-t06485="draft-msg">{msg}</div> : null}

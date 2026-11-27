@@ -71,6 +71,7 @@ import { actorOf, can, listTestAudits, rbacEnabled, roleOf, TestPermissionError,
 import { getSetting, setSetting } from '../services/AppSettings';
 import { assertTestTokenAccess, TestScopeError } from '../services/TestTokenService'; // T06488：test:read/write/admin
 import { analyzeIncremental, getIncrementalFeedbackStats, TestIncrementalError } from '../services/TestIncrementalService'; // T06495：增量分析/误报统计
+import { attachmentHeader, exportDraft, exportMap } from '../services/TestExportService'; // T06497：地图/草稿导出
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -453,6 +454,34 @@ testApi.get('/incremental/stats', (req, res) => {
     res.json({ data: getIncrementalFeedbackStats(testType, projectId) });
   } catch (e) {
     handleError(res, e, 'TEST_500_INCREMENTAL_STATS');
+  }
+});
+
+/** T06497/FR-MAP-08/AC-33：地图导出（md/json/csv），内容直读 DB，写 map.export 审计。 */
+testApi.get('/maps/:id/export', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    const actor = actorOf(req);
+    const result = exportMap(req.params.id, testType, String(req.query.format ?? 'json'), actor.id);
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Content-Disposition', attachmentHeader(result.filename));
+    res.send(result.content);
+  } catch (e) {
+    handleError(res, e, 'TEST_500_MAP_EXPORT');
+  }
+});
+
+/** T06497/AC-33：草稿导出（默认 csv；兼容 md/json），写 draft.export 审计。 */
+testApi.get('/drafts/:id/export', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    const actor = actorOf(req);
+    const result = exportDraft(req.params.id, testType, String(req.query.format ?? 'csv'), actor.id);
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Content-Disposition', attachmentHeader(result.filename));
+    res.send(result.content);
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_EXPORT');
   }
 });
 testApi.get('/scopes', (req, res) => {
