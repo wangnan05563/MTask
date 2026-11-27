@@ -58,6 +58,7 @@
     "verify:t06503-budget-perf": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06503-budget-perf.mts",
     "verify:t06504-weekly-report": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06504-weekly-report.mts",
     "verify:t06505-report-export": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06505-report-export.mts",
+    "verify:t06506-perf-lifecycle-search": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06506-perf-lifecycle-search.mts",
     "verify:t06310": "node scripts/tests/verify-t06310-a11y.mjs",
     "verify:t06290": "node scripts/tests/lint-t06290-hardcoded-colors.mjs && node scripts/tests/codemod-t06290-colors.mjs",
     "verify:t06291": "npm run verify:t06290 && node scripts/verify-t06286-tokens.mjs && node scripts/tests/verify-t06291-visual.mjs",

@@ -21,7 +21,7 @@ import { compileTaskQuery, parseTaskQuery, TaskQuerySyntaxError, type TaskQueryN
  */
 
 export type SearchHitType = 'task' | 'run';
-export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run';
+export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run' | 'test_scenario' | 'test_report' | 'test_node';
 export type SearchMatch = 'exact' | 'prefix' | 'contains' | 'recent';
 
 export interface SearchHit {
@@ -39,6 +39,11 @@ export interface SearchHit {
   readonly source: SearchHitSource;
   /** T06486：测试类实体的类型维度（ui/performance），任务/Run 为空。 */
   readonly testType?: 'ui' | 'performance' | null;
+  /** T06506：跨实体深链所需的稳定 ID。 */
+  readonly runId?: string | null;
+  readonly scenarioId?: string | null;
+  readonly reportId?: string | null;
+  readonly mapId?: string | null;
   readonly match: SearchMatch;
   readonly score: number;
 }
@@ -134,6 +139,46 @@ interface TestRunRawRow {
   task_title: string | null;
   project_id: string | null;
   project_name: string | null;
+}
+
+interface TestScenarioRawRow {
+  id: string;
+  name: string;
+  environment: string | null;
+  status: string;
+  version: number | null;
+  map_id: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  updated_at: string | null;
+}
+
+interface TestReportRawRow {
+  id: string;
+  run_id: string;
+  format: string;
+  status: string;
+  error_message: string | null;
+  test_type: 'ui' | 'performance';
+  task_no: string | null;
+  task_title: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  updated_at: string | null;
+}
+
+interface TestNodeRawRow {
+  id: string;
+  map_id: string;
+  code: string;
+  title: string;
+  level: string;
+  health: string | null;
+  status: string;
+  version: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  updated_at: string | null;
 }
 
 interface ExecSessionRawRow {
@@ -317,6 +362,10 @@ export class GlobalSearchService {
     const testRuns = types.includes('run')
       ? this.searchTestRuns(input.q, options.testType ?? 'ui', limit)
       : { total: 0, rows: [] as TestRunRawRow[] };
+    // T06506（AC-50/L-09）：性能场景、报告、当前 active 地图节点进入同类型测试索引。
+    const related = types.includes('run')
+      ? this.searchTestRelated(input.q, options.testType ?? 'ui', limit)
+      : { total: 0, hits: [] as SearchHit[] };
 
     const nativeHits = native.rows.map((r) => this.nativeHit(r, input.q));
     const nativeLegacyRefs = new Set(
@@ -325,7 +374,7 @@ export class GlobalSearchService {
         .map((r) => r.legacy_ref),
     );
     const execHits = this.execHits(exec.rows, input.q, nativeLegacyRefs);
-    const testHits = testRuns.rows.map((r) => this.testRunHit(r, input.q));
+    const testHits = [...testRuns.rows.map((r) => this.testRunHit(r, input.q)), ...related.hits];
 
     const groups: SearchGroup[] = [];
     if (types.includes('task')) {
@@ -338,7 +387,7 @@ export class GlobalSearchService {
     }
     if (types.includes('run')) {
       const items = [...nativeHits, ...execHits, ...testHits].sort((a, b) => a.score - b.score || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, limit);
-      groups.push({ type: 'run', label: TYPE_LABEL.run, total: native.total + exec.total + testRuns.total, items });
+      groups.push({ type: 'run', label: TYPE_LABEL.run, total: native.total + exec.total + testRuns.total + related.total, items });
     }
 
     const outOfSight = types.includes('task') && input.q
@@ -490,6 +539,103 @@ export class GlobalSearchService {
        ORDER BY r.created_at DESC LIMIT ?
     `).all(...values, limit) as TestRunRawRow[];
     return { total, rows };
+  }
+
+  /** T06506（AC-50/L-09）：场景/报告/节点；仅活跃项目 + 当前 testType + 当前 active 地图。 */
+  private searchTestRelated(q: string, testType: 'ui' | 'performance', limit: number): { total: number; hits: SearchHit[] } {
+    const needle = q.trim();
+    const pattern = likeContains(needle);
+    const scoreOf = (texts: Array<string | null | undefined>): number => {
+      if (!needle) return 3;
+      for (const t of texts) {
+        const s = String(t ?? '').toLowerCase();
+        if (s === needle.toLowerCase()) return 0;
+        if (s.startsWith(needle.toLowerCase())) return 1;
+        if (s.includes(needle.toLowerCase())) return 2;
+      }
+      return 3;
+    };
+    let scenarioTotal = 0;
+    let reportTotal = 0;
+    let nodeTotal = 0;
+    const hits: SearchHit[] = [];
+    if (testType === 'performance') {
+      const where = [
+        "COALESCE(p.history_at,'') = ''", 'p.archived = 0',
+        needle ? String.raw`(s.id LIKE ? ESCAPE '\' OR s.name LIKE ? ESCAPE '\' OR COALESCE(s.environment,'') LIKE ? ESCAPE '\' OR COALESCE(s.fingerprint,'') LIKE ? ESCAPE '\')` : '1=1',
+      ].join(' AND ');
+      const vals = needle ? [pattern, pattern, pattern, pattern] : [];
+      scenarioTotal = (this.db.prepare(`SELECT COUNT(*) AS c FROM test_performance_scenarios s JOIN projects p ON p.id=s.project_id WHERE ${where}`).get(...vals) as { c: number }).c;
+      const rows = this.db.prepare(`
+        SELECT s.id,s.name,s.environment,s.status,s.version,s.map_id,s.project_id,s.updated_at,s.fingerprint,p.name AS project_name
+          FROM test_performance_scenarios s JOIN projects p ON p.id=s.project_id
+         WHERE ${where} ORDER BY s.updated_at DESC LIMIT ?
+      `).all(...vals, limit) as Array<TestScenarioRawRow & { fingerprint: string | null }>;
+      for (const r of rows) {
+        hits.push({
+          type: 'run', id: r.id, title: r.name, subtitle: [r.project_name ?? '', '性能场景', r.environment ?? '', r.version ? `v${r.version}` : '', r.status].filter(Boolean).join(' · '),
+          snippet: `场景 ${r.id}${r.fingerprint ? ` · 指纹 ${r.fingerprint.slice(0, 12)}` : ''}`,
+          status: r.status, taskId: null, taskNo: null, projectId: r.project_id, projectName: r.project_name ?? '',
+          source: 'test_scenario', testType: 'performance', scenarioId: r.id, mapId: r.map_id,
+          updatedAt: r.updated_at, match: needle ? (scoreOf([r.id, r.name]) === 0 ? 'exact' : scoreOf([r.id, r.name]) === 1 ? 'prefix' : 'contains') : 'recent',
+          score: scoreOf([r.id, r.name, r.environment, r.fingerprint]),
+        });
+      }
+    }
+    {
+      const where = [
+        'rp.test_type = ?', "COALESCE(p.history_at,'') = ''", 'p.archived = 0',
+        needle ? String.raw`(rp.id LIKE ? ESCAPE '\' OR COALESCE(t.task_no,'') LIKE ? ESCAPE '\' OR COALESCE(t.title,'') LIKE ? ESCAPE '\' OR COALESCE(rp.error_message,'') LIKE ? ESCAPE '\' OR rp.run_id LIKE ? ESCAPE '\')` : '1=1',
+      ].join(' AND ');
+      const vals = needle ? [testType, pattern, pattern, pattern, pattern, pattern] : [testType];
+      reportTotal = (this.db.prepare(`
+        SELECT COUNT(*) AS c FROM test_run_reports rp JOIN test_runs r ON r.id=rp.run_id
+          LEFT JOIN tasks t ON t.id=r.task_id JOIN projects p ON p.id=r.project_id WHERE ${where}
+      `).get(...vals) as { c: number }).c;
+      const rows = this.db.prepare(`
+        SELECT rp.id,rp.run_id,rp.format,rp.status,rp.error_message,rp.test_type,rp.updated_at,
+               t.task_no,t.title AS task_title,r.project_id,p.name AS project_name
+          FROM test_run_reports rp JOIN test_runs r ON r.id=rp.run_id
+          LEFT JOIN tasks t ON t.id=r.task_id JOIN projects p ON p.id=r.project_id
+         WHERE ${where} ORDER BY rp.updated_at DESC LIMIT ?
+      `).all(...vals, limit) as TestReportRawRow[];
+      for (const r of rows) {
+        hits.push({
+          type: 'run', id: r.run_id, title: `${r.task_no ? `${r.task_no} ` : ''}${r.task_title ?? ''} ${r.format.toUpperCase()} 报告`.trim(),
+          subtitle: [r.project_name ?? '', r.test_type === 'performance' ? '性能报告' : 'UI 报告', r.status].filter(Boolean).join(' · '),
+          snippet: r.error_message || `报告 ${r.id} · run ${r.run_id.slice(0, 8)}`,
+          status: r.status, taskId: null, taskNo: r.task_no, projectId: r.project_id, projectName: r.project_name ?? '',
+          source: 'test_report', testType: r.test_type, runId: r.run_id, reportId: r.id,
+          updatedAt: r.updated_at, match: needle ? 'contains' : 'recent', score: scoreOf([r.id, r.run_id, r.task_no, r.task_title, r.error_message]),
+        });
+      }
+    }
+    {
+      const where = [
+        'n.test_type = ?', "COALESCE(p.history_at,'') = ''", 'p.archived = 0', "m.is_active = 1", "m.map_scope = 'project'", "n.status = 'active'",
+        needle ? String.raw`(n.id LIKE ? ESCAPE '\' OR n.code LIKE ? ESCAPE '\' OR n.title LIKE ? ESCAPE '\' OR COALESCE(n.route,'') LIKE ? ESCAPE '\')` : '1=1',
+      ].join(' AND ');
+      const vals = needle ? [testType, pattern, pattern, pattern, pattern] : [testType];
+      nodeTotal = (this.db.prepare(`
+        SELECT COUNT(*) AS c FROM test_map_nodes n JOIN test_maps m ON m.id=n.map_id JOIN projects p ON p.id=n.project_id WHERE ${where}
+      `).get(...vals) as { c: number }).c;
+      const rows = this.db.prepare(`
+        SELECT n.id,n.map_id,n.code,n.title,n.level,n.health,n.status,n.updated_at,m.version,n.project_id,p.name AS project_name
+          FROM test_map_nodes n JOIN test_maps m ON m.id=n.map_id JOIN projects p ON p.id=n.project_id
+         WHERE ${where} ORDER BY n.sort_order ASC, n.updated_at DESC LIMIT ?
+      `).all(...vals, limit) as TestNodeRawRow[];
+      for (const r of rows) {
+        hits.push({
+          type: 'run', id: r.id, title: `${r.code} · ${r.title}`, subtitle: [r.project_name ?? '', testType === 'performance' ? '性能节点' : 'UI 节点', r.level, r.version ? `v${r.version}` : '', r.health ?? ''].filter(Boolean).join(' · '),
+          snippet: `节点 ${r.code} · ${r.health ?? 'untested'}`,
+          status: r.status, taskId: null, taskNo: null, projectId: r.project_id, projectName: r.project_name ?? '',
+          source: 'test_node', testType, mapId: r.map_id, updatedAt: r.updated_at,
+          match: needle ? (scoreOf([r.code, r.title]) === 0 ? 'exact' : scoreOf([r.code, r.title]) === 1 ? 'prefix' : 'contains') : 'recent',
+          score: scoreOf([r.id, r.code, r.title, r.level]),
+        });
+      }
+    }
+    return { total: scenarioTotal + reportTotal + nodeTotal, hits: hits.sort((a, b) => a.score - b.score || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, limit) };
   }
 
   private searchNativeRuns(q: string, limit: number): { total: number; rows: NativeRunRawRow[] } {

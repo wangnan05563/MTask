@@ -39,6 +39,7 @@ interface TestArchiveBatch {
   purged_at: string | null;
   stats: {
     overall: { maps: number; nodes: number; scenarios: number; drafts: number; testTasks: number; runs: number; reports: number; lastRunAt: string | null };
+    byType?: Record<'ui' | 'performance', { maps: number; nodes: number; scenarios: number; drafts: number; testTasks: number; runs: number; reports: number; lastRunAt: string | null }>;
   };
 }
 
@@ -149,6 +150,8 @@ export function ArchivePage() {
   // T06482（M2.3 续1 / FR-ARCH-02）：测试资产 sheet——按项目归档批次
   const [testBatches, setTestBatches] = useState<TestArchiveBatch[]>([]);
   const [testBatchErr, setTestBatchErr] = useState('');
+  // T06506（AC-50/L-09）：归档 sheet 内按 testType 检索，沉淀项目的性能/UI 资产分开可查。
+  const [testAssetType, setTestAssetType] = useState<'' | 'ui' | 'performance'>('');
 
   // T04099：命令面板「归档中另有 N 条」带过来的关键词——挂载时消费一次（读到即删）。
   // 意图只做一次性覆盖（searchKw），不写回 `archive.kw`：否则下次不经面板进入页面还会看到上次的关键词。
@@ -293,6 +296,13 @@ export function ArchivePage() {
   const archivedCases = (casesArchivedView.data?.items ?? []).filter((c) => !kwQuery
     || (c.case_no ?? '').toLowerCase().includes(kwQuery.toLowerCase())
     || c.title.toLowerCase().includes(kwQuery.toLowerCase()));
+  // T06506（AC-50）：归档测试资产按项目名 + testType 过滤，类型下无资产的项目不展示。
+  const visibleTestBatches = testBatches.filter((b) => {
+    if (kwQuery && !(b.project_name ?? '').toLowerCase().includes(kwQuery.toLowerCase())) return false;
+    if (!testAssetType) return true;
+    const s = b.stats?.byType?.[testAssetType];
+    return Boolean(s && (s.maps + s.testTasks + s.runs + s.scenarios + s.drafts + s.reports) > 0);
+  });
   const taskTotal = tasksView.data?.total ?? 0;
   const planTotal = plansView.data?.total ?? 0;
   const promptTotal = promptsView.data?.total ?? 0;
@@ -976,8 +986,23 @@ export function ArchivePage() {
       {!testBatchErr && testBatches.length === 0 && (
         <p style={{ color: 'var(--text-muted)' }}>暂无沉淀/归档的测试资产批次。项目沉淀到历史资产后，这里会出现该项目的测试统计。</p>
       )}
+      {/* T06506（AC-50）：历史/归档侧按类型检索，不进入全局活跃索引 */}
+      {!testBatchErr && testBatches.length > 0 && (
+        <div data-t06506="test-asset-type-filter" role="group" aria-label="按测试类型筛选历史测试资产" style={{ display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center' }}>
+          {([['', '全部'], ['performance', '性能'], ['ui', 'UI']] as const).map(([key, label]) => (
+            <button key={key || 'all'} type="button" onClick={() => setTestAssetType(key)} aria-pressed={testAssetType === key}
+              style={{ padding: '2px 10px', borderRadius: 12, border: `1px solid ${testAssetType === key ? 'var(--accent)' : 'var(--border)'}`, background: testAssetType === key ? 'var(--accent-soft, var(--bg-subtle))' : 'transparent', color: testAssetType === key ? 'var(--accent)' : 'var(--text-secondary)', cursor: 'pointer', fontSize: 'var(--fs-s)' }}>
+              {label}
+            </button>
+          ))}
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`${visibleTestBatches.length} 个批次`}</span>
+        </div>
+      )}
+      {!testBatchErr && testBatches.length > 0 && visibleTestBatches.length === 0 && (
+        <p style={{ color: 'var(--text-muted)' }}>当前类型/关键词下没有历史测试资产。</p>
+      )}
       <div style={{ display: 'grid', gap: 8 }}>
-        {testBatches.map((b) => {
+        {visibleTestBatches.map((b) => {
           const s = b.stats?.overall;
           const stateLabel = b.state === 'snapshotted' ? '已沉淀' : b.state === 'archived' ? '已归档' : b.state;
           return (
@@ -988,7 +1013,9 @@ export function ArchivePage() {
                 <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{relTime(b.snapshot_at ?? b.archived_at)}</span>
               </div>
               <div style={{ marginTop: 6, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>
-                {`地图 ${s?.maps ?? 0} · 节点 ${s?.nodes ?? 0} · 草稿 ${s?.drafts ?? 0} · 测试任务 ${s?.testTasks ?? 0} · 运行 ${s?.runs ?? 0} · 报告 ${s?.reports ?? 0}${s?.lastRunAt ? ` · 最近运行 ${relTime(s.lastRunAt)}` : ''}`}
+                {testAssetType && b.stats?.byType?.[testAssetType]
+                  ? `${testAssetType === 'performance' ? '性能' : 'UI'}：地图 ${b.stats.byType[testAssetType].maps} · 节点 ${b.stats.byType[testAssetType].nodes} · 场景 ${b.stats.byType[testAssetType].scenarios} · 草稿 ${b.stats.byType[testAssetType].drafts} · 任务 ${b.stats.byType[testAssetType].testTasks} · 运行 ${b.stats.byType[testAssetType].runs} · 报告 ${b.stats.byType[testAssetType].reports}`
+                  : `地图 ${s?.maps ?? 0} · 节点 ${s?.nodes ?? 0} · 草稿 ${s?.drafts ?? 0} · 测试任务 ${s?.testTasks ?? 0} · 运行 ${s?.runs ?? 0} · 报告 ${s?.reports ?? 0}${s?.lastRunAt ? ` · 最近运行 ${relTime(s.lastRunAt)}` : ''}`}
               </div>
             </div>
           );

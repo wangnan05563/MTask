@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, XCircle, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
 import { api } from '../../api/client';
-import { readTestRunId, readTestTaskNo, readTestTaskType, openTestDeepLink } from '../../ui/testDeepLink';
+import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, openTestDeepLink } from '../../ui/testDeepLink';
 import { scopeQuery, useActiveScope } from '../../ui/activeScope';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 import { saveBlob } from '../../utils/download';
@@ -347,7 +347,8 @@ export function TestMapPage() {
         if (!alive) return;
         const list = Array.isArray(r?.data) ? r.data : [];
         setMaps(list);
-        setActiveId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? '')));
+        const requested = readTestMapId();
+        setActiveId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (requested && list.some((m) => m.id === requested) ? requested : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? ''))));
       })
       .catch(() => { if (alive) setMaps([]); });
     return () => { alive = false; };
@@ -993,7 +994,7 @@ function timeAgo(iso?: string | null): string {
 
 export function TestRunDetailPage({ runId }: { runId?: string }) {
   const id = runId || readTestRunId();
-  const testType = new URLSearchParams(window.location.search).get('testType') === 'performance' ? 'performance' : 'ui';
+  const testType = new URLSearchParams(window.location.search).get('testType') === 'performance' || readTestRunType() === 'performance' ? 'performance' : 'ui';
   const [view, setView] = useState<RunDetailView | null>(null);
   const [error, setError] = useState('');
   const [issueMsg, setIssueMsg] = useState('');

@@ -329,7 +329,7 @@ export interface Task {
 /* ---------- T06296（REQ-003 / PRD §A3）：全局搜索 ---------- */
 
 export type SearchHitType = 'task' | 'run';
-export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run';
+export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run' | 'test_scenario' | 'test_report' | 'test_node';
 export type SearchMatch = 'exact' | 'prefix' | 'contains' | 'recent';
 
 export interface SearchHit {
@@ -346,6 +346,10 @@ export interface SearchHit {
   updatedAt: string | null;
   source: SearchHitSource;
   testType?: 'ui' | 'performance' | null;
+  runId?: string | null;
+  scenarioId?: string | null;
+  reportId?: string | null;
+  mapId?: string | null;
   match: SearchMatch;
   score: number;
 }

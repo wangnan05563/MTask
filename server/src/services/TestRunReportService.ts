@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/connection';
 import { writeTestAudit } from './TestMapService';
 import { emitTestChange } from './TestProtocolService';
+import { notifyTestEvent } from './TestNotificationService';
 import type { TestType } from '../domain/testEnums';
 
 export class TestReportError extends Error {
@@ -200,6 +201,20 @@ export function generateRunReport(id: string, opts: { fail?: boolean; actor?: st
   const report = loadReport(id, 'performance');
   const runProject = db.prepare('SELECT project_id FROM test_runs WHERE id=?').get(report.run_id) as { project_id?: string } | undefined;
   const refreshEvent = () => emitTestChange('reports', 'performance', { kind: 'report', id }, { dimension: 'project', projectId: String(runProject?.project_id ?? '') });
+  // T06506（AC-50）：报告 ready/failed 带 testType + 项目维度深链通知。
+  const notifyReport = (kind: 'test.report.ready' | 'test.report.failed', body: string) => {
+    if (!runProject?.project_id) return;
+    notifyTestEvent({
+      kind,
+      testType: 'performance',
+      entityId: id,
+      projectId: runProject.project_id,
+      title: kind === 'test.report.ready' ? `性能报告已就绪 · ${report.format.toUpperCase()}` : `性能报告生成失败 · ${report.format.toUpperCase()}`,
+      body,
+      deepLink: `/test-runs/${encodeURIComponent(report.run_id)}?testType=performance&reportId=${encodeURIComponent(id)}&dimension=project&projectId=${encodeURIComponent(runProject.project_id)}`,
+      severity: kind === 'test.report.ready' ? 'info' : 'danger',
+    });
+  };
   if (report.status === 'ready') return report as unknown as Record<string, unknown>;
   if (opts.fail) {
     const ts = new Date().toISOString();
@@ -207,6 +222,7 @@ export function generateRunReport(id: string, opts: { fail?: boolean; actor?: st
       .run('TEST_500_REPORT_GENERATION', '报告生成失败（注入）', ts, id);
     writeTestAudit('performance', 'report.failed', 'report', id, { runId: report.run_id }, opts.actor ?? 'report-service');
     refreshEvent();
+    notifyReport('test.report.failed', '报告生成失败（注入），可在运行详情重试');
     return db.prepare('SELECT * FROM test_run_reports WHERE id=?').get(id) as unknown as Record<string, unknown>;
   }
   try {
@@ -224,6 +240,7 @@ export function generateRunReport(id: string, opts: { fail?: boolean; actor?: st
     ).run(file, `/api/test/reports/${encodeURIComponent(id)}/download`, JSON.stringify(data.run), ts, ts, id);
     writeTestAudit('performance', 'report.generate', 'report', id, { runId: report.run_id, format: report.format, bytes: content.length }, opts.actor ?? 'report-service');
     refreshEvent();
+    notifyReport('test.report.ready', `${report.format.toUpperCase()} 报告可下载`);
   } catch (e) {
     const ts = new Date().toISOString();
     const code = (e as { code?: string }).code ?? 'TEST_500_REPORT_GENERATION';
@@ -232,6 +249,7 @@ export function generateRunReport(id: string, opts: { fail?: boolean; actor?: st
       .run(code, msg, ts, id);
     writeTestAudit('performance', 'report.failed', 'report', id, { runId: report.run_id, error: msg }, opts.actor ?? 'report-service');
     refreshEvent();
+    notifyReport('test.report.failed', msg.slice(0, 200));
   }
   return db.prepare('SELECT * FROM test_run_reports WHERE id=?').get(id) as unknown as Record<string, unknown>;
 }

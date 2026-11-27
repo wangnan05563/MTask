@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CornerDownLeft, Search } from 'lucide-react';
 import { api, type Prompt, type SearchHit, type SearchOutOfSight, type SearchResponse } from '../api/client';
-import { openTestDeepLink } from '../ui/testDeepLink'; // T06486：测试 Run 搜索结果深链到运行详情
+import { openTestDeepLink, readTestContextType } from '../ui/testDeepLink'; // T06486/T06506：测试搜索深链与类型上下文
 import { focusTaskByNo } from '../ui/focusTask'; // T02162：对齐通知中心：点击任务走同一套「解析→写键→派发 mtaskFocusTask→开抽屉」定位逻辑
 import { focusExecSession } from '../ui/focusExecSession'; // T06296：Run 命中后直达执行会话卡片
 import { loadProjectList, ProjectListHint, useProjectList } from '../ui/projectList'; // T02201：项目取数走统一容错层
@@ -88,13 +88,37 @@ function buildSearchItems(hits: readonly SearchHit[], onNavigate: (tab: Tab) => 
         action: () => { void focusTaskByNo(hit.taskNo ?? hit.title, 'notice'); },
       };
     }
+    if (hit.source === 'test_scenario' || hit.source === 'test_node') {
+      return {
+        group: '测试',
+        label: hit.title,
+        hint: hit.subtitle || (hit.source === 'test_scenario' ? '打开性能场景地图' : '打开地图节点'),
+        snippet: hit.snippet,
+        action: () => {
+          const testType = hit.testType === 'ui' ? 'ui' : 'performance';
+          // UI 地图尚无独立节点视图，落到测试任务页的 UI 地图入口；性能地图可按 mapId 深链。
+          if (testType === 'ui') globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'test-tasks' } }));
+          else if (hit.mapId) openTestDeepLink({ tab: 'test-map', mapId: hit.mapId, testType });
+          else globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'test-map' } }));
+        },
+      };
+    }
+    if (hit.source === 'test_report') {
+      return {
+        group: '测试',
+        label: hit.title,
+        hint: hit.subtitle || '打开报告所属运行',
+        snippet: hit.snippet,
+        action: () => { openTestDeepLink({ tab: 'test-run-detail', runId: hit.runId ?? hit.id, testType: hit.testType === 'performance' ? 'performance' : 'ui' }); },
+      };
+    }
     if (hit.source === 'test_run') {
       return {
         group: 'Run',
         label: hit.title,
         hint: `${hit.subtitle || '测试运行'}${hit.testType === 'performance' ? ' · 性能' : ' · UI'}`,
         snippet: hit.snippet,
-        action: () => { openTestDeepLink({ tab: 'test-run-detail', runId: hit.id }); },
+        action: () => { openTestDeepLink({ tab: 'test-run-detail', runId: hit.id, testType: hit.testType === 'performance' ? 'performance' : 'ui' }); },
       };
     }
     if (hit.source === 'exec_session') {
@@ -180,13 +204,15 @@ export function CommandPalette({ open, onClose, onNavigate }: {
   readonly onNavigate: (tab: Tab) => void;
 }) {
   const [kw, setKw] = useState('');
+  // T06506（AC-50）：全局搜索按当前测试类型取数；切换类型即重查，避免 UI/性能同名实体串数据。
+  const [searchTestType, setSearchTestType] = useState<'ui' | 'performance'>(() => readTestContextType());
   // T02213：提示词取数改走可见失败态层——此前 `.catch(() => undefined)` 让
   // 「后端没答上」与「库里真没数据」同形，面板只显示「无匹配结果」，用户无从判断该重试还是该接受。
   const promptsView = useResource<Prompt[]>(() => api.get<Prompt[]>('/prompts'), { enabled: open });
   const prompts = promptsView.data ?? NO_PROMPTS;
   // T06296：关掉 hook 的自跑，由下方防抖 effect 统一触发（打开时立即搜，输入后 180ms 再搜）
   const searchView = useResource<SearchResponse>(
-    () => api.get<SearchResponse>(`/search?q=${encodeURIComponent(kw.trim())}&limit=10`),
+    () => api.get<SearchResponse>(`/search?q=${encodeURIComponent(kw.trim())}&limit=10&testType=${searchTestType}`),
     { enabled: false },
   );
   const hits = useMemo(() => searchView.data?.groups.flatMap((g) => g.items) ?? NO_HITS, [searchView.data]);
@@ -200,6 +226,7 @@ export function CommandPalette({ open, onClose, onNavigate }: {
   useEffect(() => {
     if (!open) return;
     setKw(''); setActive(0);
+    setSearchTestType(readTestContextType());
     void loadProjectList(true); // T02201：项目取数交统一容错层（打开面板强刷一次的口径不变，失败态见下方提示行）
     // 等 DOM 挂载后聚焦
     setTimeout(() => inputRef.current?.focus(), 30);
@@ -211,7 +238,7 @@ export function CommandPalette({ open, onClose, onNavigate }: {
     if (!open) return;
     const timer = setTimeout(() => searchView.reload(), kw.trim() ? 180 : 0);
     return () => clearTimeout(timer);
-  }, [open, kw, searchView.reload]);
+  }, [open, kw, searchTestType, searchView.reload]);
 
   const kwTrim = kw.trim();
   const kwLower = kwTrim.toLowerCase();
@@ -282,6 +309,14 @@ export function CommandPalette({ open, onClose, onNavigate }: {
             placeholder="搜索任务、Run；支持 type:task/run、status:、project:…"
             aria-label="命令面板搜索"
             style={{ flex: 1, border: 'none', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-l)' }} />
+          <div data-t06506="search-test-type" role="group" aria-label="搜索测试类型" style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+            {([['ui', 'UI'], ['performance', '性能']] as const).map(([key, label]) => (
+              <button key={key} type="button" onClick={() => { setSearchTestType(key); setActive(0); }} aria-pressed={searchTestType === key}
+                style={{ padding: '1px 8px', borderRadius: 999, border: `1px solid ${searchTestType === key ? 'var(--accent)' : 'var(--border)'}`, background: searchTestType === key ? 'var(--accent-soft, var(--bg-subtle))' : 'transparent', color: searchTestType === key ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--fs-2xs)' }}>
+                {label}
+              </button>
+            ))}
+          </div>
           {searchView.phase === 'loading' && <span style={{ fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)' }}>搜索中…</span>}
         </div>
         <div style={{ maxHeight: '52vh', overflowY: 'auto' }}>
