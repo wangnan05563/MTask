@@ -7,6 +7,7 @@ import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/p
 import { CopyButton } from '../ui/CopyButton';
 import { EXPORT_MIME, saveBlob } from '../utils/download';
 import { aiImportStore } from '../stores/aiImportStore';
+import { CONSOLE_RESET_EVENT } from '../ui/consoleReset'; // T06509：卡片/控制台重置广播——清理面板本地非会话态
 // 2026-11-10 质量复核优化：导入前质量自检（纯函数，只读分析 + 用户确认后才归一化）
 import {
   analyzeImportQuality, appendCoverageGapPlans, disableConstraintReqs, evaluateImportReadiness, formatQualitySummary, isConstraintReq, isGapFillPlan,
@@ -810,6 +811,18 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
   const [allowCoverageGap, setAllowCoverageGap] = useSessionState<boolean>('prd-import.allowCoverageGap', false);
   const coverageRequired = (qualitySnapshot?.coverageGaps ?? 0) > 0 && !allowCoverageGap;
 
+  // T06509：会话键清除只覆盖 useSessionState 管理的字段；进度、质量快照、预览引用是组件本地态，
+  // 必须跟随重置广播一起清零，否则重置后仍会看到上一轮的质量结论/文档预览入口。
+  useEffect(() => {
+    const onConsoleReset = () => {
+      setParseProgress(null);
+      setQualitySnapshot(null);
+      setPreviewDocRefs([]);
+    };
+    globalThis.addEventListener(CONSOLE_RESET_EVENT, onConsoleReset);
+    return () => globalThis.removeEventListener(CONSOLE_RESET_EVENT, onConsoleReset);
+  }, []);
+
   /** 本次参与质量自检的全部来源（含只归档不解析的关联文档） */
   const currentSources = (): QualitySource[] => qualitySources(prdSources, designDocs);
 
@@ -1032,20 +1045,35 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
   const parseAll = useCallback(async (files: File[]) => {
     if (!canStartParse(projectId, toolId, files.length)) return;
     aiImportStore.reset('prd', { preservePrdDraft: true });
+    // T06509：记住本轮重置轮次；若解析途中用户重置（轮次递增），旧响应必须整轮丢弃
+    const epoch = aiImportStore.getSnapshot().resetSeq;
     setPrdSources([]); // T00908：重新解析即作废上一批暂存的 PRD 全文
     setFailedShards([]); // T03700+：上一轮的缺失分片随重新解析作废
     const total = files.length;
     // T03185（UX-07②）：本轮解析的取消闸门。句柄登记在模块级 store，切页卸载后仍能中断；
     // 控制台「停止」与本面板「取消解析」共用这一句柄，保证中断的是真实请求而不是只清前端日志。
     const ctrl = new AbortController();
-    const release = () => { aiImportStore.setAbort(null); setParseProgress(null); };
+    // T06509：release 也要校验轮次——旧请求被重置后如果立即开始新一轮，旧请求回来时
+    // 不能把新一轮的 cancel 句柄清掉，也不能把新一轮刚显示的解析进度抹成 null。
+    const release = () => {
+      if (aiImportStore.getSnapshot().resetSeq === epoch) {
+        aiImportStore.setAbort(null);
+        setParseProgress(null);
+      }
+    };
     aiImportStore.setAbort(() => ctrl.abort());
     aiImportStore.patch({ fileName: total > 1 ? `${total} 个文件` : files[0].name, busy: true });
     aiImportStore.log(`已选择 ${total} 个 PRD 文件：${files.map((f) => f.name).join('、')}`);
     setParseProgress({ done: 0, total });
     const { results, sources, failed, firstError, stopName } = await parseSelectedFiles(
-      files, projectId, toolId, ctrl.signal, (done) => setParseProgress({ done, total }),
+      files, projectId, toolId, ctrl.signal,
+      (done) => { if (aiImportStore.getSnapshot().resetSeq === epoch) setParseProgress({ done, total }); },
     );
+    // T06509：重置轮次已变——本轮作废，不写结果、不写日志、不回填错误提示（保持重置后的空白态）
+    if (aiImportStore.getSnapshot().resetSeq !== epoch) {
+      release();
+      return;
+    }
     if (ctrl.signal.aborted) {
       // T03185（UX-07②）：取消即整轮作废——已完成的分片结果只活在局部变量里，这里直接返回，
       // 不 setReqs/setPlans、不 persistParseResult、不递增 parseStamp，因此界面与会话存储都不留半成品，

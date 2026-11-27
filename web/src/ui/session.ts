@@ -1,4 +1,7 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+
+/** 会话键被清除时广播（detail.key 为被清除的键）——挂载中的 useSessionState 需同步回到初始值 */
+export const SESSION_STATE_CLEARED_EVENT = 'mtask:session-state-cleared';
 
 /**
  * 带任意 Storage 持久化的 useState：值变化时实时写入指定存储，加载/切回时自动恢复。
@@ -20,6 +23,9 @@ function useStorageState<T>(
       return initial;
     }
   });
+  // 清除事件的处理函数要读到「本次渲染的初始值」，但不应因 initial 是行内字面量而反复重绑监听
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
 
   useEffect(() => {
     try {
@@ -28,6 +34,18 @@ function useStorageState<T>(
       /* 超出配额等写入失败时静默忽略，不阻塞交互 */
     }
   }, [key, value, storage]);
+
+  // T06509：仅 sessionStorage 监听清除广播。clearSessionState 只删会话键，
+  // 若连 localStorage 持久偏好也一起回初始值，会把用户跨会话选择误清掉。
+  useEffect(() => {
+    if (storage !== sessionStorage) return;
+    const onClear = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ key?: string }>).detail;
+      if (detail?.key === key) setValue(initialRef.current);
+    };
+    globalThis.addEventListener(SESSION_STATE_CLEARED_EVENT, onClear);
+    return () => globalThis.removeEventListener(SESSION_STATE_CLEARED_EVENT, onClear);
+  }, [key, storage]);
 
   return [value, setValue];
 }
@@ -46,10 +64,17 @@ export function usePersistentState<T>(key: string, initial: T): [T, Dispatch<Set
   return useStorageState(localStorage, key, initial);
 }
 
-/** 清除指定键的会话缓存（通常在表单提交成功后调用） */
+/** 清除指定键的会话缓存（通常在表单提交成功后调用）。
+ *  T06509：删除后广播清除事件——挂载中的 useSessionState 只在水合时读存储，
+ *  不广播就会出现「存储已删、界面仍显示旧草稿」的假重置。 */
 export function clearSessionState(key: string) {
   try {
     sessionStorage.removeItem(key);
+  } catch {
+    /* 忽略 */
+  }
+  try {
+    globalThis.dispatchEvent(new CustomEvent(SESSION_STATE_CLEARED_EVENT, { detail: { key } }));
   } catch {
     /* 忽略 */
   }

@@ -66,11 +66,16 @@ interface AiImportState {
    * 面板据此戳重新从会话存储载入结果，避免"控制台显示解析完成、结果却一条都没有"。
    */
   parseStamp?: number;
+  /**
+   * T06509：重置轮次。每次 reset 递增；长请求（PRD 解析）开工时记住轮次，
+   * 回来时轮次已变即说明本轮被重置/被更替，直接丢弃结果，避免旧响应把已清空的草稿填回来。
+   */
+  resetSeq: number;
 }
 
 const initial: AiImportState = {
   kind: 'plan', busy: false, fileName: '', error: '', logs: [], rows: [], lastSaved: 0, startedAt: undefined,
-  prdPickedFiles: [], prdDesignDocs: [],
+  prdPickedFiles: [], prdDesignDocs: [], resetSeq: 0,
 };
 
 // T01038+：kind 随运行态持久化——刷新水合 finalElapsed 后成功徽标才能挂对卡片（plan/prd 两卡片共用本 store）
@@ -161,7 +166,9 @@ export const aiImportStore = {
     const preserved = opts.preservePrdDraft
       ? { prdPickedFiles: state.prdPickedFiles, prdDesignDocs: state.prdDesignDocs }
       : {};
-    state = { ...initial, kind, ...preserved };
+    // T06509：轮次必须跨 reset 累计，不能被 initial 的 0 覆盖；长请求据此判断自己是否已过期
+    const nextSeq = state.resetSeq + 1;
+    state = { ...initial, kind, resetSeq: nextSeq, ...preserved };
     abortFn = null; // 重置即「本轮没有在跑」，避免留下指向上一轮的取消句柄
     persistKind(kind);
     clearRun('aiimport');
