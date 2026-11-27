@@ -12,6 +12,7 @@ import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
 import { redactSensitive } from './TestPermissionService';
+import { assertRunnableScenario } from './TestPerformanceService'; // T06493：性能 claim 前二次校验场景
 
 export class TestAgentError extends Error {
   code: string;
@@ -172,6 +173,12 @@ export function claimTestTask(input: { taskNo: string; testType: TestType; platf
   const { task, meta } = loadTestTask(input.taskNo, input.testType);
   if (String(task.status) !== 'todo') throw new TestAgentError('TEST_409_TASK_NOT_READY', 409, `任务状态 ${String(task.status)} 不可领取`);
   if (Number(task.archived) === 1) throw new TestAgentError('TEST_409_TASK_ARCHIVED', 409, '任务已归档');
+  let scenario: Record<string, unknown> | null = null;
+  if (input.testType === 'performance') {
+    if (!meta.scenario_id) throw new TestAgentError('TEST_422_SCENARIO_CONFIG', 422, '性能任务缺少 scenario_id，不能启动运行');
+    scenario = assertRunnableScenario(String(meta.scenario_id));
+    if (String(scenario.map_id) !== String(meta.map_id)) throw new TestAgentError('TEST_422_SCENARIO_CONFIG', 422, '场景与任务地图不一致');
+  }
   const lease = Math.min(Math.max(Number(input.leaseMinutes ?? 90), 5), 1440);
   const ts = new Date().toISOString();
   const expire = new Date(Date.now() + lease * 60_000).toISOString();
@@ -180,12 +187,15 @@ export function claimTestTask(input: { taskNo: string; testType: TestType; platf
     const active = db.prepare(`SELECT id FROM test_runs WHERE task_id=? AND test_type=? AND ${ACTIVE_RUN}`).get(task.id, input.testType) as { id: string } | undefined;
     if (active) throw new TestAgentError('TEST_409_ALREADY_CLAIMED', 409, `任务已被领取，活跃 run=${active.id}`);
     db.prepare(
-      `INSERT INTO test_runs (id,test_type,task_id,project_id,node_id,map_id,scenario_id,environment,fingerprint,
+      `INSERT INTO test_runs (id,test_type,task_id,project_id,node_id,map_id,scenario_id,scenario_version,config_snapshot_json,environment,fingerprint,
          platform,session_id,trigger_type,mode,status,phase,progress,heartbeat_at,lease_expire_at,started_at,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       runId, input.testType, task.id, task.project_id, meta.node_id, meta.map_id, meta.scenario_id ?? null,
-      meta.environment ?? '', meta.fingerprint ?? '', input.platform, input.sessionId, 'api', 'full',
+      scenario ? Number(scenario.version) : null, scenario ? String(scenario.config_snapshot_json ?? '{}') : '{}',
+      scenario ? String(scenario.environment ?? meta.environment ?? '') : String(meta.environment ?? ''),
+      scenario ? String(scenario.fingerprint ?? meta.fingerprint ?? '') : String(meta.fingerprint ?? ''),
+      input.platform, input.sessionId, 'api', 'full',
       'running', 'claimed', 0, ts, expire, ts, ts, ts,
     );
     db.prepare("UPDATE tasks SET ai_state='running', ai_state_at=?, updated_at=? WHERE id=?").run(ts, ts, task.id);

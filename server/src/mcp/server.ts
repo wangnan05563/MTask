@@ -33,6 +33,7 @@ import { assertToolScope } from '../services/TestTokenService'; // T06489：MCP 
 import { appendTestStep, attachTestEvidence, listTestRunTimeline } from '../services/TestStepService'; // T06490（M3.3）：步骤/证据回写
 import { finishRun } from '../services/TestRunService'; // T06490：运行收口（复用既有健康度/站内信链路）
 import { createIssueFromRun, updateIssueStatus, verifyIssue } from '../services/TestIssueService'; // T06492（M3.5）：缺陷创建与回归闭环
+import { buildPerformanceMap, publishPerformanceMap, validatePerformanceMap, validateScenarioConfig, createPerformanceScenario, publishPerformanceScenario, createTaskFromScenario, listPerformanceScenarios } from '../services/TestPerformanceService'; // T06493（M3.6）：性能地图与场景
 import { ESTIMATE_ARTIFACT_FORMATS, buildEstimateArtifact, estimatesSnapshot, parseAudience, parsePhases, parseScope } from '../routes/estimates'; // T02044：与 REST 同一份取数与导出流水线
 import {
   gatherReportData,
@@ -2136,6 +2137,22 @@ ${a.result}`;
 
   // ---------------- T06489（M3.2）：测试 Agent 协议工具 ----------------
   const TEST_TYPE_ENUM = z.enum(['ui', 'performance']);
+  const SCENARIO_FIELDS = {
+    mapId: z.string(),
+    serviceNodeId: z.string().optional(),
+    apiNodeId: z.string().optional(),
+    transactionNodeId: z.string().optional(),
+    name: z.string(),
+    environment: z.string(),
+    loadModel: z.enum(['constant', 'ramp', 'step', 'spike']),
+    concurrency: z.number().int().min(1).max(10000).optional(),
+    durationSec: z.number().int().min(60).max(86400).optional(),
+    rampUpSec: z.number().int().min(0).optional(),
+    thinkTimeMs: z.number().int().min(0).max(600000).optional(),
+    datasetJson: z.unknown().optional(),
+    thresholdsJson: z.record(z.string(), z.number()).optional(),
+    fingerprint: z.string().optional(),
+  };
   const testGuard = (tool: string): string | null => {
     try { assertToolScope(accessToken ?? '', tool); return null; } catch (e) {
       const code = (e as { code?: string }).code ?? 'TEST_403_SCOPE';
@@ -2357,6 +2374,122 @@ ${a.result}`;
         : updateIssueStatus(a.issueId, { testType: a.testType, status: a.status });
       return ok(json(data), data as unknown as Record<string, unknown>);
     } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_ISSUE_STATUS'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_build_perf_map', {
+    title: '生成性能地图',
+    description: '从 OpenAPI/APM/人工录入的 service/api/transaction 节点证据生成 draft 性能地图；无证据节点标记 needs_review 不可发布；需 test:write。',
+    inputSchema: {
+      projectId: z.string(),
+      productKey: z.string().optional(),
+      publish: z.boolean().optional(),
+      nodes: z.array(z.object({
+        level: z.enum(['service', 'api', 'transaction']),
+        code: z.string().optional(),
+        title: z.string(),
+        environment: z.string(),
+        method: z.string().optional(),
+        path: z.string().optional(),
+        transactionName: z.string().optional(),
+        serviceCode: z.string().optional(),
+        sourceRefs: z.array(z.string()).optional(),
+        origin: z.enum(['auto', 'manual']).optional(),
+        apiRefs: z.array(z.string()).optional(),
+      })),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_build_perf_map');
+    if (denied) return err(denied);
+    try {
+      const built = buildPerformanceMap(a);
+      let published: Record<string, unknown> | null = null;
+      if (a.publish && built.errors.length === 0) published = publishPerformanceMap(built.mapId, 'mcp');
+      const data = { ...built, published };
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_PERF_MAP'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_validate_perf_map', {
+    title: '校验性能地图',
+    description: '返回节点层级/method/path/事务/证据/指纹逐项错误；无错误才可 publish；需 test:write。',
+    inputSchema: { mapId: z.string() },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_validate_perf_map');
+    if (denied) return err(denied);
+    try {
+      const errors = validatePerformanceMap(a.mapId);
+      const data = { ok: errors.length === 0, errors };
+      return ok(json(data), data);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_PERF_MAP'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_publish_perf_map', {
+    title: '发布性能地图',
+    description: '校验通过后发布并保证同 scope 仅一个 active；无证据/层级错误返回 TEST_422_PERF_MAP；需 test:write。',
+    inputSchema: { mapId: z.string() },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_publish_perf_map');
+    if (denied) return err(denied);
+    try {
+      const data = publishPerformanceMap(a.mapId, 'mcp');
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_PERF_MAP'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_validate_scenario', {
+    title: '校验性能场景配置',
+    description: '逐字段校验环境/负载/并发/时长/爬坡/思考时间/数据集/阈值/指纹；失败返回 field/code/message；需 test:write。',
+    inputSchema: SCENARIO_FIELDS,
+  }, async (a) => {
+    const denied = testGuard('mtask_test_validate_scenario');
+    if (denied) return err(denied);
+    try {
+      const v = validateScenarioConfig(a as Parameters<typeof validateScenarioConfig>[0]);
+      const data = { ok: v.ok, errors: v.errors, fingerprint: v.fingerprint };
+      return ok(json(data), data);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_SCENARIO'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_create_scenario', {
+    title: '创建性能场景',
+    description: '校验通过后创建 draft 场景（同 map/env/fingerprint 幂等）；createTask=true 仅对已发布场景生成任务；需 test:write。',
+    inputSchema: { ...SCENARIO_FIELDS, createTask: z.boolean().optional() },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_create_scenario');
+    if (denied) return err(denied);
+    try {
+      const data = createPerformanceScenario(a as Parameters<typeof createPerformanceScenario>[0]);
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_SCENARIO'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_publish_scenario', {
+    title: '发布性能场景',
+    description: '发布前重新校验配置与指纹；仅 published 场景可生成任务/被 claim；需 test:write。',
+    inputSchema: { scenarioId: z.string(), createTask: z.boolean().optional() },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_publish_scenario');
+    if (denied) return err(denied);
+    try {
+      const scenario = publishPerformanceScenario(a.scenarioId);
+      const taskNo = a.createTask ? createTaskFromScenario(a.scenarioId) : null;
+      const data = { scenario, taskNo };
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_SCENARIO'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_list_scenarios', {
+    title: '列出性能场景',
+    description: '按项目/地图/状态筛选场景；需 test:read。',
+    inputSchema: { projectId: z.string().optional(), mapId: z.string().optional(), status: z.enum(['draft', 'published', 'archived']).optional() },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_list_scenarios');
+    if (denied) return err(denied);
+    try {
+      const rows = listPerformanceScenarios(a);
+      const data = { scenarios: rows };
+      return ok(json(data), data);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_SCENARIO'}: ${(e as Error).message}`); }
   });
 
   return server;

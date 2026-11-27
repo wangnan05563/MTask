@@ -10,6 +10,11 @@ import {
 } from '../services/TestAgentService';
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
 import {
+  buildPerformanceMap, publishPerformanceMap, validatePerformanceMap, validateScenarioConfig,
+  createPerformanceScenario, publishPerformanceScenario, createTaskFromScenario, listPerformanceScenarios,
+  TestPerformanceError, type ScenarioInput,
+} from '../services/TestPerformanceService';
+import {
   addManualNode,
   listTombstones,
   patchMapNode,
@@ -102,6 +107,10 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestScopeError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestAgentError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestStepError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestPerformanceError) {
+    res.status(e.status).json({ error: e.message, code: e.code, details: e.details ?? [] });
+    return;
+  }
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -830,6 +839,81 @@ testApi.post('/agent/report', (req, res) => {
       }),
     });
   } catch (e) { handleError(res, e, 'TEST_500_AGENT_REPORT'); }
+});
+
+/** T06493：性能地图生成/校验/发布。 */
+testApi.post('/performance/maps', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const built = buildPerformanceMap({
+      projectId: String(body.projectId ?? ''),
+      productKey: body.productKey === undefined ? undefined : String(body.productKey),
+      createdBy: body.createdBy === undefined ? 'local' : String(body.createdBy),
+      nodes: (body.nodes ?? []) as Parameters<typeof buildPerformanceMap>[0]['nodes'],
+    });
+    const published = body.publish === true && built.errors.length === 0 ? publishPerformanceMap(built.mapId, 'local') : null;
+    res.status(201).json({ data: { ...built, published } });
+  } catch (e) { handleError(res, e, 'TEST_500_PERF_MAP_CREATE'); }
+});
+
+testApi.get('/performance/maps/:id/validate', (req, res) => {
+  try {
+    const errors = validatePerformanceMap(req.params.id);
+    res.json({ data: { ok: errors.length === 0, errors } });
+  } catch (e) { handleError(res, e, 'TEST_500_PERF_MAP_VALIDATE'); }
+});
+
+testApi.post('/performance/maps/:id/publish', (req, res) => {
+  try {
+    res.json({ data: publishPerformanceMap(req.params.id, 'local') });
+  } catch (e) { handleError(res, e, 'TEST_500_PERF_MAP_PUBLISH'); }
+});
+
+/** T06493：性能场景校验/创建/发布/任务生成。 */
+testApi.post('/performance/scenarios/validate', (req, res) => {
+  try {
+    const v = validateScenarioConfig((req.body ?? {}) as ScenarioInput);
+    res.json({ data: { ok: v.ok, errors: v.errors, fingerprint: v.fingerprint } });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_VALIDATE'); }
+});
+
+testApi.get('/performance/scenarios', (req, res) => {
+  try {
+    res.json({
+      data: listPerformanceScenarios({
+        projectId: String(req.query.projectId ?? '').trim() || undefined,
+        mapId: String(req.query.mapId ?? '').trim() || undefined,
+        status: String(req.query.status ?? '').trim() || undefined,
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_LIST'); }
+});
+
+testApi.post('/performance/scenarios', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = createPerformanceScenario({
+      ...(body as unknown as ScenarioInput),
+      createTask: body.createTask === true,
+      createdBy: body.createdBy === undefined ? 'local' : String(body.createdBy),
+    });
+    res.status(result.alreadyExists ? 200 : 201).json({ data: result });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_CREATE'); }
+});
+
+testApi.post('/performance/scenarios/:id/publish', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const scenario = publishPerformanceScenario(req.params.id);
+    const taskNo = body.createTask === true ? createTaskFromScenario(req.params.id) : null;
+    res.json({ data: { scenario, taskNo } });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_PUBLISH'); }
+});
+
+testApi.post('/performance/scenarios/:id/create-task', (req, res) => {
+  try {
+    res.status(201).json({ data: { taskNo: createTaskFromScenario(req.params.id) } });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_TASK'); }
 });
 
 testApi.get('/archive-batches/:id/preview', (req, res) => {

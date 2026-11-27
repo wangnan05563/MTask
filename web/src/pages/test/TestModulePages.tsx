@@ -90,18 +90,197 @@ export function TestDashboardPage() {
   );
 }
 
+interface PerfMapRow { id: string; version: string; status: string; is_active: number; node_count?: number; service_count?: number; api_count?: number; transaction_count?: number; updated_at?: string }
+interface PerfNodeRow { id: string; level: string; code: string; title: string; environment?: string; method?: string; path?: string; transaction_name?: string; source_refs?: string; needs_review?: number }
+interface PerfScenarioRow { id: string; name: string; environment: string; load_model: string; concurrency: number; duration_sec: number; status: string; version: number; fingerprint: string }
+
+const btn = (bg: string): React.CSSProperties => ({ padding: '4px 10px', borderRadius: 7, border: 0, background: bg, color: '#fff', cursor: 'pointer', fontSize: 12 });
+
+/** T06493（M3.6）：性能地图（service/api/transaction）与场景配置入口。 */
 export function TestMapPage() {
-  const [count, setCount] = useState<number | null>(null);
+  const [scope] = useActiveScope();
+  const [uiCount, setUiCount] = useState<number | null>(null);
+  const [maps, setMaps] = useState<PerfMapRow[]>([]);
+  const [activeId, setActiveId] = useState('');
+  const [nodes, setNodes] = useState<PerfNodeRow[]>([]);
+  const [scenarios, setScenarios] = useState<PerfScenarioRow[]>([]);
+  const [tick, setTick] = useState(0);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [showBuild, setShowBuild] = useState(false);
+  const [nodesText, setNodesText] = useState('[\n  {"level":"service","code":"svc.example","title":"示例服务","environment":"prod","sourceRefs":["manual:input"]},\n  {"level":"api","code":"api.example.get","title":"示例接口","environment":"prod","method":"GET","path":"/api/example","serviceCode":"svc.example","sourceRefs":["manual:input"]}\n]');
+  const [scenarioText, setScenarioText] = useState('');
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:maps', 'test:scenarios'] });
+
   useEffect(() => {
     void api.get<{ data: unknown[] }>('/test/maps?testType=ui')
-      .then((r) => setCount(Array.isArray(r?.data) ? r.data.length : 0))
-      .catch(() => setCount(0));
+      .then((r) => setUiCount(Array.isArray(r?.data) ? r.data.length : 0)).catch(() => setUiCount(0));
   }, []);
+  useEffect(() => {
+    let alive = true;
+    void api.get<{ data: PerfMapRow[] }>('/test/maps?testType=performance')
+      .then((r) => {
+        if (!alive) return;
+        const list = Array.isArray(r?.data) ? r.data : [];
+        setMaps(list);
+        setActiveId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? '')));
+      })
+      .catch(() => { if (alive) setMaps([]); });
+    return () => { alive = false; };
+  }, [tick]);
+
+  useEffect(() => {
+    if (!activeId) { setNodes([]); return; }
+    let alive = true;
+    void api.get<{ data: { nodes?: PerfNodeRow[] } }>(`/test/maps/${activeId}?testType=performance`)
+      .then((r) => { if (alive) setNodes(Array.isArray(r?.data?.nodes) ? r.data.nodes : []); })
+      .catch(() => { if (alive) setNodes([]); });
+    return () => { alive = false; };
+  }, [activeId, tick]);
+
+  useEffect(() => {
+    if (!activeId) { setScenarios([]); return; }
+    let alive = true;
+    void api.get<{ data: PerfScenarioRow[] }>(`/test/performance/scenarios?mapId=${encodeURIComponent(activeId)}`)
+      .then((r) => { if (alive) setScenarios(Array.isArray(r?.data) ? r.data : []); })
+      .catch(() => { if (alive) setScenarios([]); });
+    return () => { alive = false; };
+  }, [activeId, tick]);
+
+  useEffect(() => {
+    const svc = nodes.find((n) => n.level === 'service');
+    const apiNode = nodes.find((n) => n.level === 'api');
+    if (!activeId || !svc) { setScenarioText(''); return; }
+    setScenarioText(JSON.stringify({
+      mapId: activeId, serviceNodeId: svc.id, ...(apiNode ? { apiNodeId: apiNode.id } : {}),
+      name: '基线场景', environment: svc.environment || 'prod', loadModel: 'constant',
+      concurrency: 10, durationSec: 120, rampUpSec: 0, thinkTimeMs: 100,
+      datasetJson: {}, thresholdsJson: { p95: 500, errorRate: 0.01 },
+    }, null, 2));
+  }, [activeId, nodes]);
+
+  const active = maps.find((m) => m.id === activeId);
+  const failText = (e: unknown) => `失败：${e instanceof Error ? e.message : String(e)}`;
+
+  const buildMap = async () => {
+    setBusy(true); setMsg('');
+    try {
+      const parsed = JSON.parse(nodesText) as unknown[];
+      const r = await api.post<{ data: { mapId: string; nodeCount: number; errors: Array<{ field: string; message: string }>; published: unknown } }>('/test/performance/maps', {
+        projectId: scope?.lastProjectId ?? '', nodes: parsed, productKey: '', publish: false,
+      });
+      setActiveId(r.data.mapId);
+      setShowBuild(false);
+      setMsg(`已生成性能地图：${r.data.nodeCount} 个节点，${r.data.errors.length} 项待修${r.data.errors.length ? `（${r.data.errors.slice(0, 3).map((e) => `${e.field}: ${e.message}`).join('；')}）` : ''}`);
+      setTick((n) => n + 1);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
+  const validateMap = async () => {
+    if (!activeId) return;
+    setBusy(true); setMsg('');
+    try {
+      const r = await api.get<{ data: { ok: boolean; errors: Array<{ field: string; message: string }> } }>(`/test/performance/maps/${activeId}/validate`);
+      setMsg(r.data.ok ? '地图校验通过，可发布' : `校验失败 ${r.data.errors.length} 项：${r.data.errors.slice(0, 4).map((e) => `${e.field} ${e.message}`).join('；')}`);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
+  const publishMapNow = async () => {
+    if (!activeId) return;
+    setBusy(true); setMsg('');
+    try {
+      await api.post(`/test/performance/maps/${activeId}/publish`, {});
+      setMsg('性能地图已发布（同范围仅保留一个 active 版本）');
+      setTick((n) => n + 1);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
+  const createScenario = async () => {
+    setBusy(true); setMsg('');
+    try {
+      const parsed = JSON.parse(scenarioText) as Record<string, unknown>;
+      const r = await api.post<{ data: { scenario: PerfScenarioRow; alreadyExists?: boolean } }>('/test/performance/scenarios', parsed);
+      setMsg(r.data.alreadyExists ? '相同配置已存在，返回原场景' : `场景已创建为 draft（版本 v${r.data.scenario.version}）`);
+      setTick((n) => n + 1);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
+  const scenarioAction = async (s: PerfScenarioRow, action: 'publish' | 'task') => {
+    setBusy(true); setMsg('');
+    try {
+      if (action === 'publish') {
+        await api.post(`/test/performance/scenarios/${s.id}/publish`, {});
+        setMsg(`场景「${s.name}」已发布，可生成任务/被 Agent claim`);
+      } else {
+        const r = await api.post<{ data: { taskNo: string } }>(`/test/performance/scenarios/${s.id}/create-task`, {});
+        setMsg(`已生成性能任务 ${r.data.taskNo}`);
+      }
+      setTick((n) => n + 1);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
+
   return (
-    <PageShell title="测试地图" subtitle="双地图浏览 / 编辑 / 版本 / 重分析（M2 起逐条开放）" icon={<MapIcon size={18} />}>
+    <PageShell title="测试地图" subtitle="双地图浏览 / 编辑 / 版本 / 重分析（M3.6 性能地图与场景已接入）" icon={<MapIcon size={18} />}>
       <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}>
         <strong>UI 地图版本</strong>
-        <span style={{ color: 'var(--text-secondary)' }}>{count === null ? '加载中…' : `共 ${count} 个版本`}</span>
+        <span style={{ color: 'var(--text-secondary)' }}>{uiCount === null ? '加载中…' : `共 ${uiCount} 个版本`}</span>
+      </div>
+
+      <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="perf-map-bar">
+        <strong>性能地图</strong>
+        <select value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+          {maps.length === 0 ? <option value="">暂无性能地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
+        </select>
+        <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>共 {maps.length} 个版本</span>
+        <button disabled={busy} onClick={() => setShowBuild((v) => !v)} style={btn('#475467')}>{showBuild ? '收起生成' : '生成地图'}</button>
+        <button disabled={busy || !active} onClick={() => void validateMap()} style={btn('#2f6fed')}>校验</button>
+        <button disabled={busy || !active || active.status !== 'draft'} onClick={() => void publishMapNow()} style={btn('#12a150')}>发布</button>
+      </div>
+
+      {showBuild ? (
+        <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-map-build">
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>节点 JSON：service 为根；api 需 serviceCode + method/path；transaction 需 serviceCode + transactionName；sourceRefs 缺失不可发布。</div>
+          <textarea value={nodesText} onChange={(e) => setNodesText(e.target.value)} rows={8} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
+          <button disabled={busy} onClick={() => void buildMap()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>生成 draft 性能地图</button>
+        </div>
+      ) : null}
+
+      {msg ? <div style={{ ...card, fontSize: 13, color: msg.startsWith('失败') ? '#d92d20' : '#12a150' }} data-t06493="perf-msg">{msg}</div> : null}
+
+      <div style={card} data-t06493="perf-nodes">
+        {!active ? <Empty text="暂无性能地图：点击「生成地图」从 OpenAPI/APM/人工证据创建。" /> : nodes.length === 0 ? <Empty text="地图暂无节点。" /> : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>环境</th><th>method / path / 事务</th><th>证据</th></tr></thead>
+            <tbody>{nodes.map((n) => (
+              <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
+                <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td><td>{n.environment || '—'}</td>
+                <td>{n.level === 'api' ? `${n.method ?? ''} ${n.path ?? ''}` : n.level === 'transaction' ? n.transaction_name : '—'}</td>
+                <td style={{ color: Number(n.needs_review) === 1 ? '#d92d20' : 'var(--text-secondary)' }}>{Number(n.needs_review) === 1 ? '缺失/待审' : '已有证据'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+      </div>
+
+      <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-scenarios">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><strong>性能场景</strong><span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>校验通过 → 创建 draft → 发布 → 生成性能任务</span></div>
+        {scenarios.length === 0 ? <Empty text="暂无场景：在下方编辑配置并创建。" /> : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>负载</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
+            <tbody>{scenarios.map((s) => (
+              <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
+                <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td>{s.status}</td><td>v{s.version}</td>
+                <td style={{ display: 'flex', gap: 6 }}>
+                  {s.status === 'draft' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'publish')} style={btn('#12a150')}>发布</button> : null}
+                  {s.status === 'published' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'task')} style={btn('#2f6fed')}>生成任务</button> : null}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+        {scenarioText ? (
+          <div style={{ display: 'grid', gap: 6 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>场景 JSON（mapId/节点 ID 已按当前地图预填；创建前逐字段校验，非法配置会返回 field/code/message）。</div>
+            <textarea value={scenarioText} onChange={(e) => setScenarioText(e.target.value)} rows={12} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
+            <button disabled={busy} onClick={() => void createScenario()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>校验并创建场景</button>
+          </div>
+        ) : null}
       </div>
     </PageShell>
   );
