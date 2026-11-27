@@ -197,6 +197,9 @@ function Shell() {
   // 故 e.isComposing 必须先判（与数字键直达同一套守卫）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // 某些原生控件/输入法链路可能给出没有 key 的 keydown；全局快捷键必须容忍，
+      // 否则 e.key.toLowerCase() 会把整个页面打进 GlobalErrorToast。
+      const key = e.key ?? '';
       // T06297（REQ-034 / PRD §A5）：Ctrl/Cmd+Shift+Space = 任意页唤起快速捕获。
       // 输入态也放行（写东西时冒出一个想法正是这个快捷键的主场景）；IME 组合中不抢键。
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
@@ -206,7 +209,7 @@ function Shell() {
         setCaptureOpen(true);
         return;
       }
-      if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && e.shiftKey && !e.altKey) {
+      if (key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && e.shiftKey && !e.altKey) {
         if (e.isComposing) return;
         const anchor = e.target instanceof Element ? e.target : null;
         if (anchor?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
@@ -216,7 +219,7 @@ function Shell() {
         return;
       }
       if (!(e.ctrlKey || e.metaKey)) return;
-      const k = e.key.toLowerCase();
+      const k = key.toLowerCase();
       // T06295（REQ-032）：Ctrl/Cmd+Shift+I 直达收件箱——输入态与弹窗内不抢键。
       if (k === 'i' && e.shiftKey && !e.altKey) {
         if (e.isComposing) return;
