@@ -28,6 +28,7 @@ import { touchCompletedAt } from './IterationService'; // T03186（PM-201④）�
 import { WebhookService } from './WebhookService'; // T03196（PM-401）：计划事件外发
 import { isRateLimitError, sleepMs, rateLimitBackoffMs } from '../util/rateLimit'; // T03700：限流识别与退避单源
 import { htmlToMarkdown, decodeHtmlBuffer } from './htmlDoc'; // T03730：HTML 版 PRD → 层级文本（零新依赖）
+import { attachPrdDemo, formatPrdDemoReference, getPrdDemoMeta, normalizeDemoFilename, purgePrdDemoFiles } from './PrdDemoService'; // T06417：PRD 关联 HTML Demo 的稳定存储与元信息
 import { dedupeDraftsByNormalizedTitle, detectWbsGroups, formatWbsNote, isGapFillPlan, normalizeWbsGroups, collapseRepeatedWbsGroups, deriveWbsTree, structuralChildEdges, wbsCodeOf, parentCodeOf } from '../util/prdWbs'; // 2026-11-10：分片 WBS 归一化 / 补齐行判定（质量复核优化）+ 2026-11-17：结构树与 parentCode 口径 + 2026-11-18：分片 WBS 全局折叠
 
 /** T01361：需求跟踪矩阵行（prd_requirements 全列 + 联表摘要）——具体化类型替代 Record<string, unknown>（Sonar S6551） */
@@ -1961,6 +1962,15 @@ type PrdImportReqItem = { reqNo?: string; title: string; content?: string; sourc
  *  T04897：docKind 标注文档类型（'prd'/'design'/'test'），缺省 'prd'——主 PRD 与设计/测试文档据此区分 */
 type PrdImportDocItem = { filename?: string; contentMd?: string; docKind?: 'prd' | 'design' | 'test' };
 
+/** T06417：本次导入关联的 HTML Demo 引用（同一批导入默认挂主 PRD，所有派生待办/计划共享） */
+interface PrdImportDemoRef {
+  prdId: string;
+  filename: string;
+  size: number;
+  url: string;
+  path: string;
+}
+
 /** importPrd 的 planTargets 元素：实际落库标题 + 复用的原行 id（null=新建） */
 interface PrdImportPlanTarget { title: string; reuseId: string | null }
 
@@ -2050,20 +2060,30 @@ function planPrdDocNames(docs: PrdImportDocItem[]): Array<{ filename: string; co
  * 未带 prdDocs（旧调用方）时退回单文档口径，行为与 T00763 完全一致。
  */
 function persistPrdDocsForImport(
-  db: ReturnType<typeof getDb>, projectId: string, input: { prdDocs?: PrdImportDocItem[]; prdMd?: string; prdFilename?: string }, t: string,
-): { docIds: string[]; legacyPrdId: string | undefined } {
-  if (Array.isArray(input.prdDocs) && input.prdDocs.length > 0) {
-    const planned = planPrdDocNames(input.prdDocs).map((d) => ({
-      ...d,
-      id: persistPrdDocForImport(db, projectId, d.contentMd, d.filename, t, d.docKind),
-    }));
-    const docIds = planned.map((d) => d.id).filter((id): id is string => !!id);
-    // T05208（裁决方案 B）：同批导入的「方案设计/测试用例」显式挂到本批主 PRD，无需人工挂接；
-    // 单文档口径（prdMd）没有配套文档，不产生边。
-    linkImportedPrdDocs(projectId, planned, t);
-    return { docIds, legacyPrdId: undefined };
+  db: ReturnType<typeof getDb>, projectId: string, input: { prdDocs?: PrdImportDocItem[]; prdMd?: string; prdFilename?: string; demoHtml?: string; demoFilename?: string }, t: string,
+): { docIds: string[]; legacyPrdId: string | undefined; demo?: PrdImportDemoRef } {
+  const persisted: { docIds: string[]; legacyPrdId: string | undefined; demo?: PrdImportDemoRef } = (() => {
+    if (Array.isArray(input.prdDocs) && input.prdDocs.length > 0) {
+      const planned = planPrdDocNames(input.prdDocs).map((d) => ({
+        ...d,
+        id: persistPrdDocForImport(db, projectId, d.contentMd, d.filename, t, d.docKind),
+      }));
+      const docIds = planned.map((d) => d.id).filter((id): id is string => !!id);
+      // T05208（裁决方案 B）：同批导入的「方案设计/测试用例」显式挂到本批主 PRD，无需人工挂接；
+      // 单文档口径（prdMd）没有配套文档，不产生边。
+      linkImportedPrdDocs(projectId, planned, t);
+      return { docIds, legacyPrdId: undefined };
+    }
+    return { docIds: [] as string[], legacyPrdId: persistPrdDocForImport(db, projectId, input.prdMd, input.prdFilename, t) };
+  })();
+  // T06417：HTML Demo 只挂本批主 PRD（docIds[0] / 单文档 legacyPrdId）；Demo 本体落稳定目录，
+  // 元信息写回 prd_docs，后续任务/计划引用由此反查，不依赖前端临时 URL。
+  const primaryPrdId = persisted.docIds[0] ?? persisted.legacyPrdId;
+  if (primaryPrdId && typeof input.demoHtml === 'string' && input.demoHtml.trim()) {
+    const meta = attachPrdDemo(primaryPrdId, input.demoFilename, input.demoHtml);
+    persisted.demo = { prdId: primaryPrdId, filename: meta.filename, size: meta.size, url: meta.url, path: meta.path };
   }
-  return { docIds: [], legacyPrdId: persistPrdDocForImport(db, projectId, input.prdMd, input.prdFilename, t) };
+  return persisted;
 }
 
 /** T04064：预演文档落点的输出形状——与 previewPrdImport 声明的 prdDocs 字段对齐（判重动作摊平成可选字段） */
@@ -2418,13 +2438,18 @@ type PrdTaskReqLookup = { reqNo?: string; title: string; content?: string; type?
 const PRD_MAX_TASK_CARD_DESC = 800;
 const PRD_MAX_TASK_CARD_REQ_LINES = 6;
 
-function buildPrdTaskDescription(p: PrdImportPlanItem, reqByNo: Map<string, PrdTaskReqLookup>): string {
+/** T06417：计划/待办描述里的 Demo 引用统一走 PrdDemoService.formatPrdDemoReference */
+
+function buildPrdTaskDescription(p: PrdImportPlanItem, reqByNo: Map<string, PrdTaskReqLookup>, demo?: PrdImportDemoRef): string {
   const base = (p.description ?? '').trim();
+  // T06417：Demo 引用必须进任务卡本体，AI 只读任务详情时也能立刻发现视觉参考；
+  // 放在需求清单之前，避免 800 字预算被长需求挤掉。
+  const demoBlock = demo ? `\n\n${formatPrdDemoReference(demo)}` : '';
   const refs = [...new Set(p.reqNos ?? [])];
-  if (refs.length === 0) return base;
-  const lines: string[] = [];
-  let total = base.length;
+  if (refs.length === 0) return `${base}${demoBlock}`;
+  let total = base.length + demoBlock.length;
   let omitted = 0;
+  const lines: string[] = [];
   for (const no of refs) {
     const r = reqByNo.get(normalizedReqNoKey(no));
     if (!r) continue;
@@ -2441,9 +2466,9 @@ function buildPrdTaskDescription(p: PrdImportPlanItem, reqByNo: Map<string, PrdT
     lines.push(line);
     total += line.length + 1;
   }
-  if (lines.length === 0) return base;
+  if (lines.length === 0) return `${base}${demoBlock}`;
   if (omitted > 0) lines.push(`- 另有 ${omitted} 条关联需求/验收项见需求矩阵（req_ids 已保留）`);
-  return `${base}\n\n关联需求/验收准则：\n${lines.join('\n')}`;
+  return `${base}${demoBlock}\n\n关联需求/验收准则：\n${lines.join('\n')}`;
 }
 
 /**
@@ -2463,9 +2488,10 @@ function createPrdImportTodos(
     planIds: Array<string | null>;
     findReqId: (n: string) => string | null;
     reqByNo: Map<string, PrdTaskReqLookup>;
+    demo?: PrdImportDemoRef;
   },
 ): number {
-  const { t, projectId, createTasks, planItems, planKinds, planTargets, planIds, findReqId, reqByNo } = ctx;
+  const { t, projectId, createTasks, planItems, planKinds, planTargets, planIds, findReqId, reqByNo, demo } = ctx;
   if (!createTasks || planItems.length === 0) return 0;
   const insTask = db.prepare(
     `INSERT INTO tasks (id, task_no, project_id, title, description, priority, status, verified, archived, pinned, req_ids, created_at, updated_at)
@@ -2473,6 +2499,7 @@ function createPrdImportTodos(
   );
   const linkPlan = db.prepare('UPDATE plan_tasks SET linked_task_id = ?, updated_at = ? WHERE id = ? AND linked_task_id IS NULL');
   const updTaskReq = db.prepare('UPDATE tasks SET req_ids = ?, updated_at = ? WHERE id = ?');
+  const updTaskDesc = db.prepare('UPDATE tasks SET description = ?, updated_at = ? WHERE id = ?');
   const selPlanDeps = db.prepare('SELECT deps FROM plan_tasks WHERE id = ?');
   const selLinkedTask = db.prepare('SELECT linked_task_id FROM plan_tasks WHERE id = ?');
   const selBlocker = db.prepare('SELECT 1 FROM task_blockers WHERE blocked_id = ? AND blocker_id = ? AND released_at IS NULL');
@@ -2492,11 +2519,16 @@ function createPrdImportTodos(
       // 已归档的既有承载不擅自复活。
       const linkedTaskId = (db.prepare('SELECT linked_task_id FROM plan_tasks WHERE id = ?').get(target.reuseId) as { linked_task_id: string | null } | undefined)?.linked_task_id;
       if (linkedTaskId) {
-        const liveTask = db.prepare('SELECT id, req_ids FROM tasks WHERE id = ? AND archived = 0').get(linkedTaskId) as { id: string; req_ids: string | null } | undefined;
+        const liveTask = db.prepare('SELECT id, req_ids, description FROM tasks WHERE id = ? AND archived = 0').get(linkedTaskId) as { id: string; req_ids: string | null; description: string | null } | undefined;
         if (liveTask) {
           const curIds = parseLinkIds(liveTask.req_ids);
           const added = ids.filter((x) => !curIds.includes(x));
           if (added.length > 0) updTaskReq.run(JSON.stringify([...curIds, ...added]), t, liveTask.id);
+          // T06417：复用已有待办时也要补上 Demo 引用（仅追加，已存在则不重复，避免覆盖用户编辑）
+          if (demo && !(liveTask.description ?? '').includes('HTML Demo 参考：')) {
+            const desc = `${(liveTask.description ?? '').trim()}${(liveTask.description ?? '').trim() ? '\n\n' : ''}${formatPrdDemoReference(demo)}`;
+            updTaskDesc.run(desc, t, liveTask.id);
+          }
         }
         return;
       }
@@ -2511,7 +2543,7 @@ function createPrdImportTodos(
       nextTaskNo(),
       projectId,
       `[PRD] ${target.title}`,
-      buildPrdTaskDescription(p, reqByNo),
+      buildPrdTaskDescription(p, reqByNo, demo),
       taskPriorityOf(p.priority),
       ids.length ? JSON.stringify(ids) : null,
       t,
@@ -2644,11 +2676,16 @@ function updateReusedPlanRow(
   p: PrdImportPlanItem,
   ids: string[],
   t: string,
+  demo?: PrdImportDemoRef,
 ): void {
   const cur = db.prepare('SELECT description, complexity, req_ids FROM plan_tasks WHERE id = ? AND archived = 0')
     .get(reuseId) as { description: string | null; complexity: number | null; req_ids: string | null } | undefined;
   if (!cur) return;
-  const description = (cur.description ?? '').trim() ? cur.description : (p.description ?? '');
+  let description = (cur.description ?? '').trim() ? cur.description : (p.description ?? '');
+  // T06417：复用既有计划时若尚未带 Demo 引用则补写（仅追加，不覆盖用户已有描述）
+  if (demo && !(description ?? '').includes('HTML Demo 参考：')) {
+    description = `${(description ?? '').trim()}${(description ?? '').trim() ? '\n\n' : ''}${formatPrdDemoReference(demo)}`;
+  }
   const complexity = cur.complexity ?? (p.complexity ?? null);
   const curReqIds = parseLinkIds(cur.req_ids);
   const added = ids.filter((x) => !curReqIds.includes(x));
@@ -2664,6 +2701,7 @@ interface ImportPlanLinkCtx {
   findReqId: (n: string) => string | null;
   unlinkedReqNos: Set<string>;
   linkedReqIds: Set<string>;
+  demo?: PrdImportDemoRef;
 }
 
 /**
@@ -2672,7 +2710,7 @@ interface ImportPlanLinkCtx {
  * T00712（D-5）：引用了不存在的需求编号 → 记入 unlinkedReqNos 供调用方提示。
  */
 function writeBackImportPlanLinks(db: ReturnType<typeof getDb>, ctx: ImportPlanLinkCtx): void {
-  const { t, planItems, planTargets, planIds, findReqId, unlinkedReqNos, linkedReqIds } = ctx;
+  const { t, planItems, planTargets, planIds, findReqId, unlinkedReqNos, linkedReqIds, demo } = ctx;
   const updPlan = db.prepare('UPDATE plan_tasks SET req_ids = ?, updated_at = ? WHERE id = ?');
   const updReuse = db.prepare(
     `UPDATE plan_tasks SET description = ?, complexity = ?, req_ids = COALESCE(?, req_ids), updated_at = ?
@@ -2686,7 +2724,7 @@ function writeBackImportPlanLinks(db: ReturnType<typeof getDb>, ctx: ImportPlanL
     const ids = rawNos.map((n) => findReqId(n)).filter((x): x is string => !!x);
     for (const rid of ids) linkedReqIds.add(rid); // T01995：零关联清点用
     if (target.reuseId) {
-      updateReusedPlanRow(db, updReuse, target.reuseId, p, ids, t);
+      updateReusedPlanRow(db, updReuse, target.reuseId, p, ids, t, demo);
       return;
     }
     const planId = planIds[i];
@@ -4983,12 +5021,15 @@ export const PlanService = {
     createTasks?: boolean;
     prdMd?: string;
     prdFilename?: string;
+    /** T06417：随本次导入上传的 HTML Demo（挂主 PRD；文件本体落 DATA_DIR/prd-demos） */
+    demoHtml?: string;
+    demoFilename?: string;
     /** T04064：多文件导入时逐份保留原文与原名，每份一条 prd_docs；T04897：docKind 标注文档类型 */
     prdDocs?: Array<{ filename?: string; contentMd?: string; docKind?: 'prd' | 'design' | 'test' }>;
     onDuplicatePlan?: 'new' | 'reuse';
     /** 2026-11-17：仅供测试/迁移的显式质量门豁免；缺省严格拦截 */
     allowQualityOverride?: boolean;
-  }): { requirements: number; requirementsCreated: number; reusedRequirements: number; plans: number; tasks: number; unlinkedReqNos: string[]; prdId?: string; prdIds: string[]; reqNoMap: Array<{ from: string; to: string }>; dupPlanTitles: Array<{ title: string; existing: number; renamedTo?: string; reusedPlanId?: string }>; reusedPlans: number; ambiguousReqNos: string[]; orphanRequirements: Array<{ reqNo: string; title: string }>; planRowIds: Array<string | null> } {
+  }): { requirements: number; requirementsCreated: number; reusedRequirements: number; plans: number; tasks: number; unlinkedReqNos: string[]; prdId?: string; prdIds: string[]; reqNoMap: Array<{ from: string; to: string }>; dupPlanTitles: Array<{ title: string; existing: number; renamedTo?: string; reusedPlanId?: string }>; reusedPlans: number; ambiguousReqNos: string[]; orphanRequirements: Array<{ reqNo: string; title: string }>; planRowIds: Array<string | null>; demo?: PrdImportDemoRef } {
     const db = getDb();
     if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(projectId)) throw new Error('项目不存在');
     const reqs = (input.requirements ?? []).filter((r) => r?.title?.trim());
@@ -5080,7 +5121,7 @@ export const PlanService = {
     const linkedReqIds = new Set<string>();
     // T00763 / T01156-3：PRD 原文落库与同名/同内容覆盖复用（口径与逐段说明见 persistPrdDocForImport）
     // T04064：多来源文件逐份落库，需求行按 sourceIndex 回填各自文档；单文档口径保持不变
-    const { docIds, legacyPrdId } = persistPrdDocsForImport(db, projectId, input, t);
+    const { docIds, legacyPrdId, demo } = persistPrdDocsForImport(db, projectId, input, t);
     const prdId = docIds[0] ?? legacyPrdId;
     // T01869 / T01875：同名计划的处置口径与 planTargets/dupPlanTitles 生成见 resolveImportPlanTargets。
     const reuseMode = input.onDuplicatePlan === 'reuse';
@@ -5156,7 +5197,8 @@ export const PlanService = {
       if (newIdx.length > 0) {
         const created = this.createBatch(projectId, newIdx.map((i) => ({
           title: planTargets[i].title,
-          description: planItems[i].description,
+          // T06417：计划描述也带 Demo 引用（待办卡是主入口，计划视图/甘特详情同样可发现）
+          description: demo ? `${(planItems[i].description ?? '').trim()}${(planItems[i].description ?? '').trim() ? '\n\n' : ''}${formatPrdDemoReference(demo)}` : planItems[i].description,
           startDate: planStarts[i],
           // T01001 二轮：工期用汇总后的值（里程碑 = 其下明细之和），保证导入后两边对得上
           durationDays: planDurations[i],
@@ -5177,7 +5219,7 @@ export const PlanService = {
       // T02881 RC3 第三刀（裁定 a）：口径与逐段说明见 repositionReusedMilestoneRows。
       if (reuseMode) repositionReusedMilestoneRows(db, projectId, planKinds, planTargets, planIds);
       // T00709 / T00712 / T01995：计划行需求关联回写（复用并集、新建覆盖，口径见 writeBackImportPlanLinks）
-      writeBackImportPlanLinks(db, { t, planItems, planTargets, planIds, findReqId, unlinkedReqNos, linkedReqIds });
+      writeBackImportPlanLinks(db, { t, planItems, planTargets, planIds, findReqId, unlinkedReqNos, linkedReqIds, demo });
       // 2.5) T02090 口径 A：补 child 边 + 新建里程碑的包络/进度重算（口径与逐段说明见
       //  applyImportMilestoneChildEdges；⚠ 必须在全部边写完之后统一重算）
       // 2026-11-21：先把跨阶段任务的重复 child 边降级为 serial，再补唯一父边。
@@ -5185,7 +5227,7 @@ export const PlanService = {
       applyImportMilestoneChildEdges(db, { t, planItems, planKinds, planTargets, planIds, extraParents });
       // 3) 可选：WBS → 待办任务（便于 AI 推进执行），待办同样携带 req_ids（口径见 createPrdImportTodos）
       taskCount = createPrdImportTodos(db, {
-        t, projectId, createTasks: !!input.createTasks, planItems, planKinds, planTargets, planIds, findReqId, reqByNo,
+        t, projectId, createTasks: !!input.createTasks, planItems, planKinds, planTargets, planIds, findReqId, reqByNo, demo,
       });
       if (insertedPlans === 0 && reqs.length > 0) {
         // 仅导入需求（无计划）时属合法场景，不抛错
@@ -5217,6 +5259,7 @@ export const PlanService = {
       ambiguousReqNos: [...ambiguousReqNos],
       orphanRequirements,
       planRowIds,
+      ...(demo ? { demo } : {}),
     };
   },
 
@@ -5233,6 +5276,9 @@ export const PlanService = {
     createTasks?: boolean;
     prdMd?: string;
     prdFilename?: string;
+    /** T06417：预演同样接收 Demo，只校验文件名/大小并回显，不写文件、不改库 */
+    demoHtml?: string;
+    demoFilename?: string;
     /** T04064：多文件导入的逐份文档（只读预演同样逐份比对是否新建/复用）；T04897：docKind 标注文档类型 */
     prdDocs?: Array<{ filename?: string; contentMd?: string; docKind?: 'prd' | 'design' | 'test' }>;
     onDuplicatePlan?: 'new' | 'reuse';
@@ -5249,6 +5295,8 @@ export const PlanService = {
     docReferences: Array<{ filename: string; docKind: 'prd' | 'design' | 'test'; reqCount: number }>;
     planRowsPreview: Array<{ title: string; reuseId: string | null }>;
     createTasks: boolean;
+    /** T06417：本次将关联的 Demo（只读预演回显；不落盘） */
+    demo?: { filename: string; size: number; action: 'attach' };
     readOnly: true;
   } {
     const db = getDb();
@@ -5267,6 +5315,9 @@ export const PlanService = {
     const prdDoc = firstDoc
       ? { action: firstDoc.action, id: firstDoc.id, by: firstDoc.by }
       : { action: 'none' as const };
+    const demo = typeof input.demoHtml === 'string' && input.demoHtml.trim()
+      ? { filename: normalizeDemoFilename(input.demoFilename), size: Buffer.byteLength(input.demoHtml, 'utf8'), action: 'attach' as const }
+      : undefined;
     // 与 importPrd 的 findReqId 同三层口径：本次原编号空间 → 本次落库编号 → 存量按号定位（T02131 回落）
     const requestedToId = new Map<string, string>();
     const noToId = new Map<string, string>();
@@ -5315,6 +5366,7 @@ export const PlanService = {
       docReferences,
       planRowsPreview: planTargets.map((x) => ({ title: x.title, reuseId: x.reuseId })),
       createTasks: input.createTasks === true,
+      ...(demo ? { demo } : {}),
       readOnly: true,
     };
   },
@@ -5326,10 +5378,15 @@ export const PlanService = {
     const db = getDb();
     // T03159（U20）：带出 origin_hash，供前端在「确认版覆盖录入」前识别同源既有文档并给字符数摘要确认
     // T04897：带出 doc_kind（'prd'/'design'/'test'），供 PRD 管理列表与 mtask_get_prd 区分文档类型
-    return db.prepare(
-      `SELECT id, project_id, filename, status, doc_kind, origin_hash, LENGTH(content_md) AS content_chars, created_at, updated_at
+    const rows = db.prepare(
+      `SELECT id, project_id, filename, status, doc_kind, origin_hash,
+              CASE WHEN COALESCE(demo_filename, '') <> '' THEN 1 ELSE 0 END AS has_demo,
+              demo_filename, demo_size, demo_mime, demo_updated_at,
+              LENGTH(content_md) AS content_chars, created_at, updated_at
        FROM prd_docs WHERE project_id = ? AND archived = 0 ORDER BY created_at DESC`,
     ).all(projectId) as Array<Record<string, unknown>>;
+    // T06417：文件被手工清理时 has_demo 不能只信库内文件名——按实际文件存在性回填，避免界面给死链
+    return rows.map((row) => ({ ...row, has_demo: getPrdDemoMeta(String(row.id ?? '')) ? 1 : 0 }));
   },
 
   /** T05080：已归档 PRD 文档列表（归档菜单展示；projectId 为空时返回全部项目） */
@@ -5338,7 +5395,10 @@ export const PlanService = {
     const where = projectId ? 'project_id = ? AND archived = 1' : 'archived = 1';
     const params = projectId ? [projectId] : [];
     return db.prepare(
-      `SELECT id, project_id, filename, status, doc_kind, origin_hash, LENGTH(content_md) AS content_chars, created_at, updated_at, archived_at
+      `SELECT id, project_id, filename, status, doc_kind, origin_hash,
+              CASE WHEN COALESCE(demo_filename, '') <> '' THEN 1 ELSE 0 END AS has_demo,
+              demo_filename, demo_size, demo_mime, demo_updated_at,
+              LENGTH(content_md) AS content_chars, created_at, updated_at, archived_at
        FROM prd_docs WHERE ${where} ORDER BY archived_at DESC, created_at DESC`,
     ).all(...params) as Array<Record<string, unknown>>;
   },
@@ -5354,7 +5414,9 @@ export const PlanService = {
     const db = getDb();
     const row = db.prepare('SELECT * FROM prd_docs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     if (!row) throw new Error('PRD 文档不存在');
-    return row;
+    // T06417：详情附带 Demo 元信息（含稳定 URL/文件是否存在）；无 Demo 时为 null，
+    // 既有调用方只读 content_md/filename，不受影响。
+    return { ...row, demo: getPrdDemoMeta(id) };
   },
 
   /** 反向更新 PRD 内容（全量覆盖）：AI 或用户经接口把修订后的 Markdown 回写原文 */
@@ -5421,10 +5483,11 @@ export const PlanService = {
   /** T05080：彻底删除已归档的 PRD 文档（物理删，不可逆） */
   purgePrdDoc(id: string): { deleted: number } {
     const db = getDb();
-    const row = db.prepare('SELECT id, archived FROM prd_docs WHERE id = ?').get(id) as { id: string; archived: number } | undefined;
+    const row = db.prepare('SELECT id, archived, project_id FROM prd_docs WHERE id = ?').get(id) as { id: string; archived: number; project_id: string } | undefined;
     if (!row?.archived) return { deleted: 0 };
     const deleted = db.prepare('DELETE FROM prd_docs WHERE id = ? AND archived = 1').run(id).changes;
     if (deleted) db.prepare("DELETE FROM prd_issues WHERE prd_id = ?").run(id);
+    if (deleted) purgePrdDemoFiles(id, row.project_id);
     return { deleted };
   },
 

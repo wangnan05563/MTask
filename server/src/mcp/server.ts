@@ -16,6 +16,7 @@ import { resolveCreateOrigin, alreadyMerged, mergedContentMatches, refreshMerged
 import { AIService } from '../services/AIService'; // T02168：mtask_summarize_task 直接复用页面/REST 同一条摘要链
 import { TaskImageService } from '../services/TaskImageService'; // T00610：截图读取（供 AI 识别验证失败反馈截图）
 import { PlanService } from '../services/PlanService';
+import { getPrdDemoMeta, listPrdDemosForTask, readPrdDemo, type PrdDemoMeta } from '../services/PrdDemoService'; // T06417：PRD HTML Demo 自动上下文
 import { parsePlanDeps } from '../util/planDeps'; // T01689：deps 解析单源复用（T01284 统一实现，MCP 层不再自造第二套口径）
 import { resolveProjectByName } from '../util/projectRouting'; // T02938：项目名→id 单源（同名「归档+现行」多行时必须认现行项目）
 import { ExecSessionService } from '../services/ExecSessionService'; // T01269：执行会话心跳上报（FR-1.2）
@@ -258,6 +259,11 @@ function buildPrdDocs(primaryPrdId: string, includeContent: boolean): ReturnType
     includeContent,
     readContent: (id) => (PlanService.getPrdDoc(id).content_md as string) ?? '',
   });
+}
+
+/** T06417：给 mtask_get_prd 的 docs[] 逐篇补 Demo 元信息（无 Demo 为 null，字段纯增量） */
+function withDemos<T extends { id: string }>(docs: T[]): Array<T & { demo: PrdDemoMeta | null }> {
+  return docs.map((d) => ({ ...d, demo: getPrdDemoMeta(d.id) }));
 }
 
 /**
@@ -712,9 +718,10 @@ export async function createMCPServer(): Promise<McpServer> {
 
   server.registerTool('mtask_get_task', {
     title: '查询任务',
-    description: '按 id 或任务编号 taskNo 返回单个任务详情（含 task_no 与截图元信息）。不存在返回错误。'
+    description: '按 id 或任务编号 taskNo 返回单个任务详情（含 task_no、截图元信息与关联 PRD 的 HTML Demo 元信息 demos[]）。不存在返回错误。'
       + '【状态不再自动驱动】T00620：读取详情**不会**自动置 running（原行为导致"仅查看也转圈、处理完仍转圈"）；'
-      + 'Agent 确实开始处理时请显式调用 mtask_write_task_status({state:"running"})，或本次读取传 markRunning:true。',
+      + 'Agent 确实开始处理时请显式调用 mtask_write_task_status({state:"running"})，或本次读取传 markRunning:true。'
+      + '【T06417】demos[] 给出 Demo 文件名、稳定预览 URL、本地路径与大小；要看 HTML 正文请再调 mtask_get_prd_demo。',
     inputSchema: {
       id: z.string().optional().describe('任务内部 id（与 taskNo 二选一）'),
       taskNo: z.string().optional().describe('任务编号（如 T00001，与 id 二选一）'),
@@ -733,10 +740,14 @@ export async function createMCPServer(): Promise<McpServer> {
         TaskService.setAiState(task.id, 'running');
       }
       const fresh = TaskService.getById(task.id) ?? task;
+      // T06417：任务关联的 PRD 若带 HTML Demo，随任务详情直接返回元信息（不含正文），
+      // 让 Agent 读取任务时无需额外猜测是否存在视觉参考；正文按需调 mtask_get_prd_demo。
+      const demos = listPrdDemosForTask(fresh.id);
+      const withDemos = { ...fresh, demos };
       // T01066 后续：markRunning 是真正的「领取」动作——领取后若池已满，把提示带回去，
       // 让 Agent 知道自己已占满槽位、继续领取会挤掉上下文（仍不硬拦）。
       const claimHint = a.markRunning ? poolFullHint(readPoolStatus()) : '';
-      return ok(claimHint ? `${claimHint}\n\n${json(fresh)}` : json(fresh), { task: fresh });
+      return ok(claimHint ? `${claimHint}\n\n${json(withDemos)}` : json(withDemos), { task: withDemos });
     } catch (e) { return err((e as Error).message); }
   });
 
@@ -799,6 +810,8 @@ export async function createMCPServer(): Promise<McpServer> {
       toolId: z.string().describe('AI 模型工具 id（必填——PRD 解析需要模型）'),
       filename: z.string().describe('原始文件名（决定解析方式，如 prd.docx / prd.pdf）'),
       fileBase64: z.string().describe('文件内容的 base64（不含 data: 前缀）'),
+      demoFilename: z.string().optional().describe('T06417：关联 HTML Demo 的文件名（.html/.htm）；与 demoBase64 成对使用'),
+      demoBase64: z.string().optional().describe('T06417：HTML Demo 内容的 base64（不含 data: 前缀）；随本次导入挂到主 PRD，并写入派生的每个待办'),
       createTasks: z.boolean().optional().describe('是否同时把 WBS 节点转为待办任务（默认 false，便于 AI 推进执行）'),
       // T01875：撞名计划处置（同一份 PRD 重复导入的幂等口径）
       onDuplicatePlan: z.enum(['new', 'reuse']).optional().describe("项目内已有同名计划时的处置：'new'（默认）= 仍新建，但新行标题自动加「（N）」后缀区分，原行不动；'reuse' = 命中同名原行做幂等补写（只补空描述/复杂度与需求关联，只增不减），不新建、绝不改原行状态与进度"),
@@ -811,6 +824,8 @@ export async function createMCPServer(): Promise<McpServer> {
       if (!loc.id) return err(loc.error ?? '项目未指定');
       const buf = Buffer.from(a.fileBase64, 'base64');
       if (buf.length === 0) return err('fileBase64 解析为空');
+      const demoHtml = a.demoBase64 ? Buffer.from(a.demoBase64, 'base64').toString('utf8') : undefined;
+      if (a.demoBase64 && !demoHtml?.trim()) return err('demoBase64 解析为空');
       const { text, warnings: parseWarnings } = await PlanService.extractPrdTextDetailed(buf, a.filename);
       const parsed = await PlanService.aiParsePrd(a.toolId, text);
       // T02967 回补（T02354）：预演走与页面「导入预览」同源的纯读通道，落库路径一行不动。
@@ -819,13 +834,14 @@ export async function createMCPServer(): Promise<McpServer> {
         const preview = PlanService.previewPrdImport(loc.id, {
           requirements: parsed.requirements, plans: parsed.drafts,
           createTasks: a.createTasks === true, prdMd: text, prdFilename: a.filename, onDuplicatePlan: a.onDuplicatePlan,
+          demoHtml, demoFilename: a.demoFilename,
         });
         // T03730：HTML 输入被跳过的片段随回执透出（Agent 可据此提示人补文或换格式）
         const dry = { projectId: loc.id, dryRun: true, readOnly: true, preview, coverageWarn: parsed.coverageWarn || undefined, uncoveredReqNos: parsed.uncoveredReqNos ?? [], parseWarnings: parseWarnings.length ? parseWarnings : undefined };
         return ok(JSON.stringify(dry), dry);
       }
       // T00763：PRD 原文（提取后的 Markdown）随导入完整落库，需求行回填 prd_id
-      const r = PlanService.importPrd(loc.id, { requirements: parsed.requirements, plans: parsed.drafts, createTasks: a.createTasks === true, prdMd: text, prdFilename: a.filename, onDuplicatePlan: a.onDuplicatePlan });
+      const r = PlanService.importPrd(loc.id, { requirements: parsed.requirements, plans: parsed.drafts, createTasks: a.createTasks === true, prdMd: text, prdFilename: a.filename, onDuplicatePlan: a.onDuplicatePlan, demoHtml, demoFilename: a.demoFilename });
       const summary = {
         projectId: loc.id,
         imported: r,
@@ -1009,7 +1025,8 @@ export async function createMCPServer(): Promise<McpServer> {
 
   server.registerTool('mtask_get_prd', {
     title: '查询关联的 PRD 原文',
-    description: '按任务 id/编号、计划 id 或需求 id 反查其关联的 PRD 文档完整 Markdown 原文（导入时保留）；也可按项目列出全部 PRD 文档。AI 处理待办/评估时应先调用本工具获取需求背景作为上下文。返回体 `docs[]` 为主 PRD + 显式关联的配套文档全集（主 PRD 在首，含方案设计 SDD/测试用例，每项带 id/filename/doc_kind/relation/content）；顶层 content 仍为主 PRD 全文。',
+    description: '按任务 id/编号、计划 id 或需求 id 反查其关联的 PRD 文档完整 Markdown 原文（导入时保留）；也可按项目列出全部 PRD 文档。AI 处理待办/评估时应先调用本工具获取需求背景作为上下文。返回体 `docs[]` 为主 PRD + 显式关联的配套文档全集（主 PRD 在首，含方案设计 SDD/测试用例，每项带 id/filename/doc_kind/relation/content）；顶层 content 仍为主 PRD 全文。'
+      + '【T06417】每篇文档若关联 HTML Demo，会带 demo 元信息（filename/url/path/size）；要解析 demo 结构/样式/交互请再调 mtask_get_prd_demo。',
     inputSchema: {
       taskId: z.string().optional().describe('任务内部 id（与 taskNo 二选一）'),
       taskNo: z.string().optional().describe('任务编号（如 T00763，与 taskId 二选一）'),
@@ -1027,7 +1044,7 @@ export async function createMCPServer(): Promise<McpServer> {
       if (a.prdId) {
         const doc = PlanService.getPrdDoc(a.prdId);
         const docs = buildPrdDocs(a.prdId, withDocs); // T05208
-        const payload = { ...doc, docsCount: docs.length, docs };
+        const payload = { ...doc, docsCount: docs.length, docs: withDemos(docs) };
         return ok(JSON.stringify(payload), payload);
       }
       // 任务编号 → 内部 id
@@ -1040,15 +1057,68 @@ export async function createMCPServer(): Promise<McpServer> {
       if (taskId || a.planId || a.reqId) {
         const ctx = resolvePrdContext({ taskId, planId: a.planId, requirementId: a.reqId });
         if (!ctx) return ok(JSON.stringify({ found: false, message: '该对象未关联 PRD 文档' }), { found: false });
-        const doc = { ...ctx, content: PlanService.getPrdDoc(ctx.prdId).content_md };
+        const doc = { ...ctx, content: PlanService.getPrdDoc(ctx.prdId).content_md, demo: getPrdDemoMeta(ctx.prdId) };
         // T05208：显式关联的配套文档全集（未关联 PRD 时上面已返回 found:false；无配套设计文档时 docs 仅 1 项）
-        const docs = buildPrdDocs(ctx.prdId, withDocs);
+        const docs = withDemos(buildPrdDocs(ctx.prdId, withDocs));
         return ok(JSON.stringify({ found: true, ...doc, docsCount: docs.length, docs }), { found: true, ...doc, docsCount: docs.length, docs });
       }
       const loc = resolveProjectIdOf(a.projectId, a.projectName);
       if (!loc.id) return err('需提供 taskId/taskNo/planId/reqId/prdId 之一，或 projectId/projectName 列出项目文档');
-      const docs = PlanService.listPrdDocs(loc.id);
+      const docs = PlanService.listPrdDocs(loc.id).map((d) => ({ ...d, demo: getPrdDemoMeta(String(d.id ?? '')) }));
       return ok(JSON.stringify({ projectId: loc.id, count: docs.length, docs }), { projectId: loc.id, count: docs.length, docs });
+    } catch (e) { return err((e as Error).message); }
+  });
+
+  server.registerTool('mtask_get_prd_demo', {
+    title: '读取 PRD 关联 HTML Demo',
+    description: 'T06417：按 prdId、taskId/taskNo、planId 或 reqId 定位 PRD 关联的 HTML Demo，返回文件名、预览 URL、本地路径、大小，默认同时返回 HTML 正文（最多 12 万字符，超出截断并标 truncated）。AI 开始开发前应先读本工具，解析 demo 的结构、样式与交互作为视觉基准；无 Demo 时返回 found:false。',
+    inputSchema: {
+      prdId: z.string().optional().describe('PRD 文档 id（最直接）'),
+      taskId: z.string().optional().describe('任务内部 id（与 taskNo 二选一）'),
+      taskNo: z.string().optional().describe('任务编号（如 T00001）'),
+      planId: z.string().optional().describe('计划条目 id'),
+      reqId: z.string().optional().describe('需求 id（矩阵行）'),
+      includeContent: z.boolean().optional().describe('是否返回 HTML 正文，默认 true；只需元信息时传 false'),
+      maxChars: z.number().optional().describe('正文最大字符数，默认 120000，范围 1000~300000'),
+    },
+  }, async (a) => {
+    try {
+      const db = getDb();
+      let prdIds: string[] = [];
+      if (a.prdId) {
+        prdIds = [a.prdId];
+      } else {
+        let taskId = a.taskId;
+        if (!taskId && a.taskNo) {
+          const row = db.prepare('SELECT id FROM tasks WHERE task_no = ?').get(a.taskNo) as { id: string } | undefined;
+          if (!row) return err(`任务不存在：${a.taskNo}`);
+          taskId = row.id;
+        }
+        if (taskId) {
+          prdIds = listPrdDemosForTask(taskId).map((d) => d.prdId);
+          // 兜底：标题命中路径（req_ids 缺失时）也能拿到主 PRD
+          if (prdIds.length === 0) {
+            const ctx = resolvePrdContext({ taskId });
+            if (ctx) prdIds = [ctx.prdId];
+          }
+        } else if (a.planId || a.reqId) {
+          const ctx = resolvePrdContext({ planId: a.planId, requirementId: a.reqId });
+          if (ctx) prdIds = [ctx.prdId];
+        }
+      }
+      if (prdIds.length === 0) return ok(JSON.stringify({ found: false, message: '未定位到 PRD；请提供 prdId/taskId/taskNo/planId/reqId' }), { found: false });
+      const maxChars = Math.min(300_000, Math.max(1000, Math.round(a.maxChars ?? 120_000)));
+      const includeContent = a.includeContent !== false;
+      const demos: Array<PrdDemoMeta & { content?: string; truncated?: boolean }> = [];
+      for (const id of prdIds) {
+        const meta = getPrdDemoMeta(id);
+        if (!meta) continue;
+        if (!includeContent) { demos.push({ ...meta }); continue; }
+        const rd = readPrdDemo(id, maxChars);
+        if (rd) demos.push({ ...rd.meta, content: rd.content, truncated: rd.truncated });
+      }
+      if (demos.length === 0) return ok(JSON.stringify({ found: false, message: '关联的 PRD 未导入 HTML Demo' }), { found: false });
+      return ok(JSON.stringify({ found: true, count: demos.length, demos }), { found: true, count: demos.length, demos });
     } catch (e) { return err((e as Error).message); }
   });
 

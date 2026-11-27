@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api } from '../api/client';
-import { Eye, FileUp, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Eye, FileCode2, FileUp, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useSessionState } from '../ui/session';
 import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/projectList';
 import { CopyButton } from '../ui/CopyButton';
@@ -114,6 +114,8 @@ interface ImportPrdResult {
   orphanRequirements?: Array<{ reqNo: string; title: string }>;
   /** T02303 甲：payload 条数之外，本次「真新建」与「复用存量」的需求行数 */
   requirementsCreated?: number; reusedRequirements?: number;
+  /** T06417：本次导入关联的 HTML Demo（有则回显文件名/大小） */
+  demo?: { filename: string; size: number };
 }
 
 /** T02300：/plans/import-prd/preview 响应（只读预演，字段口径与 importPrd 同源） */
@@ -129,6 +131,8 @@ interface PrdPreviewResult {
   /** 2026-11-10 质量复核优化①：每份来源文档被需求行引用的条数（零引用＝该文档未参与生成） */
   docReferences?: Array<{ filename: string; docKind: 'prd' | 'design' | 'test'; reqCount: number }>;
   createTasks: boolean;
+  /** T06417：预演回显本次将关联的 Demo；只读，不落盘 */
+  demo?: { filename: string; size: number; action: 'attach' };
   readOnly: true;
 }
 
@@ -172,6 +176,7 @@ function logPreviewResult(p: PrdPreviewResult): void {
     'info',
   );
   aiImportStore.log('预演补充：以上计数不改存量行——导入只新增/补写，既有需求与计划的状态、进度、编号一律不被删除或改写', 'info');
+  if (p.demo) aiImportStore.log(`HTML Demo 预演：将关联「${p.demo.filename}」（${Math.max(1, Math.round(p.demo.size / 1024))}KB），文件本体在确认导入时落稳定目录`, 'info');
   if (p.willReuseReqs) {
     aiImportStore.log(`需求侧复用：${p.willReuseReqs} 条与存量「同标题且同内容」的需求行命中，将复用原行不新建（内容有一字之差即视为新行）`, 'info');
   }
@@ -200,6 +205,8 @@ function logPreviewResult(p: PrdPreviewResult): void {
 
 /** 导入结果明细播报（自 doImport 逐字搬出，判定顺序与日志级别不变） */
 function logImportResult(r: ImportPrdResult): void {
+  // T06417：Demo 关联结果单独播报，避免用户只看到需求/计划条数而不知道视觉参考已落库
+  if (r.demo) aiImportStore.log(`HTML Demo 已关联：${r.demo.filename}（${Math.max(1, Math.round(r.demo.size / 1024))}KB）——PRD 管理视图可预览，每个派生待办已写入引用`, 'ok');
   const taskPart = r.tasks ? `、待办任务 ${r.tasks} 条` : '';
   const prdPart = r.prdId ? '；源 PRD 已录入「PRD 管理」并关联本次需求矩阵记录' : '';
   const reusedPart = r.reusedPlans ? `（另复用同名计划 ${r.reusedPlans} 条）` : '';
@@ -777,6 +784,8 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
   // T00908：各源文件的 PRD 全文（解析时从 textMd 暂存）——确认导入时拼为 prdMd 落库 PRD 管理视图并关联需求矩阵
   // T00982：改会话级持久化——切页后回来仍要带着源文入库，否则会导入成"无 PRD 关联"的需求
   const [prdSources, setPrdSources] = useSessionState<{ name: string; text: string }[]>(PERSIST_KEYS.sources, []);
+  // T06417：HTML Demo 选择后先读文本暂存，确认导入时随 payload 一起提交（不参与 PRD 解析/需求矩阵）
+  const [demoDraft, setDemoDraft] = useSessionState<{ name: string; text: string } | null>('prd-import.demo', null);
   // T03700+：缺失分片（含原文）——会话级保留，切页后仍可补解析
   const [failedShards, setFailedShards] = useSessionState<FailedShardRow[]>(PERSIST_KEYS.failed, []);
   // T04897：关联设计/测试文档——默认只归档不参与 AI 解析，手动选文件读内容后随主 PRD 一起落 prd_docs（docKind 标注类型）
@@ -910,6 +919,29 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
     setPlans((prev) => recalcMilestoneDurations(prev.map((x, j) => (j === i ? { ...x, ...patch } : x))));
   // S2004：已选文件删除回调同样下沉，避免 JSX 内 setPickedFiles 回调嵌套过深
   const removePickedFile = (idx: number) => setPickedFiles((prev) => prev.filter((_, j) => j !== idx));
+  // T06417：读取 HTML Demo——单文件、独立于 PRD 解析；只做文本暂存，确认导入时落稳定目录
+  const addDemoFile = useCallback(async (file: File) => {
+    if (!/\.html?$/i.test(file.name)) {
+      aiImportStore.log(`HTML Demo 仅支持 .html / .htm（已跳过）：${file.name}`, 'error');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      aiImportStore.log(`HTML Demo 超过 8MB 上限（已跳过）：${file.name}`, 'error');
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        aiImportStore.log(`HTML Demo 内容为空（已跳过）：${file.name}`, 'error');
+        return;
+      }
+      setDemoDraft({ name: file.name, text });
+      aiImportStore.log(`已选择 HTML Demo：${file.name}（${Math.max(1, Math.round(file.size / 1024))}KB）——确认导入后挂到主 PRD，并写入每个派生待办`, 'ok');
+    } catch (e) {
+      aiImportStore.log(`读取 HTML Demo 失败（已跳过）：${file.name} —— ${String((e as Error).message ?? e)}`, 'error');
+    }
+  }, [setDemoDraft]);
+
   // T04897：读取关联设计/测试文档（不参与 AI 解析，读原文后随主 PRD 落 prd_docs；类型缺省 design，可改）
   const addDesignDocs = useCallback(async (files: File[]) => {
     const items: Array<{ name: string; text: string; docKind: 'design' | 'test'; file?: File }> = [];
@@ -1122,6 +1154,9 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
         ],
         prdMd: singleSource ? prdMd || undefined : undefined,
         prdFilename: singleSource ? prdFilename || undefined : undefined,
+        // T06417：HTML Demo 随同一份 payload 提交；服务端落稳定目录并把引用写进待办/计划
+        demoHtml: demoDraft?.text,
+        demoFilename: demoDraft?.name,
         // T02076：同名计划处置——'reuse' 走幂等补写，缺省新建让号
         onDuplicatePlan: onDuplicatePlan === 'reuse' ? 'reuse' : undefined,
       },
@@ -1215,6 +1250,7 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
       aiImportStore.patch({ lastSaved: r.plans, parseStamp: 0 });
       setReqs([]); setPlans([]); setPrdSources([]); setFailedShards([]);
       setQualitySnapshot(null); setPreviewDocRefs([]); // 快照/预演引用数随本批数据作废
+      setDemoDraft(null); // T06417：Demo 已随本批导入落库，清空避免下一批误带旧文件
       onSaved?.(r);
     } catch (e) {
       const msg = String((e as Error).message ?? e);
@@ -1369,6 +1405,26 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
               setPickedFiles((prev) => [...prev, ...fs]);
             }} />
         </label>
+        <label className="tbtn-anim" data-t06417="demo-picker"
+          title="关联 HTML Demo（.html/.htm，单文件）——作为视觉/交互参考挂到主 PRD，并随每个派生待办下发；不参与 PRD 正文解析"
+          style={{ cursor: busy ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 6, border: `1px solid ${demoDraft ? 'var(--success)' : 'var(--border-strong)'}`, color: demoDraft ? 'var(--success)' : 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>
+          <FileCode2 size={13} /> {demoDraft ? 'HTML Demo 已选' : '添加 HTML Demo'}
+          <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void addDemoFile(f);
+            }} />
+        </label>
+        {demoDraft && (
+          <span data-t06417="demo-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--fs-xs)', color: 'var(--success)', border: '1px dashed var(--success)', borderRadius: 6, padding: '2px 6px' }}>
+            Demo：{demoDraft.name}（{Math.max(1, Math.round(new Blob([demoDraft.text]).size / 1024))}KB）
+            <button type="button" onClick={() => setDemoDraft(null)} title="移除 HTML Demo" aria-label="移除 HTML Demo"
+              style={{ display: 'inline-flex', alignItems: 'center', border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}>
+              <X size={11} />
+            </button>
+          </span>
+        )}
         <label className="tbtn-anim" title="关联设计/测试文档（.md/.pdf，可多选）——不参与 AI 解析，读原文后随主 PRD 一起导入「PRD 管理」；类型默认 design，可在下方列表改为 test"
           style={{ cursor: busy ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 6, border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>
           <FileUp size={13} /> 添加设计文档{designDocs.length > 0 ? `（${designDocs.length}）` : ''}

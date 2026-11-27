@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { askConfirm, askInput } from '../ui/dialogs';
 import { MarkdownContent } from '../ui/Markdown';
 import { EXPORT_MIME, safeExportName, saveBinary } from '../utils/download'; // T00959：导出下载
-import { AlertTriangle, Check, CircleAlert, FileDown, FilePenLine, FilePlus2, FileText, FileType, FileUp, Info, Loader2, Pencil, Plus, RefreshCw, SendToBack, Trash2, Undo2, Upload, X, type LucideIcon } from 'lucide-react'; // T00770：PRD 管理视图；T00824：跳转导入入口；T00959：下载格式菜单；T03655：问题级别图标
+import { AlertTriangle, Check, CircleAlert, Eye, FileCode2, FileDown, FilePenLine, FilePlus2, FileText, FileType, FileUp, Info, Loader2, Pencil, Plus, RefreshCw, SendToBack, Trash2, Undo2, Upload, X, type LucideIcon } from 'lucide-react'; // T00770；T06417：Demo 状态/预览
 
 /** PRD 文档行（列表轻量；T00770 增加 status 流转） */
 interface PrdDoc {
@@ -14,6 +14,22 @@ interface PrdDoc {
   status: string;
   content_chars: number;
   updated_at: string;
+  /** T06417：HTML Demo 关联状态与元信息 */
+  has_demo?: number;
+  demo_filename?: string;
+  demo_size?: number;
+  demo_updated_at?: string;
+}
+
+/** T06417：Demo 元信息（详情接口返回；无 Demo 为 null） */
+interface PrdDemoMeta {
+  prdId: string;
+  filename: string;
+  size: number;
+  updatedAt: string;
+  url: string;
+  path: string;
+  available: boolean;
 }
 /** 待确认问题（T00770） */
 interface PrdIssue {
@@ -143,11 +159,14 @@ export function PrdPanel({ projectId, onClose }: {
   const [docs, setDocs] = useState<PrdDoc[]>([]);
   const [issues, setIssues] = useState<PrdIssue[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
-  const [detail, setDetail] = useState<{ filename: string; content_md: string } | null>(null);
+  const [detail, setDetail] = useState<{ filename: string; content_md: string; demo?: PrdDemoMeta | null } | null>(null);
   const [mode, setMode] = useState<'view' | 'edit'>('view');
   const [editMd, setEditMd] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  // T06417：Demo 预览（srcDoc + sandbox iframe）与上传中的文档 id
+  const [demoPreview, setDemoPreview] = useState<{ filename: string; html: string; url: string } | null>(null);
+  const [demoBusyId, setDemoBusyId] = useState('');
   // T02218：批量勾选与操作——勾选集按 id 存放（列表刷新不丢，随行消失自动剔除）；
   // batchResult 记录最近一次批量操作的成功/失败明细，供结果面板展开
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -209,8 +228,8 @@ export function PrdPanel({ projectId, onClose }: {
       await load();
       // 回写命中的文档就是当前展开的文档时刷新详情（与单条回写同口径）
       if (selectedId && r.succeeded.some((x) => x.prdId === selectedId)) {
-        const d = await api.get<{ filename: string; content_md: string }>(`/plans/prd-docs/${selectedId}`);
-        setDetail({ filename: d.filename, content_md: d.content_md });
+        const d = await api.get<{ filename: string; content_md: string; demo?: PrdDemoMeta | null }>(`/plans/prd-docs/${selectedId}`);
+        setDetail({ filename: d.filename, content_md: d.content_md, demo: d.demo });
         setMode('view');
       }
     } catch (e) { flash(e instanceof Error ? e.message : String(e)); } finally { setBatchBusy(''); }
@@ -254,8 +273,8 @@ export function PrdPanel({ projectId, onClose }: {
     setMode('view');
     setDetail(null); // null = 加载中
     try {
-      const d = await api.get<{ filename: string; content_md: string }>(`/plans/prd-docs/${id}`);
-      setDetail({ filename: d.filename, content_md: d.content_md });
+      const d = await api.get<{ filename: string; content_md: string; demo?: PrdDemoMeta | null }>(`/plans/prd-docs/${id}`);
+      setDetail({ filename: d.filename, content_md: d.content_md, demo: d.demo });
     } catch (e) {
       setDetail(null);
       flash(e instanceof Error ? e.message : String(e));
@@ -322,6 +341,58 @@ export function PrdPanel({ projectId, onClose }: {
     } catch (e) { flash(e instanceof Error ? e.message : String(e)); }
   }
 
+  /** T06417：读取 Demo HTML（带访问令牌），用 srcDoc 沙箱预览，不把 HTML 直接挂到当前页面 DOM */
+  async function openDemo(d: PrdDoc | { id: string; filename: string; demo_filename?: string | null }) {
+    try {
+      const { blob } = await api.getDownload(`/plans/prd-docs/${d.id}/demo`);
+      const html = await blob.text();
+      if (!html.trim()) return flash('Demo 文件为空，请重新上传');
+      // T06417：标题展示 Demo 文件名；旧数据缺 demo_filename 时回退 PRD 文件名
+      setDemoPreview({ filename: d.demo_filename || d.filename, html, url: `/api/plans/prd-docs/${d.id}/demo` });
+    } catch (e) { flash(`读取 Demo 失败：${e instanceof Error ? e.message : String(e)}`); }
+  }
+
+  /** T06417：上传/替换 Demo——文件本体由服务端落 DATA_DIR/prd-demos，返回稳定元信息 */
+  async function attachDemo(d: PrdDoc, file: File) {
+    if (!/\.html?$/i.test(file.name)) return flash('HTML Demo 仅支持 .html / .htm 文件');
+    if (file.size > 8 * 1024 * 1024) return flash('HTML Demo 超过 8MB 上限，请压缩内嵌资源后再上传');
+    setDemoBusyId(d.id);
+    try {
+      const text = await file.text();
+      if (!text.trim()) throw new Error('文件内容为空');
+      const meta = await api.post<PrdDemoMeta>(`/plans/prd-docs/${d.id}/demo`, { filename: file.name, contentHtml: text });
+      await load();
+      if (selectedId === d.id) {
+        const fresh = await api.get<{ filename: string; content_md: string; demo?: PrdDemoMeta | null }>(`/plans/prd-docs/${d.id}`);
+        setDetail({ filename: fresh.filename, content_md: fresh.content_md, demo: fresh.demo });
+      }
+      flash(`已关联 HTML Demo：${meta.filename}`);
+      globalThis.dispatchEvent(new CustomEvent('mtask:prdDocsChanged'));
+    } catch (e) { flash(`上传 Demo 失败：${e instanceof Error ? e.message : String(e)}`); }
+    finally { setDemoBusyId(''); }
+  }
+
+  async function removeDemo(d: PrdDoc) {
+    if (!(await askConfirm(`移除「${d.filename}」关联的 HTML Demo？\n\n文件将从稳定目录删除，已生成待办里的引用文字会保留但指向失效，请同步更新相关待办。`))) return;
+    setDemoBusyId(d.id);
+    try {
+      await api.del(`/plans/prd-docs/${d.id}/demo`);
+      await load();
+      if (selectedId === d.id) {
+        const fresh = await api.get<{ filename: string; content_md: string; demo?: PrdDemoMeta | null }>(`/plans/prd-docs/${d.id}`);
+        setDetail({ filename: fresh.filename, content_md: fresh.content_md, demo: fresh.demo });
+      }
+      flash('已移除 HTML Demo');
+    } catch (e) { flash(`移除 Demo 失败：${e instanceof Error ? e.message : String(e)}`); }
+    finally { setDemoBusyId(''); }
+  }
+
+  /** T06417：新窗口打开同一份 HTML——走服务端 GET /demo，由 CSP sandbox 强制独立源，避免 blob 继承 MTask 来源 */
+  function openDemoWindow() {
+    if (!demoPreview) return;
+    globalThis.open(demoPreview.url, '_blank', 'noopener,noreferrer');
+  }
+
   // T03158（U16）：未保存编辑实时落 sessionStorage 草稿——切换面板/菜单/文档时不再静默丢弃 Markdown
   const prdDraftKey = (id: string) => `prd-edit-draft.${projectId}.${id}`;
   useEffect(() => {
@@ -346,8 +417,8 @@ export function PrdPanel({ projectId, onClose }: {
     setBusy(true);
     try {
       await api.put(`/plans/prd-docs/${selectedId}`, { contentMd: editMd });
-      const d = await api.get<{ filename: string; content_md: string }>(`/plans/prd-docs/${selectedId}`);
-      setDetail({ filename: d.filename, content_md: d.content_md });
+      const d = await api.get<{ filename: string; content_md: string; demo?: PrdDemoMeta | null }>(`/plans/prd-docs/${selectedId}`);
+      setDetail({ filename: d.filename, content_md: d.content_md, demo: d.demo });
       // T03158（U16）：保存成功后清除草稿，避免陈旧草稿覆盖下次编辑
       try { sessionStorage.removeItem(prdDraftKey(selectedId)); } catch { /* 忽略 */ }
       setMode('view');
@@ -411,8 +482,8 @@ export function PrdPanel({ projectId, onClose }: {
       flash('结论已回写 PRD');
       await load();
       if (selectedId === i.prd_id) {
-        const d = await api.get<{ filename: string; content_md: string }>(`/plans/prd-docs/${selectedId}`);
-        setDetail({ filename: d.filename, content_md: d.content_md });
+        const d = await api.get<{ filename: string; content_md: string; demo?: PrdDemoMeta | null }>(`/plans/prd-docs/${selectedId}`);
+        setDetail({ filename: d.filename, content_md: d.content_md, demo: d.demo });
         setMode('view');
       }
     } catch (e) { flash(e instanceof Error ? e.message : String(e)); }
@@ -480,8 +551,29 @@ export function PrdPanel({ projectId, onClose }: {
               {d.status === 'confirmed' ? '确认版' : 'PRD'}
             </span>
             <span style={{ fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)' }}>{d.content_chars} 字 · {d.updated_at.slice(0, 10)}</span>
+            {/* T06417：Demo 关联状态可视化——绿=已导入（可点开预览），灰=未导入 */}
+            <span data-t06417="demo-state" data-state={d.has_demo ? 'linked' : 'unlinked'}
+              title={d.has_demo ? `已关联 HTML Demo：${d.demo_filename ?? ''}` : '未关联 HTML Demo，可通过右侧「加 Demo」上传'}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-2xs)', padding: '1px 6px', borderRadius: 8, flex: 'none',
+                border: `1px solid ${d.has_demo ? 'var(--success)' : 'var(--border-strong)'}`,
+                color: d.has_demo ? 'var(--success)' : 'var(--text-muted)' }}>
+              <FileCode2 size={10} aria-hidden /> {d.has_demo ? 'Demo 已导入' : '未导入 Demo'}
+            </span>
           </button>
           <span style={{ display: 'inline-flex', gap: 5 }}>
+            {/* T06417：已导入 → 一键沙箱预览；未导入 → 直接上传（无需先展开详情） */}
+            {d.has_demo ? (
+              <button onClick={() => { void openDemo(d); }} className="tbtn-anim" title="预览该 PRD 关联的 HTML Demo（沙箱 iframe，不执行同源 API）" aria-label="预览 HTML Demo" style={opBtn}>
+                <Eye size={11} /> Demo
+              </button>
+            ) : (
+              <label className="tbtn-anim" title="上传 HTML Demo（.html/.htm，单文件，≤8MB）" aria-label="上传 HTML Demo"
+                style={{ ...opBtn, cursor: demoBusyId === d.id ? 'wait' : 'pointer', opacity: demoBusyId === d.id ? 0.6 : 1 }}>
+                {demoBusyId === d.id ? <Loader2 size={11} className="task-breathe" /> : <FileCode2 size={11} />} 加 Demo
+                <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === d.id}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachDemo(d, f); }} />
+              </label>
+            )}
             {/* T00824：跳转 AI 工作台导入入口——位于文档标题后、状态流转按钮前；T00907：带入该行文档，跳转后自动填充确认栏 */}
             <button onClick={() => goImportPrd(d.id)} className="tbtn-anim"
               title="从PRD导入项目计划 — 跳转 AI 工作台，AI 拆 WBS 并提取需求到需求跟踪矩阵与项目计划"
@@ -515,6 +607,41 @@ export function PrdPanel({ projectId, onClose }: {
               </>
             )}
           </div>
+          {/* T06417：Demo 详情条——已关联显示文件名/大小/更新时间 + 预览/替换/移除；未关联给出上传入口 */}
+          {selected && (
+            <div data-t06417="demo-detail" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8, padding: '6px 8px', borderRadius: 6, border: `1px dashed ${detail?.demo ? 'var(--success)' : 'var(--border-strong)'}`, background: 'var(--accent-weak, rgba(0,0,0,.02))' }}>
+              <FileCode2 size={12} style={{ color: detail?.demo ? 'var(--success)' : 'var(--text-muted)' }} />
+              {detail === null ? (
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>Demo 信息加载中…</span>
+              ) : detail.demo ? (
+                <>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--success)', fontWeight: 600 }}>HTML Demo 已关联</span>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text)' }}>{detail.demo.filename}</span>
+                  <span style={{ fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)' }}>
+                    {Math.max(1, Math.round(detail.demo.size / 1024))}KB · {detail.demo.updatedAt.slice(0, 16).replace('T', ' ')}
+                  </span>
+                  <span style={{ flex: 1 }} />
+                  <button onClick={() => { void openDemo(selected); }} className="tbtn-anim" title="打开沙箱预览" style={opBtn}><Eye size={11} /> 预览</button>
+                  <label className="tbtn-anim" title="替换为新的 HTML Demo" style={{ ...opBtn, cursor: demoBusyId === selected.id ? 'wait' : 'pointer', opacity: demoBusyId === selected.id ? 0.6 : 1 }}>
+                    {demoBusyId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <Upload size={11} />} 替换
+                    <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === selected.id}
+                      onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachDemo(selected, f); }} />
+                  </label>
+                  <button onClick={() => { void removeDemo(selected); }} className="tbtn-anim" title="移除 Demo" style={{ ...opBtn, color: 'var(--danger)' }} disabled={demoBusyId === selected.id}><Trash2 size={11} /> 移除</button>
+                </>
+              ) : (
+                <>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>未关联 HTML Demo——上传后可在本视图预览，并成为派生待办的视觉参考</span>
+                  <span style={{ flex: 1 }} />
+                  <label className="tbtn-anim" title="上传 HTML Demo（.html/.htm，单文件，≤8MB）" style={{ ...opBtn, cursor: demoBusyId === selected.id ? 'wait' : 'pointer', opacity: demoBusyId === selected.id ? 0.6 : 1 }}>
+                    {demoBusyId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <FileCode2 size={11} />} 上传 Demo
+                    <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === selected.id}
+                      onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachDemo(selected, f); }} />
+                  </label>
+                </>
+              )}
+            </div>
+          )}
           {mode === 'view' && (
             detail
               ? <MarkdownContent content={detail.content_md} style={{ fontSize: 'var(--fs-s)', maxHeight: 360, overflow: 'auto', padding: '2px 4px' }} />
@@ -631,6 +758,30 @@ export function PrdPanel({ projectId, onClose }: {
           </div>
         )}
       </div>
+
+      {/* T06417：Demo 预览层——srcDoc + sandbox（allow-scripts 但不给 allow-same-origin），
+          脚本可演示交互，但无法以 MTask 同源身份读 localStorage / 调 API */}
+      {demoPreview && (
+        <div data-t06417="demo-preview" role="dialog" aria-modal="true" aria-label="HTML Demo 预览"
+          style={{ position: 'fixed', inset: 0, zIndex: 9500, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ width: 'min(1180px, 96vw)', height: 'min(820px, 92vh)', display: 'flex', flexDirection: 'column', background: 'var(--card-bg)', borderRadius: 10, border: '1px solid var(--border-strong)', overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border-strong)' }}>
+              <FileCode2 size={14} style={{ color: 'var(--success)' }} />
+              <strong style={{ fontSize: 'var(--fs-s)' }}>HTML Demo 预览</strong>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{demoPreview.filename}</span>
+              <span style={{ flex: 1 }} />
+              <button onClick={openDemoWindow} className="tbtn-anim" title="在新窗口打开同一份 Demo" style={opBtn}>新窗口</button>
+              <button onClick={() => setDemoPreview(null)} className="tbtn-anim" title="关闭预览" aria-label="关闭 Demo 预览" style={opBtn}><X size={12} /></button>
+            </div>
+            <iframe title="HTML Demo 预览" sandbox="allow-scripts allow-forms allow-modals allow-popups"
+              srcDoc={demoPreview.html}
+              style={{ flex: 1, width: '100%', border: 'none', background: '#fff' }} />
+            <div style={{ padding: '5px 12px', borderTop: '1px solid var(--border-strong)', fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)' }}>
+              沙箱预览：脚本可运行，但 Demo 与 MTask 不同源，无法读取登录态或调用管理 API。
+            </div>
+          </div>
+        </div>
+      )}
 
       {notice && <output className="flash-toast">{notice}</output>}
     </div>

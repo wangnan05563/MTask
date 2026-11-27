@@ -9,6 +9,7 @@
  */
 import { getDb } from '../db/connection';
 import { listRelatedPrdDocs, type PrdDocRef } from './prdDocLink';
+import { formatPrdDemoReference, getPrdDemoMeta, type PrdDemoMeta } from '../services/PrdDemoService'; // T06417：HTML Demo 上下文注入
 
 export type PrdHitBy = 'requirement' | 'req_ids' | 'title';
 
@@ -17,6 +18,8 @@ export interface PrdDocSegment {
   prdId: string;
   filename: string;
   content: string;
+  /** T06417：该篇文档关联的 HTML Demo（有则 AI 上下文尾部追加稳定引用） */
+  demo?: PrdDemoMeta;
 }
 
 export interface PrdContext {
@@ -40,6 +43,8 @@ export interface PrdContext {
    *  这类文档不产生需求行、走 req_ids 反查永远命中不到，此前是"孤儿文档"，AI 上下文缺半篇。
    *  无关联文档时为 undefined，`formatPrdContext` 输出与 T04896 之后逐字一致（红线）。 */
   relatedDocs?: PrdDocRef[];
+  /** T06417：主 PRD 关联的 HTML Demo（文件名/大小/预览 URL/本地路径）；无 Demo 时 undefined，既有注入串逐字不变 */
+  demo?: PrdDemoMeta;
 }
 
 /** 反查结果：命中的 PRD id 与命中路径 */
@@ -220,18 +225,18 @@ function splitPrdSections(content: string): PrdSection[] {
 function buildSegment(db: ReturnType<typeof getDb>, prdId: string): PrdDocSegment | null {
   const doc = db.prepare('SELECT id, filename, content_md FROM prd_docs WHERE id = ?').get(prdId) as { id: string; filename: string; content_md: string } | undefined;
   if (!doc) return null;
-  return { prdId: doc.id, filename: doc.filename, content: trimPrdContent(doc.content_md, doc.id) };
+  return { prdId: doc.id, filename: doc.filename, content: trimPrdContent(doc.content_md, doc.id), demo: getPrdDemoMeta(doc.id) ?? undefined };
 }
 
 /** T04896：按总预算拼多文档正文——主 PRD（首篇）永不省，其余按序填入直到超预算，被省篇数标注在末尾 */
 function joinSegmentsMulti(primary: PrdDocSegment, rest: PrdDocSegment[]): string {
-  const primaryLine = `PRD 文档《${primary.filename || '未命名'}》相关原文：\n${primary.content}`;
+  const primaryLine = `PRD 文档《${primary.filename || '未命名'}》相关原文：\n${primary.content}${primary.demo ? `\n\n${formatPrdDemoReference(primary.demo)}` : ''}`;
   if (rest.length === 0) return primaryLine;
   const lines = [primaryLine];
   let used = primary.content.length;
   let omitted = 0;
   for (const s of rest) {
-    const line = `PRD 文档《${s.filename || '未命名'}》相关原文：\n${s.content}`;
+    const line = `PRD 文档《${s.filename || '未命名'}》相关原文：\n${s.content}${s.demo ? `\n\n${formatPrdDemoReference(s.demo)}` : ''}`;
     if (used + line.length > PRD_CONTEXT_TOTAL_LIMIT) { omitted += 1; continue; }
     lines.push(line);
     used += line.length;
@@ -274,7 +279,7 @@ export function resolvePrdContext(target: { taskId?: string; planId?: string; re
   if (!primary) return null;
   // 单文档场景：content 与 T04896 前逐字一致（红线）
   const base: PrdContext = { prdId: primary.prdId, filename: primary.filename, content: primary.content, hitBy: primaryHit.hitBy,
-    contentMulti: primary.content };
+    contentMulti: primary.content, demo: primary.demo };
   // 多文档（req_ids 显式关联、命中 ≥2 篇）：补全量正文 + 同项目文档目录
   if (primaryHit.hitBy === 'req_ids' && hits.length >= 2) {
     const restSegs: PrdDocSegment[] = [];
@@ -321,6 +326,9 @@ export function formatPrdContext(prd: PrdContext | null): string | undefined {
   let out = isMulti
     ? prd.contentMulti!
     : `PRD 文档《${prd.filename || '未命名'}》相关原文：\n${prd.content}`;
+  // T06417：单文档场景在正文后追加 Demo 引用（多文档由 joinSegmentsMulti 逐篇追加，避免重复）。
+  // 无 Demo 时输出与既有单文档逐字一致。
+  if (!isMulti && prd.demo) out += `\n\n${formatPrdDemoReference(prd.demo)}`;
   if (prd.docIndex && prd.docIndex.length > 0) {
     const idx = prd.docIndex
       .map((d) => `${d.filename || '未命名'}(${d.docKind}, ${d.chars}字)`)

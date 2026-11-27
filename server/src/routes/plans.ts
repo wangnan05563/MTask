@@ -1,5 +1,6 @@
 import { Router, raw } from 'express';
 import { PlanService } from '../services/PlanService';
+import { attachPrdDemo, getPrdDemoMeta, readPrdDemoHtml, removePrdDemo } from '../services/PrdDemoService'; // T06417：PRD HTML Demo 上传/预览/移除
 import { reportAiJob } from '../services/aiJobReport'; // T03316（G-3）：job 终态上报统一入口
 import { TestCaseService } from '../services/TestCaseService'; // T01484：测试用例取数（PRD-测试用例管理 §6）
 import { assertOutlineShape, kickoffOutline, preflight, kickoffPptStream } from '../services/kickoffService'; // T02095/T02096/T02103：启动会 PPT 前置校验、大纲与 SSE 流式生成
@@ -855,6 +856,9 @@ function normalizePrdImportBody(b: Record<string, unknown>) {
       createTasks: b.createTasks === true,
       prdMd: typeof b.prdMd === 'string' ? b.prdMd : undefined, // T00763：PRD Markdown 原文完整落库
       prdFilename: typeof b.prdFilename === 'string' ? b.prdFilename : undefined,
+      // T06417：HTML Demo 原文与文件名随同一份导入 payload 提交；预演/实导入共用本归一逻辑
+      demoHtml: typeof b.demoHtml === 'string' ? b.demoHtml : undefined,
+      demoFilename: typeof b.demoFilename === 'string' ? b.demoFilename : undefined,
       // T04064：多文件导入逐份保留原名与原文；每份落一条 prd_docs，需求经 sourceIndex 归属各自文档
       prdDocs: Array.isArray(b.prdDocs)
         ? (b.prdDocs as Array<Record<string, unknown>>)
@@ -862,6 +866,8 @@ function normalizePrdImportBody(b: Record<string, unknown>) {
           .map((d) => ({
             filename: typeof d.filename === 'string' ? d.filename : '',
             contentMd: typeof d.contentMd === 'string' ? d.contentMd : '',
+            // T04897：设计/测试文档类型必须随 payload 透传，否则落库一律变 prd（本归一此前漏字段）
+            docKind: d.docKind === 'design' || d.docKind === 'test' ? d.docKind as 'design' | 'test' : 'prd' as const,
           }))
         : undefined,
       // T01875：撞名计划处置口径——'reuse' 走幂等补写，其余（含缺省）保持新建并给新行加「（N）」区分后缀
@@ -899,6 +905,34 @@ planApi.get('/prd-docs', (req, res) => wrap(res, () => PlanService.listPrdDocs(p
 // T05080：归档 PRD 文档列表（须在 /:id 之前注册，避免 archived 被当成 id）
 planApi.get('/prd-docs/archived', (req, res) => wrap(res, () => PlanService.listArchivedPrdDocs(typeof req.query.projectId === 'string' ? req.query.projectId : '')));
 planApi.get('/prd-docs/:id', (req, res) => wrap(res, () => PlanService.getPrdDoc(req.params.id)));
+
+/**
+ * T06417：PRD 关联 HTML Demo。
+ * - POST 接收 `{ filename, contentHtml }`，落 DATA_DIR/prd-demos 并把元信息写回 prd_docs；
+ * - GET 返回原始 HTML，带 sandbox CSP（允许脚本/表单，但不给同源权限，避免 demo JS 调用 MTask API）；
+ * - DELETE 清空关联并 best-effort 删除文件。
+ */
+planApi.post('/prd-docs/:id/demo', (req, res) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  if (typeof b.contentHtml !== 'string' || !b.contentHtml.trim()) return res.status(400).json({ error: 'contentHtml 必填（HTML 原文）' });
+  wrap(res, () => attachPrdDemo(req.params.id, typeof b.filename === 'string' ? b.filename : 'demo.html', b.contentHtml as string));
+});
+planApi.get('/prd-docs/:id/demo', (req, res) => {
+  const demo = readPrdDemoHtml(req.params.id);
+  if (!demo) return res.status(404).json({ error: '该 PRD 未关联 HTML Demo' });
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  // 沙箱化：脚本可运行、表单可提交，但不具备同源身份——Demo 无法读取 MTask 的 localStorage/API
+  // script-src 显式放行内联脚本（许多单文件 Demo 把逻辑写在内联 <script> 中），sandbox 仍无 allow-same-origin。
+  res.setHeader('Content-Security-Policy', "sandbox allow-scripts allow-forms allow-modals allow-popups; default-src 'self' data: https: http:; script-src 'unsafe-inline' 'self' data: https: http:; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline' https: http:; font-src 'self' data: https: http:;");
+  res.send(demo.content);
+});
+planApi.get('/prd-docs/:id/demo/meta', (req, res) => wrap(res, () => {
+  const demo = getPrdDemoMeta(req.params.id);
+  return { prdId: req.params.id, demo };
+}));
+planApi.delete('/prd-docs/:id/demo', (req, res) => wrap(res, () => ({ removed: removePrdDemo(req.params.id) })));
 
 /** 反向更新 PRD 原文（全量覆盖）：AI 修订或用户编辑后的完整 Markdown 回写 */
 planApi.put('/prd-docs/:id', (req, res) => {

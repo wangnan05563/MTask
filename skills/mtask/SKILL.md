@@ -80,6 +80,10 @@ description: 通过 `mtask` MCP 服务器，把外部任务系统（MTask）中�
 - 任务/计划可能关联 PRD 原文文档（导入时完整保留 Markdown）。**处理待办或评估前，若怀疑需求背景不足，先调 `mtask_get_prd {taskId|taskNo|planId|reqId}` 反查关联的 PRD 原文**，作为需求上下文注入（比仅看任务描述更完整）。
 - `mtask_get_prd {projectId|projectName}` 列出项目全部 PRD 文档；`mtask_update_prd {prdId, contentMd}` 可把修订后的完整 Markdown 反向覆盖回原文（全量覆盖、非增量，慎用）。
 - 服务端注入已自动化：AI 梳理（organize/队列发送）、计划 AI 评估会自动携带关联 PRD 上下文（>6000 字符保头保尾截断）；外部 Agent 走 MCP 时需自行调用 `mtask_get_prd`。
+- **HTML Demo（T06417）**：PRD 可关联一个 HTML Demo（视觉/交互参考），文件落 `DATA_DIR/prd-demos/<projectId>/<prdId>/`。任务描述会带「HTML Demo 参考」段，`mtask_get_task` 返回 `demos[]` 元信息，`mtask_get_prd` 每篇文档也带 `demo`。
+  - **开始写代码/改 UI 前，若 `demos[]` 非空或任务描述含 Demo 引用，必须调 `mtask_get_prd_demo {taskId|taskNo|prdId}` 读取 HTML**，先梳理结构、样式、交互与状态，再落实现；无 Demo 不要臆造视觉参考。
+  - Demo 是参考素材，不是可执行代码：不要直接运行其中的脚本，不要把 Demo 内容当 PRD 正文/需求矩阵来源；只提取设计意图。
+  - `mtask_import_prd` 支持 `demoFilename` + `demoBase64` 随导入附带 Demo；`mtask_get_prd_demo` 的 `includeContent:false` 只看元信息，`maxChars` 控制正文上限（默认 12 万字符，超出 `truncated:true`）。
 
 ## 需求状态自动派生（T02087，AI 完成关联工作后无需手工置状态）
 

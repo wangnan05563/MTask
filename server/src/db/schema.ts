@@ -397,6 +397,12 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
       -- T05208（裁决方案 B）：设计/测试文档显式指向其主 PRD（''=未关联）。设计文档不产生需求行，
       -- 只有这条边才能让「任务/计划/需求 → 主 PRD → SDD」反查闭环，替代此前的文件名同源推导。
       related_prd_id TEXT NOT NULL DEFAULT '',
+      -- T06417：关联 HTML Demo 元信息（文件本体落 DATA_DIR/prd-demos/...，库内只存相对路径）
+      demo_filename TEXT NOT NULL DEFAULT '',
+      demo_path     TEXT NOT NULL DEFAULT '',
+      demo_size     INTEGER NOT NULL DEFAULT 0,
+      demo_mime     TEXT NOT NULL DEFAULT '',
+      demo_updated_at TEXT NOT NULL DEFAULT '',
       created_at  TEXT NOT NULL,
       updated_at  TEXT NOT NULL
     );
@@ -1126,6 +1132,13 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
   ensureColumn('prd_docs', 'status', "status TEXT NOT NULL DEFAULT 'prd'");
   // T04897：文档类型——'prd'=需求正文 | 'design'=设计文档 | 'test'=测试用例；存量行回填默认 'prd'
   ensureColumn('prd_docs', 'doc_kind', "doc_kind TEXT NOT NULL DEFAULT 'prd'");
+  // T06417：PRD 关联 HTML Demo——元信息随文档行持久化，文件本体落 DATA_DIR/prd-demos/<project>/<prd>/；
+  // demo_path 存相对 DATA_DIR 的路径，避免把绝对路径写死（数据目录迁移后仍可解析）
+  ensureColumn('prd_docs', 'demo_filename', "demo_filename TEXT NOT NULL DEFAULT ''");
+  ensureColumn('prd_docs', 'demo_path', "demo_path TEXT NOT NULL DEFAULT ''");
+  ensureColumn('prd_docs', 'demo_size', 'demo_size INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('prd_docs', 'demo_mime', "demo_mime TEXT NOT NULL DEFAULT ''");
+  ensureColumn('prd_docs', 'demo_updated_at', "demo_updated_at TEXT NOT NULL DEFAULT ''");
   // T00821：同源生成批次标识——同一份 AI 生成多次「确认录入」据此覆盖同一条而非重复新建；空=未参与覆盖（不改动其它业务）
   ensureColumn('prd_docs', 'origin_hash', "origin_hash TEXT DEFAULT ''");
   // T00769：问题级别——blocker=🔴阻塞 | suggested=🟡建议 | info=🟢提示 | custom=用户自定义（空=未分级）
