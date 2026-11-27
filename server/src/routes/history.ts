@@ -3,7 +3,7 @@ import { getDb } from '../db/connection';
 import { notifyChange } from '../services/ChangeBus';
 import { cacheClear } from '../util/ttl-cache';
 import { ACTIVE_PROJECT_WHERE, findProjectNameOwners } from '../util/projectRouting'; // T02938：现行项目判据单源；T02943：快照恢复前的同名现行项目检查
-import { archiveProject, restoreProject, snapshotProject } from '../services/TestArchiveService'; // T06475：测试资产随项目生命周期联动
+import { archiveProject, restoreProject, snapshotProject, statsForProject } from '../services/TestArchiveService'; // T06475：测试资产随项目生命周期联动；T06481：历史卡片测试统计
 
 function now(): string {
   return new Date().toISOString();
@@ -92,6 +92,8 @@ historyApi.get('/list', (_req, res) => {
         plans: plans.length,
         donePlans: plans.filter((x) => x.status === 'done').length,
       },
+      // T06481（AC-38）：历史卡片展示测试统计——数据仍在库，只是测试菜单隐藏
+      testStats: statsForProject(p.id).overall,
       tasks,
       plans,
     };

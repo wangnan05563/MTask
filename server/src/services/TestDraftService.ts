@@ -352,10 +352,14 @@ export function createDraft(input: CreateDraftInput): {
   };
 }
 
-export function listDrafts(filter: { testType: TestType; mapId?: string; projectId?: string; status?: string; limit?: number }): unknown[] {
+export function listDrafts(filter: { testType: TestType; mapId?: string; projectId?: string; status?: string; limit?: number; includeHidden?: boolean }): unknown[] {
   const db = getDb();
   const where: string[] = ['d.test_type = ?'];
   const args: unknown[] = [filter.testType];
+  // T06481：默认隐藏历史沉淀/归档项目的数据（测试菜单可见性由项目状态派生）
+  if (!filter.includeHidden) {
+    where.push("EXISTS (SELECT 1 FROM projects pv WHERE pv.id = m.project_id AND COALESCE(pv.history_at,'') = '' AND pv.archived = 0)");
+  }
   if (filter.mapId) {
     where.push('d.map_id = ?');
     args.push(filter.mapId);

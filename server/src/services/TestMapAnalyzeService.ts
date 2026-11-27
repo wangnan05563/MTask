@@ -1145,10 +1145,14 @@ export function subscribeJob(jobId: string, listener: (view: AnalysisJobView) =>
 }
 
 /** 读取地图列表（按项目/状态/类型过滤；默认同项目）。 */
-export function listMaps(filter: { projectId?: string; testType?: TestType; status?: string; limit?: number }): unknown[] {
+export function listMaps(filter: { projectId?: string; testType?: TestType; status?: string; limit?: number; includeHidden?: boolean }): unknown[] {
   const db = getDb();
   const where: string[] = [];
   const args: unknown[] = [];
+  // T06481：测试菜单默认只展示活跃项目的资产；历史沉淀/归档项目需从历史资产页/归档 sheet 查看
+  if (!filter.includeHidden) {
+    where.push("(m.project_id IS NULL OR EXISTS (SELECT 1 FROM projects pv WHERE pv.id = m.project_id AND COALESCE(pv.history_at,'') = '' AND pv.archived = 0))");
+  }
   if (filter.projectId) {
     where.push('m.project_id = ?');
     args.push(filter.projectId);

@@ -41,6 +41,8 @@ interface Snapshot {
   product_key?: string;
   history_at: string;
   stats: { tasks: number; doneTasks: number; plans: number; donePlans: number };
+  /** T06481：测试资产统计（地图/草稿/测试任务/运行/报告）——沉淀后数据仍在库，仅测试菜单隐藏 */
+  testStats?: { maps: number; nodes: number; scenarios: number; drafts: number; testTasks: number; runs: number; reports: number; lastRunAt: string | null };
   tasks: SnapTask[];
   plans: SnapPlan[];
 }
@@ -392,6 +394,11 @@ export function HistoryPage() {
               <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
                 任务 {s.stats.tasks}（完成 {s.stats.doneTasks}）· 计划 {s.stats.plans}（完结 {s.stats.donePlans}）· 沉淀于 {relTime(s.history_at)}
               </span>
+              {s.testStats && (s.testStats.maps + s.testStats.drafts + s.testStats.runs + s.testStats.testTasks) > 0 && (
+                <span data-t06481="test-stats" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+                  测试 {`地图 ${s.testStats.maps} · 草稿 ${s.testStats.drafts} · 任务 ${s.testStats.testTasks} · 运行 ${s.testStats.runs}`}
+                </span>
+              )}
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
                 <button onClick={() => void restore(s)} disabled={busy} className="tbtn-anim snap-card-action"
                   title="恢复 — 该快照整体恢复为活跃项目（重新出现在任务/计划菜单）" aria-label={`恢复该快照：${s.name}`}

@@ -33,6 +33,7 @@ import {
   listBatches,
   purgeBatch,
   purgePreview,
+  statsForProject,
   TestArchiveError,
 } from '../services/TestArchiveService';
 import {
@@ -165,7 +166,7 @@ testApi.get('/maps', (req, res) => {
     const testType = requestTestType(req, false, 'ui');
     const status = String(req.query.status ?? '').trim() || undefined;
     const limit = Number(req.query.limit ?? 50) || 50;
-    res.json({ data: listMaps({ projectId, testType, status, limit }) });
+    res.json({ data: listMaps({ projectId, testType, status, limit, includeHidden: String(req.query.includeHidden ?? '') === '1' }) });
   } catch (e) {
     handleError(res, e, 'TEST_500_MAP_LIST');
   }
@@ -384,6 +385,7 @@ testApi.get('/drafts', (req, res) => {
         projectId: String(req.query.projectId ?? '').trim() || undefined,
         status: String(req.query.status ?? '').trim() || undefined,
         limit: Number(req.query.limit ?? 50) || 50,
+        includeHidden: String(req.query.includeHidden ?? '') === '1',
       }),
     });
   } catch (e) {
@@ -505,6 +507,15 @@ testApi.patch('/issues/:issueId', (req, res) => {
     res.json({ data: issue });
   } catch (e) {
     handleError(res, e, 'TEST_500_ISSUE_UPDATE');
+  }
+});
+
+/** T06481：项目测试资产统计（历史卡片/purge 预览同源；按类型拆分）。 */
+testApi.get('/project-assets/:projectId', (req, res) => {
+  try {
+    res.json({ data: statsForProject(req.params.projectId) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_PROJECT_ASSETS');
   }
 });
 
