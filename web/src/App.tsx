@@ -32,7 +32,9 @@ import { aiImportStore } from './stores/aiImportStore'; // T01038：项目计划
 import { TABS, type Tab } from './ui/tabs'; // T03184（PM-102）：一级导航单源——命令面板页面列表同源生成
 import { ProjectSwitcher } from './ui/nav/ProjectSwitcher'; // T06329：顶栏项目/工作区切换器
 import { PrimaryNav } from './ui/nav/PrimaryNav'; // T06289：左侧 5 项一级导航
-import { NAV_GROUPS, navGroupForTab } from './ui/nav/primaryNavGroups'; // T06289：一级入口分组与顶栏子页签单源
+import { NAV_GROUPS, navGroupForTab, visibleNavTabs } from './ui/nav/primaryNavGroups';
+import { TestDashboardPage, TestMapPage, TestRunDetailPage, TestRunsPage, TestTaskMonitorPage, TestTasksPage } from './pages/test/TestModulePages';
+import { applyTestDeepLinkFromLocation, type TestDeepLink } from './ui/testDeepLink'; // T06289：一级入口分组与顶栏子页签单源
 import { applyDeepLink, buildDeepLink, readDeepLinkFromLocation } from './ui/deepLink'; // T03187（D-13）：深链契约单源
 
 // T00441：日志/归档入口从顶部菜单移入「设置」（内网穿透下方），顶部菜单收敛为高频功能
@@ -114,6 +116,8 @@ function focusPageSearch(el: HTMLInputElement | HTMLTextAreaElement): boolean {
 /** 应用外壳：导航 + 主题变量容器。颜色取自 CSS 变量，主题切换即时全局生效 */
 function Shell() {
   const [tab, setTab] = useState<Tab>('dashboard');
+  // T06479：测试深链实体（runId / taskNo）；页面通过 prop 或 sessionStorage 读取
+  const [testDeep, setTestDeep] = useState<TestDeepLink | null>(null);
   const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('mtask.nav.collapsed') === '1'; } catch { return false; }
   });
@@ -154,12 +158,23 @@ function Shell() {
   // 解析与交付都在契约模块内完成，这里只负责「链接变了就重放一遍」，不再各自拼跳转。
   useEffect(() => {
     const applyFromLocation = () => {
+      // T06479：测试深链优先（/test-runs/:runId、/test/tasks/:taskNo/monitor 或 hash 形态）
+      const testLink = applyTestDeepLinkFromLocation();
+      if (testLink) {
+        setTestDeep(testLink);
+        setTab(testLink.tab);
+        return;
+      }
       const link = readDeepLinkFromLocation();
       if (link) applyDeepLink(link);
     };
     applyFromLocation();
     globalThis.addEventListener('hashchange', applyFromLocation);
-    return () => globalThis.removeEventListener('hashchange', applyFromLocation);
+    globalThis.addEventListener('popstate', applyFromLocation);
+    return () => {
+      globalThis.removeEventListener('hashchange', applyFromLocation);
+      globalThis.removeEventListener('popstate', applyFromLocation);
+    };
   }, []);
   // T03187（D-13）：地址栏跟随实际页签——顶栏点击 / 命令面板直达都只改 tab 状态，
   // 若不同步，刷新或复制链接会落到上一个页签，「稳定路由」就是假的。
@@ -506,9 +521,9 @@ function Shell() {
             <span className="mt-top-group">{activeGroup.label}</span>
             <ProjectSwitcher />
             <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
-            {activeGroup.tabs.length > 1 && (
+            {visibleNavTabs(activeGroup).length > 1 && (
               <div className="mt-top-tabs" role="tablist" aria-label={`${activeGroup.label}子页面`}>
-                {activeGroup.tabs.map((item) => (
+                {visibleNavTabs(activeGroup).map((item) => (
                   <button
                     key={item.key}
                     type="button"
@@ -646,6 +661,12 @@ function Shell() {
             {tab === 'dashboard' && <DashboardPage />}
             {tab === 'inbox' && <InboxPage />}
             {tab === 'tasks' && <TasksPage />}
+            {tab === 'test-dashboard' && <TestDashboardPage />}
+            {tab === 'test-map' && <TestMapPage />}
+            {tab === 'test-tasks' && <TestTasksPage />}
+            {tab === 'test-runs' && <TestRunsPage />}
+            {tab === 'test-run-detail' && <TestRunDetailPage runId={testDeep?.tab === 'test-run-detail' ? testDeep.runId : undefined} />}
+            {tab === 'test-task-monitor' && <TestTaskMonitorPage taskNo={testDeep?.tab === 'test-task-monitor' ? testDeep.taskNo : undefined} />}
             {tab === 'aitools' && <AIToolsPage />}
             {tab === 'prompts' && <PromptsPage />}
             {tab === 'req' && <ReqPage />}

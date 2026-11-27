@@ -1,4 +1,4 @@
-import { Activity, Boxes, CalendarRange, Home, Inbox, Lightbulb, ListOrdered, ListTodo, ScrollText, Settings, Sparkles, type LucideIcon } from 'lucide-react';
+import { Activity, Boxes, CalendarRange, FlaskConical, Gauge, Home, Inbox, LayoutDashboard, Lightbulb, ListChecks, ListOrdered, ListTodo, Map, ScrollText, Settings, Sparkles, type LucideIcon } from 'lucide-react';
 
 /**
  * T03184（PM-102）：页面路由单源。
@@ -8,12 +8,18 @@ import { Activity, Boxes, CalendarRange, Home, Inbox, Lightbulb, ListOrdered, Li
  * 本表保留全部页面键，确保旧链接、命令面板与深链仍能逐页直达。
  */
 
-export type Tab = 'dashboard' | 'inbox' | 'tasks' | 'aitools' | 'prompts' | 'req' | 'plan' | 'queue' | 'report' | 'exec-sessions' | 'settings';
+export type Tab = 'dashboard' | 'inbox' | 'tasks' | 'test-dashboard' | 'test-map' | 'test-tasks' | 'test-runs' | 'test-run-detail' | 'test-task-monitor' | 'aitools' | 'prompts' | 'req' | 'plan' | 'queue' | 'report' | 'exec-sessions' | 'settings';
 
 export const TABS: { key: Tab; label: string; icon: LucideIcon }[] = [
   { key: 'dashboard', label: '首页', icon: Home },
   { key: 'inbox', label: '收件箱', icon: Inbox }, // T06295（REQ-032）：首页二级页签
   { key: 'tasks', label: '任务', icon: ListTodo },
+  { key: 'test-dashboard', label: '测试看板', icon: LayoutDashboard },
+  { key: 'test-map', label: '测试地图', icon: Map },
+  { key: 'test-tasks', label: '测试任务', icon: ListChecks },
+  { key: 'test-runs', label: '测试运行', icon: Activity },
+  { key: 'test-run-detail', label: '测试运行详情', icon: FlaskConical },
+  { key: 'test-task-monitor', label: '测试任务监控', icon: Gauge },
   { key: 'aitools', label: '模型', icon: Boxes },
   { key: 'prompts', label: '提示词', icon: ScrollText },
   { key: 'req', label: '通用需求', icon: Lightbulb },

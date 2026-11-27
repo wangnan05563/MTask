@@ -1,7 +1,7 @@
 import { ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { Tab } from '../tabs';
 import mtaskLogo from '../../assets/mtask-logo.png'; // T06398：官方 256px 应用图标，替换原文本占位“M”
-import { NAV_GROUPS, navGroupForTab } from './primaryNavGroups';
+import { NAV_GROUPS, navGroupForTab, visibleNavTabs } from './primaryNavGroups';
 
 interface PrimaryNavProps {
   readonly activeTab: Tab;
@@ -48,7 +48,7 @@ export function PrimaryNav({ activeTab, collapsed, onToggle, onSelect }: Primary
         {NAV_GROUPS.map((group, index) => {
           const Icon = group.icon;
           const active = group.key === activeGroup.key;
-          const hasChildren = group.tabs.length > 1;
+          const hasChildren = visibleNavTabs(group).length > 1;
           return (
             <div className={`mt-nav-group${active ? ' is-active' : ''}`} key={group.key}>
               <button
@@ -70,7 +70,7 @@ export function PrimaryNav({ activeTab, collapsed, onToggle, onSelect }: Primary
 
               {active && hasChildren && !collapsed && (
                 <ul className="mt-nav-sub" aria-label={`${group.label}子页面`}>
-                  {group.tabs.map((item) => (
+                  {visibleNavTabs(group).map((item) => (
                     <li key={item.key}>
                       <button
                         type="button"

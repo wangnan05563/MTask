@@ -1,4 +1,4 @@
-import { CalendarRange, Home, ListTodo, Settings, Sparkles, type LucideIcon } from 'lucide-react';
+import { Activity, CalendarRange, FlaskConical, Gauge, Home, LayoutDashboard, ListChecks, ListTodo, Map, Settings, Sparkles, type LucideIcon } from 'lucide-react';
 import type { Tab } from '../tabs';
 
 /**
@@ -7,11 +7,13 @@ import type { Tab } from '../tabs';
  * 页面路由仍由 `tabs.ts` 的 TABS 维护（命令面板 / 深链需要逐页可直达），
  * 这里只负责“一级入口 + 入口下二级页签”的分组与默认落点。
  */
-export type NavGroupKey = 'home' | 'tasks' | 'project' | 'ai' | 'settings';
+export type NavGroupKey = 'home' | 'tasks' | 'project' | 'test' | 'ai' | 'settings';
 
 export interface NavTab {
   readonly key: Tab;
   readonly label: string;
+  /** T06479：深链页不参与二级页签展示；仍属本 group，保证侧栏高亮 */
+  readonly hidden?: boolean;
 }
 
 export interface NavGroup {
@@ -52,6 +54,20 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     ],
   },
   {
+    key: 'test',
+    label: '测试',
+    icon: FlaskConical,
+    defaultTab: 'test-dashboard',
+    tabs: [
+      { key: 'test-dashboard', label: '测试看板' },
+      { key: 'test-map', label: '测试地图' },
+      { key: 'test-tasks', label: '测试任务' },
+      { key: 'test-runs', label: '测试运行' },
+      { key: 'test-run-detail', label: '测试运行详情', hidden: true },
+      { key: 'test-task-monitor', label: '测试任务监控', hidden: true },
+    ],
+  },
+  {
     key: 'ai',
     label: 'AI 控制台',
     icon: Sparkles,
@@ -71,6 +87,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     tabs: [{ key: 'settings', label: '设置' }],
   },
 ];
+
+/** T06479：二级页签可见集合（4 个）+ 深链页 hidden；侧栏/顶栏只渲染可见项。 */
+export function visibleNavTabs(group: NavGroup): readonly NavTab[] {
+  return group.tabs.filter((t) => t.hidden !== true);
+}
 
 /** 当前页面所属的一级入口；未知页签回落到「任务」，避免侧栏无高亮。 */
 export function navGroupForTab(tab: Tab): NavGroup {
