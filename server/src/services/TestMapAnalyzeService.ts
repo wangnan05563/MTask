@@ -9,12 +9,14 @@
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../db/connection';
 import { discoverNestedRepos, type NestedRepo } from './nestedRepos';
+import { AIService } from './AIService';
+import { ConfigService } from './ConfigService';
 import { TEST_TYPES, type TestType } from '../domain/testEnums';
 
 export type AnalysisJobStatus = 'running' | 'done' | 'failed';
@@ -71,6 +73,8 @@ export interface ParsedNode {
   fingerprint: string;
   confidence: number;
   sortOrder: number;
+  /** AI 语义补全后置信度不足 0.6 / 证据薄弱时置 1，供人工复核（PRD §4.3.2） */
+  needsReview?: boolean;
 }
 
 export interface ParsedMap {
@@ -89,7 +93,8 @@ const JOB_PHASES = {
   discover: '工作空间发现',
   parse: '静态解析导航/路由/页面',
   functions: '提取功能点与证据',
-  fingerprint: '计算指纹与校验',
+  ai: 'AI 语义补全',
+  evidence: '证据校验与置信度',
   persist: '版本落库',
   done: '完成',
 } as const;
@@ -228,6 +233,191 @@ export function extractFunctions(fileRel: string, content: string): Array<{ titl
   return out.slice(0, 80);
 }
 
+/* ------------------------------------------------------------------ *
+ * T06471（M1.2）：AI 语义补全与证据校验
+ * 硬规则：AI 只允许润色既有节点的标题/描述，不得新增节点、不得改 route/source_refs；
+ * 输出必须通过结构校验；失败自动降级为机械命名并标 needs_review（confidence < 0.6）。
+ * ------------------------------------------------------------------ */
+
+interface AiNodePatch {
+  code?: string;
+  title?: string;
+  description?: string;
+  confidence?: number;
+}
+
+const ANALYZE_SYSTEM = `你是 MTask 测试地图的语义补全助手。输入是一批已由静态解析得到的页面与功能点节点（JSON）。
+你的任务：为每个给定 code 的节点补充人类可读的标题与一句话描述。
+硬约束：
+1. 只能返回输入中出现的 code，禁止新增节点，禁止编造路由或文件；
+2. 不得改变节点的技术含义（例如把「导出」改成「导入」）；
+3. 标题不超过 40 个字，描述不超过 80 个字；
+4. 仅输出 JSON 数组，元素形如 {"code":"...","title":"...","description":"...","confidence":0.0~1.0}；不要输出 Markdown 代码块或解释。`;
+
+function stripFence(content: string): string {
+  return content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+}
+
+function resolveAnalyzeToolId(): string {
+  const explicit = (process.env.MTASK_TEST_AI_TOOL ?? '').trim();
+  if (explicit) return explicit;
+  try {
+    const defaults = ConfigService.getDefaults();
+    return defaults.organize ?? defaults.develop ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/** 解析并校验模型输出的 JSON 数组：只允许输入中出现的 code；标题超长/非法结构抛错触发降级。 */
+export function parseAiPatches(content: string, allowed: Set<string>): AiNodePatch[] {
+  const parsed = JSON.parse(stripFence(content));
+  if (!Array.isArray(parsed)) throw new Error('输出不是 JSON 数组');
+  for (const item of parsed) {
+    if (!item || typeof item.code !== 'string') throw new Error('元素缺少 code');
+    if (!allowed.has(item.code)) throw new Error(`出现未授权节点：${item.code}`);
+    if (item.title != null && String(item.title).length > 60) throw new Error('标题超出 40 字');
+  }
+  return parsed as AiNodePatch[];
+}
+
+/** 应用 AI 补丁：只改标题/描述/置信度，不触碰 code/route/source_refs；返回实际修改条数。 */
+export function applyAiPatches(nodes: ParsedNode[], patches: AiNodePatch[]): number {
+  let patched = 0;
+  for (const patch of patches) {
+    const node = nodes.find((n) => n.code === patch.code);
+    if (!node) continue;
+    if (patch.title && patch.title.trim()) node.title = patch.title.trim().slice(0, 60);
+    if (patch.description && patch.description.trim()) node.description = patch.description.trim().slice(0, 200);
+    const conf = typeof patch.confidence === 'number' ? Math.max(0, Math.min(1, patch.confidence)) : 0.7;
+    node.confidence = Math.max(node.confidence, Math.min(0.95, conf));
+    if (node.confidence < 0.6) node.needsReview = true;
+    patched += 1;
+  }
+  return patched;
+}
+
+/**
+ * AI 语义补全：按页面分批（每批 ≤20 个页面），只传结构化摘要，不传源码。
+ * 未配置默认整理工具 / 调用失败 → 不阻断地图生成，保留机械命名并标 needs_review。
+ */
+export async function enrichNodesWithAi(
+  nodes: ParsedNode[],
+  projectName: string,
+): Promise<{ aiUsed: boolean; reason: string; patched: number }> {
+  const pages = nodes.filter((n) => n.level === 'page');
+  if (pages.length === 0) return { aiUsed: false, reason: '无页面节点', patched: 0 };
+
+  const toolId = resolveAnalyzeToolId();
+  if (!toolId) {
+    for (const n of nodes) if (n.confidence < 0.6) n.needsReview = true;
+    return { aiUsed: false, reason: '未配置默认整理工具（ai_tools.is_default_organize），已降级为机械命名', patched: 0 };
+  }
+
+  let patched = 0;
+  let failedBatches = 0;
+  for (const batch of chunk(pages, 20)) {
+    const payload = batch.map((p) => ({
+      code: p.code,
+      title: p.title,
+      route: p.route,
+      entry: p.entry,
+      functions: nodes
+        .filter((f) => f.level === 'function' && f.parentCode === p.code)
+        .slice(0, 40)
+        .map((f) => ({ code: f.code, title: f.title })),
+    }));
+    const allowed = new Set(payload.flatMap((p) => [p.code, ...p.functions.map((f) => f.code)]));
+    const res = await AIService.askJson<AiNodePatch[]>(
+      toolId,
+      ANALYZE_SYSTEM,
+      JSON.stringify({ project: projectName, nodes: payload }),
+      (content) => parseAiPatches(content, allowed),
+      { temperature: 0, timeoutMs: 120000, minMaxTokens: 2048 },
+    ).catch(() => ({ ok: false as const, data: null, error: '调用异常' }));
+
+    if (!res.ok || !res.data) {
+      failedBatches += 1;
+      for (const p of batch) {
+        const node = nodes.find((n) => n.code === p.code);
+        if (node) node.needsReview = true;
+      }
+      continue;
+    }
+    patched += applyAiPatches(nodes, res.data);
+  }
+
+  return {
+    aiUsed: true,
+    reason: failedBatches ? `${failedBatches} 批 AI 调用失败，已降级` : '',
+    patched,
+  };
+}
+
+/**
+ * 证据校验（AC-03）：source_refs 指向的文件必须真实存在；page 若既无 route 又无有效证据则直接丢弃；
+ * 函数节点的符号（非伪符号）在源文件里查不到时只降置信并标 needs_review，不丢弃（可能是动态 handler）。
+ */
+export function validateEvidenceAgainstWorkspace(
+  nodes: ParsedNode[],
+  workspacePath: string,
+): { dropped: number; weak: number } {
+  const fileCache = new Map<string, string | null>();
+  const readFile = (abs: string): string | null => {
+    if (fileCache.has(abs)) return fileCache.get(abs) ?? null;
+    let content: string | null = null;
+    try {
+      content = readFileSync(abs, 'utf8');
+    } catch {
+      content = null;
+    }
+    fileCache.set(abs, content);
+    return content;
+  };
+
+  let dropped = 0;
+  let weak = 0;
+  const kept: ParsedNode[] = [];
+  for (const node of nodes) {
+    const refs = node.sourceRefs.map((ref) => {
+      const [file, symbol] = ref.split('#');
+      return { file, symbol: symbol ?? '' };
+    });
+    const validRefs = refs.filter(({ file }) => Boolean(readFile(path.resolve(workspacePath, file))));
+    if (validRefs.length === 0) {
+      if (node.level === 'page' && node.route) {
+        node.needsReview = true;
+        node.confidence = Math.min(node.confidence, 0.55);
+        weak += 1;
+        kept.push(node);
+        continue;
+      }
+      dropped += 1;
+      continue;
+    }
+    node.sourceRefs = validRefs.map(({ file, symbol }) => (symbol ? `${file}#${symbol}` : file));
+    for (const { file, symbol } of validRefs) {
+      if (!symbol || /^(button|input|select|textarea|menu):/.test(symbol)) continue;
+      if (!/^[A-Za-z_$][\w$]*$/.test(symbol)) continue;
+      const content = readFile(path.resolve(workspacePath, file));
+      if (content && !content.includes(symbol)) {
+        node.needsReview = true;
+        node.confidence = Math.min(node.confidence, 0.55);
+        weak += 1;
+      }
+    }
+    kept.push(node);
+  }
+  nodes.splice(0, nodes.length, ...kept);
+  return { dropped, weak };
+}
+
 interface RepoWebApp {
   repo: NestedRepo;
   webRoot: string; // 绝对路径
@@ -261,12 +451,13 @@ async function indexPages(pagesDir: string): Promise<Map<string, { file: string;
   } catch {
     return map;
   }
+  const webRoot = path.dirname(path.dirname(pagesDir)); // pagesDir = webRoot/src/pages
   for (const file of entries) {
     const component = file.replace(/\.(tsx|jsx)$/, '');
     const abs = path.join(pagesDir, file);
     const content = await fs.readFile(abs, 'utf8').catch(() => '');
     if (!content) continue;
-    map.set(component, { file: posix(path.relative(path.dirname(pagesDir), abs)), component, content });
+    map.set(component, { file: posix(path.relative(webRoot, abs)), component, content });
   }
   return map;
 }
@@ -471,7 +662,14 @@ function safeJson<T>(raw: string | null | undefined, fallback: T): T {
 
 /** 写入节点（事务）；返回 mapId 与统计。 */
 function persistMap(
-  opts: { mapId: string; projectId: string; productKey: string; testType: TestType; baseMapId?: string },
+  opts: {
+    mapId: string;
+    projectId: string;
+    productKey: string;
+    testType: TestType;
+    baseMapId?: string;
+    diagnostics?: Record<string, unknown>;
+  },
   parsed: ParsedMap,
 ): void {
   const db = getDb();
@@ -496,7 +694,7 @@ function persistMap(
         tested: 0,
         pageCoverage: 0,
       }),
-      JSON.stringify({ workspacePath: parsed.workspacePath, generatedAt: ts }),
+      JSON.stringify({ workspacePath: parsed.workspacePath, generatedAt: ts, ...(opts.diagnostics ?? {}) }),
       ts,
       mapId,
     );
@@ -534,8 +732,8 @@ function persistMap(
     const insert = db.prepare(
       `INSERT INTO test_map_nodes
        (id, test_type, map_id, parent_id, project_id, level, code, title, route, entry, description,
-        source_refs, fingerprint, confidence, origin, status, health, sort_order, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'auto','active','untested',?,?,?)`,
+        source_refs, fingerprint, confidence, needs_review, origin, status, health, sort_order, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'auto','active','untested',?,?,?)`,
     );
     const idsByCandidateCode = new Map<string, string>();
     const usedCodes = new Set<string>();
@@ -574,6 +772,7 @@ function persistMap(
         JSON.stringify(node.sourceRefs),
         node.fingerprint,
         node.confidence,
+        node.needsReview ? 1 : 0,
         node.sortOrder,
         ts,
         ts,
@@ -646,9 +845,21 @@ async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: Pr
   progress(job, JOB_PHASES.discover, 10);
   const parsed = await parseWorkspaceMap(project.id);
 
-  progress(job, JOB_PHASES.parse, 45);
-  progress(job, JOB_PHASES.functions, 65);
-  progress(job, JOB_PHASES.fingerprint, 80);
+  progress(job, JOB_PHASES.parse, 40);
+  progress(job, JOB_PHASES.functions, 55);
+
+  progress(job, JOB_PHASES.ai, 60);
+  const ai = await enrichNodesWithAi(parsed.nodes, project.name);
+
+  progress(job, JOB_PHASES.evidence, 75);
+  const evidence = validateEvidenceAgainstWorkspace(parsed.nodes, parsed.workspacePath);
+  parsed.stats = {
+    nodes: parsed.nodes.length,
+    menus: parsed.nodes.filter((n) => n.level === 'menu').length,
+    pages: parsed.nodes.filter((n) => n.level === 'page').length,
+    functions: parsed.nodes.filter((n) => n.level === 'function').length,
+    capabilities: parsed.nodes.filter((n) => n.level === 'capability').length,
+  };
 
   progress(job, JOB_PHASES.persist, 90);
   persistMap(
@@ -658,6 +869,10 @@ async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: Pr
       productKey: project.product_key ?? '',
       testType: job.testType,
       baseMapId: opts.baseMapId,
+      diagnostics: {
+        ai: { used: ai.aiUsed, patched: ai.patched, reason: ai.reason },
+        evidence: { dropped: evidence.dropped, weak: evidence.weak },
+      },
     },
     parsed,
   );

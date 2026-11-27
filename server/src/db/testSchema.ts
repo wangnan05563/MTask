@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS test_map_nodes (
   variants_json TEXT NOT NULL DEFAULT '[]',
   fingerprint TEXT NOT NULL DEFAULT '',
   confidence REAL NOT NULL DEFAULT 0,
+  needs_review INTEGER NOT NULL DEFAULT 0,
   origin TEXT NOT NULL DEFAULT 'auto' CHECK(origin IN ('auto','manual','merged')),
   status TEXT NOT NULL DEFAULT 'active'
     CHECK(status IN ('active','deprecated','new')),
@@ -464,6 +465,7 @@ export function ensureTestSchema(db: Database.Database = getDb()): void {
   // v1.2/v1.3 增量列：旧库可能已建表，用 ensureColumn 语义补齐（避免重复 ALTER 报错）
   ensureColumn(db, 'test_map_nodes', 'variants_json', "variants_json TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, 'test_map_nodes', 'environment', "environment TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'test_map_nodes', 'needs_review', 'needs_review INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'test_task_meta', 'product_key', "product_key TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_task_dedupe', 'product_key', "product_key TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_task_dedupe', 'map_scope', "map_scope TEXT NOT NULL DEFAULT ''");
