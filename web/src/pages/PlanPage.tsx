@@ -261,6 +261,7 @@ function PlanProjectPicker({ projects, sortedProjects, projectId, setProjectId, 
       }} aria-haspopup="listbox" aria-expanded={projOpen}
         title="选择项目 — 项目名后徽标：绿=已完成、蓝=进行中、灰=待开始（悬浮查看详情）"
         aria-label={cur ? `选择项目：${cur.name}（已完成 ${cur.plan_done ?? 0} / 进行中 ${cur.plan_doing ?? 0} / 待开始 ${cur.plan_open ?? 0}）` : '选择项目'}
+        className="mt-dropdown-bare"
         style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 8px', border: '1px solid var(--border-strong)', borderRadius: 4, background: 'var(--card-bg)', color: 'var(--text)', fontSize: 'var(--fs-s)', cursor: 'pointer', maxWidth: 220, minWidth: 0 }}>
         {/* T02167：与任务页项目下拉条同修——名称让步（单行省略），徽标与箭头 flexShrink:0 不让步，
             否则窄窗口下裸文本节点被压到 1 字宽、统计徽标溢出按钮边框 */}

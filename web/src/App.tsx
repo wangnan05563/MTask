@@ -393,8 +393,43 @@ function Shell() {
         button.task-op:active:not(:disabled) { transform: scale(.88); }
         /* T00522 修正：全站原生 select 统一悬浮微倾斜+缩放——一条规则覆盖所有页面的所有下拉条
            （工具栏筛选/行内优先级分类/设置表单等，不再按 task-op 类名分派导致无类下拉条无效果） */
-        select { transition: transform .18s ease; }
-        select:hover:not(:disabled) { transform: scale(1.04) rotate(-1.5deg); }
+        select { transition: transform .18s ease, color .15s ease; }
+        /* T06416：全站下拉条无框化——参照任务菜单「点击切换工作空间」触发条（WorkspaceSelect）。
+           页面里历史内联样式仍带 border/background，故用 !important 统一收口；仅改视觉，
+           select 的选项渲染、选中逻辑、onChange 事件均保持不变。 */
+        select {
+          border: 0 !important;
+          border-radius: 0 !important;
+          background-color: transparent !important;
+          background-image: none !important;
+          box-shadow: none !important;
+        }
+        select:focus-visible {
+          outline: 2px solid var(--accent);
+          outline-offset: 2px;
+          border-radius: 4px !important;
+        }
+        select:disabled {
+          color: var(--text-muted);
+          cursor: not-allowed;
+          opacity: .6;
+        }
+        /* T06416：自定义下拉条复用同一无框口径（原生 select 之外的项目/模型/范围选择器）。
+           只剥外壳，内部徽标、图标、选项面板仍保留各自语义色。 */
+        .mt-dropdown-bare {
+          border: 0 !important;
+          border-radius: 0 !important;
+          background: transparent !important;
+          box-shadow: none !important;
+        }
+        .mt-dropdown-bare:focus-visible,
+        .mt-dropdown-bare:focus-within {
+          outline: 2px solid var(--accent);
+          outline-offset: 2px;
+          border-radius: 4px !important;
+        }
+        /* 与无框触发按钮同一悬浮基准：只倾斜，不再放大，避免文字行高抖动 */
+        select:hover:not(:disabled) { transform: rotate(-1.5deg); }
         /* T00513：标题行状态/验证按钮（title-op）同样悬浮倾斜缩放 */
         .title-op { transition: transform .18s ease; }
         .title-op:hover:not(:disabled) { transform: scale(1.15) rotate(8deg); }

@@ -1,0 +1,627 @@
+{
+  "label": "after",
+  "port": 41021,
+  "apiPort": 39877,
+  "pages": [
+    {
+      "tab": "tasks",
+      "label": "任务页",
+      "file": "01-tasks-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/tasks",
+      "selectTotal": 88,
+      "selectVisible": 81,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 0,
+      "customBareBorderCount": 0,
+      "customListboxCount": 1,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": {
+        "borderTopWidth": "0px",
+        "borderTopStyle": "none",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "color": "rgb(100, 106, 117)",
+        "fontSize": "12px"
+      },
+      "textLen": 5691,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "settings",
+      "label": "设置页",
+      "file": "02-settings-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/settings",
+      "selectTotal": 2,
+      "selectVisible": 2,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 0,
+      "customBareBorderCount": 0,
+      "customListboxCount": 1,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 504,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "plan",
+      "label": "项目管理",
+      "file": "03-plan-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/plan",
+      "selectTotal": 0,
+      "selectVisible": 0,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 0,
+      "customBareBorderCount": 0,
+      "customListboxCount": 1,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 4446,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "queue",
+      "label": "队列",
+      "file": "04-queue-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/queue",
+      "selectTotal": 3,
+      "selectVisible": 3,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 1,
+      "customBareBorderCount": 0,
+      "customListboxCount": 2,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 2253,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "report",
+      "label": "报表",
+      "file": "05-report-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/report",
+      "selectTotal": 2,
+      "selectVisible": 2,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 2,
+      "customBareBorderCount": 0,
+      "customListboxCount": 1,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 666,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "aitools",
+      "label": "模型",
+      "file": "06-aitools-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/aitools",
+      "selectTotal": 3,
+      "selectVisible": 3,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 0,
+      "customBareBorderCount": 0,
+      "customListboxCount": 8,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 2667,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "prompts",
+      "label": "提示词",
+      "file": "07-prompts-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/prompts",
+      "selectTotal": 5,
+      "selectVisible": 5,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 0,
+      "customBareBorderCount": 0,
+      "customListboxCount": 1,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 733,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "req",
+      "label": "通用需求",
+      "file": "08-req-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/req",
+      "selectTotal": 4,
+      "selectVisible": 4,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 0,
+      "customBareBorderCount": 0,
+      "customListboxCount": 1,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 786,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    },
+    {
+      "tab": "inbox",
+      "label": "收件箱",
+      "file": "09-inbox-after.png",
+      "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/inbox",
+      "selectTotal": 4,
+      "selectVisible": 4,
+      "borderViolationCount": 0,
+      "bgViolationCount": 0,
+      "wrapperViolationCount": 0,
+      "customBareCount": 0,
+      "customBareBorderCount": 0,
+      "customListboxCount": 1,
+      "customListboxBorderCount": 0,
+      "customListboxBorderSamples": [],
+      "borderSamples": [],
+      "bgSamples": [],
+      "wrapperSamples": [],
+      "workspace": null,
+      "textLen": 5654,
+      "viewport": {
+        "w": 1440,
+        "h": 1000
+      },
+      "scrollWidth": 1440
+    }
+  ],
+  "checks": [
+    {
+      "name": "任务页-tasks 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "任务页",
+        "file": "01-tasks-after.png",
+        "bytes": 141497,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/tasks",
+        "selectTotal": 88,
+        "selectVisible": 81,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 1,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": {
+          "borderTopWidth": "0px",
+          "borderTopStyle": "none",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "color": "rgb(100, 106, 117)",
+          "fontSize": "12px"
+        },
+        "textLen": 5691,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "设置页-settings 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "设置页",
+        "file": "02-settings-after.png",
+        "bytes": 103301,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/settings",
+        "selectTotal": 2,
+        "selectVisible": 2,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 1,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 504,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "项目管理-plan 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "项目管理",
+        "file": "03-plan-after.png",
+        "bytes": 192614,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/plan",
+        "selectTotal": 0,
+        "selectVisible": 0,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 1,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 4446,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "队列-queue 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "队列",
+        "file": "04-queue-after.png",
+        "bytes": 161482,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/queue",
+        "selectTotal": 3,
+        "selectVisible": 3,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 1,
+        "customBareBorderCount": 0,
+        "customListboxCount": 2,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 2253,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "报表-report 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "报表",
+        "file": "05-report-after.png",
+        "bytes": 106089,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/report",
+        "selectTotal": 2,
+        "selectVisible": 2,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 2,
+        "customBareBorderCount": 0,
+        "customListboxCount": 1,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 666,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "模型-aitools 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "模型",
+        "file": "06-aitools-after.png",
+        "bytes": 190305,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/aitools",
+        "selectTotal": 3,
+        "selectVisible": 3,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 8,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 2667,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "提示词-prompts 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "提示词",
+        "file": "07-prompts-after.png",
+        "bytes": 68238,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/prompts",
+        "selectTotal": 5,
+        "selectVisible": 5,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 1,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 733,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "通用需求-req 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "通用需求",
+        "file": "08-req-after.png",
+        "bytes": 65010,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/req",
+        "selectTotal": 4,
+        "selectVisible": 4,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 1,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 786,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "收件箱-inbox 下拉条无框检查",
+      "ok": true,
+      "extra": {
+        "label": "收件箱",
+        "file": "09-inbox-after.png",
+        "bytes": 144613,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/inbox",
+        "selectTotal": 4,
+        "selectVisible": 4,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 1,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": null,
+        "textLen": 5654,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440,
+        "clean": true
+      }
+    },
+    {
+      "name": "交互-队列模型下拉可展开",
+      "ok": true,
+      "extra": {
+        "clicked": true,
+        "panelShown": true,
+        "file": "11-queue-model-open-after.png",
+        "bytes": 177446
+      }
+    },
+    {
+      "name": "交互-报表 AI 工具下拉可展开",
+      "ok": true,
+      "extra": {
+        "clicked": true,
+        "panelShown": true,
+        "file": "12-report-tool-open-after.png",
+        "bytes": 111275
+      }
+    },
+    {
+      "name": "交互-报表项目范围下拉可展开",
+      "ok": true,
+      "extra": {
+        "clicked": true,
+        "panelShown": true,
+        "file": "13-report-scope-open-after.png",
+        "bytes": 113053
+      }
+    },
+    {
+      "name": "交互-工作空间参考条可展开",
+      "ok": true,
+      "extra": {
+        "clicked": true,
+        "panelShown": true,
+        "file": "14-workspace-open-after.png",
+        "bytes": 92257
+      }
+    },
+    {
+      "name": "after-workspace 参考条无框",
+      "ok": true,
+      "extra": {
+        "borderTopWidth": "0px",
+        "borderTopStyle": "none",
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "color": "rgb(100, 106, 117)",
+        "fontSize": "12px"
+      }
+    },
+    {
+      "name": "after-无未捕获异常",
+      "ok": true,
+      "extra": {
+        "exceptions": []
+      }
+    },
+    {
+      "name": "after-工作空间参考条所在「更多」面板",
+      "ok": true,
+      "extra": {
+        "file": "10-tasks-more-after.png",
+        "bytes": 95027,
+        "route": "#/project/586ae8c6-2e08-4180-86ba-732f1fab5006/tasks",
+        "selectTotal": 20,
+        "selectVisible": 20,
+        "borderViolationCount": 0,
+        "bgViolationCount": 0,
+        "wrapperViolationCount": 0,
+        "customBareCount": 0,
+        "customBareBorderCount": 0,
+        "customListboxCount": 2,
+        "customListboxBorderCount": 0,
+        "customListboxBorderSamples": [],
+        "borderSamples": [],
+        "bgSamples": [],
+        "wrapperSamples": [],
+        "workspace": {
+          "borderTopWidth": "0px",
+          "borderTopStyle": "none",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "color": "rgb(31, 41, 55)",
+          "fontSize": "12px"
+        },
+        "textLen": 1121,
+        "viewport": {
+          "w": 1440,
+          "h": 1000
+        },
+        "scrollWidth": 1440
+      }
+    }
+  ]
+}

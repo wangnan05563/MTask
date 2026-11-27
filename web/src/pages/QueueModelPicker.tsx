@@ -77,6 +77,7 @@ export function QueueModelPicker({ tools, value, onChange, onContextChange }: Qu
         aria-label="选择要交付的 AI 模型"
         aria-haspopup="listbox"
         aria-expanded={open}
+        className="mt-dropdown-bare"
         title={selected ? `当前模型：${modelLabel(selected)}${selectedBadge ? ` · 上下文 ${selectedBadge.label}` : ''}` : '选择 AI 模型'}
         onClick={() => setOpen((v) => !v)}
         style={{

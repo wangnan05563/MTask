@@ -553,6 +553,18 @@
 
 /* ---------- Select ---------- */
 
+/* T06416：Select 原语同步全站无框基线——外层只负责定位箭头，不再画输入框；
+   invalid/focus 只保留文字提示与键盘焦点环，不恢复边框。 */
+.mt-field__control.mt-select__control,
+.mt-field__control.mt-select__control:focus-within,
+.mt-field__control.mt-select__control[data-invalid='true'] {
+  padding-left: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .mt-select__control {
   position: relative;
   padding-right: 28px;

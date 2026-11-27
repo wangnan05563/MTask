@@ -109,7 +109,7 @@ export function BranchPicker({ value, onChange, options, placeholder, disabled, 
 
   return (
     <div ref={hostRef} style={{ position: 'relative', width, maxWidth: '100%' }}>
-      <div style={{ ...TRIGGER, opacity: disabled ? 0.55 : 1 }}>
+      <div className="mt-dropdown-bare" style={{ ...TRIGGER, opacity: disabled ? 0.55 : 1 }}>
         <GitBranch size={12} style={{ flexShrink: 0, color: 'var(--text-muted)' }} />
         <input
           data-lck={testId}

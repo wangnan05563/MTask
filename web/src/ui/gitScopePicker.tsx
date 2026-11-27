@@ -254,6 +254,7 @@ export function GitScopePicker({ projects, value, onChange }: {
           aria-expanded={projectOpen}
           aria-label="项目范围：选择要纳入的项目（多选，下拉展开）"
           title={value.projectIds.length ? `已选 ${value.projectIds.length} 个项目：${projects.filter((p) => value.projectIds.includes(p.id)).map((p) => p.name).join('、')}` : '未选择项目，点击展开勾选'}
+          className="mt-dropdown-bare"
           style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)', fontSize: 'var(--fs-s)', cursor: 'pointer', textAlign: 'left' }}
         >
           <span style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: value.projectIds.length ? 'var(--text)' : 'var(--text-muted)' }}>

@@ -72,9 +72,9 @@
   height: 30px;
   max-width: 190px;
   padding: 0 26px 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--card-bg);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font-size: var(--fs-s);
 }

@@ -77,6 +77,7 @@ export function ProjectScopePicker({ projects, value, onChange, workspaceConstra
         title={`项目范围：${value.length ? summary : '全部项目（不限范围）'} — 可勾选 2~${REPORT_PROJECT_MAX} 个项目聚合生成`}
         aria-label="项目范围：选择要聚合的项目（多选）"
         aria-expanded={open}
+        className="mt-dropdown-bare"
         style={{ ...pickerFieldStyle, display: 'flex', alignItems: 'center', gap: 6, width: '100%', maxWidth: '100%', minWidth: 0, cursor: 'pointer', textAlign: 'left', boxSizing: 'border-box' }}
       >
         <span style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{summary}</span>

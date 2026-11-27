@@ -224,6 +224,7 @@ function ToolSelect({
         onClick={() => setOpen((o) => !o)}
         title={title}
         aria-label={selected ? `AI 工具：${label}` : 'AI 工具：选择用于分析的工具'}
+        className="mt-dropdown-bare"
         style={{
           display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 8px', flex: '1 1 auto', minWidth: 0,
           border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', cursor: 'pointer',
