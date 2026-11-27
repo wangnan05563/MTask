@@ -48,7 +48,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     tabs: [
       { key: 'plan', label: '计划' },
       { key: 'req', label: '需求' },
-      { key: 'report', label: '报表' },
+      { key: 'report', label: '能力中心' },
     ],
   },
   {

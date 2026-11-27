@@ -18,8 +18,8 @@ export const TABS: { key: Tab; label: string; icon: LucideIcon }[] = [
   { key: 'prompts', label: '提示词', icon: ScrollText },
   { key: 'req', label: '通用需求', icon: Lightbulb },
   { key: 'plan', label: '项目管理', icon: CalendarRange }, // T00664：更名——后续定位为项目管理模块
-  // T01154：仪表盘入口提升为「首页」；T06289：原 AI 工作台归入「项目 / 报表」
-  { key: 'report', label: '报表', icon: Sparkles },
+  // T01154：仪表盘入口提升为「首页」；T06289：原 AI 工作台归入「项目 / 能力中心」
+  { key: 'report', label: '能力中心', icon: Sparkles },
   { key: 'queue', label: '队列', icon: ListOrdered },
   { key: 'exec-sessions', label: '执行会话', icon: Activity }, // T01271-FR1.4：外部平台执行会话观测面板
   { key: 'settings', label: '设置', icon: Settings },

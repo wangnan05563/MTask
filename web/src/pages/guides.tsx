@@ -162,7 +162,7 @@ const REQ_STEPS: GuideStep[] = [
 /** AI 工作台菜单（ReportPage） */
 const REPORT_STEPS: GuideStep[] = [
   {
-    title: '认识「AI 工作台」',
+    title: '认识「能力中心」',
     icon: Compass,
     desc: 'AI 能力的执行面板：周报生成、项目计划导入、控制台日志统一由主容器承载。',
     points: [
@@ -337,7 +337,7 @@ export const GUIDES: Readonly<Record<string, GuideEntry>> = {
   prompts: { title: '提示词 · 使用向导', seenKey: 'mtask.guide.seen.prompts', steps: PROMPTS_STEPS },
   req: { title: '通用需求 · 使用向导', seenKey: 'mtask.guide.seen.req', steps: REQ_STEPS },
   plan: { title: '项目管理 · 使用向导', seenKey: GUIDE_SEEN_KEY, steps: PROJECT_GUIDE_STEPS },
-  report: { title: 'AI 工作台 · 使用向导', seenKey: 'mtask.guide.seen.report', steps: REPORT_STEPS },
+  report: { title: '能力中心 · 使用向导', seenKey: 'mtask.guide.seen.report', steps: REPORT_STEPS },
   history: { title: '历史资产 · 使用向导', seenKey: 'mtask.guide.seen.history', steps: HISTORY_STEPS },
   // 队列菜单页内已有常驻「三步上手」条，首次进入不再自动弹窗，避免两套引导同屏遮挡
   queue: { title: '队列 · 使用向导', seenKey: 'mtask.guide.seen.queue', steps: QUEUE_STEPS, autoOpen: false },
