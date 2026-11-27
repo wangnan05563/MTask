@@ -167,6 +167,15 @@ export function PrdPanel({ projectId, onClose }: {
   // T06417：Demo 预览（srcDoc + sandbox iframe）与上传中的文档 id
   const [demoPreview, setDemoPreview] = useState<{ filename: string; html: string; url: string } | null>(null);
   const [demoBusyId, setDemoBusyId] = useState('');
+  // T06508：Demo 读取/iframe 首帧渲染的过渡态——点「Demo/预览」立即开预览层并显示骨架，
+  // 避免等待后端返回的数秒里只有一颗按钮转圈、甚至误以为白屏卡死
+  const [demoLoadingId, setDemoLoadingId] = useState('');
+  const [demoPending, setDemoPending] = useState<{ id: string; filename: string } | null>(null);
+  const [demoFetchError, setDemoFetchError] = useState('');
+  const [demoFrameReady, setDemoFrameReady] = useState(false);
+  const [demoFrameError, setDemoFrameError] = useState('');
+  const [demoReloadKey, setDemoReloadKey] = useState(0);
+  const demoReqSeq = useRef(0);
   // T02218：批量勾选与操作——勾选集按 id 存放（列表刷新不丢，随行消失自动剔除）；
   // batchResult 记录最近一次批量操作的成功/失败明细，供结果面板展开
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -190,12 +199,27 @@ export function PrdPanel({ projectId, onClose }: {
   }, [issues]);
 
   // T02218：切换项目重置勾选与结果面板（面板组件跨项目复用同一实例）
-  useEffect(() => { setSelectedIds(new Set()); setBatchResult(null); }, [projectId]);
+  // T06508：同时关闭 Demo 预览，避免上一个项目的 iframe 骨架/错误状态残留
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setBatchResult(null);
+    setDemoPreview(null);
+    setDemoPending(null);
+    setDemoLoadingId('');
+    setDemoFetchError('');
+    setDemoFrameReady(false);
+    setDemoFrameError('');
+  }, [projectId]);
 
   const selIssues = issues.filter((i) => selectedIds.has(i.id));
   const allSelected = issues.length > 0 && selIssues.length === issues.length;
   const someSelected = selIssues.length > 0 && !allSelected;
   const eligibleWriteback = selIssues.filter((i) => i.status === 'resolved' && i.prd_id).length;
+  // T06508：预览层在「读取中」就打开（demoPending），不再等后端返回才出现；错误只有一个出口
+  const demoOpen = demoPreview !== null || demoPending !== null;
+  const demoOverlayError = demoFrameError || demoFetchError;
+  const demoRetry = demoFetchError ? retryDemoFetch : retryDemoFrame;
+  const demoFilename = demoPreview?.filename ?? demoPending?.filename ?? '';
   // 表头全选框的「部分选中」态只能用 DOM 属性表达（React 无 indeterminate prop）
   useEffect(() => { if (headCbRef.current) headCbRef.current.indeterminate = someSelected; }, [someSelected]);
 
@@ -263,6 +287,25 @@ export function PrdPanel({ projectId, onClose }: {
   }, [projectId]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // T06508：iframe 首帧超时兜底——15s 仍未 load 就给出可操作错误，避免一直停在骨架屏
+  useEffect(() => {
+    if (!demoPreview || demoFrameReady || demoFrameError) return;
+    const timer = setTimeout(() => {
+      setDemoFrameError('Demo 内容加载较慢，可重试或在新窗口打开。');
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [demoPreview, demoFrameReady, demoFrameError]);
+
+  // T06508：Demo 文件读取也设 15s 上限——后端/隧道卡住时不能让骨架无限转
+  useEffect(() => {
+    if (!demoPending || demoPreview || demoFetchError) return;
+    const timer = setTimeout(() => {
+      setDemoFetchError('读取 Demo 超过 15 秒。可重试，或在新窗口直接打开该文件。');
+      setDemoLoadingId('');
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [demoPending, demoPreview, demoFetchError]);
 
   /** 选中/切换文档：拉详情，进入查看态 */
   async function openDoc(id: string) {
@@ -341,15 +384,61 @@ export function PrdPanel({ projectId, onClose }: {
     } catch (e) { flash(e instanceof Error ? e.message : String(e)); }
   }
 
-  /** T06417：读取 Demo HTML（带访问令牌），用 srcDoc 沙箱预览，不把 HTML 直接挂到当前页面 DOM */
+  /** T06417：读取 Demo HTML（带访问令牌），用 srcDoc 沙箱预览，不把 HTML 直接挂到当前页面 DOM
+   *  T06508：先开预览层显示骨架，再异步读取；失败/超时留在层内给出可操作出口 */
   async function openDemo(d: PrdDoc | { id: string; filename: string; demo_filename?: string | null }) {
+    const seq = ++demoReqSeq.current;
+    setDemoPending({ id: d.id, filename: d.demo_filename || d.filename });
+    setDemoPreview(null);
+    setDemoFetchError('');
+    setDemoFrameReady(false);
+    setDemoFrameError('');
+    setDemoLoadingId(d.id);
     try {
       const { blob } = await api.getDownload(`/plans/prd-docs/${d.id}/demo`);
+      if (seq !== demoReqSeq.current) return;
       const html = await blob.text();
-      if (!html.trim()) return flash('Demo 文件为空，请重新上传');
+      if (seq !== demoReqSeq.current) return;
+      if (!html.trim()) {
+        setDemoFetchError('Demo 文件为空，请重新上传后再试。');
+        return;
+      }
       // T06417：标题展示 Demo 文件名；旧数据缺 demo_filename 时回退 PRD 文件名
       setDemoPreview({ filename: d.demo_filename || d.filename, html, url: `/api/plans/prd-docs/${d.id}/demo` });
-    } catch (e) { flash(`读取 Demo 失败：${e instanceof Error ? e.message : String(e)}`); }
+      setDemoPending(null);
+      setDemoFrameReady(false); // T06508：先挂骨架，iframe load 后再淡入
+      setDemoFrameError('');
+      setDemoReloadKey((k) => k + 1);
+    } catch (e) {
+      if (seq !== demoReqSeq.current) return;
+      setDemoFetchError(`读取 Demo 失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      if (seq === demoReqSeq.current) setDemoLoadingId('');
+    }
+  }
+
+  /** T06508：关闭 Demo 预览并清空过渡/错误状态，避免下次复用时残留 */
+  function closeDemo() {
+    demoReqSeq.current += 1;
+    setDemoPending(null);
+    setDemoPreview(null);
+    setDemoFetchError('');
+    setDemoFrameReady(false);
+    setDemoFrameError('');
+    setDemoLoadingId('');
+  }
+
+  /** T06508：读取失败后重试当前 Demo（文件已在上传后重新读取，不依赖旧 blob） */
+  function retryDemoFetch() {
+    if (!demoPending) return;
+    void openDemo({ id: demoPending.id, filename: demoPending.filename, demo_filename: demoPending.filename });
+  }
+
+  /** T06508：iframe 重挂载重试——srcDoc 不变时用 key 强制重新加载 */
+  function retryDemoFrame() {
+    setDemoFrameReady(false);
+    setDemoFrameError('');
+    setDemoReloadKey((k) => k + 1);
   }
 
   /** T06417：上传/替换 Demo——文件本体由服务端落 DATA_DIR/prd-demos，返回稳定元信息 */
@@ -389,8 +478,8 @@ export function PrdPanel({ projectId, onClose }: {
 
   /** T06417：新窗口打开同一份 HTML——走服务端 GET /demo，由 CSP sandbox 强制独立源，避免 blob 继承 MTask 来源 */
   function openDemoWindow() {
-    if (!demoPreview) return;
-    globalThis.open(demoPreview.url, '_blank', 'noopener,noreferrer');
+    const target = demoPreview?.url ?? (demoPending ? `/api/plans/prd-docs/${demoPending.id}/demo` : '');
+    if (target) globalThis.open(target, '_blank', 'noopener,noreferrer');
   }
 
   // T03158（U16）：未保存编辑实时落 sessionStorage 草稿——切换面板/菜单/文档时不再静默丢弃 Markdown
@@ -563,8 +652,8 @@ export function PrdPanel({ projectId, onClose }: {
           <span style={{ display: 'inline-flex', gap: 5 }}>
             {/* T06417：已导入 → 一键沙箱预览；未导入 → 直接上传（无需先展开详情） */}
             {d.has_demo ? (
-              <button onClick={() => { void openDemo(d); }} className="tbtn-anim" title="预览该 PRD 关联的 HTML Demo（沙箱 iframe，不执行同源 API）" aria-label="预览 HTML Demo" style={opBtn}>
-                <Eye size={11} /> Demo
+              <button onClick={() => { void openDemo(d); }} disabled={demoLoadingId === d.id} className="tbtn-anim" title="预览该 PRD 关联的 HTML Demo（沙箱 iframe，不执行同源 API）" aria-label="预览 HTML Demo" aria-busy={demoLoadingId === d.id} style={{ ...opBtn, cursor: demoLoadingId === d.id ? 'wait' : 'pointer', opacity: demoLoadingId === d.id ? 0.7 : 1 }}>
+                {demoLoadingId === d.id ? <Loader2 size={11} className="task-breathe" /> : <Eye size={11} />} {demoLoadingId === d.id ? '加载中' : 'Demo'}
               </button>
             ) : (
               <label className="tbtn-anim" title="上传 HTML Demo（.html/.htm，单文件，≤8MB）" aria-label="上传 HTML Demo"
@@ -621,7 +710,9 @@ export function PrdPanel({ projectId, onClose }: {
                     {Math.max(1, Math.round(detail.demo.size / 1024))}KB · {detail.demo.updatedAt.slice(0, 16).replace('T', ' ')}
                   </span>
                   <span style={{ flex: 1 }} />
-                  <button onClick={() => { void openDemo(selected); }} className="tbtn-anim" title="打开沙箱预览" style={opBtn}><Eye size={11} /> 预览</button>
+                  <button onClick={() => { void openDemo(selected); }} disabled={demoLoadingId === selected.id} className="tbtn-anim" title="打开沙箱预览" aria-busy={demoLoadingId === selected.id} style={{ ...opBtn, cursor: demoLoadingId === selected.id ? 'wait' : 'pointer', opacity: demoLoadingId === selected.id ? 0.7 : 1 }}>
+                    {demoLoadingId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <Eye size={11} />} {demoLoadingId === selected.id ? '加载中' : '预览'}
+                  </button>
                   <label className="tbtn-anim" title="替换为新的 HTML Demo" style={{ ...opBtn, cursor: demoBusyId === selected.id ? 'wait' : 'pointer', opacity: demoBusyId === selected.id ? 0.6 : 1 }}>
                     {demoBusyId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <Upload size={11} />} 替换
                     <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === selected.id}
@@ -645,7 +736,18 @@ export function PrdPanel({ projectId, onClose }: {
           {mode === 'view' && (
             detail
               ? <MarkdownContent content={detail.content_md} style={{ fontSize: 'var(--fs-s)', maxHeight: 360, overflow: 'auto', padding: '2px 4px' }} />
-              : <div style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}><Loader2 size={12} className="task-breathe" /> 加载中…</div>
+              : (
+                <div data-t06508="prd-detail-loading" aria-busy="true" style={{ display: 'grid', gap: 7, padding: '6px 4px 10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                    <Loader2 size={12} className="task-breathe" /> 正在加载 PRD 预览…
+                  </div>
+                  <div className="mt-skeleton" style={{ height: 13, width: '42%' }} />
+                  <div className="mt-skeleton" style={{ height: 10, width: '94%' }} />
+                  <div className="mt-skeleton" style={{ height: 10, width: '82%' }} />
+                  <div className="mt-skeleton" style={{ height: 10, width: '88%' }} />
+                  <div className="mt-skeleton" style={{ height: 10, width: '55%' }} />
+                </div>
+              )
           )}
           {mode === 'edit' && (
             <textarea value={editMd} onChange={(e) => setEditMd(e.target.value)} spellCheck={false}
@@ -760,22 +862,60 @@ export function PrdPanel({ projectId, onClose }: {
       </div>
 
       {/* T06417：Demo 预览层——srcDoc + sandbox（allow-scripts 但不给 allow-same-origin），
-          脚本可演示交互，但无法以 MTask 同源身份读 localStorage / 调 API */}
-      {demoPreview && (
+          脚本可演示交互，但无法以 MTask 同源身份读 localStorage / 调 API
+          T06508：点击后立即开层显示读取骨架；iframe 首帧用骨架 + 淡入，读取/首帧超时均可重试 */}
+      {demoOpen && (
         <div data-t06417="demo-preview" role="dialog" aria-modal="true" aria-label="HTML Demo 预览"
           style={{ position: 'fixed', inset: 0, zIndex: 9500, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div style={{ width: 'min(1180px, 96vw)', height: 'min(820px, 92vh)', display: 'flex', flexDirection: 'column', background: 'var(--card-bg)', borderRadius: 10, border: '1px solid var(--border-strong)', overflow: 'hidden' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border-strong)' }}>
               <FileCode2 size={14} style={{ color: 'var(--success)' }} />
               <strong style={{ fontSize: 'var(--fs-s)' }}>HTML Demo 预览</strong>
-              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{demoPreview.filename}</span>
+              <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{demoFilename}</span>
               <span style={{ flex: 1 }} />
               <button onClick={openDemoWindow} className="tbtn-anim" title="在新窗口打开同一份 Demo" style={opBtn}>新窗口</button>
-              <button onClick={() => setDemoPreview(null)} className="tbtn-anim" title="关闭预览" aria-label="关闭 Demo 预览" style={opBtn}><X size={12} /></button>
+              <button onClick={closeDemo} className="tbtn-anim" title="关闭预览" aria-label="关闭 Demo 预览" style={opBtn}><X size={12} /></button>
             </div>
-            <iframe title="HTML Demo 预览" sandbox="allow-scripts allow-forms allow-modals allow-popups"
-              srcDoc={demoPreview.html}
-              style={{ flex: 1, width: '100%', border: 'none', background: '#fff' }} />
+            <div data-t06508="demo-frame-wrap" style={{ position: 'relative', flex: 1, minHeight: 0, background: '#fff', overflow: 'hidden' }}>
+              {demoPreview && (
+                <iframe key={`${demoPreview.url}-${demoReloadKey}`} title="HTML Demo 预览" sandbox="allow-scripts allow-forms allow-modals allow-popups"
+                  srcDoc={demoPreview.html}
+                  onLoad={() => { setDemoFrameReady(true); setDemoFrameError(''); }}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none', background: '#fff', opacity: demoFrameReady ? 1 : 0, transition: 'opacity .28s ease' }} />
+              )}
+              {(!demoPreview || !demoFrameReady) && (
+                <div data-t06508={demoOverlayError ? (demoFrameError ? 'demo-frame-error' : 'demo-fetch-error') : (demoPreview ? 'demo-frame-loading' : 'demo-fetch-loading')} aria-busy={!demoOverlayError}
+                  style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, background: 'var(--card-bg)' }}>
+                  {demoOverlayError ? (
+                    <>
+                      <AlertTriangle size={22} style={{ color: 'var(--warning)' }} />
+                      <strong style={{ fontSize: 'var(--fs-s)', color: 'var(--text)' }}>{demoFrameError ? 'Demo 预览加载超时' : 'Demo 读取失败'}</strong>
+                      <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', textAlign: 'center', maxWidth: 520 }}>{demoOverlayError}</span>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button onClick={demoRetry} className="tbtn-anim" style={{ ...opBtn, gap: 4 }}><RefreshCw size={12} /> 重试</button>
+                        <button onClick={openDemoWindow} className="tbtn-anim" style={{ ...opBtn, gap: 4 }}>新窗口打开</button>
+                        <button onClick={closeDemo} className="tbtn-anim" style={{ ...opBtn, gap: 4 }}>关闭</button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Loader2 size={20} className="task-breathe" style={{ color: 'var(--accent)' }} />
+                      <strong style={{ fontSize: 'var(--fs-s)', color: 'var(--text)' }}>{demoPreview ? '正在准备 Demo 预览…' : '正在读取 Demo 文件…'}</strong>
+                      <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                        {demoPreview ? '首次打开可能需要几秒，内容就绪后会平滑淡入' : '正在从服务端读取 HTML，读取完成后会自动打开安全预览'}
+                      </span>
+                      <div style={{ width: 'min(520px, 78vw)', display: 'grid', gap: 8, marginTop: 6 }}>
+                        <div className="mt-skeleton" style={{ height: 12, width: '38%' }} />
+                        <div className="mt-skeleton" style={{ height: 10, width: '92%' }} />
+                        <div className="mt-skeleton" style={{ height: 10, width: '76%' }} />
+                        <div className="mt-skeleton" style={{ height: 10, width: '84%' }} />
+                        <div className="mt-skeleton" style={{ height: 10, width: '48%' }} />
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
             <div style={{ padding: '5px 12px', borderTop: '1px solid var(--border-strong)', fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)' }}>
               沙箱预览：脚本可运行，但 Demo 与 MTask 不同源，无法读取登录态或调用管理 API。
             </div>
