@@ -125,15 +125,13 @@ export function buildGapFillDrafts(
 }
 
 /**
- * T00824：多文件解析结果合并——需求编号全局重排，并把每份 WBS 草稿的
- * `reqNos` 与 `acceptanceRefs` 同步重映射后再拼接。
- * T01995：old→new 表**按来源文件分表**（旧实现跨文件共用一张表，后份文档的同名旧号会覆盖前份，
- * 导致前份计划/待办关联整体后移「前序文档需求条数」位）；草稿重映射只用产出它的那份文件的表，
- * 两趟循环按同一 `list` 下标对齐。本份表查不到的旧号原样保留（交给服务端 unlinkedReqNos 告警）。
+ * T00824：多文件解析结果合并——把每份 WBS 草稿的 `reqNos` 与 `acceptanceRefs`
+ * 同步到最终需求编号后再拼接。
  *
- * 2026-11-17 修复：AC 验收项必须保留 AC 编号空间，不能再被统一重排成 REQ-xxx。
- * 旧实现只改 `reqNos`、不改 `acceptanceRefs`：当计划把 AC 只放在 acceptanceRefs 时，
- * 需求行已变成 REQ-044，计划仍写 AC-14，质量门就会把 30 条 AC 全部判成「没有任何任务承接」。
+ * 2026-11-27 P0：服务端已按原文重建 FR/NFR/AC/EX 编号，前端**不得再无条件全局重排**。
+ * 单文件直接保留原文编号（含 `AC-13b` 字母后缀）；只有多来源出现同号冲突时，
+ * 才给冲突行生成 `AC-xx`/`REQ-xxx` 备用号，并把对应计划引用同步重映射。
+ * T01995：old→new 表**按来源文件分表**，避免后份文档的同名旧号覆盖前份。
  */
 export function mergePrdResults(list: PrdParseResult[]): {
   requirements: PrdParseResult['requirements'];
@@ -141,16 +139,29 @@ export function mergePrdResults(list: PrdParseResult[]): {
 } {
   const maps = list.map(() => new Map<string, string>());
   const requirements: PrdParseResult['requirements'] = [];
+  const used = new Set<string>();
   let reqSeq = 1;
   let acSeq = 1;
+  const keyOf = (raw: string): string => (raw ?? '').trim().toUpperCase().replaceAll('_', '-').replaceAll(' ', '-');
+  const nextNo = (ac: boolean): string => {
+    for (;;) {
+      const candidate = ac
+        ? `AC-${String(acSeq++).padStart(2, '0')}`
+        : `REQ-${String(reqSeq++).padStart(3, '0')}`;
+      if (!used.has(candidate.toUpperCase())) return candidate;
+    }
+  };
   list.forEach((r, fileIdx) => {
     for (const x of r.requirements) {
       const ac = isAcceptanceReq(x);
-      const nn = ac
-        ? `AC-${String(acSeq++).padStart(2, '0')}`
-        : `REQ-${String(reqSeq++).padStart(3, '0')}`;
-      maps[fileIdx].set(x.reqNo, nn);
-      requirements.push({ ...x, reqNo: nn, type: ac ? 'AC' : x.type, sourceIndex: fileIdx });
+      const original = (x.reqNo ?? '').trim();
+      // 原文编号优先：未被其他来源占用的编号原样保留（单文件因此完全不重排）。
+      const keep = original && !used.has(keyOf(original));
+      const finalNo = keep ? original : nextNo(ac);
+      used.add(keyOf(finalNo));
+      if (original) maps[fileIdx].set(original, finalNo);
+      maps[fileIdx].set(finalNo, finalNo);
+      requirements.push({ ...x, reqNo: finalNo, type: ac ? 'AC' : x.type, sourceIndex: fileIdx });
     }
   });
   const drafts: PrdParseResult['drafts'] = [];

@@ -1112,7 +1112,7 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
     logQualityWarnings(quality);
     // T00982：同步落盘 + 递增完成戳（解析期间切页导致组件卸载时，这两处是结果不丢的关键）
     persistParseResult(reqRows, planRows, sources);
-    aiImportStore.log(`解析完成（${results.length}/${total} 个文件）：合并需求 ${requirements.length} 条、WBS 计划 ${drafts.length} 条，编号已全局重排（REQ-001…），可编辑后导入`, 'ok');
+    aiImportStore.log(`解析完成（${results.length}/${total} 个文件）：合并需求 ${requirements.length} 条、WBS 计划 ${drafts.length} 条，原文编号已保留（仅多来源同号冲突行重排），可编辑后导入`, 'ok');
     release();
     aiImportStore.patch({ busy: false, parseStamp: stamp });
   }, [projectId, toolId, setReqs, setPlans, setPrdSources, designDocs]);

@@ -1393,6 +1393,9 @@ export function finalizePrdParseResult(
     finalDrafts[i].durationDays = Math.max(1, planDurations[i] ?? 1);
     finalDrafts[i].estimateDays = finalDrafts[i].durationDays;
   }
+  // 2026-11-27：所有合并/覆盖/裁剪完成后再按描述补齐关联——此前同步会被后续 consolidate 覆盖，
+  // 前端质量门仍会看到「描述点名 FR-MAP-06、req_ids 没有」的假阻断。
+  syncPrdPlanLinksFromText(finalDrafts, requirements);
   const uncoveredReqNos = collectUncoveredReqNos(requirements, finalDrafts);
   return {
     requirements,
