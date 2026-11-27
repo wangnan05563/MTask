@@ -7,6 +7,22 @@ description: MTask 测试菜单模块的 Agent 执行通道：领取 UI/性能�
 
 用于 Agent 执行 MTask「测试」模块派发的测试任务。推荐 CLI（长 schema 不占上下文）；MCP 客户端也可直接调同名工具。
 
+## 包结构（PRD §4.6.7）
+
+```text
+skills/mtask-test/
+├── SKILL.md
+├── references/
+│   ├── 1-context.md
+│   ├── 2-run-protocol.md
+│   ├── 3-evidence.md
+│   ├── 4-failure-triage.md
+│   └── 5-security.md
+└── scripts/mtask-test.mjs
+```
+
+`scripts/mtask-test.mjs` 是唯一实现；仓库根 `scripts/mtask-test.mjs` 仅作兼容转发。触发语：「领取 MTask 测试任务并执行」「回写测试运行结果」「处理 T06401 测试任务」。
+
 ## 凭据与 scope
 
 - 本机 REST：`http://127.0.0.1:39876`；MCP：`http://127.0.0.1:39877/api/mcp`。
@@ -28,21 +44,27 @@ description: MTask 测试菜单模块的 Agent 执行通道：领取 UI/性能�
 ## 命令
 
 ```bash
-node scripts/mtask-test.mjs ready   --testType=ui
-node scripts/mtask-test.mjs context --taskNo=T06401 --testType=ui
-node scripts/mtask-test.mjs claim   --taskNo=T06401 --testType=ui --platform=chrome --sessionId=s1
-node scripts/mtask-test.mjs report  --runId=<id> --testType=ui --status=running --phase=执行第2页 --pct=35
-node scripts/mtask-test.mjs step    --runId=<id> --testType=ui --seq=1 --kind=assertion --status=passed --title=页面打开
-node scripts/mtask-test.mjs evidence --runId=<id> --testType=ui --stepSeq=1 --kind=image --path=./shot.png
-node scripts/mtask-test.mjs finish  --runId=<id> --testType=ui --status=passed
-node scripts/mtask-test.mjs finish  --runId=<id> --testType=performance --status=passed --metrics='{"p50":100,"p95":200,"p99":300,"throughputRps":1000,"errorRate":0.01,"requests":1000,"failedRequests":10}'
-node scripts/mtask-test.mjs abort   --runId=<id> --testType=performance --reason="人工中止"
-node scripts/mtask-test.mjs reports --runId=<id> --testType=performance
-node scripts/mtask-test.mjs report-create --runId=<id> --testType=performance --format=html
-node scripts/mtask-test.mjs report-retry --reportId=<id> --testType=performance
-node scripts/mtask-test.mjs timeline --runId=<id> --testType=ui
-node scripts/mtask-test.mjs issue   --runId=<id> --testType=ui --stepSeq=1 --title="标题断言失败" --severity=P1
-node scripts/mtask-test.mjs issue-status --issueId=<id> --testType=ui --status=verified --regressionRunId=<id>
+node skills/mtask-test/scripts/mtask-test.mjs ready   --testType=ui
+node skills/mtask-test/scripts/mtask-test.mjs context --taskNo=T06401 --testType=ui
+node skills/mtask-test/scripts/mtask-test.mjs claim   --taskNo=T06401 --testType=ui --platform=chrome --sessionId=s1
+node skills/mtask-test/scripts/mtask-test.mjs report  --runId=<id> --testType=ui --status=running --phase=执行第2页 --pct=35
+node skills/mtask-test/scripts/mtask-test.mjs step    --runId=<id> --testType=ui --seq=1 --kind=assertion --status=passed --title=页面打开
+node skills/mtask-test/scripts/mtask-test.mjs evidence --runId=<id> --testType=ui --stepSeq=1 --kind=image --path=./shot.png
+node skills/mtask-test/scripts/mtask-test.mjs finish  --runId=<id> --testType=ui --status=passed
+node skills/mtask-test/scripts/mtask-test.mjs finish  --runId=<id> --testType=performance --status=passed --metrics='{"p50":100,"p95":200,"p99":300,"throughputRps":1000,"errorRate":0.01,"requests":1000,"failedRequests":10}'
+node skills/mtask-test/scripts/mtask-test.mjs abort   --runId=<id> --testType=performance --reason="人工中止"
+node skills/mtask-test/scripts/mtask-test.mjs reports --runId=<id> --testType=performance
+node skills/mtask-test/scripts/mtask-test.mjs report-create --runId=<id> --testType=performance --format=html
+node skills/mtask-test/scripts/mtask-test.mjs report-retry --reportId=<id> --testType=performance
+node skills/mtask-test/scripts/mtask-test.mjs timeline --runId=<id> --testType=ui
+node skills/mtask-test/scripts/mtask-test.mjs issue   --runId=<id> --testType=ui --stepSeq=1 --title="标题断言失败" --severity=P1
+node skills/mtask-test/scripts/mtask-test.mjs issue-status --issueId=<id> --testType=ui --status=verified --regressionRunId=<id>
+
+# 增量分析与增量草稿（M4.1）
+node skills/mtask-test/scripts/mtask-test.mjs analyze-incremental --mapId=<id> --changedFiles='["src/pages/a.tsx"]'
+node skills/mtask-test/scripts/mtask-test.mjs incremental-stats --projectId=<id>
+node skills/mtask-test/scripts/mtask-test.mjs draft-create --mapId=<id> --granularity=function --coverageMode=incremental --changedFiles='["src/pages/a.tsx"]'
+node skills/mtask-test/scripts/mtask-test.mjs draft-reject --draftId=<id> --items='[{"itemId":"...","rejected":true,"rejectCode":"误报","rejectReason":"AI 误判"}]'
 ```
 
 环境变量：`MTASK_BASE_URL`、`MTASK_TOKEN`。
