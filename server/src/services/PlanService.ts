@@ -4052,7 +4052,70 @@ function ensurePrdPlanDepth(drafts: PrdPlanDraft[]): void {
   for (const d of drafts) fillPlanDescription(d);
 }
 
-/** 2026-11-17：importPrd / previewPrdImport 共用——先拆超载验收卡，再做需求覆盖兜底，
+/**
+ * 2026-11-27 P0：把导入行按「里程碑 → 其下任务」的 WBS 树展开顺序排序。
+ *
+ * 模型输出的 39 行通常把 5 个里程碑集中在数组开头、所有明细集中在末尾；`createBatch` 按数组顺序写
+ * `sort_order`，计划页的里程碑汇总（`milestoneMeta`）按位置切片，于是前 4 个里程碑显示 Σ0 项、最后
+ * 一个吞掉全部 36 项，用户读成「里程碑和任务未关联」——虽然 `deps.child` 边其实已写对。
+ * 这里只重排数组（不改任何关联/工期），让落库 sort_order 与 WBS 展示层级一致；无 WBS 结构时保持原序。
+ */
+function orderPrdPlanRowsForWbs(rows: PrdImportPlanItem[]): void {
+  const tree = deriveWbsTree(rows.map((p) => ({
+    title: p.title,
+    kind: resolvePrdKind(p.title, p.kind, p.wbsCode),
+    wbsCode: p.wbsCode,
+    parentCode: p.parentCode,
+  })));
+  if (!tree.hasStructure) return;
+  const ordered: PrdImportPlanItem[] = [];
+  const visited = new Set<number>();
+  const visit = (i: number): void => {
+    if (visited.has(i)) return;
+    visited.add(i);
+    const row = rows[i];
+    if (!row) return;
+    ordered.push(row);
+    for (const child of tree.childrenOf[i] ?? []) visit(child);
+  };
+  for (const root of tree.roots) visit(root);
+  // deriveWbsTree 的兜底不让任何一行丢父边；这里再补一次纯防御，避免异常数据漏行。
+  for (let i = 0; i < rows.length; i += 1) visit(i);
+  if (ordered.length !== rows.length) return;
+  rows.splice(0, rows.length, ...ordered);
+}
+
+/**
+ * 2026-11-27 P1：需求撞号顺延后，给计划/任务描述补一行「原编号 → 矩阵编号」对照。
+ * 任务卡正文仍保留 PRD 原编号（便于回原文核对），但矩阵里已顺延为 REQ-120/AC-38 等；
+ * 不补对照时用户会看到「描述写 AC-09、矩阵只有 AC-38」，误判成关联丢失。
+ */
+function appendPrdReqNoMapNotes(
+  rows: PrdImportPlanItem[],
+  reqNoMap: Array<{ from: string; to: string }>,
+): void {
+  const byFrom = new Map<string, string>();
+  for (const m of reqNoMap) {
+    if (!m.from || !m.to) continue;
+    if (normalizedReqNoKey(m.from) !== normalizedReqNoKey(m.to)) {
+      byFrom.set(normalizedReqNoKey(m.from), m.to);
+    }
+  }
+  if (byFrom.size === 0) return;
+  for (const p of rows) {
+    if ((p.description ?? '').includes('矩阵编号对照：')) continue;
+    const refs = [...new Set([...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])])];
+    const changed = refs
+      .map((ref) => ({ from: ref, to: byFrom.get(normalizedReqNoKey(ref)) }))
+      .filter((x): x is { from: string; to: string } => !!x.to);
+    if (changed.length === 0) continue;
+    const note = `矩阵编号对照：${changed.map((x) => `${x.from}→${x.to}`).join('、')}（保留 PRD 原编号，便于与原文核对）`;
+    p.description = `${(p.description ?? '').trim()}${(p.description ?? '').trim() ? '\n\n' : ''}${note}`;
+  }
+}
+
+/**
+ * 2026-11-17：importPrd / previewPrdImport 共用——先拆超载验收卡，再做需求覆盖兜底，
  *  最后把 acceptanceRefs 并入 reqNos（DB 关联字段）并补足 description。
  *  覆盖兜底必须在补描述之前，否则兜底新增的 reqNos 不会进入任务卡内嵌的需求/AC 原文。 */
 function preparePrdImportPlanRows(
@@ -4095,6 +4158,9 @@ function preparePrdImportPlanRows(
     rows[i].durationDays = Math.max(1, recomputedDurations[i] ?? 1);
     rows[i].estimateDays = rows[i].durationDays;
   }
+  // 2026-11-27 P0：落库/预览前按 WBS 树展开（里程碑后紧跟其明细），否则计划页按位置切片的里程碑汇总
+  // 会把前 4 个阶段显示成 Σ0、最后一个吞下全部任务，视觉上就是「里程碑和任务未关联」。
+  orderPrdPlanRowsForWbs(rows);
 }
 
 
@@ -5636,6 +5702,8 @@ export const PlanService = {
       insertPrdRequirementsForImport(db, projectId, reqPlan, {
         t, prdIds: docIds, fallbackPrdId: legacyPrdId, noToId, requestedToId, ambiguousReqNos, newReqs, reusedReqs,
       });
+      // 2026-11-27 P1：落库编号顺延后，计划/任务描述补「原编号→矩阵编号」对照，避免用户把编号错位读成关联丢失。
+      appendPrdReqNoMapNotes(planItems, reqNoMap);
       // 2) 计划（含 req_ids 关联）
       // T01875：planIds 与 planItems 下标对齐，元素是该条目实际落库的计划 id——
       // 新建行取 createBatch 返回值，reuse 行指向命中的原行（不新建）。
