@@ -21,6 +21,7 @@ description: MTask 测试菜单模块的 Agent 执行通道：领取 UI/性能�
 4. 执行中每阶段 `report --runId=<runId> --status=running --phase=... --pct=...`，心跳随之上报；监控页 2s 内可见。
 5. 每步 `step` 回写动作/断言，截图或日志用 `evidence` 按 `stepSeq` 关联；重复 seq/证据幂等。
 6. 收口 `finish --status=passed|failed|blocked|aborted`；failed 不改任务状态，passed 且质量门+auto_complete_on_pass 才置 done。
+7. 失败断言用 `issue` 生成缺陷并建缺陷任务；修复后跑回归，`issue-status --status=verified --regressionRunId=<passed run>` 闭环，回归失败会自动 reopen。
 
 ## 命令
 
@@ -33,6 +34,8 @@ node scripts/mtask-test.mjs step    --runId=<id> --testType=ui --seq=1 --kind=as
 node scripts/mtask-test.mjs evidence --runId=<id> --testType=ui --stepSeq=1 --kind=image --path=./shot.png
 node scripts/mtask-test.mjs finish  --runId=<id> --testType=ui --status=passed
 node scripts/mtask-test.mjs timeline --runId=<id> --testType=ui
+node scripts/mtask-test.mjs issue   --runId=<id> --testType=ui --stepSeq=1 --title="标题断言失败" --severity=P1
+node scripts/mtask-test.mjs issue-status --issueId=<id> --testType=ui --status=verified --regressionRunId=<id>
 ```
 
 环境变量：`MTASK_BASE_URL`、`MTASK_TOKEN`。

@@ -66,6 +66,7 @@ function PageShell({ title, subtitle, icon, children }: { title: string; subtitl
 }
 
 const card: React.CSSProperties = { border: '1px solid var(--border)', borderRadius: 10, padding: 14, background: 'var(--surface)' };
+const issueBtn: React.CSSProperties = { border: '1px solid var(--border)', borderRadius: 6, padding: '2px 8px', background: 'var(--surface)', cursor: 'pointer', fontSize: 'var(--fs-xs)' };
 
 function Empty({ text }: { text: string }) {
   return <div style={{ ...card, color: 'var(--text-muted)', fontSize: 'var(--fs-s)' }}>{text}</div>;
@@ -382,6 +383,8 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   const testType = new URLSearchParams(window.location.search).get('testType') === 'performance' ? 'performance' : 'ui';
   const [view, setView] = useState<RunDetailView | null>(null);
   const [error, setError] = useState('');
+  const [issueMsg, setIssueMsg] = useState('');
+  const [busyStep, setBusyStep] = useState('');
   const [, setTick] = useState(0);
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs'] });
   useEffect(() => {
@@ -418,6 +421,22 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   const allEvidence = view.steps.flatMap((s) => s.evidence.map((e) => ({ ...e, seq: s.seq, stepTitle: s.title })));
   const passRate = Number(run.passed ?? 0) + Number(run.failed ?? 0) > 0
     ? Number(((Number(run.passed ?? 0) / (Number(run.passed ?? 0) + Number(run.failed ?? 0))) * 100).toFixed(1)) : null;
+  const createIssue = async (step: RunStep) => {
+    setBusyStep(step.id); setIssueMsg('');
+    try {
+      const r = await api.post<{ data: { issue: { id: string }; defectTaskNo?: string | null; created: boolean } }>(
+        `/test/runs/${encodeURIComponent(run.id)}/issues?testType=${testType}`,
+        {
+          stepSeq: step.seq, severity: 'P1', title: `${step.title} 失败`,
+          detail: `预期：${step.expected || '-'}\n实际：${step.actual || '-'}\n步骤：#${step.seq} ${STEP_KIND_LABEL[step.kind] ?? step.kind}`,
+          createTask: true,
+        },
+      );
+      setIssueMsg(r.data.created ? `已生成缺陷任务 ${r.data.defectTaskNo ?? r.data.issue.id}` : `该步骤已有缺陷 ${r.data.defectTaskNo ?? r.data.issue.id}`);
+    } catch (e) {
+      setIssueMsg(`生成缺陷失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusyStep(''); }
+  };
 
   return (
     <PageShell title="测试运行详情" subtitle={`${run.taskNo ?? ''} ${run.taskTitle ?? ''} · ${run.projectName ?? ''}`} icon={<FlaskConical size={18} />}>
@@ -460,6 +479,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
           ))}
         </div>
         {run.summary && <div style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>{`收口摘要：${run.summary}`}</div>}
+        {issueMsg && <div data-t06492="issue-msg" style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: issueMsg.startsWith('生成缺陷失败') ? 'var(--danger)' : 'var(--success)' }}>{issueMsg}</div>}
       </section>
 
       <h2 style={{ fontSize: 'var(--fs-l)', margin: '18px 0 8px' }}>{`步骤时间线（${view.steps.length}）`}</h2>
@@ -477,6 +497,14 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
                   <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{STEP_KIND_LABEL[s.kind] ?? s.kind}</span>
                   <span style={{ color: st.color, fontSize: 'var(--fs-xs)' }}>{s.status}</span>
                   {Number(s.duration_ms) > 0 && <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{fmtDuration(s.duration_ms)}</span>}
+                  {['failed', 'blocked'].includes(s.status) && (
+                    <button
+                      data-t06492="create-issue"
+                      disabled={busyStep === s.id}
+                      onClick={() => void createIssue(s)}
+                      style={{ border: '1px solid var(--warning)', color: 'var(--warning)', background: 'transparent', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}
+                    >{busyStep === s.id ? '生成中…' : '生成缺陷'}</button>
+                  )}
                 </div>
                 {(s.expected || s.actual) && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8, fontSize: 'var(--fs-s)' }}>
@@ -541,7 +569,7 @@ interface MonitorView {
   runs: RunRow[];
   latestRun: RunRow | null;
   kpis: { passRate: number | null; assertionsTotal: number; assertionsFailed: number; optimizeRounds: number; avgDurationMs: number | null; tokens: number; cost: number; firstPass: boolean | null };
-  issues: Array<{ id: string; title: string; severity: string; status: string; defect_task_id?: string | null }>;
+  issues: Array<{ id: string; title: string; severity: string; status: string; defect_task_id?: string | null; defect_task_no?: string | null }>;
   regressions: RunRow[];
   live: boolean;
 }
@@ -550,6 +578,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   const no = taskNo || readTestTaskNo();
   const [view, setView] = useState<MonitorView | null>(null);
   const [error, setError] = useState('');
+  const [issueBusy, setIssueBusy] = useState('');
   const [tick, setTick] = useState(0);
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:issues', 'test:archive'] });
   useEffect(() => {
@@ -573,6 +602,18 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   if (!no) return <PageShell title="测试任务监控" subtitle="该任务全部运行、最新进度、KPI、缺陷与回归（深链页）" icon={<Gauge size={18} />}><Empty text="缺少 taskNo：请从任务详情「打开监控视图」进入。" /></PageShell>;
   if (error) return <PageShell title="测试任务监控" subtitle={no} icon={<Gauge size={18} />}><Empty text={`监控数据加载失败：${error}`} /></PageShell>;
   if (!view) return <PageShell title="测试任务监控" subtitle={no} icon={<Gauge size={18} />}><div style={card}>加载中…</div></PageShell>;
+  const updateIssue = async (issueId: string, status: string) => {
+    setIssueBusy(issueId);
+    try {
+      await api.patch(`/test/issues/${encodeURIComponent(issueId)}?testType=ui`, {
+        status,
+        regressionRunId: status === 'verified' ? view.latestRun?.status === 'passed' ? view.latestRun.id : undefined : undefined,
+      });
+      setTick((n) => n + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setIssueBusy(''); }
+  };
   if (view.deleted) {
     return (
       <PageShell title={String(view.task.title)} subtitle={`${no} · 测试资产已删除`} icon={<Gauge size={18} />}>
@@ -652,11 +693,17 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
         </>
       )}
       <div style={card} data-t06483="issues">
-        <strong>缺陷（{view.issues.length}）</strong>
+        <strong>缺陷（{view.issues.length}，Open {view.issues.filter((i) => ['open', 'fixing', 'fixed'].includes(i.status)).length}）</strong>
         {view.issues.length === 0 ? <div style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 6 }}>暂无缺陷</div> : view.issues.map((i) => (
-          <div key={i.id} style={{ display: 'flex', gap: 10, fontSize: 13, marginTop: 6 }}>
-            <span style={{ color: i.severity === 'critical' || i.severity === 'high' ? '#d92d20' : '#b26a00' }}>{i.severity}</span>
-            <span>{i.title}</span><span style={{ color: 'var(--text-secondary)' }}>{i.status}</span>
+          <div key={i.id} data-t06492="issue-row" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+            <span style={{ color: ['P0', 'P1'].includes(i.severity) ? 'var(--danger)' : 'var(--warning)', fontWeight: 600 }}>{i.severity}</span>
+            <span style={{ fontWeight: 500 }}>{i.title}</span>
+            <span style={{ color: 'var(--text-secondary)' }}>{i.status}</span>
+            {i.defect_task_no && <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{`缺陷任务 ${i.defect_task_no}`}</span>}
+            {i.status === 'open' && <button disabled={issueBusy === i.id} onClick={() => void updateIssue(i.id, 'fixing')} style={issueBtn}>开始修复</button>}
+            {i.status === 'fixing' && <button disabled={issueBusy === i.id} onClick={() => void updateIssue(i.id, 'fixed')} style={issueBtn}>标记修复</button>}
+            {i.status === 'fixed' && <button disabled={issueBusy === i.id || view.latestRun?.status !== 'passed'} title={view.latestRun?.status !== 'passed' ? '需最新运行 passed' : '用最新通过运行验证'} onClick={() => void updateIssue(i.id, 'verified')} style={issueBtn}>回归验证</button>}
+            {['open', 'fixing'].includes(i.status) && <button disabled={issueBusy === i.id} onClick={() => void updateIssue(i.id, 'wontfix')} style={issueBtn}>忽略</button>}
           </div>
         ))}
       </div>

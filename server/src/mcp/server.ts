@@ -32,6 +32,7 @@ import { getTestContext, listReadyTestTasks, claimTestTask, reportTestRun } from
 import { assertToolScope } from '../services/TestTokenService'; // T06489：MCP 工具 test:read/write/admin 鉴权
 import { appendTestStep, attachTestEvidence, listTestRunTimeline } from '../services/TestStepService'; // T06490（M3.3）：步骤/证据回写
 import { finishRun } from '../services/TestRunService'; // T06490：运行收口（复用既有健康度/站内信链路）
+import { createIssueFromRun, updateIssueStatus, verifyIssue } from '../services/TestIssueService'; // T06492（M3.5）：缺陷创建与回归闭环
 import { ESTIMATE_ARTIFACT_FORMATS, buildEstimateArtifact, estimatesSnapshot, parseAudience, parsePhases, parseScope } from '../routes/estimates'; // T02044：与 REST 同一份取数与导出流水线
 import {
   gatherReportData,
@@ -2312,6 +2313,50 @@ ${a.result}`;
       const data = listTestRunTimeline(a.runId, a.testType);
       return ok(json(data), data as unknown as Record<string, unknown>);
     } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_TIMELINE'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_create_issue', {
+    title: '失败转缺陷',
+    description: '失败/阻塞/终止 run 按 stepSeq 生成缺陷；createTask=true 在项目内建缺陷任务；同 (run,step) 幂等；需 test:write。',
+    inputSchema: {
+      runId: z.string(),
+      testType: TEST_TYPE_ENUM,
+      stepSeq: z.number().int().min(1).optional(),
+      title: z.string(),
+      severity: z.enum(['P0', 'P1', 'P2', 'P3']).optional(),
+      detail: z.string().optional(),
+      createTask: z.boolean().optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_create_issue');
+    if (denied) return err(denied);
+    try {
+      const data = createIssueFromRun(a.runId, {
+        testType: a.testType, stepSeq: a.stepSeq, title: a.title,
+        severity: a.severity, detail: a.detail, createTask: a.createTask !== false, actor: 'mcp',
+      });
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_ISSUE'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_update_issue', {
+    title: '更新缺陷状态',
+    description: 'open→fixing→fixed→verified / wontfix；verified 必须带 passed 回归 run，回归失败自动 reopen；需 test:write。',
+    inputSchema: {
+      issueId: z.string(),
+      testType: TEST_TYPE_ENUM,
+      status: z.enum(['open', 'fixing', 'fixed', 'verified', 'wontfix']),
+      regressionRunId: z.string().optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_update_issue');
+    if (denied) return err(denied);
+    try {
+      const data = a.status === 'verified'
+        ? verifyIssue(a.issueId, { testType: a.testType, regressionRunId: String(a.regressionRunId ?? '') })
+        : updateIssueStatus(a.issueId, { testType: a.testType, status: a.status });
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_ISSUE_STATUS'}: ${(e as Error).message}`); }
   });
 
   return server;

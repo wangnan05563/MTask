@@ -10,6 +10,8 @@
  *   node scripts/mtask-test.mjs step    --runId=... --testType=ui --seq=1 --kind=assertion --status=passed --title=页面打开
  *   node scripts/mtask-test.mjs evidence --runId=... --testType=ui --stepSeq=1 --kind=image --path=./shot.png
  *   node scripts/mtask-test.mjs finish  --runId=... --testType=ui --status=passed
+ *   node scripts/mtask-test.mjs issue   --runId=... --testType=ui --stepSeq=1 --title="标题断言失败" --severity=P1
+ *   node scripts/mtask-test.mjs issue-status --issueId=... --testType=ui --status=verified --regressionRunId=...
  *
  * 连接：MTASK_BASE_URL（默认 http://127.0.0.1:39876）；token 取 MTASK_TOKEN 或 ~/.workbuddy/mcp.json。
  */
@@ -102,11 +104,23 @@ try {
       counts: f.totalCases ? { totalCases: Number(f.totalCases), passed: Number(f.passed ?? 0), failed: Number(f.failed ?? 0), assertionsTotal: Number(f.assertionsTotal ?? 0), assertionsFailed: Number(f.assertionsFailed ?? 0) } : undefined,
       metricsIncomplete: f.metricsIncomplete === true,
     }), null, 2));
+  } else if (cmd === 'issue') {
+    if (!f.runId || !f.title) throw new Error('缺 --runId / --title');
+    console.log(JSON.stringify(await call('POST', `/runs/${encodeURIComponent(String(f.runId))}/issues?testType=${type}`, {
+      stepSeq: f.stepSeq ? Number(f.stepSeq) : undefined, title: String(f.title),
+      severity: f.severity ? String(f.severity) : 'P2', detail: f.detail ? String(f.detail) : undefined,
+      createTask: f.createTask !== 'false',
+    }), null, 2));
+  } else if (cmd === 'issue-status') {
+    if (!f.issueId || !f.status) throw new Error('缺 --issueId / --status');
+    console.log(JSON.stringify(await call('PATCH', `/issues/${encodeURIComponent(String(f.issueId))}?testType=${type}`, {
+      status: String(f.status), regressionRunId: f.regressionRunId ? String(f.regressionRunId) : undefined,
+    }), null, 2));
   } else if (cmd === 'timeline') {
     if (!f.runId) throw new Error('缺 --runId');
     console.log(JSON.stringify(await call('GET', `/agent/runs/${encodeURIComponent(String(f.runId))}/timeline?testType=${type}`), null, 2));
   } else {
-    console.error('命令：ready | context | claim | report | step | evidence | finish | timeline');
+    console.error('命令：ready | context | claim | report | step | evidence | finish | timeline | issue | issue-status');
     process.exit(2);
   }
 } catch (e) {

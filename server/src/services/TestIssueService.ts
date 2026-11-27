@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { nextTaskNo } from './TaskService';
+import { computeNodeHealth } from './TestRunService'; // T06492：回归验证后按 regression 运行重算节点健康度
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
 
 export type IssueSeverity = 'P0' | 'P1' | 'P2' | 'P3';
@@ -158,7 +159,7 @@ export function updateIssueStatus(issueId: string, input: UpdateIssueInput): Iss
     const regressionRunId = String(input.regressionRunId ?? '');
     if (!regressionRunId) throw new TestIssueError('TEST_422_REGRESSION_REQUIRED', 422, '标记 verified 必须提供回归 runId');
     const reg = db.prepare('SELECT * FROM test_runs WHERE id = ?').get(regressionRunId) as
-      | { test_type: string; status: string; project_id: string }
+      | { test_type: string; status: string; project_id: string; task_id: string; node_id: string | null }
       | undefined;
     if (!reg) throw new TestIssueError('TEST_404_RUN', 404, `回归运行不存在：${regressionRunId}`);
     assertEntityTestType(reg.test_type, input.testType, '回归运行');
@@ -176,6 +177,14 @@ export function updateIssueStatus(issueId: string, input: UpdateIssueInput): Iss
     ).run(regressionRunId, ts, ts, issueId);
     if (issue.defect_task_id) {
       db.prepare(`UPDATE tasks SET status='done', updated_at=? WHERE id=?`).run(ts, issue.defect_task_id);
+    }
+    // 回归验证通过：本次运行标记 regression，节点/任务健康按回归结果直接定 green（不把修复前失败算 flaky）
+    db.prepare("UPDATE test_runs SET mode='regression', updated_at=? WHERE id=?").run(ts, regressionRunId);
+    if (reg.node_id) {
+      const health = computeNodeHealth(reg.node_id, input.testType);
+      db.prepare('UPDATE test_map_nodes SET health=?, updated_at=? WHERE id=? AND test_type=?').run(health, ts, reg.node_id, input.testType);
+      db.prepare('UPDATE test_task_meta SET health=?, updated_at=? WHERE task_id=? AND test_type=?').run(health, ts, reg.task_id, input.testType);
+      emitTestChange('runs', input.testType, { kind: 'run', id: regressionRunId }, { dimension: 'project', projectId: reg.project_id });
     }
   } else {
     db.prepare('UPDATE test_issues SET status=?, updated_at=?, closed_at=? WHERE id=?').run(

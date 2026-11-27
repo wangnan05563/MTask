@@ -173,7 +173,11 @@ export function getTaskMonitor(taskNo: string, testTypeRaw?: string): TaskMonito
     ? (db.prepare('SELECT id,version,status,is_active FROM test_maps WHERE id = ?').get(String(meta.map_id)) as Record<string, unknown> | undefined) ?? null
     : null;
   const issues = db
-    .prepare('SELECT id,run_id,step_id,defect_task_id,severity,title,status,created_at,closed_at FROM test_issues WHERE test_type = ? AND run_id IN (SELECT id FROM test_runs WHERE task_id = ?) ORDER BY created_at DESC LIMIT 50')
+    .prepare(`SELECT i.id,i.run_id,i.step_id,i.defect_task_id,i.severity,i.title,i.status,i.created_at,i.closed_at,
+                     t.task_no AS defect_task_no
+                FROM test_issues i LEFT JOIN tasks t ON t.id=i.defect_task_id
+               WHERE i.test_type = ? AND i.run_id IN (SELECT id FROM test_runs WHERE task_id = ?)
+               ORDER BY i.created_at DESC LIMIT 50`)
     .all(testType, task.id) as Array<Record<string, unknown>>;
   const regressions = runs.filter((r) => ['regressed', 'within_threshold', 'no_baseline'].includes(String(r.regression_status ?? ''))).slice(0, 20);
   const live = runs.some((r) => ['queued', 'running', 'optimizing'].includes(String(r.status)));
