@@ -49,6 +49,8 @@ import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../
 import { listProductScopes, resolveScope } from '../services/TestScopeService';
 import { getTaskMonitor, listRuns, TestMonitorError } from '../services/TestMonitorService';
 import { listTestNotifications } from '../services/TestNotificationService'; // T06486：测试通知按类型隔离
+import { actorOf, can, listTestAudits, rbacEnabled, roleOf, TestPermissionError, writePermissionAudit, type TestAction } from '../services/TestPermissionService'; // T06487：RBAC 与审计
+import { setSetting } from '../services/AppSettings';
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -87,6 +89,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   }
   if (e instanceof TestDraftError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMonitorError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestPermissionError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -94,7 +97,41 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   fail(res, 500, fallbackCode, e instanceof Error ? e.message : String(e));
 }
 
-/** 发起地图分析（异步 job）。写接口：testType 必填。 */
+/** T06487：请求 → §4.10.1 动作映射；未识别动作不拦截（只读/未来端点保持开放）。 */
+function testActionOf(method: string, path: string): TestAction | null {
+  const m = method.toUpperCase();
+  const p = path.replace(/\/+$/, '') || '/';
+  if (m === 'GET') return 'view';
+  if (p.startsWith('/maps/analyze')) return 'map.analyze';
+  if (p.includes('/publish') || p.includes('/rollback')) return 'map.publish';
+  if (m === 'DELETE' && p.startsWith('/maps')) return 'map.delete';
+  if (p.includes('/nodes') || p.startsWith('/maps/')) return 'map.edit';
+  if (p.includes('/confirm')) return 'draft.confirm';
+  if (p.startsWith('/drafts')) return m === 'POST' ? 'draft.create' : 'draft.confirm';
+  if (p.includes('/claim')) return 'run.claim';
+  if (p.includes('/abort')) return 'run.abort';
+  if (p.includes('/redispatch')) return 'run.redispatch';
+  if (p.includes('/issues')) return m === 'POST' ? 'issue.create' : 'issue.close';
+  if (p.includes('/reports') && (p.includes('/retry') || p.includes('/generate'))) return 'report.retry';
+  if (p.includes('/purge')) return 'archive.purge';
+  if (p.includes('/settings')) return 'audit.change';
+  return null;
+}
+
+/** RBAC 中间件：rbacEnabled=0 时 owner 全允许；其它角色/Agent 仍按矩阵；越权 403 + 审计。 */
+testApi.use((req, res, next) => {
+  const action = testActionOf(req.method, req.path);
+  if (!action) return next();
+  const role = roleOf(req);
+  if (can(role, action)) return next();
+  const actor = actorOf(req);
+  writePermissionAudit({
+    role, actor: actor.id, actorType: actor.type, action,
+    method: req.method, path: req.path, testType: 'ui', result: 'denied',
+    projectId: String((req.body as { projectId?: string } | undefined)?.projectId ?? req.query.projectId ?? ''),
+  });
+  return fail(res, 403, 'TEST_403_FORBIDDEN', `角色 ${role} 无权执行 ${action}`);
+});
 testApi.post('/maps/analyze', (req, res) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -490,6 +527,45 @@ testApi.get('/notifications', (req, res) => {
     });
   } catch (e) {
     handleError(res, e, 'TEST_500_NOTIFICATIONS');
+  }
+});
+
+/** T06487：审计列表（按任务/操作者/动作/时间筛选；只读，无修改接口）。 */
+testApi.get('/audits', (req, res) => {
+  try {
+    res.json({
+      data: listTestAudits({
+        testType: String(req.query.testType ?? '') === 'performance' ? 'performance' : req.query.testType ? 'ui' : undefined,
+        taskId: String(req.query.taskId ?? '').trim() || undefined,
+        actor: String(req.query.actor ?? '').trim() || undefined,
+        action: String(req.query.action ?? '').trim() || undefined,
+        result: String(req.query.result ?? '').trim() || undefined,
+        from: String(req.query.from ?? '').trim() || undefined,
+        to: String(req.query.to ?? '').trim() || undefined,
+        limit: Number(req.query.limit ?? 100) || 100,
+      }),
+    });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_AUDITS');
+  }
+});
+
+/** T06487：RBAC 开关（默认 0；变更动作本身强制审计）。 */
+testApi.get('/settings/rbac', (_req, res) => {
+  res.json({ data: { enabled: rbacEnabled() } });
+});
+
+testApi.put('/settings/rbac', (req, res) => {
+  try {
+    const role = roleOf(req);
+    if (!can(role, 'audit.change')) return fail(res, 403, 'TEST_403_FORBIDDEN', `角色 ${role} 无权修改 RBAC`);
+    const enabled = Boolean((req.body as { enabled?: unknown } | undefined)?.enabled);
+    setSetting('test.rbacEnabled', enabled ? '1' : '0');
+    const actor = actorOf(req);
+    writePermissionAudit({ role, actor: actor.id, actorType: actor.type, action: 'audit.change', method: req.method, path: req.path, testType: 'ui', result: 'ok' });
+    res.json({ data: { enabled } });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_RBAC_SETTING');
   }
 });
 
