@@ -1,0 +1,1128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>JMeter 性能测试卡片 · 交互 DEMO（T06418 · v1.0）</title>
+<style>
+:root{
+  --blue:#2563eb;--blue-hover:#1d4ed8;--blue-soft:#eff6ff;--blue-line:#bfdbfe;
+  --text:#0f172a;--text-2:#334155;--muted:#64748b;--border:#e2e8f0;--surface:#f8fafc;--surface-2:#f1f5f9;
+  --green:#16a34a;--green-soft:#f0fdf4;--green-line:#bbf7d0;
+  --amber:#d97706;--amber-soft:#fffbeb;--amber-line:#fde68a;
+  --red:#dc2626;--red-soft:#fef2f2;--red-line:#fecaca;
+  --purple:#7c3aed;--purple-soft:#f5f3ff;
+  --shadow:0 8px 22px rgba(16,24,40,.08);
+  --ease:cubic-bezier(.22,.8,.36,1);--spring:cubic-bezier(.34,1.35,.44,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:#fff;color:var(--text);font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased}
+button,input,select{font-family:inherit;font-size:inherit;color:inherit}
+.num{font-variant-numeric:tabular-nums}
+
+/* ===== app shell ===== */
+.topbar{display:flex;align-items:center;gap:12px;padding:10px 20px;border-bottom:1px solid var(--border);background:#fff;position:sticky;top:0;z-index:30}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:15px}
+.brand{font-weight:700;font-size:14px}
+.brand span{display:block;font-size:10.5px;color:var(--muted);font-weight:400}
+.crumb{font-size:11.5px;color:var(--muted);margin-left:8px}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;padding:2px 8px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--text-2);white-space:nowrap}
+.pill.blue{background:var(--blue-soft);border-color:var(--blue-line);color:var(--blue)}
+.pill.green{background:var(--green-soft);border-color:var(--green-line);color:var(--green)}
+.pill.amber{background:var(--amber-soft);border-color:var(--amber-line);color:var(--amber)}
+.pill.red{background:var(--red-soft);border-color:var(--red-line);color:var(--red)}
+.pill.purple{background:var(--purple-soft);border-color:#ddd6fe;color:var(--purple)}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.demo-tag{font-size:10.5px;color:var(--amber);background:var(--amber-soft);border:1px solid var(--amber-line);border-radius:999px;padding:3px 9px;font-weight:700}
+
+.page{max-width:1400px;margin:0 auto;padding:18px 20px 60px}
+.page-head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.page-head h1{font-size:18px;font-weight:800;letter-spacing:-.2px}
+.page-head p{font-size:11.5px;color:var(--muted)}
+.page-head .scope{margin-left:auto;display:flex;gap:6px;align-items:center}
+
+/* ===== card wall ===== */
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(238px,1fr));gap:10px;margin-bottom:16px}
+.cap-card{border:1px solid var(--border);border-radius:11px;background:#fff;padding:12px 13px;cursor:pointer;transition:all .18s var(--ease);position:relative;min-height:96px;display:flex;flex-direction:column;gap:6px}
+.cap-card:hover{border-color:var(--blue-line);box-shadow:var(--shadow);transform:translateY(-2px)}
+.cap-card.active{border-color:var(--blue);background:linear-gradient(180deg,var(--blue-soft),#fff);box-shadow:0 6px 18px rgba(37,99,235,.14)}
+.cap-card .row1{display:flex;align-items:center;gap:7px}
+.cap-card .ico{width:24px;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;flex:none}
+.cap-card b{font-size:12.5px;font-weight:700}
+.cap-card p{font-size:10.5px;color:var(--muted);line-height:1.5;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.cap-card .foot{margin-top:auto;display:flex;align-items:center;gap:5px;font-size:9.5px;color:var(--muted);min-width:0}
+.cap-card .foot .pill{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.cap-card.dim{opacity:.62;cursor:default}
+.cap-card.dim:hover{transform:none;box-shadow:none;border-color:var(--border)}
+.state-dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none;transition:background .2s}
+.state-dot.run{background:var(--blue);animation:pulse 1.4s ease infinite}
+.state-dot.pass{background:var(--green)}
+.state-dot.block{background:var(--amber)}
+.state-dot.fail{background:var(--red)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 2px rgba(37,99,235,.25)}50%{box-shadow:0 0 0 6px rgba(37,99,235,.06)}}
+
+/* ===== panel ===== */
+.panel-wrap{overflow:hidden;max-height:0;opacity:0;transition:max-height .32s var(--ease),opacity .22s var(--ease),margin .3s}
+.panel-wrap.open{max-height:2400px;opacity:1;margin-bottom:10px}
+.panel{border:1px solid var(--blue);border-radius:12px;background:#fff;box-shadow:0 10px 30px rgba(37,99,235,.09);animation:panelIn .32s var(--ease)}
+@keyframes panelIn{from{opacity:.5;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.panel-head{display:flex;align-items:center;gap:9px;padding:11px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.panel-head .tico{width:26px;height:26px;border-radius:8px;background:var(--blue-soft);color:var(--blue);display:flex;align-items:center;justify-content:center;font-size:13px}
+.panel-head h2{font-size:14px;font-weight:800}
+.panel-head .sub{font-size:10.5px;color:var(--muted);flex:1 1 240px;min-width:0}
+.icon-btn{border:none;background:none;color:var(--muted);cursor:pointer;font-size:11.5px;padding:3px 6px;border-radius:6px;transition:all .15s;display:inline-flex;align-items:center;gap:4px}
+.icon-btn:hover{background:var(--surface-2);color:var(--text-2)}
+
+.panel-body{display:grid;grid-template-columns:minmax(300px,400px) 1fr;gap:0}
+@media (max-width:1040px){.panel-body{grid-template-columns:1fr}}
+.col-l{padding:12px 14px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:14px}
+@media (max-width:1040px){.col-l{border-right:none;border-bottom:1px solid var(--border)}}
+.col-r{padding:12px 14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+
+.sec-title{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--text-2);margin-bottom:7px}
+.sec-title i{width:16px;height:16px;border-radius:5px;background:var(--blue-soft);color:var(--blue);font-style:normal;font-size:9.5px;display:flex;align-items:center;justify-content:center;font-weight:800}
+.sec-title .tip{margin-left:auto;font-size:9.5px;color:var(--muted);font-weight:400}
+
+.field{display:flex;align-items:center;gap:7px;margin-bottom:7px;font-size:11.5px}
+.field > label{width:66px;flex:none;color:var(--muted);font-size:10.5px}
+.inp{flex:1;min-width:0;border:1px solid var(--border);border-radius:7px;padding:5px 8px;font-size:11.5px;background:#fff;transition:border-color .15s,box-shadow .15s;outline:none}
+.inp:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,235,.1)}
+.inp:disabled{background:var(--surface);color:var(--muted)}
+select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 13px) 50%,calc(100% - 9px) 50%;background-size:4px 4px,4px 4px;background-repeat:no-repeat;padding-right:22px}
+.chips{display:flex;gap:5px;flex-wrap:wrap}
+.chip{border:1px solid var(--border);background:#fff;border-radius:999px;padding:3px 9px;font-size:10.5px;cursor:pointer;transition:all .16s var(--ease);color:var(--text-2);white-space:nowrap}
+.chip:hover{border-color:var(--blue-line);color:var(--blue)}
+.chip.on{background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,.28);animation:pop .24s var(--spring)}
+.chip.on.amber{background:var(--amber);border-color:var(--amber);box-shadow:0 3px 10px rgba(217,119,6,.22)}
+@keyframes pop{from{transform:scale(.9)}to{transform:none}}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#fff}
+.seg button{border:none;background:none;padding:4px 10px;font-size:10.5px;cursor:pointer;color:var(--text-2);transition:all .15s}
+.seg button.on{background:var(--blue);color:#fff}
+.seg button:hover:not(.on){background:var(--blue-soft);color:var(--blue)}
+.switch{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:10.5px;color:var(--text-2);user-select:none;white-space:nowrap}
+.track{width:28px;height:15px;border-radius:999px;background:var(--border);position:relative;transition:background .18s}
+.knob{position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .2s var(--spring)}
+.switch.on .track{background:var(--blue)}
+.switch.on .knob{transform:translateX(13px)}
+.hint-line{font-size:9.5px;color:var(--muted);line-height:1.5;margin-top:4px}
+.hint-line.warn{color:var(--amber)}
+.env-row{display:flex;align-items:center;gap:6px;font-size:10px;padding:5px 8px;border-radius:7px;background:var(--green-soft);border:1px solid var(--green-line);color:var(--green);margin-bottom:8px}
+.env-row.bad{background:var(--amber-soft);border-color:var(--amber-line);color:var(--amber)}
+.env-row .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ===== run column ===== */
+.run-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--border);background:#fff;border-radius:8px;padding:6px 13px;font-size:11.5px;font-weight:600;cursor:pointer;transition:all .15s var(--ease);display:inline-flex;align-items:center;gap:5px;color:var(--text-2)}
+.btn:hover:not(:disabled){border-color:var(--blue-line);color:var(--blue);background:var(--blue-soft)}
+.btn:active:not(:disabled){transform:scale(.96)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.primary{background:linear-gradient(180deg,#3b82f6,#2563eb);border-color:var(--blue);color:#fff}
+.btn.primary:hover:not(:disabled){background:linear-gradient(180deg,#2563eb,#1d4ed8);color:#fff;box-shadow:0 4px 14px rgba(37,99,235,.32)}
+.btn.danger{border-color:var(--red-line);color:var(--red);background:var(--red-soft)}
+.btn.danger:hover:not(:disabled){background:#fee2e2;border-color:var(--red);color:var(--red)}
+.btn.ghost{border-color:transparent;background:var(--surface)}
+.spinner{width:11px;height:11px;border-radius:50%;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.stage-strip{display:flex;align-items:center;gap:2px;margin-top:9px;flex-wrap:wrap}
+.stage{display:flex;align-items:center;gap:4px;padding:2px 6px;border-radius:6px;font-size:10px;color:var(--muted);transition:all .2s}
+.stage .dot{width:13px;height:13px;border-radius:50%;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:8px;background:#fff;transition:all .2s}
+.stage.cur{background:var(--blue-soft);color:var(--blue);font-weight:700}
+.stage.cur .dot{background:var(--blue);border-color:var(--blue);color:#fff;animation:pulse 1.6s ease infinite}
+.stage.ok{color:var(--green)}
+.stage.ok .dot{background:var(--green-soft);border-color:var(--green-line);color:var(--green)}
+.stage.bad{color:var(--red)}
+.stage.bad .dot{background:var(--red-soft);border-color:var(--red-line);color:var(--red)}
+.stage-sep{color:var(--border);font-size:9px}
+.progress{height:4px;border-radius:999px;background:var(--surface-2);overflow:hidden;margin-top:8px}
+.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3b82f6,#60a5fa);border-radius:999px;transition:width .45s var(--ease)}
+
+/* KPI */
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;margin-top:10px}
+@media (max-width:760px){.kpis{grid-template-columns:repeat(3,1fr)}}
+.kpi{border:1px solid var(--border);border-radius:9px;padding:7px 9px;background:#fff;transition:border-color .2s,box-shadow .2s}
+.kpi .k{font-size:9.5px;color:var(--muted);display:flex;align-items:center;gap:3px}
+.kpi .v{font-size:16px;font-weight:800;letter-spacing:-.3px;margin-top:1px;transition:color .2s}
+.kpi .v small{font-size:9.5px;font-weight:600;color:var(--muted);margin-left:2px}
+.kpi.warn{border-color:var(--amber-line);background:var(--amber-soft)}
+.kpi.warn .v{color:var(--amber)}
+.kpi.bad{border-color:var(--red-line);background:var(--red-soft)}
+.kpi.bad .v{color:var(--red)}
+.kpi.good .v{color:var(--green)}
+
+/* chart */
+.chart-card{border:1px solid var(--border);border-radius:10px;padding:8px 10px 4px;background:#fff}
+.chart-head{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted);margin-bottom:2px}
+.legend{display:flex;gap:9px;margin-left:auto;font-size:9.5px}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.legend i{width:11px;height:2px;border-radius:2px;display:inline-block}
+.chart-svg{width:100%;height:132px;display:block}
+.chart-svg .grid{stroke:var(--border);stroke-width:.6}
+.chart-svg .lbl{font-size:7.5px;fill:var(--muted)}
+.chart-svg .line{stroke-width:1.8;fill:none}
+.chart-svg .line.tps{stroke:var(--blue)}
+.chart-svg .line.p95{stroke:var(--amber);stroke-dasharray:3 2.5;stroke-width:1.4}
+.chart-svg .area{fill:url(#gradTps);opacity:0}
+.chart-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:var(--muted)}
+.chart-holder{position:relative}
+
+/* console */
+.console{border:1px solid var(--border);border-radius:9px;background:#fbfcfe;max-height:112px;overflow-y:auto;padding:6px 9px;font-family:ui-monospace,Consolas,Menlo,monospace;font-size:9.8px;line-height:1.55;color:var(--text-2)}
+.console .ln{white-space:pre-wrap;word-break:break-all;opacity:0;animation:fadeIn .2s ease forwards}
+.console .ln.err{color:var(--red)}
+.console .ln.ok{color:var(--green)}
+.console .ln.dim{color:var(--muted)}
+.console .empty{color:var(--muted)}
+@keyframes fadeIn{to{opacity:1}}
+.console-head{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted);margin-bottom:4px}
+.console-head .dot{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+.console-head .dot.live{background:var(--green);animation:pulse 1.4s ease infinite}
+
+/* result */
+.result{border-top:1px dashed var(--border);padding-top:10px;display:none}
+.result.show{display:block;animation:fadeIn .3s ease}
+.gate-bar{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;font-size:11.5px;font-weight:700;margin-bottom:9px;transform-origin:left;animation:gateIn .34s var(--ease)}
+@keyframes gateIn{from{transform:scaleX(.6);opacity:.4}to{transform:none;opacity:1}}
+.gate-bar.pass{background:var(--green-soft);border:1px solid var(--green-line);color:var(--green)}
+.gate-bar.fail{background:var(--red-soft);border:1px solid var(--red-line);color:var(--red)}
+.gate-bar .grow{flex:1;min-width:0;font-weight:600;font-size:10.5px;opacity:.9}
+.res-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:10px}
+@media (max-width:900px){.res-grid{grid-template-columns:1fr}}
+.res-card{border:1px solid var(--border);border-radius:9px;padding:9px 10px;background:#fff}
+.res-card h4{font-size:10.5px;font-weight:800;color:var(--text-2);margin-bottom:6px;display:flex;align-items:center;gap:5px}
+.res-card h4 .badge{font-size:9px;font-weight:600;padding:1px 6px;border-radius:999px;background:var(--surface-2);color:var(--muted)}
+table.tb{width:100%;border-collapse:collapse;font-size:10px}
+.tb th{text-align:right;font-weight:600;color:var(--muted);padding:3px 5px;border-bottom:1px solid var(--border);white-space:nowrap;font-size:9.5px}
+.tb th:first-child{text-align:left}
+.tb td{text-align:right;padding:3px 5px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums}
+.tb td:first-child{text-align:left;font-family:ui-monospace,Consolas,monospace;font-size:9.5px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb tr:last-child td{border-bottom:none}
+.tb .pos{color:var(--green)}
+.tb .neg{color:var(--red)}
+.tb .nm{color:var(--muted)}
+.mini-note{font-size:9.5px;color:var(--muted);margin-top:5px;line-height:1.5}
+.mini-note.warn{color:var(--amber)}
+.retry-line{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.report-btn{font-size:10px;border:1px dashed var(--blue-line);color:var(--blue);background:var(--blue-soft);border-radius:7px;padding:4px 9px;cursor:pointer;transition:all .15s}
+.report-btn:hover{background:#dbeafe}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(16px) scale(.97);background:#0f172a;color:#fff;font-size:11.5px;padding:8px 16px;border-radius:9px;opacity:0;pointer-events:none;transition:all .26s var(--spring);z-index:80;max-width:min(560px,92vw);box-shadow:0 10px 30px rgba(15,23,42,.3)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}
+.toast.ok{background:#15803d}
+.toast.err{background:#b91c1c}
+.toast.warn{background:#b45309}
+
+/* drawer */
+.fab{position:fixed;right:18px;bottom:18px;z-index:70;background:#0f172a;color:#fff;border:none;border-radius:999px;padding:9px 15px;font-size:11.5px;font-weight:700;cursor:pointer;box-shadow:0 8px 22px rgba(15,23,42,.28);transition:all .2s var(--ease);display:flex;align-items:center;gap:6px}
+.fab:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(15,23,42,.34)}
+.drawer{position:fixed;top:0;right:0;height:100%;width:min(520px,94vw);background:#fff;border-left:1px solid var(--border);box-shadow:-14px 0 40px rgba(15,23,42,.14);transform:translateX(102%);transition:transform .28s var(--ease);z-index:90;display:flex;flex-direction:column}
+.drawer.open{transform:none}
+.drawer-head{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}
+.drawer-head h3{font-size:14px;font-weight:800}
+.drawer-head p{font-size:10px;color:var(--muted)}
+.drawer-body{flex:1;overflow-y:auto;padding:12px 16px 40px;font-size:11.5px}
+.ac-group{margin-bottom:12px}
+.ac-group b{display:block;font-size:11px;color:var(--blue);margin-bottom:5px}
+.ac-item{display:flex;gap:6px;padding:3px 0;border-bottom:1px solid #f5f7fa;font-size:10.5px;line-height:1.5}
+.ac-item .st{flex:none;width:38px;font-size:9px;font-weight:700;border-radius:5px;text-align:center;height:15px;line-height:15px}
+.ac-item .st.ok{background:var(--green-soft);color:var(--green)}
+.ac-item .st.nd{background:var(--amber-soft);color:var(--amber)}
+.ac-item .st.na{background:var(--surface-2);color:var(--muted)}
+.ac-item .txt{flex:1;min-width:0;color:var(--text-2)}
+.ac-item code{font-family:ui-monospace,Consolas,monospace;font-size:9.5px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:0 3px}
+.drawer-foot{padding:10px 16px;border-top:1px solid var(--border);font-size:10px;color:var(--muted);line-height:1.5}
+
+@media (prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">M</div>
+  <div class="brand">MTask<span>汇报工作台 · 能力卡片</span></div>
+  <span class="crumb">汇报 / 能力卡片</span>
+  <div class="top-right">
+    <span class="pill">项目 · MTask</span>
+    <span class="demo-tag">DEMO · 模拟数据</span>
+  </div>
+</div>
+
+<div class="page">
+  <div class="page-head">
+    <div>
+      <h1>能力卡片墙</h1>
+      <p>点击「JMeter 性能测试」展开三段式面板：压测范围 → 参数与门禁 → 执行。数据为本地模拟，不发起真实压测。</p>
+    </div>
+    <div class="scope">
+      <span class="pill blue">第 12 张卡</span>
+      <span class="pill">不消耗 AI 额度</span>
+    </div>
+  </div>
+
+  <div class="card-grid" id="cardGrid">
+    <div class="cap-card dim"><div class="row1"><span class="ico" style="background:#f5f3ff;color:#7c3aed">✦</span><b>周报生成</b></div><p>按范围汇总本周进展、风险与下周计划，产出 markdown 文档。</p><div class="foot"><span class="pill">需 AI</span></div></div>
+    <div class="cap-card dim"><div class="row1"><span class="ico" style="background:#ecfeff;color:#0891b2">⎇</span><b>Git 采集</b></div><p>按任务关联提交抽取内容快照，输出变更文件与差异摘要。</p><div class="foot"><span class="pill">需仓库</span></div></div>
+    <div class="cap-card dim"><div class="row1"><span class="ico" style="background:#fef2f2;color:#dc2626">◎</span><b>Sonar 质量扫描</b></div><p>七阶段进度 + 按严重度分组结果 + 高危问题自动回写为待办。</p><div class="foot"><span class="pill">需 Sonar</span></div></div>
+    <div class="cap-card" id="jmCard"><div class="row1"><span class="ico" style="background:var(--blue-soft);color:var(--blue)">⚡</span><b>JMeter 性能测试</b><span class="state-dot" id="cardDot"></span></div><p>分阶段压测：实时 TPS / 响应时间 / 错误率 + P95/P99 + 基线对比 + 报告导出——真实缺陷可一键回写待办。</p><div class="foot"><span class="pill blue" id="cardState">展开配置</span></div></div>
+  </div>
+
+  <div class="panel-wrap" id="panelWrap">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="tico">⚡</span>
+        <h2>JMeter 性能测试</h2>
+        <span class="sub">对目标服务发起分阶段压测——只跑 JMX，不改被测代码；沙箱端口须与 dev / 生产三分</span>
+        <span class="pill green" id="envPill">JMeter 5.6.3 · Java 21</span>
+        <button class="icon-btn" id="reprobeBtn" title="重新探测环境">↻ 重探</button>
+        <button class="icon-btn" id="closeBtn" title="收起面板">✕</button>
+      </div>
+
+      <div class="panel-body">
+        <!-- ========== 左列：范围 + 参数 ========== -->
+        <div class="col-l">
+          <section>
+            <div class="sec-title"><i>1</i>压测范围<span class="tip">与采集卡共享项目范围</span></div>
+            <div class="env-row" id="envRow"><span>●</span><span class="grow" id="envText">环境就绪：JMeter 5.6.3 / Java 21 · 已发现 3 份 JMX · 并发上限 1</span></div>
+            <div class="field"><label>项目</label><div class="chips" id="projChips">
+              <button class="chip on" data-proj="prj_mtask">MTask</button>
+              <button class="chip" data-proj="prj_autoclicker">AutoClicker</button>
+            </div></div>
+            <div class="field"><label>目标地址</label><input class="inp" id="baseUrl" value="http://127.0.0.1:{port}"/></div>
+            <div class="field"><label>脚本</label><select class="inp" id="jmxSel">
+              <option value="reads">reads.jmx · 4 采样 / 3 断言 · sha a1b2c3d4</option>
+              <option value="writes">writes.jmx · 3 采样 / 2 断言 · sha 9f8e7d6c</option>
+              <option value="batch">batch.jmx · 2 采样 / 1 断言 · sha 5c4b3a29</option>
+            </select></div>
+            <div class="field"><label>执行模式</label><div class="seg" id="modeSeg">
+              <button class="on" data-mode="auto">auto</button>
+              <button data-mode="jmeter">jmeter</button>
+              <button data-mode="python_replay">回放</button>
+            </div></div>
+            <div class="field"><label>沙箱</label>
+              <label class="switch on" id="sandboxSw"><span class="track"><span class="knob"></span></span>隔离</label>
+              <span style="font-size:10px;color:var(--muted);flex:none">端口</span>
+              <input class="inp num" id="sandboxPort" value="8011" style="width:54px;flex:none;text-align:center"/>
+            </div>
+            <div class="hint-line">沙箱端口 8011 ≠ dev 3000 ≠ 生产 8001；未开启沙箱时写阶段会二次确认。</div>
+          </section>
+
+          <section>
+            <div class="sec-title"><i>2</i>参数与门禁<span class="tip">真值来自 jmeter-config.yml</span></div>
+            <div class="field" style="align-items:flex-start"><label style="padding-top:2px">线程档</label><div class="chips" id="profChips">
+              <button class="chip" data-prof="smoke">smoke 1/30s</button>
+              <button class="chip on" data-prof="load50">load50 50/60s</button>
+              <button class="chip" data-prof="load100">load100 100/60s</button>
+            </div></div>
+            <div class="field"><label>线程 / 时长</label>
+              <input class="inp num" id="threads" value="50" style="width:58px;flex:none;text-align:center"/>
+              <input class="inp num" id="ramp" value="10" style="width:58px;flex:none;text-align:center"/>
+              <input class="inp num" id="duration" value="60" style="width:64px;flex:none;text-align:center"/>
+            </div>
+            <div class="field"><label>门禁</label>
+              <input class="inp num" id="gateErr" value="1.0" style="width:56px;flex:none;text-align:center"/><span style="font-size:10px;color:var(--muted)">% ≤</span>
+              <input class="inp num" id="gateP95" value="800" style="width:64px;flex:none;text-align:center"/><span style="font-size:10px;color:var(--muted)">ms P95</span>
+            </div>
+            <div class="field"><label>加固选项</label><div class="chips">
+              <label class="switch on" id="resSw"><span class="track"><span class="knob"></span></span>资源监控</label>
+              <label class="switch on" id="baseSw"><span class="track"><span class="knob"></span></span>基线对比</label>
+            </div></div>
+            <div class="field"><label>基线</label><select class="inp" id="baselineSel">
+              <option value="run-prev">上一轮 load50 · 11-27 09:12 · passed</option>
+              <option value="run-old">两轮前 load10 · 11-26 18:40 · passed</option>
+            </select></div>
+            <div class="field"><label>缺陷回写</label><label class="switch on" id="wbSw"><span class="track"><span class="knob"></span></span>5xx 建待办</label></div>
+            <div class="field" style="margin-bottom:0"><label style="color:var(--muted)">演示开关</label><div class="chips">
+              <button class="chip" id="rateLimitChip" data-on="0">限流未放行</button>
+              <button class="chip" id="cutChip" data-on="0">模拟断流</button>
+            </div></div>
+            <div class="hint-line">限流未放行 → preflight 突发命中 429 直接中止（避免污染数据）；模拟断流 → 中止后无法确认，按「状态未知」如实提示。</div>
+          </section>
+        </div>
+
+        <!-- ========== 右列：执行 ========== -->
+        <div class="col-r">
+          <section>
+            <div class="sec-title"><i>3</i>执行<span class="tip" id="runStateTip">未开始</span></div>
+            <div class="run-bar">
+              <button class="btn primary" id="startBtn"><span id="startIco">▶</span><span id="startTxt">开始压测</span></button>
+              <button class="btn danger" id="stopBtn" disabled>■ 中止</button>
+              <button class="btn ghost" id="retryBtn" disabled>↻ 重试</button>
+              <button class="btn" id="exportBtn" disabled>⭳ 导出报告</button>
+            </div>
+
+            <div class="stage-strip" id="stageStrip">
+              <div class="stage" data-s="preflight"><span class="dot">·</span>预检</div><span class="stage-sep">›</span>
+              <div class="stage" data-s="selftest"><span class="dot">·</span>脚本自检</div><span class="stage-sep">›</span>
+              <div class="stage" data-s="sandbox"><span class="dot">·</span>沙箱</div><span class="stage-sep">›</span>
+              <div class="stage" data-s="smoke"><span class="dot">·</span>冒烟</div><span class="stage-sep">›</span>
+              <div class="stage" data-s="load"><span class="dot">·</span>全量</div><span class="stage-sep">›</span>
+              <div class="stage" data-s="aggregate"><span class="dot">·</span>聚合</div><span class="stage-sep">›</span>
+              <div class="stage" data-s="report"><span class="dot">·</span>报告</div>
+            </div>
+            <div class="progress"><i id="progBar"></i></div>
+
+            <div class="kpis">
+              <div class="kpi" data-k="tps"><div class="k">当前 TPS</div><div class="v num">—</div></div>
+              <div class="kpi" data-k="avg"><div class="k">平均 RT</div><div class="v num">—</div></div>
+              <div class="kpi" data-k="p95"><div class="k">P95 RT</div><div class="v num">—</div></div>
+              <div class="kpi" data-k="err"><div class="k">错误率</div><div class="v num">—</div></div>
+              <div class="kpi" data-k="act"><div class="k">活跃线程</div><div class="v num">—</div></div>
+              <div class="kpi" data-k="smp"><div class="k">样本数</div><div class="v num">—</div></div>
+            </div>
+
+            <div class="chart-card" style="margin-top:9px">
+              <div class="chart-head">
+                <span>实时曲线 · 最近 120 秒</span>
+                <span class="legend"><span><i style="background:#2563eb"></i>TPS</span><span><i style="background:#d97706"></i>P95 (ms)</span></span>
+              </div>
+              <div class="chart-holder">
+                <svg class="chart-svg" id="chart" viewBox="0 0 480 132" preserveAspectRatio="none"></svg>
+                <div class="chart-empty" id="chartEmpty">开始压测后此处实时刷新（1 秒一帧，服务端聚合，不推原始样本）</div>
+              </div>
+            </div>
+
+            <div style="margin-top:9px">
+              <div class="console-head"><span class="dot" id="conDot"></span>控制台 · 只保留最后 300 行<span style="margin-left:auto" id="conCount">0 行</span></div>
+              <div class="console" id="console" role="log"><div class="empty">等待开始…</div></div>
+            </div>
+
+            <div class="result" id="result">
+              <div class="gate-bar" id="gateBar"></div>
+              <div class="res-grid">
+                <div class="res-card">
+                  <h4>总览<span class="badge" id="modeBadge">原生 JMeter 5.6.3</span></h4>
+                  <table class="tb" id="sumTable"></table>
+                  <div class="mini-note" id="sumNote"></div>
+                </div>
+                <div class="res-card">
+                  <h4>基线对比<span class="badge" id="cmpBadge">上一轮 load50</span></h4>
+                  <table class="tb" id="cmpTable"></table>
+                  <div class="mini-note" id="cmpNote"></div>
+                </div>
+              </div>
+              <div class="res-card" style="margin-top:9px">
+                <h4>端点表<span class="badge">按缺陷率降序</span><span class="badge" id="epBadge"></span></h4>
+                <table class="tb" id="epTable"></table>
+                <div class="mini-note" id="epNote"></div>
+              </div>
+              <div class="retry-line">
+                <button class="report-btn" id="reportMd">⭳ markdown</button>
+                <button class="report-btn" id="reportCsv">⭳ csv</button>
+                <button class="report-btn" id="reportJson">⭳ json</button>
+                <span class="mini-note" id="reportPath" style="margin:0"></span>
+              </div>
+              <div class="mini-note" id="declare" style="margin-top:6px"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<button class="fab" id="fabBtn">◫ PRD 对照</button>
+<div class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div><h3>PRD 对照 · v1.0</h3><p>对照 <code>PRD-JMeter性能测试卡片-T06418.md</code> · DEMO 覆盖点与未演示项</p></div>
+    <button class="icon-btn" id="drawerClose" style="margin-left:auto">✕</button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+  <div class="drawer-foot">DEMO 为交互走查稿：数据全部本地模拟，无真实 JMeter 调用、无服务端、无持久化（刷新即重置）。开发验收以 PRD §11 与真实服务端联调为准。</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+  /* ---------------- state ---------------- */
+  const state = {
+    panelOpen: false,
+    running: false,
+    phase: "idle",          // idle | running | passed | blocked | failed | aborted
+    stageIdx: -1,
+    mode: "auto",
+    prof: "load50",
+    useRateLimit: false,
+    cutStream: false,
+    series: [],             // {tps, p95}
+    samples: 0,
+    timer: null,
+    stopTimer: null,
+    meta: null,
+  };
+  const STAGES = ["preflight","selftest","sandbox","smoke","load","aggregate","report"];
+  const STAGE_LABEL = { preflight:"预检", selftest:"脚本自检", sandbox:"沙箱", smoke:"冒烟", load:"全量", aggregate:"聚合", report:"报告" };
+  const PROJS = { prj_mtask:"MTask", prj_autoclicker:"AutoClicker" };
+  let proj = "prj_mtask";
+
+  const PROFILES = {
+    smoke:   { threads: 1,  ramp: 1,  duration: 30, tps: 42,  avg: 96,  p95: 118, err: 0.0,  defect: 0.0 },
+    load50:  { threads: 50, ramp: 10, duration: 60, tps: 638, avg: 402, p95: 410, err: 0.42, defect: 0.31 },
+    load100: { threads: 100,ramp: 20, duration: 60, tps: 962, avg: 1180,p95: 1240,err: 6.8,  defect: 6.2 },
+  };
+
+  function toast(msg, kind){
+    const el = $("#toast");
+    el.textContent = msg;
+    el.className = "toast show " + (kind || "");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.className = "toast " + (kind || ""); }, 2600);
+  }
+  function nowHms(){
+    const d = new Date();
+    const p = (n) => String(n).padStart(2,"0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+  function log(line, cls){
+    const box = $("#console");
+    const empty = box.querySelector(".empty");
+    if (empty) empty.remove();
+    const div = document.createElement("div");
+    div.className = "ln" + (cls ? " " + cls : "");
+    div.textContent = `[${nowHms()}] ${line}`;
+    box.appendChild(div);
+    while (box.children.length > 300) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+    $("#conCount").textContent = `${box.children.length} 行`;
+  }
+  function setDot(kind){
+    const d = $("#cardDot");
+    d.className = "state-dot" + (kind ? " " + kind : "");
+  }
+  function setCardState(txt, kind){
+    const el = $("#cardState");
+    el.textContent = txt;
+    el.className = "pill" + (kind ? " " + kind : "");
+  }
+  function kpi(key){
+    const el = $(`.kpi[data-k="${key}"] .v`);
+    return {
+      get: () => el.textContent,
+      set: (v, unit, tone) => {
+        el.innerHTML = v + (unit ? `<small>${unit}</small>` : "");
+        const box = el.parentElement;
+        box.classList.remove("warn","bad","good");
+        if (tone) box.classList.add(tone);
+      },
+      clear: () => { el.textContent = "—"; el.parentElement.classList.remove("warn","bad","good"); },
+    };
+  }
+
+  /* ---------------- card / panel ---------------- */
+  $("#jmCard").addEventListener("click", () => togglePanel(true));
+  $("#closeBtn").addEventListener("click", () => togglePanel(false));
+  function togglePanel(open){
+    state.panelOpen = open;
+    $("#panelWrap").classList.toggle("open", open);
+    $("#jmCard").classList.toggle("active", open);
+    if (open) setTimeout(() => $("#panelWrap").scrollIntoView({behavior:"smooth", block:"nearest"}), 60);
+  }
+
+  /* ---------------- scope controls ---------------- */
+  $("#projChips").addEventListener("click", (e) => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    $$("#projChips .chip").forEach((c) => c.classList.remove("on"));
+    b.classList.add("on"); proj = b.dataset.proj;
+    log(`范围已切换：${PROJS[proj]}（脚本与配置目录随之切换）`, "dim");
+  });
+  $("#modeSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    $$("#modeSeg button").forEach((c) => c.classList.remove("on"));
+    b.classList.add("on"); state.mode = b.dataset.mode;
+    const pill = $("#envPill");
+    if (state.mode === "python_replay") {
+      pill.className = "pill purple"; pill.textContent = "Python 回放（非原生）";
+    } else if (state.mode === "jmeter") {
+      pill.className = "pill green"; pill.textContent = "JMeter 5.6.3 · Java 21";
+    } else {
+      pill.className = "pill green"; pill.textContent = "auto · JMeter 5.6.3 / Java 21";
+    }
+    log(`执行模式：${state.mode}（结论声明会标注生效模式）`, "dim");
+  });
+  function bindSwitch(id, onChange){
+    const el = $(id);
+    el.addEventListener("click", (e) => { e.preventDefault(); el.classList.toggle("on"); onChange && onChange(el.classList.contains("on")); });
+    return el;
+  }
+  bindSwitch("#sandboxSw", (on) => {
+    log(on ? "沙箱已开启：端口 8011 隔离，退出自动回收" : "沙箱已关闭：写阶段将二次确认", on ? "dim" : "err");
+  });
+  bindSwitch("#resSw");
+  bindSwitch("#baseSw");
+  bindSwitch("#wbSw");
+  $("#profChips").addEventListener("click", (e) => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    $$("#profChips .chip").forEach((c) => c.classList.remove("on"));
+    b.classList.add("on"); state.prof = b.dataset.prof;
+    const p = PROFILES[state.prof];
+    $("#threads").value = p.threads; $("#ramp").value = p.ramp; $("#duration").value = p.duration;
+    log(`档位 ${state.prof}：${p.threads} 线程 / ramp ${p.ramp}s / ${p.duration}s`, "dim");
+  });
+  $("#rateLimitChip").addEventListener("click", (e) => {
+    const b = e.target; const on = b.dataset.on === "1" ? false : true;
+    b.dataset.on = on ? "1" : "0";
+    b.classList.toggle("on", on); b.classList.toggle("amber", on);
+    state.useRateLimit = on;
+  });
+  $("#cutChip").addEventListener("click", (e) => {
+    const b = e.target; const on = b.dataset.on === "1" ? false : true;
+    b.dataset.on = on ? "1" : "0";
+    b.classList.toggle("on", on); b.classList.toggle("amber", on);
+    state.cutStream = on;
+  });
+  $("#reprobeBtn").addEventListener("click", () => {
+    const pill = $("#envPill");
+    pill.className = "pill"; pill.textContent = "探测中…";
+    setTimeout(() => {
+      pill.className = "pill green"; pill.textContent = "JMeter 5.6.3 · Java 21";
+      $("#envText").textContent = "环境就绪：JMeter 5.6.3 / Java 21 · 已发现 3 份 JMX · 并发上限 1";
+      $("#envRow").className = "env-row";
+      log("环境重探完成：JMeter 5.6.3 / Java 21 / 3 份 JMX", "ok");
+      toast("环境就绪", "ok");
+    }, 900);
+  });
+
+  /* ---------------- stage helpers ---------------- */
+  function clearStages(){
+    $$("#stageStrip .stage").forEach((s) => { s.className = "stage"; s.querySelector(".dot").textContent = "·"; });
+    $("#progBar").style.width = "0%";
+  }
+  function markStage(name, cls, mark){
+    const s = $(`.stage[data-s="${name}"]`);
+    if (!s) return;
+    s.className = "stage" + (cls ? " " + cls : "");
+    s.querySelector(".dot").textContent = mark || "·";
+  }
+  function progressTo(idx, total){
+    $("#progBar").style.width = Math.round(((idx + 1) / total) * 100) + "%";
+  }
+
+  /* ---------------- chart ---------------- */
+  const MAXPTS = 120;
+  function drawChart(){
+    const svg = $("#chart");
+    const W = 480, H = 132, PADL = 26, PADR = 8, PADT = 8, PADB = 16;
+    const plotW = W - PADL - PADR, plotH = H - PADT - PADB;
+    let inner = "";
+    // grid + y labels
+    const gx = [0, .25, .5, .75, 1];
+    gx.forEach((r) => {
+      const x = PADL + plotW * r;
+      inner += `<line class="grid" x1="${x}" y1="${PADT}" x2="${x}" y2="${PADT + plotH}"/>`;
+    });
+    const gy = [0, .5, 1];
+    gy.forEach((r) => {
+      const y = PADT + plotH * r;
+      inner += `<line class="grid" x1="${PADL}" y1="${y}" x2="${PADL + plotW}" y2="${y}"/>`;
+    });
+    const maxTps = Math.max(200, ...state.series.map((p) => p.tps)) * 1.08;
+    const maxP95 = Math.max(1000, ...state.series.map((p) => p.p95)) * 1.08;
+    inner += `<text class="lbl" x="2" y="${PADT + 4}">${Math.round(maxTps)}</text>`;
+    inner += `<text class="lbl" x="2" y="${PADT + plotH * .5 + 3}">${Math.round(maxTps/2)}</text>`;
+    inner += `<text class="lbl" x="6" y="${PADT + plotH + 3}">0</text>`;
+    inner += `<text class="lbl" x="${W - PADR - 26}" y="${H - 4}">${Math.round(maxP95)}ms</text>`;
+    if (state.series.length > 1) {
+      const n = state.series.length;
+      const step = plotW / Math.max(MAXPTS - 1, 1);
+      const startX = PADL;
+      const ptsTps = [], ptsP95 = [];
+      state.series.forEach((p, i) => {
+        const x = startX + i * step;
+        ptsTps.push(`${x.toFixed(2)},${(PADT + plotH - (p.tps / maxTps) * plotH).toFixed(2)}`);
+        ptsP95.push(`${x.toFixed(2)},${(PADT + plotH - (p.p95 / maxP95) * plotH).toFixed(2)}`);
+      });
+      inner += `<polyline class="line tps" points="${ptsTps.join(" ")}"/>`;
+      inner += `<polyline class="line p95" points="${ptsP95.join(" ")}"/>`;
+      const last = ptsTps[ptsTps.length - 1].split(",");
+      inner += `<circle cx="${last[0]}" cy="${last[1]}" r="2.6" fill="#2563eb" opacity=".95"/>`;
+      $("#chartEmpty").style.display = "none";
+    } else {
+      $("#chartEmpty").style.display = "flex";
+    }
+    svg.innerHTML = `<defs><linearGradient id="gradTps" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2563eb" stop-opacity=".18"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/></linearGradient></defs>` + inner;
+  }
+  drawChart();
+
+  /* ---------------- run engine ---------------- */
+  function currentProfile(){ return PROFILES[state.prof]; }
+
+  function resetRunUI(){
+    state.series = []; state.samples = 0;
+    clearStages();
+    ["tps","avg","p95","err","act","smp"].forEach((k) => kpi(k).clear());
+    $("#console").innerHTML = '<div class="empty">等待开始…</div>';
+    $("#conCount").textContent = "0 行";
+    $("#result").classList.remove("show");
+    $("#conDot").className = "dot";
+    $("#runStateTip").textContent = "未开始";
+    $("#exportBtn").disabled = true;
+    drawChart();
+  }
+
+  function startRun(){
+    if (state.running) { toast("已有压测在跑（上限 1），超限不排队", "warn"); return; }
+    resetRunUI();
+    state.running = true; state.phase = "running"; state.stageIdx = -1;
+    setDot("run"); setCardState("压测进行中", "blue");
+    $("#startBtn").disabled = true;
+    $("#startTxt").textContent = "压测中…";
+    $("#startIco").innerHTML = '<span class="spinner"></span>';
+    $("#stopBtn").disabled = false; $("#retryBtn").disabled = true;
+    $("#runStateTip").textContent = "运行中";
+
+    const p = currentProfile();
+    const mode = state.mode === "auto" ? "jmeter" : state.mode;
+    state.meta = {
+      mode, prof: state.prof, threads: Number($("#threads").value) || p.threads,
+      ramp: Number($("#ramp").value) || p.ramp, duration: Number($("#duration").value) || p.duration,
+      project: PROJS[proj], jmx: $("#jmxSel").value + ".jmx",
+      gateErr: Number($("#gateErr").value), gateP95: Number($("#gateP95").value),
+      res: $("#resSw").classList.contains("on"),
+      base: $("#baseSw").classList.contains("on"),
+      wb: $("#wbSw").classList.contains("on"),
+      sandbox: $("#sandboxSw").classList.contains("on"),
+      sandboxPort: $("#sandboxPort").value,
+    };
+
+    log(`发起压测：${state.meta.project} / ${state.meta.jmx} / ${mode} / ${state.meta.prof}`, "dim");
+    if (mode === "python_replay") log("未检测到 JMeter，自动回退 Python 回放（等价重放，非原生）", "dim");
+
+    const steps = [];
+    // ① preflight
+    steps.push(() => {
+      state.stageIdx = 0; markStage("preflight","cur","…"); progressTo(0, 7);
+      log(`preflight：目标 ${$("#baseUrl").value} 健康探针 200 · 突发 100 次探测限流`, "dim");
+      setTimeout(() => {
+        if (state.useRateLimit) {
+          markStage("preflight","bad","✕");
+          log("preflight 失败：突发 100 次命中 429 × 37 —— 限流未真正关闭，已中止（避免产出污染数据）", "err");
+          finishFail("PERF_RATE_LIMITED");
+          return;
+        }
+        log("preflight 通过：429 × 0 · login_warmup 200", "ok");
+        markStage("preflight","ok","✓"); next(1);
+      }, 620);
+    });
+    // ② selftest
+    steps.push(() => {
+      state.stageIdx = 1; markStage("selftest","cur","…"); progressTo(1, 7);
+      log(`selftest：${state.meta.jmx} threads=${state.meta.threads} duration=${state.meta.duration} samplers=4 assertions=3`, "dim");
+      setTimeout(() => {
+        log("selftest 通过：GET 参数拼 query · JSON 写请求带 Content-Type", "ok");
+        markStage("selftest","ok","✓"); next(2);
+      }, 560);
+    });
+    // ③ sandbox
+    steps.push(() => {
+      state.stageIdx = 2; markStage("sandbox","cur","…"); progressTo(2, 7);
+      if (!state.meta.sandbox) {
+        log("沙箱未开启：直连目标（写阶段会二次确认）", "dim");
+        markStage("sandbox","ok","✓"); next(3); return;
+      }
+      log(`沙箱：清端口 ${state.meta.sandboxPort} → 拉起实例 → 健康探针 → 校验新实例归属`, "dim");
+      setTimeout(() => {
+        log(`沙箱就绪：pid 48212（进程树校验通过，port_kill_retries=0 次清理）`, "ok");
+        markStage("sandbox","ok","✓"); next(3);
+      }, 700);
+    });
+    // ④ smoke
+    steps.push(() => {
+      state.stageIdx = 3; markStage("smoke","cur","…"); progressTo(3, 7);
+      log("smoke 阶段：1 线程 / 30s 预热，采样校验登录与关键端点", "dim");
+      startMetrics(0.18, 1600, () => {
+        log("smoke 完成：样本 138 / 错误 0 / 429 0（≥ min_output_lines 10）", "ok");
+        markStage("smoke","ok","✓"); next(4);
+      });
+    });
+    // ⑤ load
+    steps.push(() => {
+      state.stageIdx = 4; markStage("load","cur","…"); progressTo(4, 7);
+      log(`load 阶段：${state.meta.threads} 线程 / ramp ${state.meta.ramp}s / ${state.meta.duration}s 稳态`, "dim");
+      if (state.meta.res) log("resource_monitor sidecar 启动：每 2s 采样 RSS / 私有内存 / CPU", "dim");
+      startMetrics(1, 3000, () => {
+        log(`load 完成：样本 ${state.samples.toLocaleString()} / 429 0 / JTL results/${state.prof}_${state.meta.threads}_202611271145.jtl`, "ok");
+        markStage("load","ok","✓"); next(5);
+      });
+    });
+    // ⑥ aggregate
+    steps.push(() => {
+      state.stageIdx = 5; markStage("aggregate","cur","…"); progressTo(5, 7);
+      log("aggregate：从原始样本重算错误率（不信任 success 字段）· 百分位线性插值", "dim");
+      setTimeout(() => {
+        log("aggregate 完成：端点 4 · 断言错误率与真实缺陷率分列", "ok");
+        markStage("aggregate","ok","✓"); next(6);
+      }, 560);
+    });
+    // ⑦ report
+    steps.push(() => {
+      state.stageIdx = 6; markStage("report","cur","…"); progressTo(6, 7);
+      setTimeout(() => {
+        log("report：output/results/perf-reads-50-202611271146.md", "ok");
+        markStage("report","ok","✓");
+        finishSuccess();
+      }, 620);
+    });
+
+    let i = 0;
+    function next(n){
+      if (!state.running) return;
+      i = n;
+      if (i < steps.length) steps[i]();
+    }
+    next(0);
+  }
+
+  function startMetrics(scale, totalMs, done){
+    state.timer && clearInterval(state.timer);
+    const p = currentProfile();
+    const total = Number(state.meta.threads);
+    const tick = 700;
+    const ticks = Math.max(6, Math.round(totalMs / tick));
+    let n = 0;
+    $("#conDot").className = "dot live";
+    state.timer = setInterval(() => {
+      if (!state.running) { clearInterval(state.timer); return; }
+      n++;
+      const progress = Math.min(1, n / ticks);
+      const active = Math.max(1, Math.round(total * Math.min(1, progress * 1.35)));
+      const noise = (Math.random() - 0.5);
+      const tps = Math.max(1, Math.round(p.tps * scale * (0.9 + 0.18 * progress) + noise * p.tps * 0.06));
+      const avg = Math.max(6, Math.round(p.avg * (0.78 + 0.3 * progress) + noise * 22));
+      const p95 = Math.max(avg + 14, Math.round(p.p95 * (0.82 + 0.26 * progress) + noise * 26));
+      const err = Math.max(0, +(p.err * (0.55 + 0.6 * progress)).toFixed(2));
+      state.samples += Math.round(tps * (tick / 1000));
+      state.series.push({ tps, p95 });
+      if (state.series.length > MAXPTS) state.series.shift();
+      kpi("tps").set(tps, "req/s");
+      kpi("avg").set(avg, "ms");
+      kpi("p95").set(p95, "ms", p95 > Number($("#gateP95").value) ? "warn" : "");
+      kpi("err").set(err.toFixed(2), "%", err > Number($("#gateErr").value) ? "bad" : "");
+      kpi("act").set(active, "");
+      kpi("smp").set(state.samples.toLocaleString(), "");
+      drawChart();
+      if (n % 3 === 0) log(`${state.prof} · tps=${tps} avg=${avg}ms p95=${p95}ms err=${err}% active=${active}`, "");
+      if (n >= ticks) {
+        clearInterval(state.timer); state.timer = null;
+        $("#conDot").className = "dot";
+        done();
+      }
+    }, tick);
+  }
+
+  /* ---------------- finish ---------------- */
+  function finishFail(kind){
+    state.running = false; state.phase = "failed";
+    clearInterval(state.timer); state.timer = null;
+    $("#conDot").className = "dot";
+    $("#startBtn").disabled = false; $("#startTxt").textContent = "开始压测"; $("#startIco").textContent = "▶";
+    $("#stopBtn").disabled = true; $("#retryBtn").disabled = false;
+    $("#runStateTip").textContent = "失败 · " + kind;
+    setDot("fail"); setCardState("失败", "red");
+    const errMap = {
+      PERF_RATE_LIMITED: ["限流未真正关闭（突发 100 次出现 37 个 429）。压测数据将被污染，已中止；请临时放行后重试。", "warn"],
+      PERF_ENV_MISSING: ["未找到 Java/JMeter。可切换 auto 用内置回放引擎等价重放，或去设置页配置路径。", "warn"],
+    };
+    const [msg, tone] = errMap[kind] || ["压测失败：" + kind, "err"];
+    showGate(false, "❌ " + kind + " · 无有效结论", msg, "var(--red)");
+    $("#result").classList.add("show");
+    $("#sumTable").innerHTML = `<tr><th>项目</th><th>值</th></tr>
+      <tr><td>失败阶段</td><td>${STAGE_LABEL[STAGES[Math.max(0, state.stageIdx)]]}</td></tr>
+      <tr><td>错误码</td><td>${kind}</td></tr>
+      <tr><td>是否产出数据</td><td class="neg">否（已中止，未进入聚合）</td></tr>`;
+    $("#sumNote").textContent = "已在门禁阶段中止：不产出报告，不回写缺陷，避免把「限流污染」当服务缺陷。";
+    $("#cmpTable").innerHTML = ""; $("#cmpNote").textContent = "无有效数据，基线对比不可用。";
+    $("#epTable").innerHTML = ""; $("#epNote").textContent = "";
+    $("#declare").textContent = "声明：本次未执行全量压测；沙箱与进程已回收。";
+    $("#reportPath").textContent = "";
+    $("#modeBadge").textContent = "未执行";
+    $("#exportBtn").disabled = true;
+    log("已中止：沙箱与进程已回收，未生成报告", "err");
+    toast(msg, tone === "warn" ? "warn" : "err");
+  }
+
+  function showGate(pass, title, detail){
+    const bar = $("#gateBar");
+    bar.className = "gate-bar " + (pass ? "pass" : "fail");
+    bar.innerHTML = `<span>${pass ? "✓" : "✕"}</span><span>${title}</span><span class="grow">${detail || ""}</span>`;
+  }
+
+  function finishSuccess(){
+    state.running = false;
+    clearInterval(state.timer); state.timer = null;
+    $("#conDot").className = "dot";
+    const p = currentProfile();
+    const m = state.meta;
+    const gatePass = p.defect <= m.gateErr && p.p95 <= m.gateP95;
+    state.phase = gatePass ? "passed" : "blocked";
+
+    $("#startBtn").disabled = false; $("#startTxt").textContent = "开始压测"; $("#startIco").textContent = "▶";
+    $("#stopBtn").disabled = true; $("#retryBtn").disabled = false;
+    $("#exportBtn").disabled = false;
+
+    if (gatePass) {
+      setDot("pass"); setCardState("门禁通过", "green"); $("#runStateTip").textContent = "passed";
+      showGate(true, "门禁通过", `真实缺陷率 ${p.defect}% ≤ ${m.gateErr}% · P95 ${p.p95}ms ≤ ${m.gateP95}ms`);
+      log(`门禁通过：defect ${p.defect}% ≤ ${m.gateErr}% 且 P95 ${p.p95}ms ≤ ${m.gateP95}ms`, "ok");
+    } else {
+      setDot("block"); setCardState("门禁未通过", "amber"); $("#runStateTip").textContent = "blocked";
+      showGate(false, "门禁未通过", `P95 ${p.p95}ms 超限 ${m.gateP95}ms · 真实缺陷率 ${p.defect}% 超限 ${m.gateErr}%`);
+      log(`门禁未通过：P95 ${p.p95}ms > ${m.gateP95}ms · defect ${p.defect}% > ${m.gateErr}%`, "err");
+    }
+
+    // 总览
+    const totalSamples = Math.round(p.tps * p.duration);
+    const p99 = Math.round(p.p95 * 1.62);
+    const p50 = Math.round(p.avg * .78);
+    const modeText = m.mode === "python_replay" ? "Python 回放（非原生）" : "原生 JMeter 5.6.3 (JVM)";
+    $("#modeBadge").textContent = modeText;
+    $("#sumTable").innerHTML = `
+      <tr><th>指标</th><th>值</th></tr>
+      <tr><td>请求数</td><td>${totalSamples.toLocaleString()}</td></tr>
+      <tr><td>断言错误率</td><td>${(p.err + 0.05).toFixed(2)}%</td></tr>
+      <tr><td>真实缺陷率</td><td class="${p.defect > m.gateErr ? "neg" : "pos"}">${p.defect.toFixed(2)}%</td></tr>
+      <tr><td>TPS（均值）</td><td>${p.tps}</td></tr>
+      <tr><td>P50 / P95 / P99</td><td>${p50} / <b>${p.p95}</b> / ${p99} ms</td></tr>
+      <tr><td>429 占比</td><td class="pos">0.00%</td></tr>
+      <tr><td>执行模式</td><td>${m.mode}</td></tr>`;
+    $("#sumNote").textContent = `脚本指纹 sha ${m.jmx === "reads.jmx" ? "a1b2c3d4" : "9f8e7d6c"} · 配置快照 cfg-8f21 · 样本 ${totalSamples.toLocaleString()} 条`;
+
+    // 基线
+    if (m.base) {
+      const base = state.prof === "load100"
+        ? { tps: 412, p95: 910, err: 1.8 }
+        : { tps: 412, p95: 910, err: 1.8 };
+      const dTps = ((p.tps - base.tps) / base.tps * 100).toFixed(1);
+      const dP95 = ((p.p95 - base.p95) / base.p95 * 100).toFixed(1);
+      const dErr = (p.defect - base.err).toFixed(2);
+      $("#cmpTable").innerHTML = `
+        <tr><th>指标</th><th>基线</th><th>本轮</th><th>变化</th></tr>
+        <tr><td>TPS</td><td>${base.tps}</td><td>${p.tps}</td><td class="${dTps >= 0 ? "pos" : "neg"}">${dTps >= 0 ? "+" : ""}${dTps}%</td></tr>
+        <tr><td>P95</td><td>${base.p95} ms</td><td>${p.p95} ms</td><td class="${dP95 <= 0 ? "pos" : "neg"}">${dP95 >= 0 ? "+" : ""}${dP95}%</td></tr>
+        <tr><td>缺陷率</td><td>${base.err}%</td><td>${p.defect}%</td><td class="${dErr <= 0 ? "pos" : "neg"}">${dErr >= 0 ? "+" : ""}${dErr}pp</td></tr>`;
+      const sameEndpoints = state.prof !== "load100";
+      $("#cmpBadge").textContent = sameEndpoints ? "apple-to-apple" : "非 apple-to-apple";
+      $("#cmpBadge").className = "badge";
+      $("#cmpNote").innerHTML = sameEndpoints
+        ? "端点集合一致（4 / 4），可直接对比。"
+        : '<span style="color:var(--amber)">⚠ 基线含 1 个当前已消失的端点（/api/batch 旧版），非 apple-to-apple，仅作趋势参考。</span>';
+    } else {
+      $("#cmpTable").innerHTML = "";
+      $("#cmpBadge").textContent = "未开启";
+      $("#cmpNote").textContent = "基线对比未开启；如需对比请打开开关并选择上一轮 run。";
+    }
+
+    // 端点表
+    const eps = [
+      { label: "GET /api/parse", grp: "重计算读", smp: Math.round(totalSamples * .38), err: 0.12, p95: Math.round(p.p95 * .92) },
+      { label: "GET /api/diff", grp: "重计算读", smp: Math.round(totalSamples * .34), err: 0.08, p95: Math.round(p.p95 * .88) },
+      { label: "GET /api/batch", grp: "其它", smp: Math.round(totalSamples * .16), err: state.prof === "load100" ? 18.4 : 0.6, p95: state.prof === "load100" ? 1980 : Math.round(p.p95 * .74) },
+      { label: "POST /api/resource", grp: "AI/导出", smp: Math.round(totalSamples * .12), err: state.prof === "load100" ? 3.1 : 0.0, p95: Math.round(p.p95 * 1.22) },
+    ];
+    const rows = eps.map((e) => `<tr><td title="${e.label}">${e.label}</td><td>${e.smp.toLocaleString()}</td><td class="${e.err > m.gateErr ? "neg" : "pos"}">${e.err.toFixed(2)}%</td><td>${e.p95}</td></tr>`).join("");
+    $("#epTable").innerHTML = `<tr><th>端点</th><th>样本</th><th>缺陷率</th><th>P95</th></tr>${rows}`;
+    $("#epNote").textContent = m.res
+      ? "资源峰值：RSS 1.94 GB（逼近 -Xmx 2048m）· CPU 92% · sidecar 每 2s 采样"
+      : "资源监控未开启（引擎不采集 CPU/内存，需 sidecar）。";
+    $("#epNote").className = m.res ? "mini-note warn" : "mini-note";
+
+    $("#declare").textContent = `声明：模式 ${modeText} · ${m.threads} 线程 / ramp ${m.ramp}s / ${m.duration}s · 沙箱 ${m.sandbox ? "开（端口 " + m.sandboxPort + "）" : "关"} · 样本文件 results/${String(m.jmx).replace(".jmx","")}_${m.threads}_202611271145.jtl`;
+    $("#reportPath").textContent = `报告：output/results/perf-reads-${m.threads}-202611271146.md`;
+    $("#result").classList.add("show");
+    if (gatePass) toast("门禁通过 · 结论已生成", "ok"); else toast("门禁未通过：P95 / 缺陷率超限", "warn");
+    if (m.wb && p.defect > m.gateErr) {
+      log(`缺陷回写：1 条待办（POST /api/resource · 3.1% 5xx）· 7 天内同指纹不重复`, "ok");
+    }
+  }
+
+  /* ---------------- stop ---------------- */
+  $("#stopBtn").addEventListener("click", () => {
+    if (!state.running) return;
+    const btn = $("#stopBtn");
+    btn.disabled = true; btn.textContent = "中止中…";
+    log("已发出中止指令，等待服务端回收进程与沙箱…", "dim");
+    const cut = state.cutStream;
+    setTimeout(() => {
+      state.running = false;
+      clearInterval(state.timer); state.timer = null;
+      $("#conDot").className = "dot";
+      $("#startBtn").disabled = false; $("#startTxt").textContent = "开始压测"; $("#startIco").textContent = "▶";
+      $("#retryBtn").disabled = false;
+      if (cut) {
+        state.phase = "failed";
+        setDot("fail"); setCardState("中止未确认", "red"); $("#runStateTip").textContent = "aborted?";
+        showGate(false, "中止状态未知", "已发出中止指令，15 秒内未获服务端确认；请刷新核对是否仍在运行。");
+        log("中止未获确认：15s 超时。按「状态未知」收口，不谎报已回收。", "err");
+        $("#result").classList.add("show");
+        $("#sumTable").innerHTML = `<tr><th>项目</th><th>值</th></tr><tr><td>中止确认</td><td class="neg">未确认（超时 15s）</td></tr><tr><td>进程/沙箱</td><td>状态未知</td></tr>`;
+        $("#sumNote").textContent = "请刷新面板读 /perf/run/running 核对：runId 仍在即未回收。";
+        $("#cmpTable").innerHTML = ""; $("#cmpNote").textContent = "无结论，不可对比。";
+        $("#epTable").innerHTML = ""; $("#epNote").textContent = "";
+        $("#declare").textContent = "声明：本次中止未获服务端确认，结论不可用。";
+        $("#exportBtn").disabled = true;
+        toast("中止未确认：请刷新核对", "err");
+      } else {
+        state.phase = "aborted";
+        setDot(""); setCardState("已中止", "");
+        $("#runStateTip").textContent = "aborted";
+        showGate(true, "已中止", "服务端已确认：进程（pid 48212 树）与沙箱端口 8011 已回收。");
+        log("已中止：进程树与沙箱已回收（确认帧到达）", "ok");
+        $("#result").classList.add("show");
+        $("#sumTable").innerHTML = `<tr><th>项目</th><th>值</th></tr><tr><td>中止确认</td><td class="pos">已确认</td></tr><tr><td>已采样</td><td>${state.samples.toLocaleString()}</td></tr><tr><td>进程/沙箱</td><td class="pos">已回收</td></tr>`;
+        $("#sumNote").textContent = "中止前的部分样本保留为 jtl，不参与门禁判定。";
+        $("#cmpTable").innerHTML = ""; $("#cmpNote").textContent = "中止轮不参与基线对比。";
+        $("#epTable").innerHTML = ""; $("#epNote").textContent = "";
+        $("#declare").textContent = "声明：本轮中止，未产出正式报告。";
+        $("#exportBtn").disabled = true;
+        toast("已中止，进程与沙箱已回收", "warn");
+      }
+      btn.textContent = "■ 中止";
+    }, 2600);
+  });
+
+  /* ---------------- start / retry / export ---------------- */
+  $("#startBtn").addEventListener("click", startRun);
+  $("#retryBtn").addEventListener("click", () => { toast("按同一脚本指纹复跑，新开 runId", ""); startRun(); });
+  $("#exportBtn").addEventListener("click", () => downloadReport("md"));
+  $("#reportMd").addEventListener("click", () => downloadReport("md"));
+  $("#reportCsv").addEventListener("click", () => downloadReport("csv"));
+  $("#reportJson").addEventListener("click", () => downloadReport("json"));
+
+  function buildReport(){
+    const p = currentProfile();
+    const m = state.meta || {};
+    const total = state.samples || Math.round(p.tps * p.duration);
+    const md = `# JMeter 性能压测报告
+
+- 项目：${PROJS[proj]}
+- 脚本：${m.jmx || "-"}（sha256 前 8 位 ${m.jmx === "writes.jmx" ? "9f8e7d6c" : "a1b2c3d4"}）
+- 模式：${m.mode === "python_replay" ? "python_replay（回放，非原生）" : "jmeter 原生 5.6.3"}
+- 档位：${state.prof}（${m.threads} 线程 / ramp ${m.ramp}s / ${m.duration}s）
+- 目标：${$("#baseUrl").value}
+
+## 一、总览
+
+| 指标 | 值 |
+|---|---|
+| 请求数 | ${total.toLocaleString()} |
+| TPS 均值 | ${p.tps} |
+| P50 / P95 / P99 | ${Math.round(p.avg*.78)} / ${p.p95} / ${Math.round(p.p95*1.62)} ms |
+| 断言错误率 | ${(p.err + .05).toFixed(2)}% |
+| 真实缺陷率 | ${p.defect.toFixed(2)}% |
+| 429 占比 | 0.00% |
+| 门禁 | ${p.defect <= m.gateErr && p.p95 <= m.gateP95 ? "通过" : "未通过（P95 / 缺陷率超限）"} |
+
+## 二、关键端点
+
+| 端点 | 样本 | 缺陷率 | P95 |
+|---|---|---|---|
+| GET /api/parse | ${Math.round(total*.38).toLocaleString()} | 0.12% | ${Math.round(p.p95*.92)} ms |
+| GET /api/diff | ${Math.round(total*.34).toLocaleString()} | 0.08% | ${Math.round(p.p95*.88)} ms |
+| POST /api/resource | ${Math.round(total*.12).toLocaleString()} | ${state.prof === "load100" ? "3.10%" : "0.00%"} | ${Math.round(p.p95*1.22)} ms |
+
+## 三、声明
+
+- 错误率从原始响应码重算，不信任 JTL \`success\` 字段。
+- 断言错误率与真实缺陷率分列，\`expected_codes\`（404）不计缺陷。
+- ${m.base ? (state.prof === "load100" ? "基线含已消失端点，**非 apple-to-apple**，仅作趋势参考。" : "端点集合一致，可与基线直接对比。") : "未开启基线对比。"}
+- 样本文件：results/${state.prof}_${m.threads}_202611271145.jtl
+`;
+    return { md, p, total, m };
+  }
+
+  function downloadReport(fmt){
+    const r = buildReport();
+    let content, name, type;
+    if (fmt === "md") { content = r.md; name = "perf-reads-50-202611271146.md"; type = "text/markdown"; }
+    else if (fmt === "csv") {
+      content = "endpoint,samples,defect_rate,p95_ms\n" +
+        `GET /api/parse,${Math.round(r.total*.38)},0.12,${Math.round(r.p.p95*.92)}\n` +
+        `GET /api/diff,${Math.round(r.total*.34)},0.08,${Math.round(r.p.p95*.88)}\n` +
+        `GET /api/batch,${Math.round(r.total*.16)},${r.m.prof === "load100" ? "18.40" : "0.60"},${Math.round(r.p.p95*.74)}\n` +
+        `POST /api/resource,${Math.round(r.total*.12)},${r.m.prof === "load100" ? "3.10" : "0.00"},${Math.round(r.p.p95*1.22)}\n`;
+      name = "perf-reads-50-endpoints.csv"; type = "text/csv";
+    } else {
+      content = JSON.stringify({
+        project: PROJS[proj], phase: "reads", profile: state.prof, mode: r.m.mode,
+        threads: r.m.threads, rampSec: r.m.ramp, durationSec: r.m.duration,
+        samples: r.total, tps: r.p.tps,
+        p50: Math.round(r.p.avg*.78), p95: r.p.p95, p99: Math.round(r.p.p95*1.62),
+        errRateAssert: +(r.p.err + .05).toFixed(2), errRateDefect: r.p.defect, rateLimit429: 0,
+        gate: { errPct: r.m.gateErr, p95Ms: r.m.gateP95, result: (r.p.defect <= r.m.gateErr && r.p.p95 <= r.m.gateP95) ? "pass" : "fail" },
+        modeLabel: r.m.mode === "python_replay" ? "python_replay" : "jmeter",
+      }, null, 2);
+      name = "perf-reads-50-202611271146.json"; type = "application/json";
+    }
+    const blob = new Blob([content], { type: type + ";charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+    toast(`已生成 ${name}`, "ok");
+  }
+
+  /* ---------------- PRD drawer ---------------- */
+  const AC_GROUPS = [
+    { g: "入口与环境", items: [
+      ["AC-01","卡片入口与互斥展开","ok"],
+      ["AC-02","环境探测成功（JMeter/Java 常显）","ok"],
+      ["AC-03","环境缺失黄条 + 禁用开始，不弹错误框","nd"],
+      ["AC-04","无 Java 自动回退并标注回放","ok"],
+      ["AC-05","脚本自检失败点名不支持采样器","nd"],
+      ["AC-06","preflight 429 拦截（限流未放行开关）","ok"],
+    ]},
+    { g: "执行与实时", items: [
+      ["AC-07","样本不足自动重跑","nd"],
+      ["AC-08","七阶段推进 + 六项指标 + 控制台","ok"],
+      ["AC-09","TPS 与样本增量一致（±5%）","ok"],
+      ["AC-10","断言错误率 / 真实缺陷率分列","ok"],
+      ["AC-11","门禁通过（load50 剧本）","ok"],
+      ["AC-12","门禁未通过（load100 剧本）","ok"],
+      ["AC-13","中止已确认 → 已回收","ok"],
+      ["AC-14","中止未确认 → 状态未知（断流开关）","ok"],
+      ["AC-15","断流找回（读 running）","nd"],
+      ["AC-16","并发闸超限不排队","ok"],
+      ["AC-17","沙箱端口冲突失败","nd"],
+      ["AC-18","定向关停不误杀同机进程","nd"],
+    ]},
+    { g: "结论与回写", items: [
+      ["AC-19","基线对比三列 + 变化%","ok"],
+      ["AC-20","基线不可比黄标（load100 剧本）","ok"],
+      ["AC-21","资源峰值与 -Xmx 告警","ok"],
+      ["AC-22","缺陷回写（runId/样本路径/去重）","nd"],
+      ["AC-23","md / csv / json 导出","ok"],
+      ["AC-24","历史 10 条","nd"],
+      ["AC-25","Agent MCP 工具同源","na"],
+      ["AC-26","沙箱端口三分校验","nd"],
+      ["AC-27","写压测二次确认","nd"],
+      ["AC-28","令牌脱敏","na"],
+    ]},
+  ];
+  function renderDrawer(){
+    const body = $("#drawerBody");
+    body.innerHTML = AC_GROUPS.map((grp) => `
+      <div class="ac-group"><b>${grp.g}</b>
+        ${grp.items.map(([id, txt, st]) => `
+          <div class="ac-item">
+            <span class="st ${st}">${st === "ok" ? "DEMO" : st === "nd" ? "未演示" : "服务端"}</span>
+            <span class="txt"><code>${id}</code> ${txt}</span>
+          </div>`).join("")}
+      </div>`).join("") + `
+      <div class="mini-note" style="margin-top:10px">说明：<code>DEMO</code> 本页可交互复现；<code>未演示</code> 本 DEMO 未覆盖、实现期须按 PRD 验收；<code>服务端</code> 需真实服务端 / 权限体系，DEMO 无法复现。</div>`;
+  }
+  $("#fabBtn").addEventListener("click", () => { renderDrawer(); $("#drawer").classList.add("open"); });
+  $("#drawerClose").addEventListener("click", () => $("#drawer").classList.remove("open"));
+
+  /* ---------------- init ---------------- */
+  log("面板已加载：环境就绪 · 3 份 JMX · 并发上限 1（模拟）", "dim");
+})();
+</script>
+</body>
+</html>
