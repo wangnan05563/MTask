@@ -9,7 +9,8 @@ import {
   TestAgentError,
 } from '../services/TestAgentService';
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
-import { assertValidMetrics, deletePerformanceBaseline, listPerformanceBaselines, TestMetricsError } from '../services/TestPerformanceMetricsService';
+import { deletePerformanceBaseline, listPerformanceBaselines, assertValidMetrics, TestMetricsError } from '../services/TestPerformanceMetricsService';
+import { getTestStats } from '../services/TestStatsService';
 import {
   createRunReport, generateRunReport, retryRunReport, listRunReports, getRunReport, auditReportExport, TestReportError,
 } from '../services/TestRunReportService';
@@ -618,6 +619,22 @@ testApi.get('/runs', (req, res) => {
 });
 
 /** 任务专属监控页聚合：任务头 + 地图节点路径 + 全部 run + 最新进度 + KPI + 缺陷 + 回归。 */
+/** T06501/AC-23：看板 KPI 单源聚合（覆盖率/通过率/FPR/Flaky/趋势/Top 失败/成本 + 性能扩展）。 */
+testApi.get('/overview', (req, res) => {
+  try {
+    res.json({
+      data: getTestStats({
+        testType: String(req.query.testType ?? '').trim() || undefined,
+        dimension: String(req.query.dimension ?? '').trim() || undefined,
+        projectId: String(req.query.projectId ?? '').trim() || undefined,
+        productKey: String(req.query.productKey ?? '').trim() || undefined,
+        windowDays: Number(req.query.windowDays ?? 7),
+        trendDays: Number(req.query.trendDays ?? 14),
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_OVERVIEW'); }
+});
+
 testApi.get('/tasks/:taskNo/monitor', (req, res) => {
   try {
     res.json({ data: getTaskMonitor(req.params.taskNo, String(req.query.testType ?? '') || undefined) });

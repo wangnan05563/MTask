@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, XCircle, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, readTestTaskType, openTestDeepLink } from '../../ui/testDeepLink';
-import { useActiveScope } from '../../ui/activeScope';
+import { scopeQuery, useActiveScope } from '../../ui/activeScope';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 import { saveBlob } from '../../utils/download';
 
@@ -73,9 +73,62 @@ function Empty({ text }: { text: string }) {
   return <div style={{ ...card, color: 'var(--text-muted)', fontSize: 'var(--fs-s)' }}>{text}</div>;
 }
 
+interface KpiBox { value: number | null; numerator: number | null; denominator: number | null; unit: string; formula: string; note?: string }
+interface OverviewData {
+  scope: { dimension: string; testType: string; projectId: string; productKey: string; scopeKey: string; readOnly: boolean; projectIds: string[]; reason?: string | null };
+  window: { days: number; start: string; trendDays: number };
+  maps: { count: number; activeIds: string[]; nodeCount: number };
+  kpis: {
+    coverage: { menu: KpiBox | null; page: KpiBox | null; function: KpiBox | null; weighted: KpiBox | null; execution: KpiBox | null };
+    passRate: KpiBox; assertionRate: KpiBox; fpr: KpiBox; flakyRate: KpiBox; flakyCount: number; flakyEligible: number;
+    optimizeRounds: KpiBox | null; cost: KpiBox; tokens: KpiBox; perPassedCase: KpiBox | null; openIssues: KpiBox; mttr: KpiBox | null;
+  };
+  heatmap: Array<{ id: string; code: string; title: string; level: string; parentId: string | null; health: string; taskCount: number; lastRun: { at: string; status: string } | null; covered: boolean }>;
+  trend: Array<{ date: string; passRate: number | null; failed: number; runs: number; fpr: number | null }>;
+  topFailures: Array<{ title: string; nodeId: string | null; nodeTitle: string; failures: number }>;
+  flaky: Array<{ taskId: string; nodeId: string; fingerprint: string; runs: number; passed: number; failed: number; nodeTitle: string }>;
+  costs: Array<{ platform: string; model: string; node: string; tokens: number; cost: number; runs: number }>;
+  performance: null | { scenarios: number; scenarioCoverage: Array<{ level: string; total: number; covered: number; rate: number | null }>; p95: number | null; throughput: number | null; errorRate: number | null; regressedCount: number; baselineCount: number };
+}
+
+const kpiText = (k: KpiBox | null | undefined): string => {
+  if (!k || k.value === null || k.value === undefined) return 'N/A';
+  if (k.unit === '%') return `${(k.value * 100).toFixed(1)}%`;
+  const n = Number(k.value);
+  if (k.unit === '元' || k.unit === '元/用例') return `¥${n.toFixed(n < 1 ? 4 : 2)}`;
+  if (k.unit === 'ms' || k.unit === 's' || k.unit === '次' || k.unit === '个' || k.unit === 'tok') return `${n.toLocaleString()} ${k.unit}`;
+  return String(n);
+};
+const kpiSub = (k: KpiBox | null | undefined): string => (!k ? '' : k.denominator === null ? k.formula : `${k.numerator ?? 0}/${k.denominator ?? 0} · ${k.formula}`);
+const HEALTH_COLOR: Record<string, string> = { green: '#12a150', red: '#d92d20', flaky: '#b26a00', stale: '#8a94a6', untested: '#c4c9d2' };
+
+function KpiCard({ label, k, hint }: { label: string; k: KpiBox | null | undefined; hint?: string }) {
+  return (
+    <div style={card} data-t06501="kpi">
+      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{label}</div>
+      <div style={{ fontSize: 24, fontWeight: 700, marginTop: 6 }}>{kpiText(k)}</div>
+      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>{hint ?? kpiSub(k)}</div>
+    </div>
+  );
+}
+
 export function TestDashboardPage() {
   const [scope] = useActiveScope();
+  const [testType, setTestType] = useState<'ui' | 'performance'>('ui');
+  const [data, setData] = useState<OverviewData | null>(null);
+  const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<{ totalRejects: number; falsePositive: number; falsePositiveRate: number } | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    const q = scopeQuery(scope, testType);
+    void api.get<{ data: OverviewData }>(`/test/overview?${q}`)
+      .then((r) => { if (alive) { setData(r.data); setError(''); } })
+      .catch((e) => { if (alive) { setData(null); setError(e instanceof Error ? e.message : String(e)); } });
+    return () => { alive = false; };
+  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey, testType, tick]);
+
   useEffect(() => {
     let alive = true;
     const q = new URLSearchParams({ testType: 'ui' });
@@ -85,25 +138,134 @@ export function TestDashboardPage() {
       .catch(() => { if (alive) setFeedback(null); });
     return () => { alive = false; };
   }, [scope.dimension, scope.lastProjectId]);
+
   const fpRate = feedback?.falsePositiveRate === undefined ? '—' : `${(feedback.falsePositiveRate * 100).toFixed(1)}%`;
+  const trendMax = Math.max(1, ...(data?.trend.map((t) => t.passRate ?? 0) ?? [0]));
   return (
-    <PageShell title="测试看板" subtitle="覆盖率、通过率、趋势、Top 失败与成本（M2.2 起接入真实聚合）" icon={<FlaskConical size={18} />}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
-        {['UI 覆盖率', 'UI 通过率', '性能达标率', '开放缺陷'].map((k) => (
-          <div key={k} style={card}>
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{k}</div>
-            <div style={{ fontSize: 24, fontWeight: 700, marginTop: 6 }}>—</div>
-          </div>
+    <PageShell title="测试看板" subtitle="覆盖率、通过率、FPR、Flaky、趋势、Top 失败与成本（KPI 服务端单源）" icon={<FlaskConical size={18} />}>
+      <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06501="toolbar">
+        {(['ui', 'performance'] as const).map((t) => (
+          <button key={t} onClick={() => setTestType(t)} style={{ ...btn(testType === t ? '#2f6fed' : '#8a94a6'), fontWeight: testType === t ? 700 : 400 }}>{t === 'ui' ? 'UI 自动化' : '性能测试'}</button>
         ))}
-        <div style={card} data-t06495="incremental-fp">
-          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>增量误报率</div>
-          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 6 }}>{fpRate}</div>
-          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>{`误报 ${feedback?.falsePositive ?? 0} / 驳回 ${feedback?.totalRejects ?? 0}`}</div>
-        </div>
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`作用域 ${data?.scope.scopeKey ?? '—'} · 窗口 ${data?.window.days ?? 7} 天 · 地图 ${data?.maps.count ?? 0} 个 / 节点 ${data?.maps.nodeCount ?? 0}`}</span>
+        {data?.scope.reason ? <span style={{ fontSize: 12, color: 'var(--warning)' }}>{data.scope.reason}</span> : null}
+        <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }}>刷新</button>
       </div>
-      <div style={{ marginTop: 14 }}>
-        <Empty text="暂无看板数据：先发布测试地图并生成运行。" />
-      </div>
+      {error ? <div style={{ ...card, color: 'var(--danger)' }} data-t06501="error">{`看板加载失败：${error}`}</div> : null}
+      {!data ? <div style={card}>加载中…</div> : (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
+            <KpiCard label="加权覆盖率" k={data.kpis.coverage.weighted} />
+            <KpiCard label="总体通过率" k={data.kpis.passRate} />
+            <KpiCard label="首次通过率 FPR" k={data.kpis.fpr} />
+            <KpiCard label="Flaky 率" k={data.kpis.flakyRate} hint={`${data.kpis.flakyCount}/${data.kpis.flakyEligible} 组合`} />
+            <KpiCard label="开放缺陷" k={data.kpis.openIssues} />
+            <KpiCard label={`${data.window.days} 日成本`} k={data.kpis.cost} hint={`${kpiText(data.kpis.tokens)} · 每通过用例 ${kpiText(data.kpis.perPassedCase)}`} />
+            <div style={card} data-t06495="incremental-fp">
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>增量误报率</div>
+              <div style={{ fontSize: 24, fontWeight: 700, marginTop: 6 }}>{fpRate}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>{`误报 ${feedback?.falsePositive ?? 0} / 驳回 ${feedback?.totalRejects ?? 0}`}</div>
+            </div>
+          </div>
+
+          <div style={{ ...card, display: 'grid', gap: 6, fontSize: 12 }} data-t06501="coverage">
+            <strong style={{ fontSize: 13 }}>分层覆盖率</strong>
+            {[
+              ['菜单', data.kpis.coverage.menu], ['页面', data.kpis.coverage.page], ['功能', data.kpis.coverage.function], ['执行覆盖率（7 天）', data.kpis.coverage.execution],
+            ].map(([label, k]) => {
+              const box = k as KpiBox | null;
+              return (
+                <div key={label as string} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span style={{ width: 120, color: 'var(--text-secondary)' }}>{label as string}</span>
+                  <div style={{ flex: 1, height: 8, borderRadius: 4, background: 'var(--surface-2)', overflow: 'hidden' }}>
+                    <div style={{ width: `${box?.value == null ? 0 : Math.min(100, box.value * 100)}%`, height: '100%', background: '#2f6fed' }} />
+                  </div>
+                  <span style={{ width: 64, textAlign: 'right' }}>{kpiText(box)}</span>
+                  <span style={{ width: 90, color: 'var(--text-muted)', fontSize: 11 }}>{box ? `${box.numerator ?? 0}/${box.denominator ?? 0}` : ''}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {data.performance ? (
+            <div style={{ ...card, display: 'grid', gap: 8 }} data-t06501="perf-kpi">
+              <strong>性能扩展</strong>
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+                <span>{`场景数 ${data.performance.scenarios}`}</span>
+                <span>{`P95 均值 ${data.performance.p95 === null ? 'N/A' : `${data.performance.p95} ms`}`}</span>
+                <span>{`吞吐 ${data.performance.throughput === null ? 'N/A' : `${data.performance.throughput.toFixed(1)} req/s`}`}</span>
+                <span>{`错误率 ${data.performance.errorRate === null ? 'N/A' : `${(data.performance.errorRate * 100).toFixed(2)}%`}`}</span>
+                <span style={{ color: data.performance.regressedCount ? 'var(--danger)' : 'inherit' }}>{`regressed ${data.performance.regressedCount}`}</span>
+                <span>{`基线 ${data.performance.baselineCount}`}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-secondary)' }}>
+                {data.performance.scenarioCoverage.map((c) => <span key={c.level}>{`${c.level}: ${c.rate === null ? 'N/A' : `${(c.rate * 100).toFixed(1)}%`} (${c.covered}/${c.total})`}</span>)}
+              </div>
+            </div>
+          ) : null}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)', gap: 10 }}>
+            <div style={{ ...card, overflow: 'auto', maxHeight: 360 }} data-t06501="heatmap">
+              <strong>覆盖率热力图（节点健康度）</strong>
+              {data.heatmap.length === 0 ? <Empty text="active 地图暂无节点。" /> : (
+                <div style={{ marginTop: 8, display: 'grid', gap: 4 }}>
+                  {data.heatmap.map((n) => (
+                    <div key={n.id} title={`${n.code} · 任务 ${n.taskCount} · 最近 ${n.lastRun ? `${n.lastRun.status} ${new Date(n.lastRun.at).toLocaleString()}` : '无运行'}`} style={{ display: 'flex', gap: 8, alignItems: 'center', paddingLeft: { menu: 0, page: 12, capability: 12, function: 24, service: 0, api: 12, transaction: 24 }[n.level] ?? 0, fontSize: 12 }}>
+                      <span style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[n.health] ?? '#c4c9d2' }} />
+                      <span style={{ color: n.covered ? 'inherit' : 'var(--text-muted)' }}>{n.title}</span>
+                      <span style={{ marginLeft: 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{`${n.level} · ${n.taskCount} 任务`}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div style={{ ...card, display: 'grid', gap: 6 }} data-t06501="trend">
+              <strong>近 {data.window.trendDays} 天通过率</strong>
+              {data.trend.every((t) => t.runs === 0) ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>窗口内暂无终态运行。</div> : (
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 180, paddingTop: 8 }}>
+                  {data.trend.map((t) => (
+                    <div key={t.date} title={`${t.date} 通过率 ${t.passRate ?? 'N/A'}% · ${t.runs} runs`} style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
+                      <div style={{ height: `${t.passRate === null ? 0 : Math.max(2, t.passRate / trendMax * 100)}%`, background: t.failed > 0 ? '#b26a00' : '#2f6fed', borderRadius: 2 }} />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)' }}><span>{data.trend[0]?.date}</span><span>{data.trend[data.trend.length - 1]?.date}</span></div>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 10 }}>
+            <div style={{ ...card, overflow: 'auto', maxHeight: 320 }} data-t06501="top-failures">
+              <strong>Top 失败</strong>
+              {data.topFailures.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>窗口内无失败断言。</div> : (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 8 }}>
+                  <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>断言</th><th>节点</th><th>次数</th></tr></thead>
+                  <tbody>{data.topFailures.map((f, i) => <tr key={`${f.title}-${i}`} style={{ borderTop: '1px solid var(--border)' }}><td>{f.title}</td><td>{f.nodeTitle || '—'}</td><td>{f.failures}</td></tr>)}</tbody>
+                </table>
+              )}
+            </div>
+            <div style={{ ...card, overflow: 'auto', maxHeight: 320 }} data-t06501="flaky">
+              <strong>Flaky 组合（7 天）</strong>
+              {data.flaky.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>无翻转组合。</div> : (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 8 }}>
+                  <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>节点</th><th>指纹</th><th>pass/fail</th></tr></thead>
+                  <tbody>{data.flaky.map((f) => <tr key={`${f.taskId}-${f.nodeId}-${f.fingerprint}`} style={{ borderTop: '1px solid var(--border)' }}><td>{f.nodeTitle || f.nodeId.slice(0, 8)}</td><td style={{ fontFamily: 'monospace' }}>{f.fingerprint.slice(0, 10)}…</td><td>{`${f.passed}/${f.failed}`}</td></tr>)}</tbody>
+                </table>
+              )}
+            </div>
+          </div>
+
+          <div style={{ ...card, overflow: 'auto' }} data-t06501="costs">
+            <strong>成本表</strong>
+            {data.costs.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>窗口内暂无成本数据（N/A，不显示 0）。</div> : (
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 8 }}>
+                <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>平台</th><th>模型</th><th>节点</th><th>运行</th><th>tokens</th><th>成本</th></tr></thead>
+                <tbody>{data.costs.map((c, i) => <tr key={`${c.platform}-${c.model}-${c.node}-${i}`} style={{ borderTop: '1px solid var(--border)' }}><td>{c.platform || '—'}</td><td>{c.model || '—'}</td><td>{c.node || '—'}</td><td>{c.runs}</td><td>{c.tokens.toLocaleString()}</td><td>{`¥${c.cost.toFixed(2)}`}</td></tr>)}</tbody>
+              </table>
+            )}
+          </div>
+        </>
+      )}
     </PageShell>
   );
 }
