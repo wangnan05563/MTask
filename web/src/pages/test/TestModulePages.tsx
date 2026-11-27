@@ -3,7 +3,7 @@
  * 具体数据/交互由 M2.2+ 逐条补齐；这里保证路由可落、深链可读、侧栏高亮正确。
  */
 import { useEffect, useState, type ReactNode } from 'react';
-import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle } from 'lucide-react';
+import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, XCircle, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, openTestDeepLink } from '../../ui/testDeepLink';
 import { useActiveScope } from '../../ui/activeScope';
@@ -313,11 +313,221 @@ export function TestRunsPage() {
   );
 }
 
+interface RunEvidence {
+  id: string;
+  step_id?: string | null;
+  kind: string;
+  path?: string;
+  url?: string;
+  fileUrl?: string;
+  mime?: string;
+  caption?: string;
+}
+
+interface RunStep {
+  id: string;
+  seq: number;
+  kind: 'action' | 'assertion' | 'observation' | 'repair' | 'artifact';
+  status: string;
+  title: string;
+  expected?: string;
+  actual?: string;
+  duration_ms?: number;
+  screenshot_path?: string;
+  evidence: RunEvidence[];
+}
+
+interface RunDetailView {
+  run: {
+    id: string; status: string; phase?: string; progress?: number; test_type?: string;
+    heartbeat_at?: string | null; lease_expire_at?: string | null; started_at?: string | null; ended_at?: string | null;
+    duration_ms?: number; total_cases?: number; passed?: number; failed?: number; blocked?: number; skipped?: number;
+    assertions_total?: number; assertions_passed?: number; assertions_failed?: number; summary?: string;
+    platform?: string; taskNo?: string; taskTitle?: string; projectName?: string; task_id?: string;
+  };
+  steps: RunStep[];
+}
+
+const RUN_LIVE = new Set(['queued', 'running', 'optimizing']);
+const STEP_KIND_LABEL: Record<string, string> = { action: '动作', assertion: '断言', observation: '观察', repair: '修复', artifact: '产物' };
+
+function runStatusTone(status: string): { color: string; bg: string; label: string } {
+  if (status === 'passed') return { color: 'var(--success)', bg: 'var(--success-soft, rgba(22,163,74,.12))', label: '通过' };
+  if (status === 'failed') return { color: 'var(--danger)', bg: 'var(--danger-soft, rgba(220,38,38,.12))', label: '失败' };
+  if (status === 'blocked') return { color: 'var(--warning)', bg: 'var(--warning-soft, rgba(245,158,11,.12))', label: '阻塞' };
+  if (status === 'aborted') return { color: 'var(--text-muted)', bg: 'var(--surface-2)', label: '终止' };
+  if (status === 'optimizing') return { color: 'var(--accent)', bg: 'var(--accent-soft, rgba(37,99,235,.12))', label: '自修复' };
+  return { color: 'var(--accent)', bg: 'var(--accent-soft, rgba(37,99,235,.12))', label: '运行中' };
+}
+
+function fmtDuration(ms?: number | null): string {
+  const n = Number(ms ?? 0);
+  if (!n) return '-';
+  if (n < 1000) return `${n}ms`;
+  if (n < 60000) return `${(n / 1000).toFixed(1)}s`;
+  return `${Math.floor(n / 60000)}m ${Math.round((n % 60000) / 1000)}s`;
+}
+
+function timeAgo(iso?: string | null): string {
+  if (!iso) return '无';
+  const diff = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(diff)) return '无';
+  if (diff < 0) return '刚刚';
+  if (diff < 60000) return `${Math.max(0, Math.round(diff / 1000))}s 前`;
+  return `${Math.round(diff / 60000)}m 前`;
+}
+
 export function TestRunDetailPage({ runId }: { runId?: string }) {
   const id = runId || readTestRunId();
+  const testType = new URLSearchParams(window.location.search).get('testType') === 'performance' ? 'performance' : 'ui';
+  const [view, setView] = useState<RunDetailView | null>(null);
+  const [error, setError] = useState('');
+  const [, setTick] = useState(0);
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs'] });
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      try {
+        const r = await api.get<{ data: RunDetailView }>(`/test/runs/${encodeURIComponent(id)}/timeline?testType=${testType}`);
+        if (!alive) return;
+        setView(r.data); setError('');
+        if (RUN_LIVE.has(r.data.run.status)) timer = setTimeout(load, 2000);
+      } catch (e) {
+        if (!alive) return;
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    };
+    void load();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [id, testType]);
+
+  if (!id) return <PageShell title="测试运行详情" subtitle="运行步骤 / 断言 / 证据 / 缺陷" icon={<FlaskConical size={18} />}><Empty text="缺少 runId：请从运行列表或任务详情进入。" /></PageShell>;
+  if (error) return <PageShell title="测试运行详情" subtitle={id} icon={<FlaskConical size={18} />}><Empty text={`加载失败：${error}`} /></PageShell>;
+  if (!view) return <PageShell title="测试运行详情" subtitle={id} icon={<FlaskConical size={18} />}><Empty text="加载中…" /></PageShell>;
+
+  const run = view.run;
+  const tone = runStatusTone(run.status);
+  const live = RUN_LIVE.has(run.status);
+  const current = view.steps.find((s) => s.status === 'running') ?? view.steps.filter((s) => s.status !== 'pending').slice(-1)[0];
+  const hbAge = run.heartbeat_at ? Date.now() - Date.parse(run.heartbeat_at) : Infinity;
+  const leaseLeft = run.lease_expire_at ? Date.parse(run.lease_expire_at) - Date.now() : Infinity;
+  const pulseTone = leaseLeft <= 0 || hbAge > 180000 ? 'var(--danger)' : (hbAge > 60000 || leaseLeft < 10 * 60000) ? 'var(--warning)' : 'var(--success)';
+  const pulseLabel = leaseLeft <= 0 ? '租约已过期' : hbAge > 180000 ? '心跳超时' : hbAge > 60000 ? '心跳偏慢' : leaseLeft < 10 * 60000 ? '租约将到期' : '心跳正常';
+  const allEvidence = view.steps.flatMap((s) => s.evidence.map((e) => ({ ...e, seq: s.seq, stepTitle: s.title })));
+  const passRate = Number(run.passed ?? 0) + Number(run.failed ?? 0) > 0
+    ? Number(((Number(run.passed ?? 0) / (Number(run.passed ?? 0) + Number(run.failed ?? 0))) * 100).toFixed(1)) : null;
+
   return (
-    <PageShell title="测试运行详情" subtitle="运行步骤 / 断言 / 证据 / 缺陷（深链页，不占二级页签）" icon={<FlaskConical size={18} />}>
-      {id ? <div style={card}>运行 ID：<code>{id}</code></div> : <Empty text="缺少 runId：请从运行列表或任务详情进入。" />}
+    <PageShell title="测试运行详情" subtitle={`${run.taskNo ?? ''} ${run.taskTitle ?? ''} · ${run.projectName ?? ''}`} icon={<FlaskConical size={18} />}>
+      <section data-t06491="run-detail" style={card}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ color: tone.color, background: tone.bg, borderRadius: 999, padding: '3px 10px', fontSize: 'var(--fs-s)', fontWeight: 600 }}>{tone.label}</span>
+          <strong style={{ fontSize: 'var(--fs-l)' }}>{run.taskNo} {run.taskTitle}</strong>
+          <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{`run ${run.id.slice(0, 8)} · ${run.platform ?? ''} · ${run.test_type ?? testType}`}</span>
+          {live && <span style={{ marginLeft: 'auto', color: 'var(--accent)', fontSize: 'var(--fs-xs)' }}>2s 轮询中</span>}
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-s)', marginBottom: 4 }}>
+            <span>{`阶段：${run.phase || (live ? '等待上报' : '已收口')}`}</span>
+            <strong>{`${Number(run.progress ?? 0).toFixed(0)}%`}</strong>
+          </div>
+          <div style={{ height: 8, borderRadius: 4, background: 'var(--surface-2)', overflow: 'hidden' }}>
+            <div style={{ width: `${Math.max(0, Math.min(100, Number(run.progress ?? 0)))}%`, height: '100%', background: tone.color, transition: 'width .3s' }} />
+          </div>
+          <div style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+            {`当前步骤：${current ? `#${current.seq} ${current.title}` : '尚未回写步骤'}`}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 10, fontSize: 'var(--fs-s)' }}>
+          <span style={{ color: pulseTone }} data-t06491="heartbeat">{`● ${pulseLabel} · 心跳 ${timeAgo(run.heartbeat_at)}`}</span>
+          <span style={{ color: 'var(--text-secondary)' }}>{`租约：${run.lease_expire_at ? new Date(run.lease_expire_at).toLocaleString() : '无'}`}</span>
+          <span style={{ color: 'var(--text-secondary)' }}>{`耗时：${fmtDuration(run.duration_ms)}`}</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8, marginTop: 12 }}>
+          {[
+            ['用例', `${Number(run.passed ?? 0)}/${Number(run.total_cases ?? 0)}`],
+            ['失败', String(Number(run.failed ?? 0))],
+            ['阻塞/跳过', `${Number(run.blocked ?? 0)}/${Number(run.skipped ?? 0)}`],
+            ['断言', `${Number(run.assertions_passed ?? 0)}/${Number(run.assertions_total ?? 0)}`],
+            ['通过率', passRate === null ? '-' : `${passRate}%`],
+          ].map(([k, v]) => (
+            <div key={k} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', background: 'var(--surface-2)' }}>
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{k}</div>
+              <div style={{ fontWeight: 600 }}>{v}</div>
+            </div>
+          ))}
+        </div>
+        {run.summary && <div style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>{`收口摘要：${run.summary}`}</div>}
+      </section>
+
+      <h2 style={{ fontSize: 'var(--fs-l)', margin: '18px 0 8px' }}>{`步骤时间线（${view.steps.length}）`}</h2>
+      {view.steps.length === 0 ? <Empty text="暂无步骤。Agent 可通过 mtask_test_append_step 回写动作/断言。" /> : (
+        <ol data-t06491="timeline" style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {view.steps.map((s) => {
+            const st = runStatusTone(s.status);
+            const Icon = s.kind === 'assertion' ? CheckCircle2 : s.kind === 'repair' ? AlertTriangle : s.kind === 'artifact' ? FileText : Clock;
+            return (
+              <li key={s.id} style={{ ...card, borderLeft: `4px solid ${st.color}` }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)', fontVariantNumeric: 'tabular-nums' }}>{`#${s.seq}`}</span>
+                  <Icon size={15} color={st.color} />
+                  <strong>{s.title}</strong>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{STEP_KIND_LABEL[s.kind] ?? s.kind}</span>
+                  <span style={{ color: st.color, fontSize: 'var(--fs-xs)' }}>{s.status}</span>
+                  {Number(s.duration_ms) > 0 && <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{fmtDuration(s.duration_ms)}</span>}
+                </div>
+                {(s.expected || s.actual) && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8, fontSize: 'var(--fs-s)' }}>
+                    <div><span style={{ color: 'var(--text-muted)' }}>预期：</span>{s.expected || '-'}</div>
+                    <div><span style={{ color: 'var(--text-muted)' }}>实际：</span>{s.actual || '-'}</div>
+                  </div>
+                )}
+                {s.evidence.length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                    {s.evidence.map((e) => {
+                      const href = e.fileUrl || e.url || '';
+                      return href ? (
+                        <a key={e.id} href={href} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <ImageIcon size={12} />{e.caption || `${e.kind} 证据`}
+                        </a>
+                      ) : <span key={e.id} style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{e.caption || e.kind}</span>;
+                    })}
+                  </div>
+                )}
+                {s.screenshot_path && !s.evidence.some((e) => e.path === s.screenshot_path) && (
+                  <div style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`截图：${s.screenshot_path}`}</div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      <h2 style={{ fontSize: 'var(--fs-l)', margin: '18px 0 8px' }}>{`证据画廊（${allEvidence.length}）`}</h2>
+      {allEvidence.length === 0 ? <Empty text="暂无证据。Agent 可通过 mtask_test_attach_evidence 挂截图/录屏/日志/trace。" /> : (
+        <div data-t06491="evidence" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 10 }}>
+          {allEvidence.map((e) => {
+            const href = e.fileUrl || e.url || '';
+            const isImage = e.kind === 'image' && href;
+            return (
+              <a key={e.id} href={href || undefined} target="_blank" rel="noreferrer" style={{ ...card, textDecoration: 'none', color: 'inherit', display: 'block' }}>
+                {isImage ? <img src={href} alt={e.caption || '证据'} style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 6, background: 'var(--surface-2)' }} /> : (
+                  <div style={{ height: 110, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-2)', borderRadius: 6, color: 'var(--text-muted)' }}><FileText size={24} /></div>
+                )}
+                <div style={{ marginTop: 6, fontSize: 'var(--fs-s)', fontWeight: 600 }}>{e.caption || `${e.kind} 证据`}</div>
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`步骤 #${e.seq} · ${e.kind}`}</div>
+              </a>
+            );
+          })}
+        </div>
+      )}
+      {run.taskNo && (
+        <div style={{ marginTop: 14 }}>
+          <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: run.taskNo! })} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', background: 'var(--surface)', cursor: 'pointer' }}>返回任务监控</button>
+        </div>
+      )}
     </PageShell>
   );
 }

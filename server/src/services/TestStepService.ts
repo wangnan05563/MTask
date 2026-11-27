@@ -75,6 +75,7 @@ export function appendTestStep(input: AppendStepInput): Record<string, unknown> 
       JSON.stringify(input.evidence ?? JSON.parse(String(existing.evidence_json ?? '{}'))), ts, existing.id,
     );
     const row = db.prepare('SELECT * FROM test_run_steps WHERE id=?').get(String(existing.id)) as Record<string, unknown>;
+    if (input.screenshotPath) attachTestEvidence({ runId: input.runId, testType: input.testType, stepSeq: seq, kind: 'image', path: input.screenshotPath, caption: String(input.title) });
     emitTestChange('runs', input.testType, { kind: 'run-step', id: String(existing.id) }, { dimension: 'project', projectId: String(run.project_id) });
     return { ...row, alreadyExists: true };
   }
@@ -88,6 +89,7 @@ export function appendTestStep(input: AppendStepInput): Record<string, unknown> 
     String(input.screenshotPath ?? ''), JSON.stringify(input.evidence ?? {}), ts, ts,
   );
   const row = db.prepare('SELECT * FROM test_run_steps WHERE id=?').get(id) as Record<string, unknown>;
+  if (input.screenshotPath) attachTestEvidence({ runId: input.runId, testType: input.testType, stepSeq: seq, kind: 'image', path: input.screenshotPath, caption: String(input.title) });
   emitTestChange('runs', input.testType, { kind: 'run-step', id }, { dimension: 'project', projectId: String(run.project_id) });
   return row;
 }
@@ -162,10 +164,20 @@ export function listTestRunTimeline(runId: string, testType: TestType): { run: R
   if (!run) throw new TestStepError('TEST_404_RUN', 404, `运行不存在：${runId}`);
   assertEntityTestType(run.test_type, testType, '运行');
   const db = getDb();
+  const task = db.prepare('SELECT task_no,title,project_id FROM tasks WHERE id=?').get(String(run.task_id)) as
+    | { task_no?: string; title?: string; project_id?: string }
+    | undefined;
+  const project = task?.project_id ? (db.prepare('SELECT name FROM projects WHERE id=?').get(task.project_id) as { name?: string } | undefined) : undefined;
   const steps = db.prepare('SELECT * FROM test_run_steps WHERE run_id=? AND test_type=? ORDER BY seq ASC').all(runId, testType) as Array<Record<string, unknown>>;
   const evidence = db.prepare('SELECT * FROM test_evidence WHERE run_id=? AND test_type=? ORDER BY created_at ASC').all(runId, testType) as Array<Record<string, unknown>>;
   return {
-    run,
-    steps: steps.map((s) => ({ ...s, evidence: evidence.filter((e) => e.step_id === s.id) })),
+    run: { ...run, taskNo: task?.task_no ?? '', taskTitle: task?.title ?? '', projectName: project?.name ?? '' },
+    steps: steps.map((s) => ({
+      ...s,
+      evidence: evidence.filter((e) => e.step_id === s.id).map((e) => ({
+        ...e,
+        fileUrl: e.path ? `/api/test/evidence/${encodeURIComponent(String(e.id))}/file` : '',
+      })),
+    })),
   };
 }

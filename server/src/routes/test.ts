@@ -731,6 +731,26 @@ testApi.post('/agent/claim', (req, res) => {
   } catch (e) { handleError(res, e, 'TEST_500_AGENT_CLAIM'); }
 });
 
+/** T06491：证据文件直出（仅库内登记且入库时已校验路径；文件缺失 404）。 */
+testApi.get('/evidence/:id/file', (req, res) => {
+  try {
+    const ev = getDb().prepare('SELECT path,mime FROM test_evidence WHERE id=?').get(req.params.id) as { path?: string; mime?: string } | undefined;
+    if (!ev?.path) { fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件不存在或为外链'); return; }
+    res.type(ev.mime || 'application/octet-stream');
+    res.sendFile(ev.path, (err) => {
+      if (err && !res.headersSent) fail(res, 404, 'TEST_404_EVIDENCE_FILE', `证据文件读取失败：${err.message}`);
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_EVIDENCE_FILE'); }
+});
+
+/** T06491：运行详情（run 头 + 步骤时间线 + 证据），供详情页/监控轮询。 */
+testApi.get('/runs/:runId/timeline', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    res.json({ data: listTestRunTimeline(req.params.runId, testType) });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_TIMELINE'); }
+});
+
 testApi.get('/agent/runs/:runId/timeline', (req, res) => {
   try {
     const testType = requestTestType(req, true);
