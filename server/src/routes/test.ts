@@ -47,6 +47,7 @@ import {
 } from '../services/TestDraftService';
 import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../services/TestTaskTemplateService';
 import { listProductScopes, resolveScope } from '../services/TestScopeService';
+import { getTaskMonitor, listRuns, TestMonitorError } from '../services/TestMonitorService';
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -84,6 +85,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
     return fail(res, e.status, e.code, e.message);
   }
   if (e instanceof TestDraftError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestMonitorError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -438,6 +440,38 @@ testApi.post('/drafts/:id/confirm', (req, res) => {
     res.json({ data: result });
   } catch (e) {
     handleError(res, e, 'TEST_500_DRAFT_CONFIRM');
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * T06483（M2.4）：运行列表与任务专属监控
+ * ------------------------------------------------------------------ */
+
+/** 运行列表：按项目/平台/状态/任务编号筛选，默认隐藏历史沉淀/归档项目的运行。 */
+testApi.get('/runs', (req, res) => {
+  try {
+    res.json({
+      data: listRuns({
+        testType: String(req.query.testType ?? '') || undefined,
+        projectId: String(req.query.projectId ?? '').trim() || undefined,
+        platform: String(req.query.platform ?? '').trim() || undefined,
+        status: String(req.query.status ?? '').trim() || undefined,
+        taskNo: String(req.query.taskNo ?? '').trim() || undefined,
+        limit: Number(req.query.limit ?? 100) || 100,
+        includeHidden: String(req.query.includeHidden ?? '') === '1',
+      }),
+    });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_RUN_LIST');
+  }
+});
+
+/** 任务专属监控页聚合：任务头 + 地图节点路径 + 全部 run + 最新进度 + KPI + 缺陷 + 回归。 */
+testApi.get('/tasks/:taskNo/monitor', (req, res) => {
+  try {
+    res.json({ data: getTaskMonitor(req.params.taskNo, String(req.query.testType ?? '') || undefined) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_TASK_MONITOR');
   }
 });
 

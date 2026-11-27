@@ -1,0 +1,180 @@
+/**
+ * T06483（十一期 M2.4）：运行列表与任务专属监控聚合（PRD §4.5、FR-MON-01/02/07、AC-13b）。
+ *
+ * 口径：
+ *  - 运行列表只返回活跃项目的运行（历史沉淀/归档项目不进测试菜单）；可按项目/平台/状态/任务筛选；
+ *  - 监控页按 taskNo 聚合：任务头 + 地图节点路径 + 全部 run + 最新进度 + KPI + 缺陷 + 回归；
+ *  - 运行结论与任务状态分离：本服务只读，不改 tasks.status。
+ */
+import { getDb } from '../db/connection';
+import type { TestType } from '../domain/testEnums';
+import { resolveTestType } from './TestProtocolService';
+
+export class TestMonitorError extends Error {
+  code: string;
+  status: number;
+  constructor(code: string, status: number, message: string) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.name = 'TestMonitorError';
+  }
+}
+
+const ACTIVE_PROJECT = "COALESCE(p.history_at,'') = '' AND p.archived = 0";
+
+export interface RunListFilter {
+  testType?: string;
+  projectId?: string;
+  platform?: string;
+  status?: string;
+  taskNo?: string;
+  limit?: number;
+  includeHidden?: boolean;
+}
+
+const RUN_COLUMNS = `r.id, r.test_type, r.task_id, r.project_id, r.node_id, r.map_id, r.scenario_id,
+  r.environment, r.fingerprint, r.platform, r.session_id, r.trigger_type, r.mode, r.status, r.phase,
+  r.progress, r.heartbeat_at, r.lease_expire_at, r.live_url, r.started_at, r.ended_at, r.duration_ms,
+  r.total_cases, r.passed, r.failed, r.blocked, r.skipped, r.assertions_total, r.assertions_passed,
+  r.assertions_failed, r.optimize_rounds, r.quality_score, r.tokens, r.cost, r.summary, r.error_code,
+  r.created_at, r.updated_at`;
+
+function passRateOf(run: { passed: number; failed: number; blocked?: number }): number | null {
+  const denom = Number(run.passed) + Number(run.failed);
+  return denom > 0 ? Number(((Number(run.passed) / denom) * 100).toFixed(1)) : null;
+}
+
+export function listRuns(filter: RunListFilter = {}): unknown[] {
+  const db = getDb();
+  const testType = resolveTestType(filter.testType, { fallback: 'ui' }) as TestType;
+  const where: string[] = ['r.test_type = ?'];
+  const args: unknown[] = [testType];
+  if (!filter.includeHidden) where.push(`EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id AND ${ACTIVE_PROJECT})`);
+  if (filter.projectId) { where.push('r.project_id = ?'); args.push(filter.projectId); }
+  if (filter.platform) { where.push('r.platform = ?'); args.push(filter.platform); }
+  if (filter.status) { where.push('r.status = ?'); args.push(filter.status); }
+  if (filter.taskNo) {
+    where.push('r.task_id IN (SELECT id FROM tasks WHERE task_no = ?)');
+    args.push(filter.taskNo);
+  }
+  args.push(Math.min(Math.max(Number(filter.limit ?? 100), 1), 300));
+  const rows = db
+    .prepare(
+      `SELECT ${RUN_COLUMNS}, t.task_no, t.title AS task_title, p.name AS project_name,
+        n.title AS node_title, m.version AS map_version
+       FROM test_runs r
+       LEFT JOIN tasks t ON t.id = r.task_id
+       LEFT JOIN projects p ON p.id = r.project_id
+       LEFT JOIN test_map_nodes n ON n.id = r.node_id
+       LEFT JOIN test_maps m ON m.id = r.map_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY r.created_at DESC LIMIT ?`,
+    )
+    .all(...args) as Array<Record<string, unknown> & { passed: number; failed: number }>;
+  return rows.map((r) => ({ ...r, pass_rate: passRateOf(r) }));
+}
+
+export interface TaskMonitorView {
+  task: Record<string, unknown>;
+  meta: Record<string, unknown>;
+  nodePath: string;
+  map: Record<string, unknown> | null;
+  runs: Array<Record<string, unknown>>;
+  latestRun: Record<string, unknown> | null;
+  kpis: {
+    passRate: number | null;
+    assertionsTotal: number;
+    assertionsFailed: number;
+    optimizeRounds: number;
+    avgDurationMs: number | null;
+    tokens: number;
+    cost: number;
+    firstPass: boolean | null;
+  };
+  issues: Array<Record<string, unknown>>;
+  regressions: Array<Record<string, unknown>>;
+  live: boolean;
+}
+
+function nodePathOf(nodeId: string): string {
+  const db = getDb();
+  const titles: string[] = [];
+  let cur = nodeId;
+  for (let i = 0; i < 8 && cur; i += 1) {
+    const row = db.prepare('SELECT id,parent_id,title FROM test_map_nodes WHERE id = ?').get(cur) as
+      | { id: string; parent_id: string | null; title: string }
+      | undefined;
+    if (!row) break;
+    titles.unshift(row.title);
+    cur = row.parent_id ?? '';
+  }
+  return titles.join(' / ');
+}
+
+/** 任务专属监控页聚合。无 test_task_meta → 404 TEST_404_TEST_TASK。 */
+export function getTaskMonitor(taskNo: string, testTypeRaw?: string): TaskMonitorView {
+  const db = getDb();
+  const testType = resolveTestType(testTypeRaw, { fallback: 'ui' }) as TestType;
+  const task = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(String(taskNo ?? '').trim()) as
+    | Record<string, unknown> & { id: string; project_id: string }
+    | undefined;
+  if (!task) throw new TestMonitorError('TEST_404_TASK_NOT_FOUND', 404, `任务不存在：${taskNo}`);
+  const meta = db.prepare('SELECT * FROM test_task_meta WHERE task_id = ?').get(task.id) as
+    | (Record<string, unknown> & { test_type: string; node_id: string | null; map_id: string | null })
+    | undefined;
+  if (!meta) throw new TestMonitorError('TEST_404_TEST_TASK', 404, `任务 ${taskNo} 不是测试任务（缺少 test_task_meta）`);
+  if (meta.test_type !== testType) {
+    throw new TestMonitorError('TEST_404_TEST_TYPE_MISMATCH', 404, `任务 ${taskNo} 测试类型为 ${meta.test_type}，请求 ${testType}`);
+  }
+
+  const tags = (db.prepare('SELECT tag FROM task_tags WHERE task_id = ? ORDER BY tag').all(task.id) as Array<{ tag: string }>).map((r) => r.tag);
+  const projectName = String((db.prepare('SELECT name FROM projects WHERE id = ?').get(task.project_id) as { name?: string } | undefined)?.name ?? '');
+  const runs = listRuns({ testType, taskNo, limit: 300, includeHidden: true }) as Array<Record<string, unknown>>;
+  const latestRun = runs[0] ?? null;
+  const firstRun = runs.length ? runs[runs.length - 1] : null;
+  const recent = runs.slice(0, 5);
+  const assertionTotal = recent.reduce((n, r) => n + Number(r.assertions_total ?? 0), 0);
+  const assertionFailed = recent.reduce((n, r) => n + Number(r.assertions_failed ?? 0), 0);
+  const passDenom = recent.reduce((n, r) => n + Number(r.passed ?? 0) + Number(r.failed ?? 0), 0);
+  const passNum = recent.reduce((n, r) => n + Number(r.passed ?? 0), 0);
+  const durations = recent.map((r) => Number(r.duration_ms ?? 0)).filter((v) => v > 0);
+  const map = meta.map_id
+    ? (db.prepare('SELECT id,version,status,is_active FROM test_maps WHERE id = ?').get(String(meta.map_id)) as Record<string, unknown> | undefined) ?? null
+    : null;
+  const issues = db
+    .prepare('SELECT id,run_id,step_id,defect_task_id,severity,title,status,created_at,closed_at FROM test_issues WHERE test_type = ? AND run_id IN (SELECT id FROM test_runs WHERE task_id = ?) ORDER BY created_at DESC LIMIT 50')
+    .all(testType, task.id) as Array<Record<string, unknown>>;
+  const regressions = runs.filter((r) => ['regressed', 'within_threshold', 'no_baseline'].includes(String(r.regression_status ?? ''))).slice(0, 20);
+  const live = runs.some((r) => ['queued', 'running', 'optimizing'].includes(String(r.status)));
+
+  return {
+    task: {
+      id: task.id,
+      task_no: task.task_no,
+      title: task.title,
+      status: task.status,
+      project_id: task.project_id,
+      project_name: projectName,
+      tags,
+    },
+    meta,
+    nodePath: meta.node_id ? nodePathOf(String(meta.node_id)) : '',
+    map,
+    runs,
+    latestRun,
+    kpis: {
+      passRate: passDenom > 0 ? Number(((passNum / passDenom) * 100).toFixed(1)) : null,
+      assertionsTotal: assertionTotal,
+      assertionsFailed: assertionFailed,
+      optimizeRounds: recent.reduce((n, r) => n + Number(r.optimize_rounds ?? 0), 0),
+      avgDurationMs: durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null,
+      tokens: recent.reduce((n, r) => n + Number(r.tokens ?? 0), 0),
+      cost: Number(recent.reduce((n, r) => n + Number(r.cost ?? 0), 0).toFixed(4)),
+      firstPass: firstRun ? String(firstRun.status) === 'passed' : null,
+    },
+    issues,
+    regressions,
+    live,
+  };
+}
