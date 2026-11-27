@@ -9,6 +9,7 @@
 import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { resolveTestType } from './TestProtocolService';
+import { purgedAssetOfTask } from './TestLinkageService'; // T06485：purge 后任务详情降级占位（L-03）
 
 export class TestMonitorError extends Error {
   code: string;
@@ -76,6 +77,7 @@ export function listRuns(filter: RunListFilter = {}): unknown[] {
 }
 
 export interface TaskMonitorView {
+  deleted?: { batchId: string; purgedAt: string; testType: string | null } | null;
   task: Record<string, unknown>;
   meta: Record<string, unknown>;
   nodePath: string;
@@ -123,7 +125,35 @@ export function getTaskMonitor(taskNo: string, testTypeRaw?: string): TaskMonito
   const meta = db.prepare('SELECT * FROM test_task_meta WHERE task_id = ?').get(task.id) as
     | (Record<string, unknown> & { test_type: string; node_id: string | null; map_id: string | null })
     | undefined;
-  if (!meta) throw new TestMonitorError('TEST_404_TEST_TASK', 404, `任务 ${taskNo} 不是测试任务（缺少 test_task_meta）`);
+  if (!meta) {
+    // T06485 / L-03：purge 后 meta 已删，但批次审计仍保留任务清单 → 返回 deleted 占位，不报 404 死链。
+    const deleted = purgedAssetOfTask(task.id, task.project_id);
+    if (deleted) {
+      const projectName = String((db.prepare('SELECT name FROM projects WHERE id = ?').get(task.project_id) as { name?: string } | undefined)?.name ?? '');
+      return {
+        deleted,
+        task: {
+          id: task.id,
+          task_no: task.task_no,
+          title: task.title,
+          status: task.status,
+          project_id: task.project_id,
+          project_name: projectName,
+          tags: [],
+        },
+        meta: { test_type: deleted.testType ?? testType, granularity: '', health: 'stale', quality_gate_passed: 0 },
+        nodePath: '',
+        map: null,
+        runs: [],
+        latestRun: null,
+        kpis: { passRate: null, assertionsTotal: 0, assertionsFailed: 0, optimizeRounds: 0, avgDurationMs: null, tokens: 0, cost: 0, firstPass: null },
+        issues: [],
+        regressions: [],
+        live: false,
+      };
+    }
+    throw new TestMonitorError('TEST_404_TEST_TASK', 404, `任务 ${taskNo} 不是测试任务（缺少 test_task_meta）`);
+  }
   if (meta.test_type !== testType) {
     throw new TestMonitorError('TEST_404_TEST_TYPE_MISMATCH', 404, `任务 ${taskNo} 测试类型为 ${meta.test_type}，请求 ${testType}`);
   }

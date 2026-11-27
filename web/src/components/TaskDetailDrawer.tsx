@@ -12,6 +12,7 @@ import { DispatchMenu } from './DispatchMenu'; // T06252：任务详情手动派
 import { DispatchRecent } from './DispatchRecent'; // T06267：最近派发审计回显
 import { MarkdownContent } from '../ui/Markdown';
 import { openTestDeepLink } from '../ui/testDeepLink'; // T06484（十一期 M2.4 续1）：任务详情「测试运行」区块跳专属监控
+import { useTestRefresh } from '../ui/testEvents'; // T06485：任务详情测试区块订阅 test:runs / test:archive
 import { ResultDiffPanel } from '../ui/ResultDiff'; // T01607：结果历史 diff/回滚——与行内共用同一组件
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
 import { SlideOver } from './SlideOver';
@@ -128,11 +129,14 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
   const [tab, setTab] = useState<TaskDetailTab>(initialTab ?? 'desc');
   // T06484（M2.4 续1 / AC-13）：测试任务详情内嵌「测试运行」区块；非测试任务 404 时静默隐藏。
   const [testMonitor, setTestMonitor] = useState<{
+    deleted?: { batchId: string; purgedAt: string; testType: string | null } | null;
     nodePath: string;
     map: { version: string; status: string } | null;
     runs: Array<{ id: string; status: string; progress?: number; created_at?: string }>;
     latestRun: { id: string; status: string; progress?: number } | null;
   } | null>(null);
+  const [testTick, setTestTick] = useState(0);
+  useTestRefresh(() => setTestTick((n) => n + 1), { kinds: ['test:runs', 'test:archive'] });
   useEffect(() => {
     let alive = true;
     setTestMonitor(null);
@@ -142,7 +146,7 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
       .then((r) => { if (alive) setTestMonitor(r?.data ?? null); })
       .catch(() => { if (alive) setTestMonitor(null); });
     return () => { alive = false; };
-  }, [task]);
+  }, [task, testTick]);
   const [dispatchRefresh, setDispatchRefresh] = useState(0);
   const [editing, setEditing] = useState<null | 'desc' | 'result'>(null);
   const [busy, setBusy] = useState(false);
@@ -402,12 +406,20 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
           <div data-t06484="test-block" style={{ marginTop: 14, padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--fs-s)' }}>
               <strong>测试运行</strong>
-              {testMonitor.map ? <span style={{ color: testMonitor.map.status === 'active' ? 'var(--accent)' : '#b26a00' }}>地图 v{testMonitor.map.version}</span> : null}
-              <span style={{ color: 'var(--text-muted)' }}>节点：{testMonitor.nodePath || '—'}</span>
-              <span>共 {testMonitor.runs.length} 次运行</span>
-              {testMonitor.latestRun ? <span>最近：{testMonitor.latestRun.status}{testMonitor.latestRun.progress != null ? ` ${testMonitor.latestRun.progress}%` : ''}</span> : <span style={{ color: 'var(--text-muted)' }}>尚未运行</span>}
+              {testMonitor.deleted ? (
+                <span data-t06485="deleted" style={{ color: '#b26a00' }}>
+                  测试资产已删除（批次 {testMonitor.deleted.batchId}，{testMonitor.deleted.purgedAt ? new Date(testMonitor.deleted.purgedAt).toLocaleString() : '时间未知'}，类型 {testMonitor.deleted.testType ?? 'unknown'}）
+                </span>
+              ) : (
+                <>
+                  {testMonitor.map ? <span style={{ color: testMonitor.map.status === 'active' ? 'var(--accent)' : '#b26a00' }}>地图 v{testMonitor.map.version}</span> : null}
+                  <span style={{ color: 'var(--text-muted)' }}>节点：{testMonitor.nodePath || '—'}</span>
+                  <span>共 {testMonitor.runs.length} 次运行</span>
+                  {testMonitor.latestRun ? <span>最近：{testMonitor.latestRun.status}{testMonitor.latestRun.progress != null ? ` ${testMonitor.latestRun.progress}%` : ''}</span> : <span style={{ color: 'var(--text-muted)' }}>尚未运行</span>}
+                </>
+              )}
             </div>
-            {task.task_no ? (
+            {task.task_no && !testMonitor.deleted ? (
               <button
                 type="button"
                 onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: task.task_no! })}

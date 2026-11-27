@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { writeTestAudit } from './TestMapService';
-import { emitTestChange } from './TestProtocolService';
+import { emitLifecycleEvents } from './TestLinkageService'; // T06485（M2.5）：生命周期事件按 ui/performance 分类型广播
 
 export type BatchState = 'active' | 'snapshotted' | 'archived' | 'purged';
 
@@ -178,7 +178,7 @@ export function snapshotProject(projectId: string, actor = 'history'): BatchRow 
     staleProductMaps: staled,
     stats: JSON.parse(batch.stats_json),
   }, actor);
-  emitTestChange('archive', 'ui', { kind: 'batch', id: batch.id }, { dimension: 'project', projectId });
+  emitLifecycleEvents('snapshot', projectId, batch.id);
   return batch;
 }
 
@@ -187,7 +187,7 @@ export function restoreProject(projectId: string, actor = 'history'): BatchRow {
   const batch = upsertBatch(projectId, 'active', { restored_at: now(), purged_at: null });
   const staled = staleProductMaps(projectId);
   writeTestAudit('ui', 'test.batch.restore', 'archive-batch', batch.id, { projectId, staleProductMaps: staled }, actor);
-  emitTestChange('archive', 'ui', { kind: 'batch', id: batch.id }, { dimension: 'project', projectId });
+  emitLifecycleEvents('restore', projectId, batch.id);
   return batch;
 }
 
@@ -197,7 +197,7 @@ export function archiveProject(projectId: string, actor = 'history'): BatchRow {
   const blocked = blockActiveRuns(projectId, 'PROJECT_ARCHIVED');
   const staled = staleProductMaps(projectId);
   writeTestAudit('ui', 'test.batch.archive', 'archive-batch', batch.id, { projectId, blockedRuns: blocked, staleProductMaps: staled }, actor);
-  emitTestChange('archive', 'ui', { kind: 'batch', id: batch.id }, { dimension: 'project', projectId });
+  emitLifecycleEvents('archive', projectId, batch.id);
   return batch;
 }
 
@@ -318,10 +318,23 @@ export function purgeBatch(batchId: string, actor = 'archive'): {
   const projectId = preview.projectId;
   const deleted = { ...preview.delete };
 
+  let purgedMapIds: string[] = [];
+  let purgedDraftIds: string[] = [];
   const tx = db.transaction(() => {
-    const taskIds = (
-      db.prepare('SELECT id FROM tasks WHERE project_id = ?').all(projectId) as Array<{ id: string }>
-    ).map((r) => r.id);
+    const taskRows = db
+      .prepare(
+        `SELECT t.id, m.test_type FROM tasks t LEFT JOIN test_task_meta m ON m.task_id = t.id WHERE t.project_id = ?`,
+      )
+      .all(projectId) as Array<{ id: string; test_type: TestType | null }>;
+    const taskIds = taskRows.map((r) => r.id);
+    const purgedTaskTypes: Record<string, string> = {};
+    for (const r of taskRows) if (r.test_type) purgedTaskTypes[r.id] = r.test_type;
+    const mapIds = (db.prepare("SELECT id FROM test_maps WHERE project_id = ? AND map_scope = 'project'").all(projectId) as Array<{ id: string }>)
+      .map((r) => r.id);
+    const draftIds = (db.prepare('SELECT id FROM test_drafts WHERE map_id IN (SELECT id FROM test_maps WHERE project_id = ?)').all(projectId) as Array<{ id: string }>)
+      .map((r) => r.id);
+    purgedMapIds = mapIds;
+    purgedDraftIds = draftIds;
 
     db.prepare('DELETE FROM test_runs WHERE project_id = ?').run(projectId);
     db.prepare("DELETE FROM test_maps WHERE project_id = ? AND map_scope = 'project'").run(projectId);
@@ -337,11 +350,18 @@ export function purgeBatch(batchId: string, actor = 'archive'): {
     const ts = now();
     db.prepare(
       `UPDATE test_archive_batches SET state='purged', purged_at=?, stats_json=?, updated_at=? WHERE id=?`,
-    ).run(ts, JSON.stringify({ overall: deleted, purged_at: ts, previous: preview.delete }), ts, batchId);
-    writeTestAudit('ui', 'test.batch.purge', 'archive-batch', batchId, { projectId, counts: deleted, kept: preview.keep }, actor);
+    ).run(
+      ts,
+      JSON.stringify({ overall: deleted, purged_at: ts, previous: preview.delete, purged_task_ids: taskIds, purged_task_types: purgedTaskTypes }),
+      ts,
+      batchId,
+    );
+    writeTestAudit('ui', 'test.batch.purge', 'archive-batch', batchId, { projectId, counts: deleted, kept: preview.keep, taskIds }, actor);
   });
   tx.immediate();
-  emitTestChange('archive', 'ui', { kind: 'batch', id: batchId }, { dimension: 'project', projectId });
+  // T06485：事务提交后广播（禁止事务内发），供测试四页/任务详情自动降级刷新。
+  emitLifecycleEvents('purge', projectId, batchId, { mapIds: purgedMapIds, draftIds: purgedDraftIds });
   return { ok: true, alreadyPurged: false, batchId, counts: deleted };
 }
+
 

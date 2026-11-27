@@ -7,6 +7,7 @@ import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle } from 'luc
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, openTestDeepLink } from '../../ui/testDeepLink';
 import { useActiveScope } from '../../ui/activeScope';
+import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 
 interface ResolvedScope {
   dimension: 'project' | 'product';
@@ -23,6 +24,8 @@ interface ResolvedScope {
 function TestScopeBanner() {
   const [scope] = useActiveScope();
   const [resolved, setResolved] = useState<ResolvedScope | null>(null);
+  const [tick, setTick] = useState(0);
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:archive'] });
   useEffect(() => {
     let alive = true;
     const q = new URLSearchParams({ dimension: scope.dimension, testType: 'ui' });
@@ -32,7 +35,7 @@ function TestScopeBanner() {
       .then((r) => { if (alive) setResolved(r?.data ?? null); })
       .catch(() => { if (alive) setResolved(null); });
     return () => { alive = false; };
-  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey]);
+  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey, tick]);
 
   const label = resolved?.aggregate
     ? (scope.dimension === 'product' ? '全部产品' : '全部项目')
@@ -103,18 +106,115 @@ export function TestMapPage() {
   );
 }
 
+interface DraftRow {
+  id: string;
+  name: string;
+  status: string;
+  version?: string;
+  item_count: number;
+  selected_count: number;
+}
+
+interface DraftItem {
+  id: string;
+  title: string;
+  node_path: string;
+  priority: string;
+  status: 'pending' | 'approved' | 'rejected' | 'skipped' | 'task_created' | 'failed';
+  selected: number;
+  dedupe_key: string;
+}
+
 export function TestTasksPage() {
-  const [count, setCount] = useState<number | null>(null);
+  const [drafts, setDrafts] = useState<DraftRow[]>([]);
+  const [activeId, setActiveId] = useState('');
+  const [items, setItems] = useState<DraftItem[]>([]);
+  const [tick, setTick] = useState(0);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:drafts', 'test:maps', 'test:archive'] });
+
   useEffect(() => {
-    void api.get<{ data: unknown[] }>('/test/drafts?testType=ui')
-      .then((r) => setCount(Array.isArray(r?.data) ? r.data.length : 0))
-      .catch(() => setCount(0));
-  }, []);
+    let alive = true;
+    void api.get<{ data: DraftRow[] }>('/test/drafts?testType=ui')
+      .then((r) => {
+        if (!alive) return;
+        const list = Array.isArray(r?.data) ? r.data : [];
+        setDrafts(list);
+        setActiveId((cur) => (cur && list.some((d) => d.id === cur) ? cur : (list[0]?.id ?? '')));
+      })
+      .catch(() => { if (alive) setDrafts([]); });
+    return () => { alive = false; };
+  }, [tick]);
+
+  useEffect(() => {
+    if (!activeId) { setItems([]); return; }
+    let alive = true;
+    void api.get<{ data: { draft: DraftRow; items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(activeId)}?testType=ui`)
+      .then((r) => { if (alive) setItems(Array.isArray(r?.data?.items) ? r.data.items : []); })
+      .catch(() => { if (alive) setItems([]); });
+    return () => { alive = false; };
+  }, [activeId, tick]);
+
+  const active = drafts.find((d) => d.id === activeId);
+  const toggle = async (item: DraftItem, selected: boolean) => {
+    if (!active) return;
+    setBusy(true);
+    try {
+      const r = await api.patch<{ data: { items: DraftItem[] } }>(`/test/drafts/${active.id}`, {
+        testType: 'ui',
+        items: [{ itemId: item.id, selected }],
+      });
+      setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
+      setMsg('');
+    } catch (e) {
+      setMsg(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+  const confirm = async () => {
+    if (!active) return;
+    setBusy(true);
+    try {
+      const r = await api.post<{ data: { createdCount: number; skippedCount: number; skipped: Array<{ reason: string }> } }>(
+        `/test/drafts/${active.id}/confirm`,
+        { testType: 'ui', actor: 'local' },
+      );
+      setMsg(`已创建 ${r.data.createdCount} 个任务${r.data.skippedCount ? `，跳过 ${r.data.skippedCount} 条（${r.data.skipped.map((s) => s.reason).join('；')}）` : ''}`);
+      setTick((n) => n + 1);
+    } catch (e) {
+      setMsg(`确认失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+
   return (
-    <PageShell title="测试任务" subtitle="拆分草稿、审查、确认、任务清单" icon={<ListChecks size={18} />}>
-      <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}>
-        <strong>待审草稿</strong>
-        <span style={{ color: 'var(--text-secondary)' }}>{count === null ? '加载中…' : `共 ${count} 份`}</span>
+    <PageShell title="测试任务" subtitle="拆分草稿、审查、确认、任务清单（事件到达后 300ms 内自动刷新）" icon={<ListChecks size={18} />}>
+      <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }} data-t06485="draft-bar">
+        <strong>草稿</strong>
+        <select value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+          {drafts.length === 0 ? <option value="">暂无草稿</option> : drafts.map((d) => <option key={d.id} value={d.id}>{`${d.name} · ${d.status} · ${d.selected_count}/${d.item_count}`}</option>)}
+        </select>
+        <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>共 {drafts.length} 份</span>
+        {active && ['draft', 'reviewing'].includes(active.status) ? (
+          <button disabled={busy} onClick={() => void confirm()} style={{ marginLeft: 'auto', padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }}>确认生成任务</button>
+        ) : null}
+      </div>
+      {msg ? <div style={{ ...card, color: msg.includes('失败') ? '#d92d20' : '#12a150', fontSize: 13 }} data-t06485="draft-msg">{msg}</div> : null}
+      <div style={card} data-t06485="draft-items">
+        {!active ? <Empty text="暂无草稿：先在地图页拆分生成草稿。" /> : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th style={{ width: 36 }}>选</th><th>标题</th><th>节点</th><th>优先级</th><th>状态</th></tr></thead>
+            <tbody>{items.map((it) => {
+              const editable = it.status === 'pending' && ['draft', 'reviewing'].includes(active.status);
+              return (
+                <tr key={it.id} data-item-status={it.status} style={{ borderTop: '1px solid var(--border)', opacity: editable ? 1 : 0.7 }}>
+                  <td><input type="checkbox" checked={Boolean(it.selected)} disabled={!editable || busy} onChange={(e) => void toggle(it, e.target.checked)} /></td>
+                  <td>{it.title}</td><td style={{ color: 'var(--text-secondary)' }}>{it.node_path}</td><td>{it.priority}</td>
+                  <td>{it.status === 'skipped' ? <span style={{ color: '#b26a00' }}>已存在，占用中</span> : it.status === 'pending' ? (editable ? '可确认' : '待确认') : it.status}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        )}
       </div>
     </PageShell>
   );
@@ -165,6 +265,8 @@ export function TestRunsPage() {
   const [filter, setFilter] = useState('');
   const [rows, setRows] = useState<RunRow[]>([]);
   const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:issues', 'test:archive', 'test:maps'] });
   useEffect(() => {
     let alive = true;
     const q = new URLSearchParams({ testType: 'ui' });
@@ -173,7 +275,7 @@ export function TestRunsPage() {
       .then((r) => { if (alive) setRows(Array.isArray(r?.data) ? r.data : []); })
       .catch((e) => { if (alive) { setRows([]); setError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
-  }, [filter]);
+  }, [filter, tick]);
   const tabs = [['', '全部'], ['running', '运行中'], ['queued', '排队'], ['passed', '通过'], ['failed', '失败']];
   return (
     <PageShell title="测试运行" subtitle="运行列表/看板；点击运行进入详情，点击任务标题进入专属监控" icon={<PlayCircle size={18} />}>
@@ -221,6 +323,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
 }
 
 interface MonitorView {
+  deleted?: { batchId: string; purgedAt: string; testType: string | null } | null;
   task: { task_no: string; title: string; status: string; project_name: string; tags: string[] };
   meta: { test_type: string; granularity: string; health: string; quality_gate_passed: number };
   nodePath: string;
@@ -238,6 +341,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   const [view, setView] = useState<MonitorView | null>(null);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:issues', 'test:archive'] });
   useEffect(() => {
     if (!no) return;
     let alive = true;
@@ -259,6 +363,19 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   if (!no) return <PageShell title="测试任务监控" subtitle="该任务全部运行、最新进度、KPI、缺陷与回归（深链页）" icon={<Gauge size={18} />}><Empty text="缺少 taskNo：请从任务详情「打开监控视图」进入。" /></PageShell>;
   if (error) return <PageShell title="测试任务监控" subtitle={no} icon={<Gauge size={18} />}><Empty text={`监控数据加载失败：${error}`} /></PageShell>;
   if (!view) return <PageShell title="测试任务监控" subtitle={no} icon={<Gauge size={18} />}><div style={card}>加载中…</div></PageShell>;
+  if (view.deleted) {
+    return (
+      <PageShell title={String(view.task.title)} subtitle={`${no} · 测试资产已删除`} icon={<Gauge size={18} />}>
+        <div style={card} data-t06485="deleted">
+          <strong>测试资产已删除</strong>
+          <div style={{ marginTop: 6, fontSize: 13, color: 'var(--text-secondary)' }}>
+            批次 {view.deleted.batchId} 已彻底删除（{view.deleted.purgedAt ? new Date(view.deleted.purgedAt).toLocaleString() : '时间未知'}，类型 {view.deleted.testType ?? 'unknown'}）。
+            任务本身保留，运行与报告不可再查询。
+          </div>
+        </div>
+      </PageShell>
+    );
+  }
 
   const k = view.kpis;
   const kpis: Array<[string, string, string]> = [

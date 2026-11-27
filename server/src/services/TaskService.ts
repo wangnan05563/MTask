@@ -20,6 +20,7 @@ import { WebhookService } from './WebhookService'; // T03196（PM-401）：任�
 import { alreadyMerged } from './derivedOrigin'; // T03637：派生单闭环判据（与 MCP/脚本归并共用一份标记口径）
 import { FieldService, type ProjectFieldView, type TaskFieldValueView } from './FieldService'; // T03231（PM-203②）：列表行带出项目自定义字段值；T03232 起筛选/排序共用字段定义
 import { scheduleMemoryExtract } from './MemoryService'; // T04143：结论变更异步触发记忆抽取（PRD MEM-201）
+import { releaseTaskTestAssets } from './TestLinkageService'; // T06485（十一期 M2.5）：任务 done/归档释放测试 dedupe 并发 test:drafts
 
 /** 批量 IN 查询的每批 id 数：SQLite 变量上限 999，留足余量并与图片批量查询（≤200）同量级 */
 const PLAN_LOOKUP_BATCH = 200;
@@ -746,6 +747,15 @@ function applyUpdateSideEffects(id: string, patch: TaskPatch, before: UpdateEven
   if (patch.status === 'done' && before && before.status !== 'done') TaskService.archiveDerivedIfClosed(id);
   // T01876：归档态变更同样要重算父进度（REST/MCP 单条归档走本方法，批量归档见 ArchiveService）
   if (patch.archived !== undefined) TaskService.recalcParentsOfChildren([id]);
+  // T06485（十一期 M2.5 / L-03）：测试任务 done 或归档 → 释放 dedupe + skipped 复位 + 广播 test:drafts。
+  // 挂 update() 唯一副作用出口即可覆盖 REST PATCH / MCP / 看板标记完成；函数幂等，重复 PATCH 不重复广播。
+  if ((patch.status === 'done' && before?.status !== 'done') || (patch.archived !== undefined && Number(patch.archived) === 1)) {
+    try {
+      releaseTaskTestAssets(id, 'task_closed');
+    } catch {
+      // 联动失败不阻断任务主写入；下一次 PATCH/审计可重放
+    }
+  }
 }
 
   /**
