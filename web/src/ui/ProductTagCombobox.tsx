@@ -28,6 +28,10 @@ export interface ProductTagComboboxProps {
   readonly ariaLabel?: string;
   readonly disabled?: boolean;
   readonly autoFocus?: boolean;
+  /** T06415：必填语义（aria-required），不启用浏览器原生 required，交由调用方统一校验与提示 */
+  readonly required?: boolean;
+  /** T06415：字段级校验失败时标红并声明 aria-invalid */
+  readonly invalid?: boolean;
   readonly maxVisible?: number;
 }
 
@@ -42,6 +46,8 @@ export function ProductTagCombobox({
   ariaLabel = '产品标签',
   disabled = false,
   autoFocus = false,
+  required = false,
+  invalid = false,
   maxVisible = DEFAULT_MAX_VISIBLE,
 }: ProductTagComboboxProps) {
   const autoId = useId();
@@ -204,6 +210,8 @@ export function ProductTagCombobox({
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           aria-label={ariaLabel}
+          aria-required={required || undefined}
+          aria-invalid={invalid || undefined}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={open}
@@ -212,6 +220,7 @@ export function ProductTagCombobox({
           autoFocus={autoFocus}
           autoComplete="off"
           disabled={disabled}
+          style={invalid ? { borderColor: 'var(--danger)' } : undefined}
         />
         <ChevronDown size={13} className="mt-product-tag-combobox__chevron" aria-hidden="true" />
       </div>

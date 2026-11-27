@@ -129,7 +129,7 @@ export function WorkspaceSelect({ project, onBind, flash, variant = 'trigger' }:
         {filtered.length === 0
           ? <div style={{ padding: '8px 6px', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{history.length === 0 ? '暂无使用记录 — 选择或新建一个文件夹' : '无匹配的历史工作空间'}</div>
           : filtered.map((h) => (
-            <button key={h} aria-pressed={h === bound} onClick={() => void bind(h)} disabled={busy}
+            <button type="button" key={h} aria-pressed={h === bound} onClick={() => void bind(h)} disabled={busy}
               title={h}
               style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 6, padding: '5px 6px', fontSize: 'var(--fs-s)', border: 'none', borderRadius: 5, cursor: 'pointer', textAlign: 'left', background: h === bound ? 'var(--accent-soft)' : 'transparent', color: h === bound ? 'var(--accent)' : 'var(--text)' }}>
               <Folder size={13} style={{ flexShrink: 0, color: h === bound ? 'var(--accent)' : 'var(--text-muted)' }} />
@@ -139,11 +139,11 @@ export function WorkspaceSelect({ project, onBind, flash, variant = 'trigger' }:
       </div>
       <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0' }} />
       {/* 新建工作空间 / 打开本地文件夹 */}
-      <button onClick={() => void createWorkspace()} disabled={busy}
+      <button type="button" onClick={() => void createWorkspace()} disabled={busy}
         style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 6, padding: '6px', fontSize: 'var(--fs-s)', border: 'none', borderRadius: 5, cursor: 'pointer', textAlign: 'left', background: 'transparent', color: 'var(--text)' }}>
         <Plus size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} /> 新建工作空间
       </button>
-      <button onClick={pickLocalFolder} disabled={busy}
+      <button type="button" onClick={pickLocalFolder} disabled={busy}
         style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 6, padding: '6px', fontSize: 'var(--fs-s)', border: 'none', borderRadius: 5, cursor: 'pointer', textAlign: 'left', background: 'transparent', color: 'var(--text)' }}>
         <FolderOpen size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} /> 打开本地文件夹
       </button>
@@ -157,7 +157,7 @@ export function WorkspaceSelect({ project, onBind, flash, variant = 'trigger' }:
     <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex' }}>
       {/* 无框触发按钮：对齐任务菜单工具栏字号/图标尺寸，仅悬浮变色区分可点击。
           T02952：maxWidth 220 固定宽度 + 省略号截断（不挤压右侧控件）；完整路径改由悬浮 Popover 展开 */}
-      <button onClick={() => { if (!open) { void loadHistory(); } setOpen((o) => !o); }} aria-haspopup="listbox" aria-expanded={open}
+      <button type="button" onClick={() => { if (!open) { void loadHistory(); } setOpen((o) => !o); }} aria-haspopup="listbox" aria-expanded={open}
         onMouseEnter={() => bound && setHoverPop(true)} onMouseLeave={() => setHoverPop(false)}
         onFocus={() => bound && setHoverPop(true)} onBlur={() => setHoverPop(false)}
         title={bound ? '点击切换工作空间 — 悬浮展开完整路径' : '选择工作空间 — 绑定项目上下文根路径，AI 功能以此路径加载上下文'}

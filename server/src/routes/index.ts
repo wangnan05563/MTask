@@ -182,7 +182,9 @@ api.get('/projects', (req, res) => {
 
 api.post('/projects', (req, res) => {
   const body = req.body ?? {};
-  const { name, description = '', timezone = '' } = body;
+  // T06415：新建项目允许一次提交工作空间与产品标签，前端表单据此在创建前完成必填校验；
+  // 两个字段仍保持可选（旧客户端/自动化脚本按 name 创建后再 PATCH 的路径不受影响）。
+  const { name, description = '', timezone = '', workspacePath } = body;
   if (!name || typeof name !== 'string') return res.status(400).json({ error: 'name 必填' });
   // T04132（PRD MEM-101②）：产品标签写入闭环——接受 product_key（PRD 字面）与 productKey（前端 camelCase 别名），
   // 归一化后落库；非字符串类型直接 400，避免静默转换把隔离边界写成 '[object Object]'。
@@ -191,6 +193,9 @@ api.post('/projects', (req, res) => {
   // T03268（PRD 4.2）：项目级时区可配——空串＝跟随系统
   const tz = typeof timezone === 'string' ? timezone.trim() : '';
   if (tz && !isValidTimeZone(tz)) return res.status(400).json({ error: `时区非法：${tz}（需 IANA 时区名，如 Asia/Shanghai）` });
+  // T06415：与 PATCH 共用同一套绝对路径/存在性校验，避免创建通道绕过工作空间约束。
+  const ws = normalizeWorkspacePath(workspacePath);
+  if (ws.error) return res.status(400).json({ error: ws.error });
   // T00589 二轮：项目名全局唯一——**含历史资产快照中的项目名**与已归档项目（避免与沉淀快照重名混淆）
   // T02943：查重判据收口到 findProjectNameOwners——本通道原来只查精确同名，于是 `wiki三期` 与
   // `Wiki三期` 可以并存，而按名解析（精确→CI 回落）只会撞上其中一行；CI 口径与解析侧必须一致，
@@ -198,8 +203,9 @@ api.post('/projects', (req, res) => {
   const owners = findProjectNameOwners(name);
   if (owners.length > 0) return res.status(400).json({ error: projectNameConflictError(name, owners) });
   const id = uuid();
-  getDb().prepare('INSERT INTO projects (id, name, description, timezone, product_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, name, description, tz, pk.value, now(), now());
+  getDb().prepare('INSERT INTO projects (id, name, description, timezone, product_key, workspace_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, name, description, tz, pk.value, ws.path, now(), now());
+  if (ws.path) recordWorkspaceHistory(ws.path);
   cacheClear('projects'); // 新建项目后列表缓存失效，立即可见
   res.status(201).json(getDb().prepare('SELECT * FROM projects WHERE id = ?').get(id));
 });
@@ -301,19 +307,27 @@ api.post('/projects/reorder', (req, res) => {
   res.json({ ok: true, reordered: valid.length });
 });
 
+/** T00771 / T06415：工作空间路径校验单源——创建与编辑共用绝对路径、目录存在性判据；空串表示未绑定 */
+function normalizeWorkspacePath(workspacePath: unknown): { path: string; error: string | null } {
+  const wp = typeof workspacePath === 'string' ? workspacePath.trim() : '';
+  if (!wp) return { path: '', error: null };
+  if (!/^[a-zA-Z]:[\\/]/.test(wp) && !wp.startsWith('/')) {
+    return { path: wp, error: `工作空间路径须为绝对路径（收到：${wp}）` };
+  }
+  if (!existsSync(wp) || !statSync(wp).isDirectory()) {
+    return { path: wp, error: `工作空间路径不存在或不是文件夹：${wp}` };
+  }
+  return { path: wp, error: null };
+}
+
 /** T00771：工作空间路径绑定校验——返回错误信息（null 表示通过）；通过时写入 sets/values 并记录历史 */
 function applyWorkspacePath(workspacePath: unknown, sets: string[], values: unknown[]): string | null {
   if (workspacePath === undefined) return null;
-  const wp = typeof workspacePath === 'string' ? workspacePath.trim() : '';
-  if (wp) {
-    if (!/^[a-zA-Z]:[\\/]/.test(wp) && !wp.startsWith('/')) {
-      return `工作空间路径须为绝对路径（收到：${wp}）`;
-    }
-    if (!existsSync(wp) || !statSync(wp).isDirectory()) {
-      return `工作空间路径不存在或不是文件夹：${wp}`;
-    }
-    sets.push('workspace_path = ?'); values.push(wp);
-    recordWorkspaceHistory(wp);
+  const ws = normalizeWorkspacePath(workspacePath);
+  if (ws.error) return ws.error;
+  if (ws.path) {
+    sets.push('workspace_path = ?'); values.push(ws.path);
+    recordWorkspaceHistory(ws.path);
     return null;
   }
   sets.push("workspace_path = ''"); // 空串 = 解绑（字面量无占位符，不入 values）

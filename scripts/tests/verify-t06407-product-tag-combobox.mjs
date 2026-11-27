@@ -16,6 +16,7 @@ const must = (label, ok, detail = '') => {
 
 const combo = read('web/src/ui/ProductTagCombobox.tsx');
 const tasks = read('web/src/pages/TasksPage.tsx');
+const newProject = read('web/src/ui/NewProjectDialog.tsx'); // T06415：新项目表单从 TasksPage 抽为独立组件
 const dialogs = read('web/src/ui/dialogs.tsx');
 const css = read('web/src/ui/components.css');
 const workspace = read('web/src/ui/WorkspaceSelect.tsx');
@@ -27,7 +28,7 @@ must('combobox 大小写/trim 归一化判重', /normalized\(option\)\s*===\s*qu
 must('combobox 无完全匹配时才显示创建入口', /showCreate\s*=\s*Boolean\(onCreate\s*&&\s*trimmed\s*&&\s*!exactMatch\)/s.test(combo));
 must('combobox 创建失败保留下拉并提示', /创建「\$\{trimmed\}」失败，请重试/.test(combo) && /setError/.test(combo));
 must('TasksPage 产品标签已移除原生 datalist', !/product-key-options/.test(tasks));
-must('TasksPage 新项目弹窗消费 combobox', /<ProductTagCombobox[\s\S]{0,160}inputId="new-project-product-key"/.test(tasks));
+must('新项目弹窗消费 combobox', /<ProductTagCombobox[\s\S]{0,160}inputId="new-project-product-key"/.test(newProject));
 must('TasksPage 已有项目入口走 askProductTag 并保存', /askProductTag\(\{/.test(tasks) && /onSave:\s*\(next\)\s*=>\s*saveProductKey/.test(tasks));
 must('saveProductKey 返回 boolean 供失败分支使用', /async function saveProductKey[^\n]*Promise<boolean>/.test(tasks) && /catch[^]*?return false;/.test(tasks));
 must('askProductTag 存在且暴露 onSave', /export function askProductTag/.test(dialogs) && /onSave\?: \(value: string\) => Promise<boolean>/.test(dialogs));

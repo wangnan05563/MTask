@@ -23,6 +23,8 @@
     "verify:t06325-ui": "node scripts/tests/verify-t06325-ui.mjs",
     "verify:t06414": "node scripts/tests/run-tsx-abi.mjs scripts/tests/verify-t06414-doubao-cli.mts",
     "verify:t06414-ui": "node scripts/tests/verify-t06414-ui.mjs",
+    "verify:t06415": "node scripts/tests/verify-t06415-new-project-required.mjs",
+    "verify:t06415-ui": "node scripts/tests/verify-t06415-new-project-required-ui.mjs",
     "verify:t06309": "node scripts/tests/run-esbuild-gate.mjs scripts/tests/verify-t06309-global-error.mts",
     "verify:t06309-ui": "node scripts/tests/verify-t06309-ui.mjs",
     "verify:t06310": "node scripts/tests/verify-t06310-a11y.mjs",

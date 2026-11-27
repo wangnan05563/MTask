@@ -6,7 +6,7 @@ import { ResultDiffPanel } from '../ui/ResultDiff'; // T01072-FR1.9：结果历�
 import { beautifyStore } from '../stores/beautifyStore';
 import { OPTIMIZE_SCOPE_TASKS, busyScope, optimizeStore, runOptimize, useOptimizeStore } from '../stores/optimizeStore'; // T03684：提示词优化运行态切页保持
 import { askConfirm, askInput, askProductTag } from '../ui/dialogs';
-import { ProductTagCombobox } from '../ui/ProductTagCombobox';
+import { NewProjectDialog, type NewProjectInput } from '../ui/NewProjectDialog'; // T06415：新建项目必填表单（名称/工作空间/产品标签）
 import { MarkdownContent } from '../ui/Markdown';
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
 import { TaskDetailDrawer, type TaskDetailTab, type TaskPatch } from '../components/TaskDetailDrawer'; // T01562：真抽屉详情
@@ -888,8 +888,7 @@ const TaskListWindow = forwardRef<TaskListHandle, TaskListWindowProps>(function 
 export function TasksPage() {
   // 新建任务表单字段：跨切换会话持久化，录入一半切页后可续写
   const [newTitle, setNewTitle] = useSessionState('tasks.new.title', '');
-  const [wsPickForNew, setWsPickForNew] = useState<Project | null>(null); // T00771：新建项目后的工作空间绑定弹窗（可跳过）
-  const [pkDraft, setPkDraft] = useState(''); // T04133：弹窗内的产品标签草稿（回显 + 保存）
+  const [newProjectOpen, setNewProjectOpen] = useState(false); // T06415：新建项目必填表单（创建前统一收集名称/工作空间/产品标签）
   const [newPriority, setNewPriority] = useSessionState<string>('tasks.new.priority', 'normal');
   const [newDescOpen, setNewDescOpen] = useSessionState('tasks.new.descOpen', false);
   const [newDesc, setNewDesc] = useSessionState('tasks.new.desc', '');
@@ -2069,24 +2068,22 @@ export function TasksPage() {
   // 工具下拉展开期间监听全局焦点移出：内部元素间切换时 relatedTarget 仍在容器内不收起，移出容器才收起。
   // 挂在 document 上而非容器 div，可避免为挂 onBlur 而给非交互容器加 tabIndex/role
 
-  async function createProject() {
-    const name = await askInput({ title: '新项目名称', placeholder: '请输入项目名称' });
-    if (!name) return;
-    let created: Project | undefined;
-    try {
-      created = await api.post<Project>('/projects', { name });
-    } catch (e) {
-      // T02481：重名（含历史资产/归档区占用）后端会回 400，以前这里没有 catch，
-      // 点击后既不建项目也不提示，看起来像按钮没反应。与改名/删除保持一致，把原文提示出来。
-      return flash(e instanceof Error ? e.message : String(e), 'error');
-    }
+  /** T06415：打开新建项目必填表单——不再先建项目再补绑，取消不会留下半成品项目 */
+  function createProject() {
+    setNewProjectOpen(true);
+  }
+
+  /** T06415：表单通过前端必填校验后提交；服务端再校验工作空间绝对路径与产品标签归一化。 */
+  async function submitNewProject(input: NewProjectInput) {
+    const created = await api.post<Project>('/projects', {
+      name: input.name,
+      workspacePath: input.workspacePath,
+      productKey: input.productKey,
+    });
+    setNewProjectOpen(false);
     setActiveProject('');
     void loadProjects();
-    // T00771：新建项目后顺带弹出工作空间绑定（可跳过）——建立项目名与工作空间路径的绑定关系
-    if (created?.id) {
-      setPkDraft(created.product_key ?? ''); // T04133：弹窗回显当前产品标签
-      setWsPickForNew(created);
-    }
+    flash(`已创建项目「${created?.name ?? input.name}」并绑定工作空间与产品标签`);
   }
 
   /** T00771：绑定工作空间到项目（PATCH + 本地状态同步，项目切换时下拉条自动联动回显） */
@@ -2103,7 +2100,6 @@ export function TasksPage() {
       const updated = await api.patch<Project>(`/projects/${projectId}`, { productKey: raw });
       const value = updated?.product_key ?? raw.trim().toLowerCase();
       patchProject(projectId, { product_key: value });
-      setPkDraft(value);
       flash(value ? `产品标签已设为 ${value}` : '已清空产品标签');
       return true;
     } catch (e) {
@@ -6072,59 +6068,6 @@ export function TasksPage() {
     );
   }
 
-  /** T00771：新建项目后的工作空间绑定弹窗——内嵌同款选择面板（历史/新建/打开本地文件夹），可跳过 */
-  function renderWsPickDialog() {
-    if (!wsPickForNew) return null;
-    return (
-      <dialog open
-        aria-label="绑定工作空间"
-        style={{ position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '18vh 0 0', width: '100vw', height: '100vh', maxWidth: 'none', maxHeight: 'none', margin: 0, border: 0, boxSizing: 'border-box', overflowY: 'auto' }}>
-        <div
-          style={{ width: 300, background: 'var(--card-bg)', color: 'var(--text)', border: '1px solid var(--border-strong)', borderRadius: 10, boxShadow: '0 12px 40px rgba(0,0,0,.25)', padding: 12 }}>
-          <div style={{ fontSize: 'var(--fs-m)', fontWeight: 600, marginBottom: 2 }}>为「{wsPickForNew.name}」选择工作空间</div>
-          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 8 }}>工作空间是项目的上下文根路径，AI 功能将以此路径加载上下文；可跳过稍后在任务菜单绑定。</div>
-          <div style={{ position: 'relative' }}>
-            <WorkspaceSelect
-              variant="bare"
-              project={wsPickForNew}
-              onBind={async (path) => {
-                await bindWorkspace(wsPickForNew.id, path);
-                // T04133：绑定工作空间时一并保存产品标签草稿，避免输入随弹窗关闭丢失
-                if (pkDraft.trim().toLowerCase() !== (wsPickForNew.product_key ?? '')) await saveProductKey(wsPickForNew.id, pkDraft);
-                setWsPickForNew(null);
-              }}
-              flash={flash}
-            />
-          </div>
-          {/* T04133（PRD MEM-101③ / MEM-501）：产品标签栏——T06407 改为带下拉/快速创建的 combobox */}
-          <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-strong)' }}>
-            <label htmlFor="new-project-product-key" style={{ display: 'block', fontSize: 'var(--fs-s)', marginBottom: 4 }}>产品标签（可选，留空＝未绑定产品）</label>
-            <ProductTagCombobox
-              inputId="new-project-product-key"
-              value={pkDraft}
-              options={productKeyOptions}
-              onChange={setPkDraft}
-              onCreate={(value) => saveProductKey(wsPickForNew.id, value)}
-              placeholder="如：wiki / mtask"
-              ariaLabel="产品标签"
-            />
-            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
-              聚焦查看已有标签；输入无完全匹配时可创建新标签并绑定当前项目。
-            </div>
-            <button onClick={() => void saveProductKey(wsPickForNew.id, pkDraft)}
-              style={{ marginTop: 6, width: '100%', fontSize: 'var(--fs-s)', padding: '5px 0', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'transparent', color: 'var(--text)', cursor: 'pointer' }}>
-              <Save size={12} style={{ verticalAlign: -2, marginRight: 4 }} />保存产品标签
-            </button>
-          </div>
-          <button onClick={() => setWsPickForNew(null)}
-            style={{ marginTop: 8, width: '100%', fontSize: 'var(--fs-s)', padding: '5px 0', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}>
-            跳过，稍后绑定
-          </button>
-        </div>
-      </dialog>
-    );
-  }
-
   /** 八期 §3.1.5：未回写「手动关联」逐条补录队列——一次只弹一个任务的取数窗，确认即写入 task_git_links(source='manual') */
   function renderManualGitLinkQueue() {
     if (gitLinkQueue.length === 0) return null;
@@ -6249,8 +6192,15 @@ export function TasksPage() {
         description="统一查看待办、已完成与搁置任务；列表、看板、表格与日历共用同一套筛选和任务集。"
       />
       {renderToolbar()}
-      {/* T00771：新建项目后的工作空间绑定弹窗——见 renderWsPickDialog */}
-      {renderWsPickDialog()}
+      {/* T06415：新建项目必填表单——名称/工作空间/产品标签在创建前统一校验，取消不产生半成品项目 */}
+      {newProjectOpen && (
+        <NewProjectDialog
+          productKeyOptions={productKeyOptions}
+          onSubmit={submitNewProject}
+          onCancel={() => setNewProjectOpen(false)}
+          flash={flash}
+        />
+      )}
       {renderNewTaskForm()}
       {renderTaskLists()}
       {renderLoadMore()}
