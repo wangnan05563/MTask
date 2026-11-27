@@ -73,6 +73,18 @@ function Empty({ text }: { text: string }) {
 }
 
 export function TestDashboardPage() {
+  const [scope] = useActiveScope();
+  const [feedback, setFeedback] = useState<{ totalRejects: number; falsePositive: number; falsePositiveRate: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const q = new URLSearchParams({ testType: 'ui' });
+    if (scope.dimension === 'project' && scope.lastProjectId) q.set('projectId', scope.lastProjectId);
+    void api.get<{ data: { totalRejects: number; falsePositive: number; falsePositiveRate: number } }>(`/test/incremental/stats?${q.toString()}`)
+      .then((r) => { if (alive) setFeedback(r?.data ?? null); })
+      .catch(() => { if (alive) setFeedback(null); });
+    return () => { alive = false; };
+  }, [scope.dimension, scope.lastProjectId]);
+  const fpRate = feedback?.falsePositiveRate === undefined ? '—' : `${(feedback.falsePositiveRate * 100).toFixed(1)}%`;
   return (
     <PageShell title="测试看板" subtitle="覆盖率、通过率、趋势、Top 失败与成本（M2.2 起接入真实聚合）" icon={<FlaskConical size={18} />}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
@@ -82,6 +94,11 @@ export function TestDashboardPage() {
             <div style={{ fontSize: 24, fontWeight: 700, marginTop: 6 }}>—</div>
           </div>
         ))}
+        <div style={card} data-t06495="incremental-fp">
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>增量误报率</div>
+          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 6 }}>{fpRate}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>{`误报 ${feedback?.falsePositive ?? 0} / 驳回 ${feedback?.totalRejects ?? 0}`}</div>
+        </div>
       </div>
       <div style={{ marginTop: 14 }}>
         <Empty text="暂无看板数据：先发布测试地图并生成运行。" />
@@ -305,6 +322,18 @@ interface DraftItem {
   dedupe_key: string;
 }
 
+interface TestMapRow { id: string; version: string; status: string; is_active: number; node_count?: number }
+interface IncrementalAnalysis {
+  available: boolean;
+  recommendation: 'full' | 'incremental';
+  reason: string;
+  affectedNodeIds?: string[];
+  affected?: Array<{ id: string; code: string; title: string; level: string; reasons?: string[] }>;
+  ratio?: number;
+  navChangedRatio?: number;
+  changedFiles?: string[];
+}
+
 export function TestTasksPage() {
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
   const [activeId, setActiveId] = useState('');
@@ -312,7 +341,29 @@ export function TestTasksPage() {
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [maps, setMaps] = useState<TestMapRow[]>([]);
+  const [mapId, setMapId] = useState('');
+  const [granularity, setGranularity] = useState<'menu' | 'page' | 'function'>('function');
+  const [coverageMode, setCoverageMode] = useState<'full' | 'incremental'>('full');
+  const [changedText, setChangedText] = useState('');
+  const [analysis, setAnalysis] = useState<IncrementalAnalysis | null>(null);
+  const [forceIncremental, setForceIncremental] = useState(false);
+  const [forceReason, setForceReason] = useState('');
+  const [rejectPick, setRejectPick] = useState<'误报' | '已覆盖' | '优先级低' | '其他'>('误报');
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:drafts', 'test:maps', 'test:archive'] });
+
+  useEffect(() => {
+    let alive = true;
+    void api.get<{ data: TestMapRow[] }>('/test/maps?testType=ui')
+      .then((r) => {
+        if (!alive) return;
+        const list = Array.isArray(r?.data) ? r.data : [];
+        setMaps(list);
+        setMapId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? '')));
+      })
+      .catch(() => { if (alive) setMaps([]); });
+    return () => { alive = false; };
+  }, [tick]);
 
   useEffect(() => {
     let alive = true;
@@ -337,6 +388,63 @@ export function TestTasksPage() {
   }, [activeId, tick]);
 
   const active = drafts.find((d) => d.id === activeId);
+  const changedFiles = (): string[] => {
+    const text = changedText.trim();
+    if (!text) return [];
+    if (text.startsWith('[')) {
+      try { return (JSON.parse(text) as unknown[]).map((x) => String(x)).filter(Boolean); } catch { return []; }
+    }
+    return text.split(/\r?\n|,/).map((x) => x.trim()).filter(Boolean);
+  };
+  const analyze = async () => {
+    if (!mapId) return;
+    setBusy(true);
+    setAnalysis(null);
+    try {
+      const r = await api.post<{ data: IncrementalAnalysis }>(`/test/maps/${encodeURIComponent(mapId)}/incremental/analyze`, {
+        testType: 'ui', changedFiles: changedFiles(),
+      });
+      setAnalysis(r?.data ?? null);
+      setMsg('');
+    } catch (e) {
+      setMsg(`增量分析失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+  const create = async () => {
+    if (!mapId) return;
+    setBusy(true);
+    try {
+      const r = await api.post<{ data: { draft: DraftRow; analysis?: IncrementalAnalysis } }>('/test/drafts', {
+        testType: 'ui', mapId, granularity, coverageMode,
+        ...(coverageMode === 'incremental' ? {
+          incremental: { changedFiles: changedFiles(), force: forceIncremental, reason: forceReason },
+        } : {}),
+      });
+      setMsg(`已生成草稿：${r.data.draft.name}（${r.data.draft.status}）`);
+      setAnalysis(r.data.analysis ?? analysis);
+      setActiveId(r.data.draft.id);
+      setTick((n) => n + 1);
+    } catch (e) {
+      setMsg(`生成失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+  const reject = async (item: DraftItem) => {
+    if (!active) return;
+    const reason = rejectPick === '其他'
+      ? (window.prompt('请输入驳回原因（必填）') ?? '').trim()
+      : rejectPick;
+    if (!reason) return;
+    setBusy(true);
+    try {
+      const r = await api.patch<{ data: { items: DraftItem[] } }>(`/test/drafts/${active.id}`, {
+        testType: 'ui', items: [{ itemId: item.id, rejected: true, rejectCode: rejectPick, rejectReason: reason }],
+      });
+      setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
+      setMsg(`已驳回：${item.title}（${rejectPick}）`);
+    } catch (e) {
+      setMsg(`驳回失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
   const toggle = async (item: DraftItem, selected: boolean) => {
     if (!active) return;
     setBusy(true);
@@ -368,6 +476,42 @@ export function TestTasksPage() {
 
   return (
     <PageShell title="测试任务" subtitle="拆分草稿、审查、确认、任务清单（事件到达后 300ms 内自动刷新）" icon={<ListChecks size={18} />}>
+      <div style={{ ...card, display: 'grid', gap: 8 }} data-t06495="split-bar">
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <strong>新建拆分</strong>
+          <select value={mapId} onChange={(e) => { setMapId(e.target.value); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+            {maps.length === 0 ? <option value="">暂无已发布地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''}`}</option>)}
+          </select>
+          <select value={granularity} onChange={(e) => setGranularity(e.target.value as 'menu' | 'page' | 'function')} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+            <option value="menu">菜单级</option><option value="page">页面级</option><option value="function">功能点级</option>
+          </select>
+          <select value={coverageMode} onChange={(e) => { setCoverageMode(e.target.value as 'full' | 'incremental'); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+            <option value="full">全量</option><option value="incremental">增量</option>
+          </select>
+          {coverageMode === 'incremental' ? <button disabled={busy || !mapId} onClick={() => void analyze()} style={btn('#475467')}>影响面分析</button> : null}
+          <button disabled={busy || !mapId} onClick={() => void create()} style={btn('#2f6fed')}>生成草稿</button>
+        </div>
+        {coverageMode === 'incremental' ? (
+          <div style={{ display: 'grid', gap: 6 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>代码变更文件（每行一个或 JSON 数组；留空则按地图基线 commit 自动 git diff）</div>
+            <textarea data-t06495="changed-files" value={changedText} onChange={(e) => setChangedText(e.target.value)} rows={2} placeholder="src/pages/foo.tsx" style={{ fontFamily: 'monospace', fontSize: 12 }} />
+            {analysis ? (
+              <div data-t06495="analyze-result" style={{ fontSize: 12, border: '1px solid var(--border)', borderRadius: 8, padding: 8 }}>
+                <strong style={{ color: analysis.recommendation === 'full' ? '#b26a00' : '#12a150' }}>
+                  {analysis.available ? (analysis.recommendation === 'full' ? '推荐全量' : '可增量') : '增量禁用'}
+                </strong>
+                <div style={{ color: 'var(--text-secondary)' }}>{`${analysis.reason}（受影响 ${analysis.affectedNodeIds?.length ?? 0}，占比 ${((analysis.ratio ?? 0) * 100).toFixed(1)}%）`}</div>
+                {analysis.recommendation === 'full' && analysis.available ? (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
+                    <label><input type="checkbox" checked={forceIncremental} onChange={(e) => setForceIncremental(e.target.checked)} /> 强制增量</label>
+                    <input value={forceReason} onChange={(e) => setForceReason(e.target.value)} placeholder="强制原因（审计）" style={{ flex: 1, padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)' }} />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
       <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }} data-t06485="draft-bar">
         <strong>草稿</strong>
         <select value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
@@ -382,7 +526,7 @@ export function TestTasksPage() {
       <div style={card} data-t06485="draft-items">
         {!active ? <Empty text="暂无草稿：先在地图页拆分生成草稿。" /> : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th style={{ width: 36 }}>选</th><th>标题</th><th>节点</th><th>优先级</th><th>状态</th></tr></thead>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th style={{ width: 36 }}>选</th><th>标题</th><th>节点</th><th>优先级</th><th>状态</th><th style={{ width: 150 }}>驳回</th></tr></thead>
             <tbody>{items.map((it) => {
               const editable = it.status === 'pending' && ['draft', 'reviewing'].includes(active.status);
               return (
@@ -390,6 +534,14 @@ export function TestTasksPage() {
                   <td><input type="checkbox" checked={Boolean(it.selected)} disabled={!editable || busy} onChange={(e) => void toggle(it, e.target.checked)} /></td>
                   <td>{it.title}</td><td style={{ color: 'var(--text-secondary)' }}>{it.node_path}</td><td>{it.priority}</td>
                   <td>{it.status === 'skipped' ? <span style={{ color: '#b26a00' }}>已存在，占用中</span> : it.status === 'pending' ? (editable ? '可确认' : '待确认') : it.status}</td>
+                  <td>{editable ? (
+                    <span style={{ display: 'flex', gap: 4 }}>
+                      <select value={rejectPick} onChange={(e) => setRejectPick(e.target.value as '误报' | '已覆盖' | '优先级低' | '其他')} style={{ fontSize: 11 }} data-t06495="reject-code">
+                        <option value="误报">误报</option><option value="已覆盖">已覆盖</option><option value="优先级低">优先级低</option><option value="其他">其他</option>
+                      </select>
+                      <button disabled={busy} onClick={() => void reject(it)} style={issueBtn} data-t06495="reject">驳回</button>
+                    </span>
+                  ) : '—'}</td>
                 </tr>
               );
             })}</tbody>

@@ -16,6 +16,8 @@ import { emitTestChange } from './TestProtocolService';
 import { normalizeNodeKey, TEST_TYPE_LABELS, type TestType } from '../domain/testEnums';
 import { assertEntityTestType } from './TestProtocolService';
 import { DEFAULT_ACCEPTANCE_THRESHOLD, renderTaskTemplate, templateKeyFor } from './TestTaskTemplateService';
+import { analyzeIncremental, auditIncrementalAnalysis, type IncrementalInput } from './TestIncrementalService';
+import { writeTestAudit } from './TestMapService';
 
 export type SplitGranularity = 'menu' | 'page' | 'function';
 const GRANULARITIES = new Set(['menu', 'page', 'function']);
@@ -29,10 +31,12 @@ const GRANULARITY_LABEL: Record<SplitGranularity, string> = { menu: '菜单级',
 export class TestDraftError extends Error {
   code: string;
   status: number;
-  constructor(code: string, status: number, message: string) {
+  details?: Record<string, unknown>;
+  constructor(code: string, status: number, message: string, details?: Record<string, unknown>) {
     super(message);
     this.code = code;
     this.status = status;
+    this.details = details;
     this.name = 'TestDraftError';
   }
 }
@@ -191,6 +195,7 @@ export interface CreateDraftInput {
   testType: TestType;
   granularity: SplitGranularity;
   coverageMode?: 'full' | 'incremental';
+  incremental?: Omit<IncrementalInput, 'mapId' | 'testType'> & { force?: boolean; reason?: string };
   name?: string;
   targetProjectId?: string;
   createdBy?: string;
@@ -217,7 +222,8 @@ export interface DraftItemView {
 export function createDraft(input: CreateDraftInput): {
   draft: Record<string, unknown>;
   items: DraftItemView[];
-  stats: { nodeCount: number; itemCount: number; selectedCount: number; occupied: number };
+  stats: { nodeCount: number; itemCount: number; selectedCount: number; occupied: number; affectedCount?: number; recentSkipped?: number };
+  analysis?: Record<string, unknown> | null;
 } {
   const db = getDb();
   const map = loadMapOrThrow(input.mapId);
@@ -241,12 +247,42 @@ export function createDraft(input: CreateDraftInput): {
     .all(input.mapId, input.testType) as NodeRow[];
   const activeNodes = nodes.filter((n) => n.status !== 'deprecated');
   const level = LEVEL_BY_GRANULARITY[granularity];
-  const candidates = activeNodes.filter((n) => n.level === level);
-  if (candidates.length === 0) throw new TestDraftError('TEST_422_EMPTY_SCOPE', 422, `地图没有可拆分的 ${level} 节点`);
+  let candidates = activeNodes.filter((n) => n.level === level);
+  const coverageMode: 'full' | 'incremental' = input.coverageMode === 'incremental' ? 'incremental' : 'full';
+  let analysis: Record<string, unknown> | null = null;
+  let recentSkipped = 0;
+  if (coverageMode === 'incremental') {
+    analysis = analyzeIncremental({ mapId: input.mapId, testType: input.testType, ...(input.incremental ?? {}) });
+    if (analysis.available !== true) {
+      throw new TestDraftError('TEST_409_INCREMENTAL_BASELINE_REQUIRED', 409, String(analysis.reason ?? '基线不可用，增量禁用'), analysis);
+    }
+    if (analysis.recommendation === 'full' && input.incremental?.force !== true) {
+      throw new TestDraftError('TEST_422_INCREMENTAL_RECOMMEND_FULL', 422, String(analysis.reason ?? '影响面超过阈值，推荐全量'), analysis);
+    }
+    const affected = new Set((analysis.affectedNodeIds as string[] | undefined) ?? []);
+    candidates = candidates.filter((n) => affected.has(n.id));
+    if (candidates.length === 0) throw new TestDraftError('TEST_422_EMPTY_SCOPE', 422, '增量影响面未命中当前粒度的节点', analysis);
+    // PRD §4.4.3：跳过指纹未变且 7 天内已通过的节点；新节点始终保留。
+    candidates = candidates.filter((n) => {
+      if (n.status === 'new') return true;
+      const recent = db.prepare(
+        `SELECT 1 FROM test_task_meta m JOIN test_runs r ON r.id=m.latest_run_id
+         WHERE m.node_id=? AND m.test_type=? AND m.fingerprint=? AND r.status='passed'
+           AND COALESCE(m.last_run_at, r.ended_at, r.created_at) >= datetime('now','-7 days') LIMIT 1`,
+      ).get(n.id, input.testType, n.fingerprint);
+      if (recent) { recentSkipped += 1; return false; }
+      return true;
+    });
+    if (candidates.length === 0) throw new TestDraftError('TEST_422_EMPTY_SCOPE', 422, '受影响节点均已在 7 天内通过且指纹未变，无需增量拆分', analysis);
+    analysis.forced = input.incremental?.force === true;
+    analysis.forceReason = String(input.incremental?.reason ?? '');
+    auditIncrementalAnalysis(analysis, String(input.createdBy ?? 'local'));
+  }
+  if (candidates.length === 0 && analysis === null) throw new TestDraftError('TEST_422_EMPTY_SCOPE', 422, `地图没有可拆分的 ${level} 节点`);
 
   const ts = now();
   const draftId = randomUUID();
-  const draftName = String(input.name ?? `${map.version} · ${GRANULARITY_LABEL[granularity]} · 全量`).slice(0, 120);
+  const draftName = String(input.name ?? `${map.version} · ${GRANULARITY_LABEL[granularity]} · ${coverageMode === 'incremental' ? '增量' : '全量'}`).slice(0, 120);
   const items: DraftItemView[] = [];
   let occupiedCount = 0;
   const selectedSet = new Set<string>();
@@ -263,7 +299,17 @@ export function createDraft(input: CreateDraftInput): {
       input.coverageMode === 'incremental' ? 'incremental' : 'full',
       granularity,
       map.version,
-      JSON.stringify({ granularity, targetProjectId, scope: map.map_scope, source: 'manual' }),
+      JSON.stringify({
+        granularity, targetProjectId, scope: map.map_scope, source: 'manual',
+        coverageMode,
+        ...(analysis ? {
+          baseMapId: analysis.baseMapId, baseCommit: analysis.baseCommit, changedFiles: analysis.changedFiles,
+          affected: (analysis.affectedNodeIds as string[] | undefined)?.length ?? 0, ratio: analysis.ratio,
+          navChangedRatio: analysis.navChangedRatio, recommendation: analysis.recommendation,
+          reason: analysis.reason, forced: analysis.forced === true, forceReason: analysis.forceReason,
+          recentSkipped,
+        } : {}),
+      }),
       ts,
       ts,
     );
@@ -348,7 +394,11 @@ export function createDraft(input: CreateDraftInput): {
   return {
     draft,
     items,
-    stats: { nodeCount: candidates.length, itemCount: items.length, selectedCount: items.filter((i) => i.selected === 1).length, occupied: occupiedCount },
+    stats: {
+      nodeCount: candidates.length, itemCount: items.length, selectedCount: items.filter((i) => i.selected === 1).length, occupied: occupiedCount,
+      ...(coverageMode === 'incremental' ? { affectedCount: (analysis?.affectedNodeIds as string[] | undefined)?.length ?? 0, recentSkipped } : {}),
+    },
+    analysis,
   };
 }
 
@@ -408,6 +458,7 @@ export interface DraftItemPatch {
   description?: string;
   priority?: string;
   rejectReason?: string;
+  rejectCode?: '误报' | '已覆盖' | '优先级低' | '其他';
   rejected?: boolean;
 }
 
@@ -443,12 +494,25 @@ export function updateDraft(draftId: string, testType: TestType, input: UpdateDr
       if (patch.rejected) {
         const reason = String(patch.rejectReason ?? '').trim();
         if (!reason) throw new TestDraftError('TEST_422_REJECT_REASON', 422, '驳回必须填写原因');
+        const reasonCode = String(
+          patch.rejectCode ?? (reason.includes('误报') ? '误报' : reason.includes('已覆盖') ? '已覆盖' : reason.includes('优先级') ? '优先级低' : '其他'),
+        );
+        if (!['误报', '已覆盖', '优先级低', '其他'].includes(reasonCode)) {
+          throw new TestDraftError('TEST_422_REJECT_CODE', 422, `非法驳回原因分类：${reasonCode}`);
+        }
         set.push("status='rejected'", 'reject_reason=?', 'selected=0');
         args.push(reason.slice(0, 200));
         if (patch.title !== undefined) {
           set.push('title=?');
           args.push(String(patch.title).trim().slice(0, 120));
         }
+        const nodeCode = String((db.prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? '');
+        const draftRules = (() => { try { return JSON.parse(String(draft.rules_json || '{}')) as Record<string, unknown>; } catch { return {}; } })();
+        writeTestAudit(String(draft.test_type), 'draft.item_reject', 'draft_item', String(patch.itemId), {
+          draftId, nodeCode, nodePath: String(item.node_path ?? ''),
+          reasonCode, reason: reason.slice(0, 200), projectId: String(draftRules.targetProjectId ?? ''),
+          coverageMode: String(draft.coverage_mode ?? 'full'),
+        }, 'local');
       } else {
         if (patch.title !== undefined) {
           const title = String(patch.title).trim();

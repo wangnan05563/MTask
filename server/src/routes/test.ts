@@ -60,6 +60,7 @@ import {
   listDrafts,
   TestDraftError,
   updateDraft,
+  type CreateDraftInput,
   type SplitGranularity,
 } from '../services/TestDraftService';
 import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../services/TestTaskTemplateService';
@@ -69,6 +70,7 @@ import { listTestNotifications } from '../services/TestNotificationService'; // 
 import { actorOf, can, listTestAudits, rbacEnabled, roleOf, TestPermissionError, writePermissionAudit, type TestAction } from '../services/TestPermissionService'; // T06487：RBAC 与审计
 import { getSetting, setSetting } from '../services/AppSettings';
 import { assertTestTokenAccess, TestScopeError } from '../services/TestTokenService'; // T06488：test:read/write/admin
+import { analyzeIncremental, getIncrementalFeedbackStats, TestIncrementalError } from '../services/TestIncrementalService'; // T06495：增量分析/误报统计
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -105,7 +107,14 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestRunError || e instanceof TestIssueError || e instanceof TestArchiveError) {
     return fail(res, e.status, e.code, e.message);
   }
-  if (e instanceof TestDraftError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestDraftError) {
+    res.status(e.status).json({ error: e.message, code: e.code, ...(e.details ? { details: e.details } : {}) });
+    return;
+  }
+  if (e instanceof TestIncrementalError) {
+    res.status(e.status).json({ error: e.message, code: e.code, ...(e.details ? { details: e.details } : {}) });
+    return;
+  }
   if (e instanceof TestMonitorError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestPermissionError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestScopeError) return fail(res, e.status, e.code, e.message);
@@ -133,6 +142,7 @@ function testActionOf(method: string, path: string): TestAction | null {
   const p = path.replace(/\/+$/, '') || '/';
   if (m === 'GET') return 'view';
   if (p.startsWith('/maps/analyze')) return 'map.analyze';
+  if (p.includes('/incremental')) return 'map.analyze';
   if (p.includes('/publish') || p.includes('/rollback')) return 'map.publish';
   if (m === 'DELETE' && p.startsWith('/maps')) return 'map.delete';
   if (p.includes('/nodes') || p.startsWith('/maps/')) return 'map.edit';
@@ -401,6 +411,7 @@ testApi.post('/drafts', (req, res) => {
       testType,
       granularity: String(body.granularity ?? '') as SplitGranularity,
       coverageMode: String(body.coverageMode ?? 'full') === 'incremental' ? 'incremental' : 'full',
+      incremental: body.incremental && typeof body.incremental === 'object' ? (body.incremental as CreateDraftInput['incremental']) : undefined,
       name: body.name === undefined ? undefined : String(body.name),
       targetProjectId: body.targetProjectId === undefined ? undefined : String(body.targetProjectId),
       createdBy: body.createdBy === undefined ? undefined : String(body.createdBy),
@@ -412,7 +423,38 @@ testApi.post('/drafts', (req, res) => {
   }
 });
 
-/** T06480（M2.2）：作用域目录——产品列表来自活跃项目 product_key ∪ 已有产品地图。 */
+/** T06495（M4.1）：增量影响面分析——基线地图 + git 变更/路由变更 → 节点/推荐全量或增量/理由。 */
+testApi.post('/maps/:id/incremental/analyze', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = analyzeIncremental({
+      mapId: req.params.id,
+      testType,
+      baseMapId: body.baseMapId === undefined ? undefined : String(body.baseMapId),
+      baseCommit: body.baseCommit === undefined ? undefined : String(body.baseCommit),
+      headCommit: body.headCommit === undefined ? undefined : String(body.headCommit),
+      changedFiles: Array.isArray(body.changedFiles) ? body.changedFiles.map((x) => String(x)) : undefined,
+      changedRoutes: Array.isArray(body.changedRoutes) ? body.changedRoutes.map((x) => String(x)) : undefined,
+      changedFileRatio: body.changedFileRatio === undefined ? undefined : Number(body.changedFileRatio),
+      navChangedRatio: body.navChangedRatio === undefined ? undefined : Number(body.navChangedRatio),
+    });
+    res.json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_INCREMENTAL_ANALYZE');
+  }
+});
+
+/** T06495/AC-22：增量草稿驳回原因统计（误报率看板口径）。 */
+testApi.get('/incremental/stats', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    const projectId = req.query.projectId === undefined ? undefined : String(req.query.projectId);
+    res.json({ data: getIncrementalFeedbackStats(testType, projectId) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_INCREMENTAL_STATS');
+  }
+});
 testApi.get('/scopes', (req, res) => {
   try {
     const testType = requestTestType(req, false, 'ui');
@@ -495,6 +537,7 @@ testApi.patch('/drafts/:id', (req, res) => {
           description: it.description === undefined ? undefined : String(it.description),
           priority: it.priority === undefined ? undefined : String(it.priority),
           rejectReason: it.rejectReason === undefined ? undefined : String(it.rejectReason),
+          rejectCode: it.rejectCode === undefined ? undefined : String(it.rejectCode) as '误报' | '已覆盖' | '优先级低' | '其他',
           rejected: it.rejected === undefined ? undefined : Boolean(it.rejected),
         }))
       : undefined;
