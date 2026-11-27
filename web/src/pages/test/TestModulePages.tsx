@@ -1275,6 +1275,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   const [view, setView] = useState<MonitorView | null>(null);
   const [error, setError] = useState('');
   const [issueBusy, setIssueBusy] = useState('');
+  const [issueMsg, setIssueMsg] = useState('');
   const [tick, setTick] = useState(0);
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:issues', 'test:archive'] });
   useEffect(() => {
@@ -1300,14 +1301,28 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   if (!view) return <PageShell title="测试任务监控" subtitle={no} icon={<Gauge size={18} />}><div style={card}>加载中…</div></PageShell>;
   const updateIssue = async (issueId: string, status: string) => {
     setIssueBusy(issueId);
+    setIssueMsg('');
     try {
       await api.patch(`/test/issues/${encodeURIComponent(issueId)}?testType=${encodeURIComponent(view.meta.test_type)}`, {
         status,
         regressionRunId: status === 'verified' ? view.latestRun?.status === 'passed' ? view.latestRun.id : undefined : undefined,
       });
       setTick((n) => n + 1);
+      if (status === 'fixed') setIssueMsg('已标记修复；系统已自动生成回归草稿，可在「测试任务」页确认。');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally { setIssueBusy(''); }
+  };
+
+  const createRegressionDraft = async (issueId: string) => {
+    setIssueBusy(issueId);
+    setIssueMsg('');
+    try {
+      const r = await api.post<{ data: { draft: { id: string }; created: boolean } }>(`/test/issues/${encodeURIComponent(issueId)}/regression-draft?testType=${encodeURIComponent(view.meta.test_type)}`, {});
+      setIssueMsg(`${r.data.created ? '已生成' : '已存在'}回归草稿 ${r.data.draft.id.slice(0, 8)}；请到「测试任务」页确认并派发。`);
+      setTick((n) => n + 1);
+    } catch (e) {
+      setIssueMsg(`生成回归草稿失败：${e instanceof Error ? e.message : String(e)}`);
     } finally { setIssueBusy(''); }
   };
   if (view.deleted) {
@@ -1409,11 +1424,13 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
             {i.defect_task_no && <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{`缺陷任务 ${i.defect_task_no}`}</span>}
             {i.status === 'open' && <button disabled={issueBusy === i.id} onClick={() => void updateIssue(i.id, 'fixing')} style={issueBtn}>开始修复</button>}
             {i.status === 'fixing' && <button disabled={issueBusy === i.id} onClick={() => void updateIssue(i.id, 'fixed')} style={issueBtn}>标记修复</button>}
+            {i.status === 'fixed' && <button disabled={issueBusy === i.id} onClick={() => void createRegressionDraft(i.id)} style={issueBtn} data-t06502="regression-draft">回归草稿</button>}
             {i.status === 'fixed' && <button disabled={issueBusy === i.id || view.latestRun?.status !== 'passed'} title={view.latestRun?.status !== 'passed' ? '需最新运行 passed' : '用最新通过运行验证'} onClick={() => void updateIssue(i.id, 'verified')} style={issueBtn}>回归验证</button>}
             {['open', 'fixing'].includes(i.status) && <button disabled={issueBusy === i.id} onClick={() => void updateIssue(i.id, 'wontfix')} style={issueBtn}>忽略</button>}
           </div>
         ))}
       </div>
+      {issueMsg ? <div data-t06502="issue-msg" style={{ ...card, color: issueMsg.startsWith('生成回归草稿失败') ? 'var(--danger)' : 'var(--success)' }}>{issueMsg}</div> : null}
     </PageShell>
   );
 }

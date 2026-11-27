@@ -20,6 +20,7 @@ import { WebhookService } from './WebhookService'; // T03196（PM-401）：任�
 import { alreadyMerged } from './derivedOrigin'; // T03637：派生单闭环判据（与 MCP/脚本归并共用一份标记口径）
 import { FieldService, type ProjectFieldView, type TaskFieldValueView } from './FieldService'; // T03231（PM-203②）：列表行带出项目自定义字段值；T03232 起筛选/排序共用字段定义
 import { scheduleMemoryExtract } from './MemoryService'; // T04143：结论变更异步触发记忆抽取（PRD MEM-201）
+import { autoTriggerRegression } from './TestRegressionService'; // T06502：缺陷任务完成 → 自动生成回归草稿（FR-CLOSE-03）
 import { releaseTaskTestAssets } from './TestLinkageService'; // T06485（十一期 M2.5）：任务 done/归档释放测试 dedupe 并发 test:drafts
 
 /** 批量 IN 查询的每批 id 数：SQLite 变量上限 999，留足余量并与图片批量查询（≤200）同量级 */
@@ -754,6 +755,19 @@ function applyUpdateSideEffects(id: string, patch: TaskPatch, before: UpdateEven
       releaseTaskTestAssets(id, 'task_closed');
     } catch {
       // 联动失败不阻断任务主写入；下一次 PATCH/审计可重放
+    }
+  }
+  // T06502（FR-CLOSE-03 / AC-20）：缺陷任务完成 = 修复完成 → 缺陷置 fixed 并自动生成回归草稿。
+  if (patch.status === 'done' && before?.status !== 'done') {
+    try {
+      const issue = getDb().prepare("SELECT id,test_type FROM test_issues WHERE defect_task_id=? AND status IN ('open','fixing') ORDER BY created_at ASC LIMIT 1")
+        .get(id) as { id: string; test_type: 'ui' | 'performance' } | undefined;
+      if (issue) {
+        getDb().prepare("UPDATE test_issues SET status='fixed', updated_at=? WHERE id=?").run(new Date().toISOString(), issue.id);
+        autoTriggerRegression(issue.id, issue.test_type, 'task-done');
+      }
+    } catch {
+      // 回归草稿生成失败不回滚缺陷任务完成；可通过 POST /test/issues/:id/regression-draft 补建
     }
   }
 }

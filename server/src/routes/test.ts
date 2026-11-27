@@ -11,6 +11,7 @@ import {
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
 import { deletePerformanceBaseline, listPerformanceBaselines, assertValidMetrics, TestMetricsError } from '../services/TestPerformanceMetricsService';
 import { getTestStats } from '../services/TestStatsService';
+import { ensureRegressionDraft, regressionDraftOfIssue } from '../services/TestRegressionService';
 import {
   createRunReport, generateRunReport, retryRunReport, listRunReports, getRunReport, auditReportExport, TestReportError,
 } from '../services/TestRunReportService';
@@ -796,6 +797,21 @@ testApi.patch('/issues/:issueId', (req, res) => {
   } catch (e) {
     handleError(res, e, 'TEST_500_ISSUE_UPDATE');
   }
+});
+
+/** T06502/FR-CLOSE-03：缺陷 fixed 后自动回归草稿的查询/补建（幂等）。 */
+testApi.get('/issues/:issueId/regression-draft', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    res.json({ data: regressionDraftOfIssue(req.params.issueId, testType) });
+  } catch (e) { handleError(res, e, 'TEST_500_REGRESSION_DRAFT_GET'); }
+});
+
+testApi.post('/issues/:issueId/regression-draft', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    res.status(200).json({ data: ensureRegressionDraft(req.params.issueId, testType, actorOf(req).id, 'manual') });
+  } catch (e) { handleError(res, e, 'TEST_500_REGRESSION_DRAFT'); }
 });
 
 /** T06481：项目测试资产统计（历史卡片/purge 预览同源；按类型拆分）。 */

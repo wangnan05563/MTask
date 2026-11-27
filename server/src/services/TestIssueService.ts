@@ -12,6 +12,7 @@ import type { TestType } from '../domain/testEnums';
 import { nextTaskNo } from './TaskService';
 import { computeNodeHealth } from './TestRunService'; // T06492：回归验证后按 regression 运行重算节点健康度
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
+import { autoTriggerRegression } from './TestRegressionService'; // T06502：fixed 自动生成回归草稿
 
 export type IssueSeverity = 'P0' | 'P1' | 'P2' | 'P3';
 export type IssueStatus = 'open' | 'fixing' | 'fixed' | 'verified' | 'wontfix';
@@ -193,6 +194,8 @@ export function updateIssueStatus(issueId: string, input: UpdateIssueInput): Iss
       ['wontfix'].includes(next) ? ts : null,
       issueId,
     );
+    // T06502/FR-CLOSE-03：缺陷修复（fixed）后自动生成回归草稿；幂等，失败可在监控页补建。
+    if (next === 'fixed') autoTriggerRegression(issueId, input.testType, 'issue-fixed');
   }
   const updated = db.prepare('SELECT * FROM test_issues WHERE id = ?').get(issueId) as IssueRow;
   emitTestChange('issues', input.testType, { kind: 'issue', id: issueId }, { dimension: 'project' });
