@@ -517,6 +517,11 @@ interface RunStep {
   evidence: RunEvidence[];
 }
 
+interface RunReportRow {
+  id: string; format: string; status: string; retry_count: number; error_message?: string;
+  created_at: string; ready_at?: string | null; url?: string;
+}
+
 interface RunDetailView {
   run: {
     id: string; status: string; phase?: string; progress?: number; test_type?: string;
@@ -524,11 +529,16 @@ interface RunDetailView {
     duration_ms?: number; total_cases?: number; passed?: number; failed?: number; blocked?: number; skipped?: number;
     assertions_total?: number; assertions_passed?: number; assertions_failed?: number; summary?: string;
     platform?: string; taskNo?: string; taskTitle?: string; projectName?: string; task_id?: string;
+    p50_ms?: number | null; p95_ms?: number | null; p99_ms?: number | null; throughput_rps?: number | null;
+    error_rate?: number | null; requests?: number; failed_requests?: number; resource_json?: string;
+    metrics_at?: string | null; metrics_incomplete?: number; baseline_run_id?: string | null;
+    regression_status?: string; health?: string | null; quality_gate_passed?: boolean;
   };
   steps: RunStep[];
 }
 
 const RUN_LIVE = new Set(['queued', 'running', 'optimizing']);
+const RUN_TERMINAL = new Set(['passed', 'failed', 'blocked', 'aborted']);
 const STEP_KIND_LABEL: Record<string, string> = { action: '动作', assertion: '断言', observation: '观察', repair: '修复', artifact: '产物' };
 
 function runStatusTone(status: string): { color: string; bg: string; label: string } {
@@ -564,8 +574,19 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   const [error, setError] = useState('');
   const [issueMsg, setIssueMsg] = useState('');
   const [busyStep, setBusyStep] = useState('');
-  const [, setTick] = useState(0);
-  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs'] });
+  const [tick, setTick] = useState(0);
+  const [reports, setReports] = useState<RunReportRow[]>([]);
+  const [reportMsg, setReportMsg] = useState('');
+  const [busyReport, setBusyReport] = useState('');
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:reports'] });
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    void api.get<{ data: RunReportRow[] }>(`/test/runs/${encodeURIComponent(id)}/reports?testType=${testType}`)
+      .then((r) => { if (alive) setReports(Array.isArray(r?.data) ? r.data : []); })
+      .catch(() => { if (alive) setReports([]); });
+    return () => { alive = false; };
+  }, [id, testType, tick]);
   useEffect(() => {
     if (!id) return;
     let alive = true;
@@ -617,6 +638,30 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     } finally { setBusyStep(''); }
   };
 
+  const createReport = async (format: string) => {
+    setBusyReport(format); setReportMsg('');
+    try {
+      const r = await api.post<{ data: { report: RunReportRow; alreadyExists: boolean } }>(`/test/runs/${encodeURIComponent(run.id)}/reports?testType=${testType}`, { format });
+      setReportMsg(r.data.alreadyExists ? `同格式报告已存在（${r.data.report.status}）` : `报告已创建（${r.data.report.status}），正在生成…`);
+      setTick((n) => n + 1);
+    } catch (e) { setReportMsg(`生成报告失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBusyReport(''); }
+  };
+  const retryReport = async (reportId: string) => {
+    setBusyReport(reportId); setReportMsg('');
+    try {
+      const r = await api.post<{ data: RunReportRow }>(`/test/reports/${encodeURIComponent(reportId)}/retry?testType=${testType}`, {});
+      setReportMsg(`报告重试：${r.data.status}${r.data.error_message ? `（${r.data.error_message}）` : ''}`);
+      setTick((n) => n + 1);
+    } catch (e) { setReportMsg(`重试失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBusyReport(''); }
+  };
+  const resourceRows = (() => {
+    try {
+      const obj = JSON.parse(String(run.resource_json ?? '{}')) as Record<string, { p95?: number; peak?: number; unit?: string }>;
+      return Object.entries(obj);
+    } catch { return [] as Array<[string, { p95?: number; peak?: number; unit?: string }]>; }
+  })();
+  const isPerf = String(run.test_type ?? testType) === 'performance';
+  const regressionTone = run.regression_status === 'regressed' ? 'var(--danger)' : run.regression_status === 'within_threshold' ? 'var(--success)' : 'var(--text-muted)';
   return (
     <PageShell title="测试运行详情" subtitle={`${run.taskNo ?? ''} ${run.taskTitle ?? ''} · ${run.projectName ?? ''}`} icon={<FlaskConical size={18} />}>
       <section data-t06491="run-detail" style={card}>
@@ -660,6 +705,70 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
         {run.summary && <div style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>{`收口摘要：${run.summary}`}</div>}
         {issueMsg && <div data-t06492="issue-msg" style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: issueMsg.startsWith('生成缺陷失败') ? 'var(--danger)' : 'var(--success)' }}>{issueMsg}</div>}
       </section>
+
+      {isPerf ? (
+        <section data-t06494="perf-metrics" style={{ ...card, marginTop: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <strong>性能指标</strong>
+            {Number(run.metrics_incomplete) === 1 && <span style={{ color: 'var(--warning)', fontSize: 'var(--fs-xs)' }}>指标不完整 · 不得建基线/通过质量门</span>}
+            <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`最后采样：${run.metrics_at ? new Date(run.metrics_at).toLocaleTimeString() : '暂无采样'}`}</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8, marginTop: 10 }}>
+            {[
+              ['P50', `${Number(run.p50_ms ?? 0)} ms`], ['P95', `${Number(run.p95_ms ?? 0)} ms`], ['P99', `${Number(run.p99_ms ?? 0)} ms`],
+              ['吞吐', `${Number(run.throughput_rps ?? 0)} req/s`], ['错误率', `${(Number(run.error_rate ?? 0) * 100).toFixed(2)}%`],
+              ['请求', `${Number(run.failed_requests ?? 0)}/${Number(run.requests ?? 0)}`],
+            ].map(([k, v]) => (
+              <div key={k} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', background: 'var(--surface-2)' }}>
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{k}</div><div style={{ fontWeight: 600 }}>{v}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 10, fontSize: 'var(--fs-s)' }}>
+            <span>运行状态：<strong>{run.status}</strong></span>
+            <span style={{ color: regressionTone }}>回归：<strong>{run.regression_status ?? 'none'}</strong></span>
+            <span>health：<strong>{run.health ?? 'untested'}</strong></span>
+            <span>质量门：<strong>{run.quality_gate_passed ? '通过' : '未通过'}</strong></span>
+            <span style={{ color: 'var(--text-muted)' }}>{`基线：${run.baseline_run_id ? run.baseline_run_id.slice(0, 8) : '尚未建立'}`}</span>
+          </div>
+          {resourceRows.length > 0 && (
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 10, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+              {resourceRows.map(([name, v]) => <span key={name}>{`${name}: p95 ${v?.p95 ?? 'N/A'} / peak ${v?.peak ?? 'N/A'} ${v?.unit ?? ''}`}</span>)}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {isPerf ? (
+      <section data-t06494="reports" style={{ ...card, marginTop: 14 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <strong>性能报告</strong>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>pending → ready / failed；失败不动运行终态与指标</span>
+          {['html', 'json', 'csv'].map((f) => (
+            <button key={f} disabled={!RUN_TERMINAL.has(run.status) || Boolean(busyReport)} onClick={() => void createReport(f)} style={{ border: '1px solid var(--border)', background: 'var(--surface)', color: 'inherit', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>{`生成 ${f.toUpperCase()}`}</button>
+          ))}
+        </div>
+        {reportMsg && <div data-t06494="report-msg" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: reportMsg.includes('失败') ? 'var(--danger)' : 'var(--success)' }}>{reportMsg}</div>}
+        {reports.length === 0 ? <div style={{ marginTop: 8 }}><Empty text="暂无报告：运行终态后可生成 HTML/JSON/CSV。" /></div> : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-s)', marginTop: 8 }}>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>格式</th><th>状态</th><th>重试次数</th><th>创建时间</th><th>操作</th></tr></thead>
+            <tbody>{reports.map((rep) => (
+              <tr key={rep.id} style={{ borderTop: '1px solid var(--border)' }}>
+                <td>{rep.format.toUpperCase()}</td>
+                <td style={{ color: rep.status === 'failed' ? 'var(--danger)' : rep.status === 'ready' ? 'var(--success)' : 'var(--warning)' }}>{rep.status}{rep.status === 'failed' && rep.error_message ? ` · ${rep.error_message}` : ''}</td>
+                <td>{rep.retry_count}</td><td>{new Date(rep.created_at).toLocaleString()}</td>
+                <td style={{ display: 'flex', gap: 8 }}>
+                  {rep.status === 'ready' && <a href={`/api/test/reports/${encodeURIComponent(rep.id)}/content?testType=${testType}`} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>查看</a>}
+                  {rep.status === 'ready' && <a href={`/api/test/reports/${encodeURIComponent(rep.id)}/download?testType=${testType}`} style={{ color: 'var(--accent)' }}>导出</a>}
+                  {rep.status === 'failed' && <button disabled={busyReport === rep.id} onClick={() => void retryReport(rep.id)} style={{ border: '1px solid var(--warning)', color: 'var(--warning)', background: 'transparent', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>{busyReport === rep.id ? '重试中…' : '重试'}</button>}
+                  {rep.status === 'pending' && <span style={{ color: 'var(--text-muted)' }}>生成中…</span>}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+      </section>
+      ) : null}
 
       <h2 style={{ fontSize: 'var(--fs-l)', margin: '18px 0 8px' }}>{`步骤时间线（${view.steps.length}）`}</h2>
       {view.steps.length === 0 ? <Empty text="暂无步骤。Agent 可通过 mtask_test_append_step 回写动作/断言。" /> : (

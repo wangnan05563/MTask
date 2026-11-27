@@ -7,6 +7,8 @@
  *  - testType 必须与 run 一致，跨类型 404 TEST_404_TEST_TYPE_MISMATCH。
  */
 import { randomUUID } from 'node:crypto';
+import { assertValidMetrics, computePerformanceRegression, upsertPerformanceBaseline } from './TestPerformanceMetricsService';
+import { queueAutomaticReport } from './TestRunReportService';
 import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
@@ -37,6 +39,7 @@ interface RunRow {
   status: string;
   started_at: string | null;
   ended_at: string | null;
+  summary?: string | null;
 }
 
 /** 按最近 3 次终态运行计算节点健康度（§4.7 规则）。 */
@@ -76,6 +79,7 @@ export interface FinishRunInput {
   optimizeRounds?: number;
   metrics?: {
     p50?: number; p95?: number; p99?: number; throughputRps?: number; errorRate?: number;
+    requests?: number; failedRequests?: number;
     resource?: Record<string, unknown>; metricsIncomplete?: boolean;
   };
   metricsIncomplete?: boolean;
@@ -89,6 +93,9 @@ export interface FinishRunResult {
   taskHealth: NodeHealth | null;
   qualityGatePassed?: boolean | null;
   taskCompleted?: boolean;
+  regressionStatus?: string | null;
+  baselineRunId?: string | null;
+  metricsIncomplete?: boolean;
 }
 
 const TERMINAL = new Set(['passed', 'failed', 'blocked', 'aborted']);
@@ -101,6 +108,9 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
   assertEntityTestType(run.test_type, input.testType, '运行');
   if (!TERMINAL.has(String(input.status))) {
     throw new TestRunError('TEST_422_RUN_STATUS', 422, `非法终态：${String(input.status)}`);
+  }
+  if (input.testType === 'performance' && input.status === 'aborted') {
+    throw new TestRunError('TEST_422_RUN_STATUS', 422, '性能运行 aborted 只能通过 abort 接口产生');
   }
   if (TERMINAL.has(run.status)) {
     return {
@@ -120,11 +130,15 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
   const ts = new Date().toISOString();
   const c = input.counts ?? {};
   const m = input.metrics ?? {};
+  const perf = input.testType === 'performance' && input.metrics ? assertValidMetrics(input.metrics) : null;
+  const incomplete = perf ? perf.incomplete : Boolean(input.metricsIncomplete);
+  let regressionStatus: string | null = null;
+  let baselineRunId: string | null = null;
   const tx = db.transaction(() => {
     db.prepare(
       `UPDATE test_runs SET status=?, ended_at=?, duration_ms=?, total_cases=?, passed=?, failed=?, blocked=?, skipped=?,
         assertions_total=?, assertions_passed=?, assertions_failed=?, summary=?, quality_score=?,
-        optimize_rounds=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput_rps=?, error_rate=?, resource_json=?, metrics_at=?,
+        optimize_rounds=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput_rps=?, error_rate=?, requests=?, failed_requests=?, resource_json=?, metrics_at=?,
         metrics_incomplete=?, updated_at=?
        WHERE id=?`,
     ).run(
@@ -142,17 +156,29 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       String(input.summary ?? ''),
       input.qualityScore === undefined ? null : Number(input.qualityScore),
       Math.max(0, Number(input.optimizeRounds ?? 0)),
-      Number(m.p50 ?? 0),
-      Number(m.p95 ?? 0),
-      Number(m.p99 ?? 0),
-      Number(m.throughputRps ?? 0),
-      Number(m.errorRate ?? 0),
-      JSON.stringify(m.resource ?? {}),
+      perf?.p50 ?? Number(m.p50 ?? 0),
+      perf?.p95 ?? Number(m.p95 ?? 0),
+      perf?.p99 ?? Number(m.p99 ?? 0),
+      perf?.throughputRps ?? Number(m.throughputRps ?? 0),
+      perf?.errorRate ?? Number(m.errorRate ?? 0),
+      perf?.requests ?? Number(m.requests ?? 0),
+      perf?.failedRequests ?? Number(m.failedRequests ?? 0),
+      JSON.stringify(perf?.resource ?? m.resource ?? {}),
       input.metrics || input.metricsIncomplete ? ts : null,
-      m.metricsIncomplete || input.metricsIncomplete ? 1 : 0,
+      incomplete ? 1 : 0,
       ts,
       runId,
     );
+
+    if (input.testType === 'performance') {
+      const regression = computePerformanceRegression(runId);
+      regressionStatus = regression.regressionStatus;
+      baselineRunId = regression.baselineRunId;
+      db.prepare('UPDATE test_runs SET regression_status=?, baseline_run_id=?, regression_json=? WHERE id=?').run(
+        regression.regressionStatus, regression.baselineRunId, JSON.stringify(regression.regression), runId,
+      );
+      if (input.status === 'passed' && !incomplete) upsertPerformanceBaseline(runId);
+    }
 
     let nodeHealth: NodeHealth | null = null;
     let taskHealth: NodeHealth | null = null;
@@ -197,11 +223,17 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       const evidenceMode = String(policy.evidence ?? 'on_failure');
       const needEvidence = evidenceMode === 'required' || (evidenceMode === 'on_failure' && Boolean(hadFailure));
       const allAssertionsHaveEvidence = assertionSteps.every((s) => evidenceSteps.some((e) => e.step_id === s.id));
+      const reportReady = input.testType === 'performance'
+        ? Boolean(db.prepare("SELECT 1 FROM test_run_reports WHERE run_id=? AND test_type='performance' AND status='ready' LIMIT 1").get(runId))
+        : true;
+      const performanceGate = input.testType !== 'performance'
+        || (Boolean(perf) && !incomplete && regressionStatus === 'within_threshold' && reportReady);
       qualityGatePassed =
         last2.length === 2 &&
         last2.every((r) => r.status === 'passed' && Number(r.assertions_failed) === 0) &&
         Number(openCritical.n) === 0 &&
-        (!needEvidence || assertionSteps.length === 0 || allAssertionsHaveEvidence);
+        (!needEvidence || assertionSteps.length === 0 || allAssertionsHaveEvidence) &&
+        performanceGate;
       autoComplete = qualityGatePassed && input.status === 'passed' && policy.auto_complete_on_pass === true;
       const passRate = Number(current?.total_cases ?? 0) > 0
         ? Number(((Number(current?.passed ?? 0) / Number(current?.total_cases ?? 1)) * 100).toFixed(1))
@@ -238,6 +270,7 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
     }
   }
   emitTestChange('runs', input.testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
+  if (input.testType === 'performance') queueAutomaticReport(runId, 'performance');
   if (input.status === 'failed') {
     const task = db.prepare('SELECT task_no,title FROM tasks WHERE id = ?').get(run.task_id) as { task_no?: string; title?: string } | undefined;
     notifyTestEvent({
@@ -251,6 +284,41 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       severity: 'danger',
     });
   }
-  return { runId, status: input.status, alreadyFinished: false, ...result, taskCompleted };
+  return {
+    runId, status: input.status, alreadyFinished: false, ...result, taskCompleted,
+    regressionStatus,
+    baselineRunId,
+    metricsIncomplete: incomplete,
+  };
+}
+
+/** T06494：仅显式中止产生 aborted；会话失联不自动改终态。保留已回写指标。 */
+export function abortRun(runId: string, testType: TestType, reason = '用户中止'): Record<string, unknown> {
+  const db = getDb();
+  const run = db.prepare('SELECT * FROM test_runs WHERE id=?').get(runId) as RunRow | undefined;
+  if (!run) throw new TestRunError('TEST_404_RUN', 404, `运行不存在：${runId}`);
+  assertEntityTestType(run.test_type, testType, '运行');
+  if (TERMINAL.has(String(run.status))) return { ...run, alreadyFinished: true };
+  const ts = new Date().toISOString();
+  const started = run.started_at ? Date.parse(String(run.started_at)) : Date.now();
+  const duration = Math.max(0, Date.now() - (Number.isFinite(started) ? started : Date.now()));
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE test_runs SET status='aborted', ended_at=?, duration_ms=?, summary=?, error_code='TEST_ABORTED', updated_at=? WHERE id=?")
+      .run(ts, duration, `${String(run.summary ?? '')}${run.summary ? ' · ' : ''}${reason}`, ts, runId);
+    const health = run.node_id ? computeNodeHealth(run.node_id, testType) : null;
+    if (run.node_id) db.prepare('UPDATE test_map_nodes SET health=?, updated_at=? WHERE id=? AND test_type=?').run(health, ts, run.node_id, testType);
+    db.prepare(
+      `UPDATE test_task_meta SET latest_run_id=?, last_run_at=?, health=?, quality_gate_passed=0, updated_at=? WHERE task_id=? AND test_type=?`,
+    ).run(runId, ts, health ?? 'untested', ts, run.task_id, testType);
+    db.prepare("UPDATE tasks SET ai_state='unread', ai_state_at=?, updated_at=? WHERE id=?").run(ts, ts, run.task_id);
+    db.prepare(
+      `INSERT INTO test_audit_logs (id,test_type,at,actor_type,actor_id,action,target_type,target_id,detail_json,result,created_at)
+       VALUES (?,?,?, 'user','local','run.abort','run',?,?,'ok',?)`,
+    ).run(randomUUID(), testType, ts, runId, JSON.stringify({ reason }), ts);
+  });
+  tx.immediate();
+  emitTestChange('runs', testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
+  if (testType === 'performance') queueAutomaticReport(runId, 'performance');
+  return db.prepare('SELECT * FROM test_runs WHERE id=?').get(runId) as Record<string, unknown>;
 }
 

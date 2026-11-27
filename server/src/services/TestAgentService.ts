@@ -8,6 +8,7 @@
  *  - report_run 只允许 running/optimizing/failed/blocked，心跳/阶段/进度/计数/指标增量写。
  */
 import { randomUUID } from 'node:crypto';
+import { assertValidMetrics } from './TestPerformanceMetricsService';
 import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
@@ -220,6 +221,10 @@ export function reportTestRun(input: {
   const ts = new Date().toISOString();
   const c = input.counts ?? {};
   const m = input.metrics ?? {};
+  if (input.testType === 'ui' && input.metrics && Object.keys(input.metrics).length) {
+    throw new TestAgentError('TEST_422_SCENARIO_CONFIG', 422, 'UI 运行不接受性能指标');
+  }
+  const perf = input.testType === 'performance' && input.metrics ? assertValidMetrics(input.metrics) : null;
   const sets: string[] = ['status=?', 'phase=?', 'progress=?', 'heartbeat_at=?', 'updated_at=?'];
   const args: unknown[] = [input.status, String(input.phase ?? run.phase ?? ''), Math.max(0, Math.min(100, Number(input.pct ?? run.progress ?? 0))), ts, ts];
   if (input.counts) {
@@ -227,11 +232,12 @@ export function reportTestRun(input: {
     args.push(Number(c.totalCases ?? run.total_cases ?? 0), Number(c.passed ?? run.passed ?? 0), Number(c.failed ?? run.failed ?? 0), Number(c.blocked ?? run.blocked ?? 0), Number(c.skipped ?? run.skipped ?? 0));
   }
   if (input.metrics) {
-    sets.push('p50_ms=?', 'p95_ms=?', 'p99_ms=?', 'throughput_rps=?', 'error_rate=?', 'resource_json=?', 'metrics_at=?', 'metrics_incomplete=?');
+    sets.push('p50_ms=?', 'p95_ms=?', 'p99_ms=?', 'throughput_rps=?', 'error_rate=?', 'requests=?', 'failed_requests=?', 'resource_json=?', 'metrics_at=?', 'metrics_incomplete=?');
     args.push(
-      Number(m.p50 ?? run.p50_ms ?? 0), Number(m.p95 ?? run.p95_ms ?? 0), Number(m.p99 ?? run.p99_ms ?? 0),
-      Number(m.throughputRps ?? run.throughput_rps ?? 0), Number(m.errorRate ?? run.error_rate ?? 0),
-      JSON.stringify(m.resource ?? {}), ts, m.metricsIncomplete ? 1 : 0,
+      perf?.p50 ?? Number(m.p50 ?? run.p50_ms ?? 0), perf?.p95 ?? Number(m.p95 ?? run.p95_ms ?? 0), perf?.p99 ?? Number(m.p99 ?? run.p99_ms ?? 0),
+      perf?.throughputRps ?? Number(m.throughputRps ?? run.throughput_rps ?? 0), perf?.errorRate ?? Number(m.errorRate ?? run.error_rate ?? 0),
+      perf?.requests ?? Number(m.requests ?? run.requests ?? 0), perf?.failedRequests ?? Number(m.failedRequests ?? run.failed_requests ?? 0),
+      JSON.stringify(perf?.resource ?? m.resource ?? {}), ts, perf ? (perf.incomplete ? 1 : 0) : (m.metricsIncomplete ? 1 : 0),
     );
   }
   if (input.model !== undefined) { sets.push('model=?'); args.push(input.model); }

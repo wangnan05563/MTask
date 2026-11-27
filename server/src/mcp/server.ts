@@ -31,9 +31,10 @@ import { expected, sigma } from '../services/estimate-engine'; // T02044：回�
 import { getTestContext, listReadyTestTasks, claimTestTask, reportTestRun } from '../services/TestAgentService'; // T06489（M3.2）：测试 Agent 协议工具
 import { assertToolScope } from '../services/TestTokenService'; // T06489：MCP 工具 test:read/write/admin 鉴权
 import { appendTestStep, attachTestEvidence, listTestRunTimeline } from '../services/TestStepService'; // T06490（M3.3）：步骤/证据回写
-import { finishRun } from '../services/TestRunService'; // T06490：运行收口（复用既有健康度/站内信链路）
+import { abortRun, finishRun } from '../services/TestRunService'; // T06490/94：运行收口与中止
 import { createIssueFromRun, updateIssueStatus, verifyIssue } from '../services/TestIssueService'; // T06492（M3.5）：缺陷创建与回归闭环
 import { buildPerformanceMap, publishPerformanceMap, validatePerformanceMap, validateScenarioConfig, createPerformanceScenario, publishPerformanceScenario, createTaskFromScenario, listPerformanceScenarios } from '../services/TestPerformanceService'; // T06493（M3.6）：性能地图与场景
+import { createRunReport, generateRunReport, retryRunReport, listRunReports } from '../services/TestRunReportService'; // T06494（M3.7）：性能报告
 import { ESTIMATE_ARTIFACT_FORMATS, buildEstimateArtifact, estimatesSnapshot, parseAudience, parsePhases, parseScope } from '../routes/estimates'; // T02044：与 REST 同一份取数与导出流水线
 import {
   gatherReportData,
@@ -2319,6 +2320,19 @@ ${a.result}`;
     } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_FINISH'}: ${(e as Error).message}`); }
   });
 
+  server.registerTool('mtask_test_abort_run', {
+    title: '中止测试运行',
+    description: '仅显式中止产生 aborted；保留已回写指标，不改任务业务状态；性能报告自动建；需 test:write。',
+    inputSchema: { runId: z.string(), testType: TEST_TYPE_ENUM, reason: z.string().optional() },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_abort_run');
+    if (denied) return err(denied);
+    try {
+      const data = abortRun(a.runId, a.testType, a.reason ?? '用户中止');
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_ABORT'}: ${(e as Error).message}`); }
+  });
+
   server.registerTool('mtask_test_run_timeline', {
     title: '读取运行时间线',
     description: '按 seq 升序返回步骤及关联证据（T06491 详情页/CLI 复核）；需 test:read。',
@@ -2490,6 +2504,46 @@ ${a.result}`;
       const data = { scenarios: rows };
       return ok(json(data), data);
     } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_SCENARIO'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_list_run_reports', {
+    title: '列出运行报告',
+    description: '查看性能 run 的 pending/ready/failed 报告；需 test:read。',
+    inputSchema: { runId: z.string(), testType: TEST_TYPE_ENUM },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_list_run_reports');
+    if (denied) return err(denied);
+    try {
+      const data = { reports: listRunReports(a.runId, a.testType) };
+      return ok(json(data), data);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_REPORT_LIST'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_create_run_report', {
+    title: '创建运行报告',
+    description: '终态性能 run 创建 html/json/csv/md 报告；同 run+format 已有 pending/ready 幂等；生成失败可重试；需 test:write。',
+    inputSchema: { runId: z.string(), testType: TEST_TYPE_ENUM, format: z.enum(['html', 'json', 'csv', 'md']).optional() },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_create_run_report');
+    if (denied) return err(denied);
+    try {
+      const created = createRunReport(a.runId, a.testType, a.format ?? 'html');
+      const data = created.alreadyExists ? created : { ...created, report: generateRunReport(String(created.report.id)) };
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_REPORT_CREATE'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_retry_run_report', {
+    title: '重试运行报告',
+    description: 'failed 报告重试为 pending 并重新生成；ready/pending 幂等直返；不改 run 终态/指标；需 test:write。',
+    inputSchema: { reportId: z.string(), testType: TEST_TYPE_ENUM },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_retry_run_report');
+    if (denied) return err(denied);
+    try {
+      const data = retryRunReport(a.reportId, a.testType, 'mcp');
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_REPORT_RETRY'}: ${(e as Error).message}`); }
   });
 
   return server;

@@ -20,8 +20,10 @@ description: MTask 测试菜单模块的 Agent 执行通道：领取 UI/性能�
 3. `claim --taskNo=Txxxx --testType=ui --platform=chrome --sessionId=<会话>` 原子领取，创建 running run，默认租约 90 分钟；重复领取报 `TEST_409_ALREADY_CLAIMED`。
 4. 执行中每阶段 `report --runId=<runId> --status=running --phase=... --pct=...`，心跳随之上报；监控页 2s 内可见。
 5. 每步 `step` 回写动作/断言，截图或日志用 `evidence` 按 `stepSeq` 关联；重复 seq/证据幂等。
-6. 收口 `finish --status=passed|failed|blocked|aborted`；failed 不改任务状态，passed 且质量门+auto_complete_on_pass 才置 done。
-7. 失败断言用 `issue` 生成缺陷并建缺陷任务；修复后跑回归，`issue-status --status=verified --regressionRunId=<passed run>` 闭环，回归失败会自动 reopen。
+6. 性能任务 `report` 可带 `--metrics='{"p50":..,"p95":..,"p99":..,"throughputRps":..,"errorRate":..,"requests":..,"failedRequests":..,"resource":{"cpu":{"p95":..,"peak":..,"unit":"%"}}}'`；分位必须 P50≤P95≤P99，错误率 0~1，否则 `TEST_422_PERF_METRICS`。指标不完整可收口但 `metricsIncomplete=true`，不建基线、不通过性能质量门。
+7. 收口 `finish --status=passed|failed|blocked`；性能 run 的 `aborted` 只能 `abort` 产生。failed 不改任务状态，passed 且质量门+auto_complete_on_pass 才置 done；regressed 不改 tasks.status。
+8. 失败断言用 `issue` 生成缺陷并建缺陷任务；修复后跑回归，`issue-status --status=verified --regressionRunId=<passed run>` 闭环，回归失败会自动 reopen。
+9. 终态性能 run 自动建 HTML 报告；`reports` 查看 pending/ready/failed，`report-create` 生成 html/json/csv，`report-retry` 重试失败，ready 同格式幂等。
 
 ## 命令
 
@@ -33,6 +35,11 @@ node scripts/mtask-test.mjs report  --runId=<id> --testType=ui --status=running 
 node scripts/mtask-test.mjs step    --runId=<id> --testType=ui --seq=1 --kind=assertion --status=passed --title=页面打开
 node scripts/mtask-test.mjs evidence --runId=<id> --testType=ui --stepSeq=1 --kind=image --path=./shot.png
 node scripts/mtask-test.mjs finish  --runId=<id> --testType=ui --status=passed
+node scripts/mtask-test.mjs finish  --runId=<id> --testType=performance --status=passed --metrics='{"p50":100,"p95":200,"p99":300,"throughputRps":1000,"errorRate":0.01,"requests":1000,"failedRequests":10}'
+node scripts/mtask-test.mjs abort   --runId=<id> --testType=performance --reason="人工中止"
+node scripts/mtask-test.mjs reports --runId=<id> --testType=performance
+node scripts/mtask-test.mjs report-create --runId=<id> --testType=performance --format=html
+node scripts/mtask-test.mjs report-retry --reportId=<id> --testType=performance
 node scripts/mtask-test.mjs timeline --runId=<id> --testType=ui
 node scripts/mtask-test.mjs issue   --runId=<id> --testType=ui --stepSeq=1 --title="标题断言失败" --severity=P1
 node scripts/mtask-test.mjs issue-status --issueId=<id> --testType=ui --status=verified --regressionRunId=<id>
@@ -44,4 +51,4 @@ node scripts/mtask-test.mjs issue-status --issueId=<id> --testType=ui --status=v
 
 - `claim` 只改 `tasks.ai_state=running`，不改 `tasks.status`；任务完成由测试结果闭环决定。
 - 类型必须与任务 meta 一致，否则 `TEST_404_TEST_TYPE_MISMATCH`。
-- `report` 只接受 `running|optimizing|failed|blocked`；`passed` 等终态必须走 finish 工具。
+- `report` 只接受 `running|optimizing|failed|blocked`；`passed` 等终态必须走 finish 工具；性能 `aborted` 只能走 abort。

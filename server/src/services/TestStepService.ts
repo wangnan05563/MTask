@@ -170,8 +170,12 @@ export function listTestRunTimeline(runId: string, testType: TestType): { run: R
   const project = task?.project_id ? (db.prepare('SELECT name FROM projects WHERE id=?').get(task.project_id) as { name?: string } | undefined) : undefined;
   const steps = db.prepare('SELECT * FROM test_run_steps WHERE run_id=? AND test_type=? ORDER BY seq ASC').all(runId, testType) as Array<Record<string, unknown>>;
   const evidence = db.prepare('SELECT * FROM test_evidence WHERE run_id=? AND test_type=? ORDER BY created_at ASC').all(runId, testType) as Array<Record<string, unknown>>;
+  const meta = db.prepare('SELECT health,quality_gate_passed FROM test_task_meta WHERE task_id=? AND test_type=?').get(String(run.task_id), testType) as { health?: string; quality_gate_passed?: number } | undefined;
   return {
-    run: { ...run, taskNo: task?.task_no ?? '', taskTitle: task?.title ?? '', projectName: project?.name ?? '' },
+    run: {
+      ...run, taskNo: task?.task_no ?? '', taskTitle: task?.title ?? '', projectName: project?.name ?? '',
+      health: meta?.health ?? null, quality_gate_passed: Number(meta?.quality_gate_passed ?? 0) === 1,
+    },
     steps: steps.map((s) => ({
       ...s,
       evidence: evidence.filter((e) => e.step_id === s.id).map((e) => ({

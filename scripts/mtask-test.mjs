@@ -9,7 +9,11 @@
  *   node scripts/mtask-test.mjs report  --runId=... --testType=ui --status=running --phase=执行 --pct=30
  *   node scripts/mtask-test.mjs step    --runId=... --testType=ui --seq=1 --kind=assertion --status=passed --title=页面打开
  *   node scripts/mtask-test.mjs evidence --runId=... --testType=ui --stepSeq=1 --kind=image --path=./shot.png
- *   node scripts/mtask-test.mjs finish  --runId=... --testType=ui --status=passed
+ *   node scripts/mtask-test.mjs finish  --runId=... --testType=performance --status=passed --metrics='{"p50":100,"p95":200,"p99":300,"throughputRps":1000,"errorRate":0.01,"requests":1000,"failedRequests":10}'
+ *   node scripts/mtask-test.mjs abort   --runId=... --testType=performance --reason="人工中止"
+ *   node scripts/mtask-test.mjs reports --runId=... --testType=performance
+ *   node scripts/mtask-test.mjs report-create --runId=... --testType=performance --format=html
+ *   node scripts/mtask-test.mjs report-retry --reportId=... --testType=performance
  *   node scripts/mtask-test.mjs issue   --runId=... --testType=ui --stepSeq=1 --title="标题断言失败" --severity=P1
  *   node scripts/mtask-test.mjs issue-status --issueId=... --testType=ui --status=verified --regressionRunId=...
  *
@@ -78,6 +82,7 @@ try {
     if (!f.runId) throw new Error('缺 --runId');
     console.log(JSON.stringify(await call('POST', '/agent/report', {
       runId: String(f.runId), testType: type, status: String(f.status ?? 'running'),
+      metrics: f.metrics ? JSON.parse(String(f.metrics)) : undefined,
       phase: f.phase ? String(f.phase) : undefined, pct: f.pct ? Number(f.pct) : undefined,
       tokens: f.tokens ? Number(f.tokens) : undefined, cost: f.cost ? Number(f.cost) : undefined,
       model: f.model ? String(f.model) : undefined, summary: f.summary ? String(f.summary) : undefined,
@@ -102,8 +107,21 @@ try {
       summary: f.summary ? String(f.summary) : undefined, durationMs: f.durationMs ? Number(f.durationMs) : undefined,
       optimizeRounds: f.optimizeRounds ? Number(f.optimizeRounds) : undefined,
       counts: f.totalCases ? { totalCases: Number(f.totalCases), passed: Number(f.passed ?? 0), failed: Number(f.failed ?? 0), assertionsTotal: Number(f.assertionsTotal ?? 0), assertionsFailed: Number(f.assertionsFailed ?? 0) } : undefined,
+      metrics: f.metrics ? JSON.parse(String(f.metrics)) : undefined,
       metricsIncomplete: f.metricsIncomplete === true,
     }), null, 2));
+  } else if (cmd === 'abort') {
+    if (!f.runId) throw new Error('缺 --runId');
+    console.log(JSON.stringify(await call('POST', `/runs/${encodeURIComponent(String(f.runId))}/abort?testType=${type}`, { reason: f.reason ? String(f.reason) : '人工中止' }), null, 2));
+  } else if (cmd === 'reports') {
+    if (!f.runId) throw new Error('缺 --runId');
+    console.log(JSON.stringify(await call('GET', `/runs/${encodeURIComponent(String(f.runId))}/reports?testType=${type}`), null, 2));
+  } else if (cmd === 'report-create') {
+    if (!f.runId) throw new Error('缺 --runId');
+    console.log(JSON.stringify(await call('POST', `/runs/${encodeURIComponent(String(f.runId))}/reports?testType=${type}`, { format: String(f.format ?? 'html') }), null, 2));
+  } else if (cmd === 'report-retry') {
+    if (!f.reportId) throw new Error('缺 --reportId');
+    console.log(JSON.stringify(await call('POST', `/reports/${encodeURIComponent(String(f.reportId))}/retry?testType=${type}`, {}), null, 2));
   } else if (cmd === 'issue') {
     if (!f.runId || !f.title) throw new Error('缺 --runId / --title');
     console.log(JSON.stringify(await call('POST', `/runs/${encodeURIComponent(String(f.runId))}/issues?testType=${type}`, {
@@ -120,7 +138,7 @@ try {
     if (!f.runId) throw new Error('缺 --runId');
     console.log(JSON.stringify(await call('GET', `/agent/runs/${encodeURIComponent(String(f.runId))}/timeline?testType=${type}`), null, 2));
   } else {
-    console.error('命令：ready | context | claim | report | step | evidence | finish | timeline | issue | issue-status');
+    console.error('命令：ready | context | claim | report | step | evidence | finish | abort | reports | report-create | report-retry | timeline | issue | issue-status');
     process.exit(2);
   }
 } catch (e) {

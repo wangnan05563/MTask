@@ -73,7 +73,7 @@ export function assertTestTokenAccess(req: { headers: Record<string, unknown>; m
 /** MCP 工具 scope：read 类 get_context/list_ready；write 类 claim/report/finish/abort/issue；admin 类归档/purge。 */
 export function requiredToolScope(toolName: string): TestTokenScope {
   const n = toolName.replace(/^mtask_/, '');
-  if (['test_get_context', 'test_list_ready', 'test_get_map', 'test_list_runs', 'test_list_scenarios'].includes(n)) return 'test:read';
+  if (['test_get_context', 'test_list_ready', 'test_get_map', 'test_list_runs', 'test_list_scenarios', 'test_list_run_reports'].includes(n)) return 'test:read';
   if (n.startsWith('test_admin') || n.includes('purge')) return 'test:admin';
   return 'test:write';
 }

@@ -9,6 +9,10 @@ import {
   TestAgentError,
 } from '../services/TestAgentService';
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
+import { assertValidMetrics, TestMetricsError } from '../services/TestPerformanceMetricsService';
+import {
+  createRunReport, generateRunReport, retryRunReport, listRunReports, getRunReport, auditReportExport, TestReportError,
+} from '../services/TestRunReportService';
 import {
   buildPerformanceMap, publishPerformanceMap, validatePerformanceMap, validateScenarioConfig,
   createPerformanceScenario, publishPerformanceScenario, createTaskFromScenario, listPerformanceScenarios,
@@ -40,7 +44,7 @@ import {
   TestProtocolError,
 } from '../services/TestProtocolService';
 import type { TestType } from '../domain/testEnums';
-import { finishRun, TestRunError, type TerminalRunStatus } from '../services/TestRunService';
+import { abortRun, finishRun, TestRunError, type TerminalRunStatus } from '../services/TestRunService';
 import { createIssueFromRun, TestIssueError, updateIssueStatus, type IssueSeverity, type IssueStatus } from '../services/TestIssueService';
 import {
   listBatches,
@@ -111,6 +115,11 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
     res.status(e.status).json({ error: e.message, code: e.code, details: e.details ?? [] });
     return;
   }
+  if (e instanceof TestMetricsError) {
+    res.status(e.status).json({ error: e.message, code: e.code, details: e.details ?? [] });
+    return;
+  }
+  if (e instanceof TestReportError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -133,7 +142,7 @@ function testActionOf(method: string, path: string): TestAction | null {
   if (p.includes('/abort')) return 'run.abort';
   if (p.includes('/redispatch')) return 'run.redispatch';
   if (p.includes('/issues')) return m === 'POST' ? 'issue.create' : 'issue.close';
-  if (p.includes('/reports') && (p.includes('/retry') || p.includes('/generate'))) return 'report.retry';
+  if (p.includes('/reports') && m === 'POST') return 'report.retry';
   if (p.includes('/purge')) return 'archive.purge';
   if (p.includes('/settings')) return 'audit.change';
   return null;
@@ -626,11 +635,22 @@ testApi.post('/runs/:runId/finish', (req, res) => {
         assertionsPassed: counts.assertionsPassed === undefined ? undefined : Number(counts.assertionsPassed),
         assertionsFailed: counts.assertionsFailed === undefined ? undefined : Number(counts.assertionsFailed),
       },
+      metrics: body.metrics && typeof body.metrics === 'object' ? body.metrics as Record<string, unknown> : undefined,
+      metricsIncomplete: body.metricsIncomplete === true,
     });
     res.json({ data: result });
   } catch (e) {
     handleError(res, e, 'TEST_500_RUN_FINISH');
   }
+});
+
+/** T06494：显式中止（仅此产生 aborted；会话失联不改终态）。 */
+testApi.post('/runs/:runId/abort', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    res.json({ data: abortRun(req.params.runId, testType, String(body.reason ?? '用户中止')) });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_ABORT'); }
 });
 
 /** 失败运行转缺陷（同一 run+step 幂等；createTask=true 建缺陷任务）。写接口：testType 必填。 */
@@ -758,6 +778,63 @@ testApi.get('/runs/:runId/timeline', (req, res) => {
     const testType = requestTestType(req, true);
     res.json({ data: listTestRunTimeline(req.params.runId, testType) });
   } catch (e) { handleError(res, e, 'TEST_500_RUN_TIMELINE'); }
+});
+
+/** T06494：性能报告列表/创建/重试/查看/导出。 */
+testApi.get('/runs/:runId/reports', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    res.json({ data: listRunReports(req.params.runId, testType) });
+  } catch (e) { handleError(res, e, 'TEST_500_REPORT_LIST'); }
+});
+
+testApi.post('/runs/:runId/reports', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const format = String(body.format ?? 'html').toLowerCase();
+    const created = createRunReport(req.params.runId, testType, format);
+    if (!created.alreadyExists) setTimeout(() => { try { generateRunReport(String(created.report.id)); } catch { /* 失败已落库 */ } }, 20);
+    res.status(created.alreadyExists ? 200 : 202).json({ data: created });
+  } catch (e) { handleError(res, e, 'TEST_500_REPORT_CREATE'); }
+});
+
+testApi.post('/reports/:id/retry', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    res.json({ data: retryRunReport(req.params.id, testType) });
+  } catch (e) { handleError(res, e, 'TEST_500_REPORT_RETRY'); }
+});
+
+testApi.get('/reports/:id', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const row = getDb().prepare('SELECT * FROM test_run_reports WHERE id=?').get(req.params.id) as Record<string, unknown> | undefined;
+    if (!row) return fail(res, 404, 'TEST_404_REPORT', '报告不存在');
+    if (String(row.test_type) !== testType) return fail(res, 404, 'TEST_404_TEST_TYPE_MISMATCH', '报告类型不匹配');
+    res.json({ data: row });
+  } catch (e) { handleError(res, e, 'TEST_500_REPORT_GET'); }
+});
+
+testApi.get('/reports/:id/content', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const out = getRunReport(req.params.id, testType);
+    res.type(out.mime);
+    res.setHeader('Content-Disposition', `inline; filename="${out.fileName}"`);
+    res.send(out.content);
+  } catch (e) { handleError(res, e, 'TEST_500_REPORT_VIEW'); }
+});
+
+testApi.get('/reports/:id/download', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const out = getRunReport(req.params.id, testType);
+    auditReportExport(req.params.id, testType, 'local', 'user');
+    res.type(out.mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${out.fileName}"`);
+    res.send(out.content);
+  } catch (e) { handleError(res, e, 'TEST_500_REPORT_DOWNLOAD'); }
 });
 
 testApi.get('/agent/runs/:runId/timeline', (req, res) => {
