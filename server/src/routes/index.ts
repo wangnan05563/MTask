@@ -1288,7 +1288,7 @@ function parseJsonQuery<T>(raw: unknown, ok: (v: unknown) => boolean): T | undef
  * 就会「外部明明改了但签名不变」或反之。两处各写一份映射迟早漂移，所以两个端点共用这一份。
  */
 function taskListOptionsFromQuery(q: Record<string, unknown>): { opts: TaskListOptions; total: unknown } {
-  const { projectId, archived, limit, offset, keyword, categoryId, priority, sort, shelved, status, attention, total, fieldFilters, fieldSort } = q;
+  const { projectId, archived, limit, offset, keyword, categoryId, priority, sort, shelved, status, attention, total, fieldFilters, fieldSort, tag } = q;
   // M7-7.2：默认分页上限——未带 limit 或非法 limit 一律按 DEFAULT 截断（原「非法忽略=全量」语义废止）。
   // 全量语义保留给 MCP（mtask_list_tasks 走 TaskService.list，不经本路由）；已盘点 HTTP 消费方：
   // 桌面 TasksPage 200/页、移动端 100/页（7.1 改造）、CommandPalette/QueuePage/ArchivePage 显式 500。
@@ -1315,6 +1315,7 @@ function taskListOptionsFromQuery(q: Record<string, unknown>): { opts: TaskListO
     offset: offset === undefined ? undefined : Math.max(0, Math.floor(Number(offset) || 0)),
     keyword: keyword as string | undefined,
     categoryId: categoryId as string | undefined,
+    tag: typeof tag === 'string' && tag.trim() ? tag.trim() : undefined,
     sort: sort as TaskListOptions['sort'],
     // T01074：修复 status 过滤被路由层丢弃的问题（query status 待办/已完成 现在真正生效）
     status: status as TaskListOptions['status'],
@@ -1345,12 +1346,29 @@ function omitListColumns<T extends object>(row: T): T {
   return copy;
 }
 
+/** T06478：列表/详情加性字段 tags——一次 IN 查询覆盖整页，不逐行查。 */
+function attachTaskTags<T extends { id: string }>(rows: T[]): Array<T & { tags: string[] }> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const tagRows = getDb()
+    .prepare(`SELECT task_id, tag FROM task_tags WHERE task_id IN (${placeholders}) ORDER BY tag ASC`)
+    .all(...ids) as Array<{ task_id: string; tag: string }>;
+  const byTask = new Map<string, string[]>();
+  for (const r of tagRows) {
+    const list = byTask.get(r.task_id) ?? [];
+    list.push(r.tag);
+    byTask.set(r.task_id, list);
+  }
+  return rows.map((r) => ({ ...r, tags: byTask.get(r.id) ?? [] }));
+}
+
 api.get('/tasks', (req, res) => {
   const { opts, total } = taskListOptionsFromQuery(req.query);
   const items = TaskService.list(opts);
   // T03361（八期 §3.1.6）：行内加性字段 gitLinks（各任务最新一条）+ gitLinkCount（「+N」角标的数据源）。
   // 一次查询覆盖本页，零逐行 SQL；裸数组契约与分页信封不变。
-  const withLinks = attachGitLinks(items).map(omitListColumns);
+  const withLinks = attachTaskTags(attachGitLinks(items)).map(omitListColumns);
   // T02284：`total=1` 加性通道——带该参数时响应体换成 `{items,total}` 信封（归档页服务端分页要「共 N 条」）。
   // 不带时逐字返回裸数组：/tasks 的既有契约（桌面任务页、移动端、CommandPalette、QueuePage、
   // scripts/verify-*.mjs 与 perf jmx 直取数组）不受任何影响，故本端点不改参数、不把裸数组变成对象。
@@ -1418,7 +1436,7 @@ api.get('/tasks/search', (req, res) => {
 api.get('/tasks/by-no/:taskNo', (req, res) => {
   const task = TaskService.findByNo(req.params.taskNo);
   if (!task) return res.status(404).json({ error: `任务「${req.params.taskNo}」不存在` });
-  res.json(task);
+  res.json(attachTaskTags([task])[0]);
 });
 
 // T01057-FR1.1：系统通知轮询数据源——AI 处理完成（unread）/失败（failed）的任务轻量清单；
@@ -1525,6 +1543,58 @@ function toParentIdColumn(parentId: unknown): string | null | undefined {
   if (parentId === undefined) return undefined;
   return parentId ? (parentId as string) : null;
 }
+
+/** T06478（M1.8）：任务标签目录（带任务数），供任务菜单筛选下拉。 */
+api.get('/task-tags', (req, res) => {
+  const projectId = String(req.query.projectId ?? '').trim();
+  const rows = (projectId
+    ? getDb()
+        .prepare(
+          `SELECT tt.tag AS tag, COUNT(*) AS count
+           FROM task_tags tt JOIN tasks t ON t.id = tt.task_id
+           WHERE t.project_id = ? GROUP BY tt.tag ORDER BY count DESC, tt.tag ASC`,
+        )
+        .all(projectId)
+    : getDb()
+        .prepare('SELECT tag, COUNT(*) AS count FROM task_tags GROUP BY tag ORDER BY count DESC, tag ASC')
+        .all()) as Array<{ tag: string; count: number }>;
+  res.json({ data: rows });
+});
+
+/** 任务标签读取。 */
+api.get('/tasks/:id/tags', (req, res) => {
+  const task = getDb().prepare('SELECT id FROM tasks WHERE id = ?').get(req.params.id) as { id: string } | undefined;
+  if (!task) return res.status(404).json({ error: '任务不存在' });
+  const tags = (getDb().prepare('SELECT tag FROM task_tags WHERE task_id = ? ORDER BY tag ASC').all(req.params.id) as Array<{ tag: string }>)
+    .map((r) => r.tag);
+  res.json({ data: tags });
+});
+
+/** 任务标签整组替换（最多 10 个，单标签 ≤ 32 字符；空数组=清空）。 */
+api.put('/tasks/:id/tags', (req, res) => {
+  const task = getDb().prepare('SELECT id FROM tasks WHERE id = ?').get(req.params.id) as { id: string } | undefined;
+  if (!task) return res.status(404).json({ error: '任务不存在' });
+  const raw = req.body?.tags;
+  if (!Array.isArray(raw)) return res.status(400).json({ error: 'tags 必须是数组' });
+  const tags = Array.from(
+    new Set(
+      raw
+        .map((t) => String(t ?? '').trim())
+        .filter(Boolean)
+        .map((t) => t.slice(0, 32)),
+    ),
+  ).slice(0, 10);
+  const ts = new Date().toISOString();
+  const tx = getDb().transaction(() => {
+    getDb().prepare('DELETE FROM task_tags WHERE task_id = ?').run(req.params.id);
+    for (const tag of tags) {
+      getDb().prepare('INSERT OR IGNORE INTO task_tags (task_id, tag, created_at) VALUES (?,?,?)').run(req.params.id, tag, ts);
+    }
+  });
+  tx();
+  notifyChange('tasks');
+  res.json({ data: tags });
+});
 
 api.patch('/tasks/:id', (req, res) => {
   const { title, description, priority, status, verified, aiSummary, handleResult, pinned, categoryId, parentId, color, aiState, derivedFrom, archived, dispatchAuto, dueDate } = req.body ?? {}; // T00566：aiState AI 处理状态 // T00490：color 记录字体颜色 // T00779：archived 归档（派生单闭环） // T06244：dispatchAuto 任务级自动派发闸门 // T06302：dueDate 日历改期

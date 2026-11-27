@@ -289,6 +289,8 @@ export interface Task {
   fromPlanTitle?: string;
   /** T01037：来源计划类型——milestone=里程碑联动任务（徽标显示「里程碑」），其余显示「计划」 */
   fromPlanKind?: string;
+  /** T06478：任务标签（task_tags；列表接口加性返回，空数组=无标签） */
+  tags?: string[];
   /** T02196：来源计划行 id——点击「计划/里程碑」徽标时据此在计划 WBS 视图定位该节点 */
   fromPlanId?: string;
   /** T03229（PM-202②）：在途阻塞方摘要——列表/看板「阻塞 N」徽标据此显示，tooltip 点名是谁挡的。

@@ -214,6 +214,8 @@ export interface TaskListOptions {
   /** 分析范围：只返回「待处理 或 未验证(verified=0)」的任务。与 status 互斥（优先 pending）
    *  未验证任务即便已 done，其处理结果可能仍需关联判断，纳入便于 AI 分析上下文 */
   pending?: boolean;
+  /** T06478：任务标签筛选（`task_tags.tag` 精确匹配；空值=不筛） */
+  tag?: string;
   /** 排序键；默认 pinned（置顶优先+创建时间倒序），与旧行为一致 */
   sort?: 'pinned' | 'created_desc' | 'created_asc' | 'priority_desc' | 'priority_asc' | 'manual';
   /** T03184（PM-102）：命令面板结构化查询的 WHERE 片段（由 util/taskQuery 编译，参数化）。
@@ -491,6 +493,11 @@ function buildTaskFilter(opts: TaskListOptions): { where: string[]; values: unkn
   }
   if (opts.categoryId === 'none') where.push('category_id IS NULL');
   else if (opts.categoryId) { where.push('category_id = ?'); values.push(opts.categoryId); }
+  // T06478：标签筛选走 EXISTS 子查询，不改变任务行形态，分页前后口径一致
+  if (opts.tag) {
+    where.push('EXISTS (SELECT 1 FROM task_tags tt WHERE tt.task_id = tasks.id AND tt.tag = ?)');
+    values.push(opts.tag);
+  }
   // T00474：优先级筛选——合法值白名单校验，非法值忽略保持全量
   if (opts.priority && ['urgent', 'high', 'normal', 'low'].includes(opts.priority)) {
     where.push('priority = ?'); values.push(opts.priority);

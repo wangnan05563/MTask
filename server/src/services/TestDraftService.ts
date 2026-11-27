@@ -13,8 +13,9 @@ import { getDb } from '../db/connection';
 import { nextTaskNo } from './TaskService';
 import { notifyChange } from './ChangeBus';
 import { emitTestChange } from './TestProtocolService';
-import { normalizeNodeKey, type TestType } from '../domain/testEnums';
+import { normalizeNodeKey, TEST_TYPE_LABELS, type TestType } from '../domain/testEnums';
 import { assertEntityTestType } from './TestProtocolService';
+import { DEFAULT_ACCEPTANCE_THRESHOLD, renderTaskTemplate, templateKeyFor } from './TestTaskTemplateService';
 
 export type SplitGranularity = 'menu' | 'page' | 'function';
 const GRANULARITIES = new Set(['menu', 'page', 'function']);
@@ -146,83 +147,44 @@ function complexityOf(node: NodeRow, granularity: SplitGranularity, nodes: NodeR
   return Math.min(5, Math.max(1, Math.ceil(value / 6)));
 }
 
-/** 菜单级模板（PRD §4.4.5 基准句式）。 */
-function menuTemplate(node: NodeRow, nodes: NodeRow[], pathText: string, threshold = 95): string {
+/** 组装模板变量（PRD §4.4.5）：只填当前粒度需要的键，未填的占位由模板保留。 */
+function buildTemplateVars(
+  node: NodeRow,
+  granularity: SplitGranularity,
+  nodes: NodeRow[],
+  pathText: string,
+  map: MapRow,
+ targetProject: { name: string; product_key: string },
+  testType: TestType,
+): Record<string, unknown> {
   const pages = descendantPages(node, nodes);
-  const pageList = pages.map((p) => `  - ${p.title}（${p.route}）`).join('\n') || '  - （无页面节点）';
-  return [
-    '## 测试目标',
-    `对「${pathText}」菜单页面，进行全面 UI 测试。`,
-    '',
-    '## 覆盖范围',
-    `- 菜单入口可达：从首页可逐级进入，面包屑/页签正确。`,
-    '- 页面清单：',
-    pageList,
-    '- 每个页面至少覆盖：首屏渲染、主操作路径、空数据态、异常提示。',
-    '',
-    '## 执行要求',
-    '1. 按页面顺序执行，记录每一步操作、预期、实际与截图。',
-    '2. 对生成物进行质量检查：截图完整性、断言有效性、失败原因可定位。',
-    '3. 发现问题先登记缺陷，再继续执行，不中断整条任务。',
-    '4. 全面优化：对失败步骤做最小修复或给出明确修复建议；优化过程单独记录为「repair」步骤。',
-    '5. 循环「执行 → 质量检查 → 优化」直至通过高质量标准。',
-    '',
-    '## 验收标准',
-    `- 通过率 ≥ ${threshold}%，无 P0/P1 未闭环缺陷。`,
-    '- 每个页面至少 1 张关键截图；失败断言必须有实际值/截图。',
-    '- 连续 2 轮运行通过（允许 1 轮优化）。',
-    '',
-    '## 回写要求',
-    '使用 MTask 测试 MCP 工具回写 run/step/assertion/evidence；结束时提交 summary。',
-  ].join('\n');
-}
-
-/** 页面级模板（PRD §4.4.5）。 */
-function pageTemplate(node: NodeRow, nodes: NodeRow[], pathText: string, baseUrl: string, threshold = 95): string {
   const fns = nodes.filter((n) => n.level === 'function' && n.parent_id === node.id);
-  const mainFlow = fns.slice(0, 5).map((f, i) => `${i + 1}. ${f.title}`).join('\n') || '1. 打开页面并完成主操作';
-  return [
-    '## 测试目标',
-    `对「${pathText}」进行页面级 UI 自动化测试。`,
-    '',
-    '## 前置条件',
-    '- 已登录测试账号；',
-    `- 目标环境 ${baseUrl || '（由运行配置注入）'}。`,
-    '- 依赖数据：（按页面实际准备）',
-    '',
-    '## 覆盖范围',
-    '1. 页面加载：标题、面包屑、默认 Tab/空态正确。',
-    '2. 主流程：',
-    mainFlow,
-    '3. 表单/筛选：必填校验、边界值、清空/重置。',
-    '4. 异常：接口失败/空列表/无权限提示。',
-    '5. 视觉：关键元素可见、无遮挡、无溢出（桌面 1280×800 与 1440×900）。',
-    '',
-    '## 验收标准',
-    `- 通过率 ≥ ${threshold}%；P0/P1 缺陷 0；关键路径截图齐全。`,
-  ].join('\n');
+  const menuPath = granularity === 'function' ? pathText.split(' / ').slice(0, -1).join(' / ') || pathText : pathText;
+  return {
+    产品: targetProject.product_key || targetProject.name,
+    项目: targetProject.name,
+    地图版本: map.version,
+    测试类型: TEST_TYPE_LABELS[testType] ?? testType,
+    验收阈值: DEFAULT_ACCEPTANCE_THRESHOLD,
+    证据要求: '截图 + 断言实际值 + 失败日志',
+    菜单路径: menuPath,
+    页面: node.level === 'page' ? node.title : pathText.split(' / ').pop() || node.title,
+    功能点: node.title,
+    页面清单: pages.length ? pages.map((p) => `  - ${p.title}（${p.route}）`).join('\n') : '  - （无页面节点）',
+    baseUrl: '（由运行配置注入）',
+    数据准备说明: '按页面实际准备；空态与正常态各一份数据',
+    主流程步骤: fns.length ? fns.slice(0, 5).map((f, i) => `${i + 1}. ${f.title}`).join('\n') : '1. 打开页面并完成主操作',
+    前置条件: '已进入所属页面，测试账号具备操作权限。',
+    '步骤 1': `触发「${node.title}」并完成主操作`,
+    '预期 1': '功能成功、页面状态正确刷新',
+    '步骤 2': `连续执行「${node.title}」两次`,
+    '预期 2': '幂等或明确提示，不产生脏数据',
+    反向操作: '缺少必填/无权限/非法输入时执行',
+    边界值: '空值 / 最大长度 / 重复提交',
+  };
 }
 
-/** 功能点级模板：正向 / 反向 / 边界（PRD §4.4.5）。 */
-function functionTemplate(node: NodeRow, pathText: string): string {
-  const fn = node.title;
-  return [
-    '## 测试目标',
-    `验证功能点「${fn}」（所属页面：${pathText}）。`,
-    '',
-    '## 前置条件',
-    '已进入所属页面，测试账号具备操作权限。',
-    '',
-    '## 测试步骤',
-    `1. 正向用例：触发「${fn}」并完成主操作 → 预期：功能成功、页面状态正确刷新。`,
-    `2. 反向用例：在缺少必填/无权限/非法输入时执行「${fn}」 → 预期：错误提示明确、不可提交。`,
-    `3. 边界用例：空值/最大长度/重复提交 → 预期：边界行为符合约束、无脏数据。`,
-    '',
-    '## 验收标准',
-    '- 正向/反向/边界全部执行；断言逐条回写。',
-    '- 失败必须附实际结果与截图；修复后回归通过。',
-  ].join('\n');
-}
+/** 标题与优先级辅助 */
 
 export interface CreateDraftInput {
   mapId: string;
@@ -244,6 +206,8 @@ export interface DraftItemView {
   complexity: number;
   target_project_id: string;
   dedupe_key: string;
+  template_key?: string;
+  template_vars?: Record<string, unknown>;
   selected: number;
   status: string;
   occupied_task_no: string;
@@ -323,11 +287,10 @@ export function createDraft(input: CreateDraftInput): {
         : '';
       const baseTitle = titleOf(node, granularity, map, targetProject.name);
       const title = occupiedTaskNo ? `${baseTitle}（已存在 ${occupiedTaskNo}）`.slice(0, 80) : baseTitle;
-      const description = granularity === 'menu'
-        ? menuTemplate(node, activeNodes, pathText)
-        : granularity === 'page'
-          ? pageTemplate(node, activeNodes, pathText, '')
-          : functionTemplate(node, pathText);
+      const templateKey = templateKeyFor(granularity, input.testType);
+      const templateVars = buildTemplateVars(node, granularity, activeNodes, pathText, map, targetProject, input.testType);
+      const description = renderTaskTemplate(templateKey, templateVars);
+      const templateVarsJson = JSON.stringify(templateVars);
       const priority = priorityOf(node, granularity, activeNodes);
       const complexity = complexityOf(node, granularity, activeNodes);
       const selected = occupiedTaskNo ? 0 : 1;
@@ -335,8 +298,8 @@ export function createDraft(input: CreateDraftInput): {
       const itemId = randomUUID();
       db.prepare(
         `INSERT INTO test_draft_items
-         (id,test_type,draft_id,node_id,node_path,title,description_md,priority,complexity,target_project_id,dedupe_key,selected,status,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?,?)`,
+         (id,test_type,draft_id,node_id,node_path,title,description_md,priority,complexity,target_project_id,dedupe_key,selected,status,template_key,template_vars_json,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'pending',?,?, ?,?)`,
       ).run(
         itemId,
         input.testType,
@@ -350,6 +313,8 @@ export function createDraft(input: CreateDraftInput): {
         targetProjectId,
         dedupeKey,
         selected,
+        templateKey,
+        templateVarsJson,
         ts,
         ts,
       );
@@ -363,6 +328,8 @@ export function createDraft(input: CreateDraftInput): {
         complexity,
         target_project_id: targetProjectId,
         dedupe_key: dedupeKey,
+        template_key: templateKey,
+        template_vars: templateVars,
         selected,
         status: 'pending',
         occupied_task_no: occupiedTaskNo,

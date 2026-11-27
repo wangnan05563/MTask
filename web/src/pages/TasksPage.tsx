@@ -339,6 +339,7 @@ interface TaskListFilters {
   search: string;
   catFilter: string;
   priorityFilter: string;
+  tagFilter: string;
   fieldFilterField: string;
   fieldFilterOp: string;
   fieldFilterValue: string;
@@ -351,7 +352,7 @@ interface TaskListFilters {
  * 自定义字段筛选/排序仅单项目视图生效（跨项目字段定义不同，无法统一谓词）。
  */
 function buildTaskListParams(projectId: string, offset: number, filters: TaskListFilters): URLSearchParams {
-  const { search, catFilter, priorityFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort } = filters;
+  const { search, catFilter, priorityFilter, tagFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort } = filters;
   const p = scopeParams(projectId);
   if (offset > 0) p.set('offset', String(offset));
   const kw = search.trim();
@@ -359,6 +360,7 @@ function buildTaskListParams(projectId: string, offset: number, filters: TaskLis
   if (catFilter === 'none') p.set('categoryId', 'none');
   else if (catFilter) p.set('categoryId', catFilter);
   if (priorityFilter) p.set('priority', priorityFilter);
+  if (tagFilter) p.set('tag', tagFilter);
   const fieldFilterOn = Boolean(fieldFilterField) && Boolean(fieldFilterOp)
     && (!FIELD_OP_NEEDS_VALUE.has(fieldFilterOp) || Boolean(fieldFilterValue.trim()));
   if (projectId !== ALL_PROJECTS && fieldFilterOn) {
@@ -1031,6 +1033,17 @@ export function TasksPage() {
   const [shelvedError, setShelvedError] = useState('');
   // T00474：优先级筛选（urgent/high/normal/low，会话级保持；空=全部）
   const [priorityFilter, setPriorityFilter] = useSessionState('tasks.priorityFilter', '');
+  // T06478（M1.8）：任务标签筛选——服务端 `tag` 参数走 task_tags EXISTS，保证分页前后一致
+  const [tagFilter, setTagFilter] = useSessionState('tasks.tagFilter', '');
+  const [tagOptions, setTagOptions] = useState<Array<{ tag: string; count: number }>>([]);
+  useEffect(() => {
+    let alive = true;
+    const qs = activeProject && activeProject !== ALL_PROJECTS ? `?projectId=${encodeURIComponent(activeProject)}` : '';
+    void api.get<{ data: Array<{ tag: string; count: number }> }>(`/task-tags${qs}`)
+      .then((res) => { if (alive) setTagOptions(Array.isArray(res?.data) ? res.data : []); })
+      .catch(() => { if (alive) setTagOptions([]); });
+    return () => { alive = false; };
+  }, [activeProject]);
   // T03232（PM-203③）：自定义字段筛选/排序。字段定义挂项目，取值随项目切换重新拉取；
   // 筛选走服务端（WHERE EXISTS），排序也走服务端（ORDER BY 字段值），分页前后口径一致。
   const [projectFields, setProjectFields] = useState<CustomField[]>([]);
@@ -1365,7 +1378,7 @@ export function TasksPage() {
     if (replace) setLoadingMore(false);
     if (!projectId) return seq;
     const p = buildTaskListParams(projectId, offset, {
-      search, catFilter, priorityFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort,
+      search, catFilter, priorityFilter, tagFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort,
     });
     p.set('limit', String(PAGE_SIZE));
     // T02283：主列表拉取失败此前一路冒泡——`void loadTasks(activeProject)`（约 30 处调用点）不接拒绝，
@@ -1767,9 +1780,10 @@ export function TasksPage() {
       return true;
     }
     // T00836 二轮：分类/优先级/自定义字段过滤会把目标任务过滤出列表——定位前先清空，保证目标行在全量结果里可见
-    if (catFilter || priorityFilter || fieldFilterField) {
+    if (catFilter || priorityFilter || tagFilter || fieldFilterField) {
       if (catFilter) setCatFilter('');
       if (priorityFilter) setPriorityFilter('');
+      if (tagFilter) setTagFilter('');
       if (fieldFilterField) { setFieldFilterField(''); setFieldFilterOp(''); setFieldFilterValue(''); }
       setFocusProjectId('__fetch_filter__');
       return true;
@@ -3090,6 +3104,14 @@ export function TasksPage() {
       {
         key: 'priority', title: '优先级', ariaLabel: '优先级', width: 84, minWidth: 72,
         render: (t) => <Badge tone={priorityTone(t.priority)} dot>{priorityBadgeLabel(t.priority)}</Badge>,
+      },
+      {
+        key: 'tags', title: '标签', ariaLabel: '标签', width: 130, minWidth: 90,
+        render: (t) => (
+          t.tags?.length
+            ? <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>{t.tags.map((tag) => <Badge key={tag} tone="neutral">{tag}</Badge>)}</span>
+            : <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>—</span>
+        ),
       },
     );
     if (aggregate) {
@@ -5181,6 +5203,19 @@ export function TasksPage() {
             <option value="normal">普通</option>
             <option value="low">低</option>
           </select>
+          {/* T06478：任务标签筛选——选项来自 task_tags 实际计数，空标签时禁用 */}
+          <select
+            value={tagFilter}
+            onChange={(e) => setTagFilter(e.target.value)}
+            disabled={tagOptions.length === 0}
+            data-t06478="tag-filter"
+            title={tagOptions.length ? '标签筛选 — 按任务标签筛选列表（服务端过滤）' : '暂无任务标签'}
+            aria-label="标签筛选：按任务标签筛选列表"
+            style={{ padding: 6, fontSize: 'var(--fs-s)', border: '1px solid var(--border-strong)', borderRadius: 6, opacity: tagOptions.length ? 1 : 0.55 }}
+          >
+            <option value="">全部标签</option>
+            {tagOptions.map((t) => <option key={t.tag} value={t.tag}>{`${t.tag}（${t.count}）`}</option>)}
+          </select>
           {/* T03232（PM-203③）：自定义字段筛选/排序——由服务端在整表上执行（EXISTS / ORDER BY），
               不是「先取一页再本地筛」，所以翻页后的结果集与顺序都与第一页一致。
               字段挂项目：全部项目视图或项目尚无字段时禁用，并把原因写进 title。 */}
@@ -5248,7 +5283,7 @@ export function TasksPage() {
   /** 顶部工具条：视图优先，检索/分类/多选居中，搜索与「更多」固定在行尾（T06408：按钮迁移与分类收口） */
   function renderToolbar() {
     // T03623：第二排收起后筛选态不可见——按钮上用计数徽标提示「当前有几项筛选在生效」
-    const moreActiveCount = [catFilter !== '', priorityFilter !== '', fieldFilterField !== '', fieldSort !== ''].filter(Boolean).length;
+    const moreActiveCount = [catFilter !== '', priorityFilter !== '', tagFilter !== '', fieldFilterField !== '', fieldSort !== ''].filter(Boolean).length;
     return (
       <div className="op-host" data-t06408="toolbar" style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
         {/* T06408：主按钮栏按「日历视图 → 工作空间检索 → AI 批量分类 → 多选模式」排列 */}

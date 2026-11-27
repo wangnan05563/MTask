@@ -186,6 +186,8 @@ CREATE TABLE IF NOT EXISTS test_draft_items (
   complexity INTEGER NOT NULL DEFAULT 1 CHECK(complexity BETWEEN 1 AND 5),
   target_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
   dedupe_key TEXT NOT NULL,
+  template_key TEXT NOT NULL DEFAULT '',
+  template_vars_json TEXT NOT NULL DEFAULT '{}',
   selected INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK(status IN ('pending','approved','rejected','skipped','task_created','failed')),
@@ -467,6 +469,8 @@ export function ensureTestSchema(db: Database.Database = getDb()): void {
   ensureColumn(db, 'test_map_nodes', 'environment', "environment TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_map_nodes', 'needs_review', 'needs_review INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'test_task_meta', 'product_key', "product_key TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'test_draft_items', 'template_key', "template_key TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'test_draft_items', 'template_vars_json', "template_vars_json TEXT NOT NULL DEFAULT '{}'");
   ensureColumn(db, 'test_task_dedupe', 'product_key', "product_key TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_task_dedupe', 'map_scope', "map_scope TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'api_tokens', 'scopes', "scopes TEXT NOT NULL DEFAULT '[]'");

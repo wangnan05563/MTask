@@ -44,6 +44,7 @@ import {
   updateDraft,
   type SplitGranularity,
 } from '../services/TestDraftService';
+import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../services/TestTaskTemplateService';
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -326,6 +327,22 @@ testApi.post('/drafts', (req, res) => {
     res.status(201).json({ data: result });
   } catch (e) {
     handleError(res, e, 'TEST_500_DRAFT_CREATE');
+  }
+});
+
+/** T06478（M1.8）：任务模板目录——三级粒度 + 性能场景，返回变量清单供前端预览/校验。 */
+testApi.get('/task-templates', (_req, res) => {
+  res.json({ data: listTaskTemplates() });
+});
+
+/** 模板渲染预览：给定 key + vars，返回渲染后的 Markdown（未知变量保留占位）。 */
+testApi.post('/task-templates/:key/render', (req, res) => {
+  try {
+    const key = String(req.params.key ?? '') as TaskTemplateKey;
+    const vars = (req.body?.vars ?? {}) as Record<string, unknown>;
+    res.json({ data: { key, markdown: renderTaskTemplate(key, vars) } });
+  } catch (e) {
+    fail(res, 422, 'TEST_422_TEMPLATE_KEY', e instanceof Error ? e.message : String(e));
   }
 });
 
