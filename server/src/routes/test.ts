@@ -56,12 +56,15 @@ import {
   TestArchiveError,
 } from '../services/TestArchiveService';
 import {
+  batchUpdateDraftItems,
   confirmDraft,
   createDraft,
   getDraft,
   listDrafts,
+  preflightDraft,
   TestDraftError,
   updateDraft,
+  type BatchDraftItemsInput,
   type CreateDraftInput,
   type SplitGranularity,
 } from '../services/TestDraftService';
@@ -590,12 +593,43 @@ testApi.patch('/drafts/:id', (req, res) => {
   }
 });
 
+/** T06507/FR-SPLIT-10：确认前预检（目标项目、权限/产品归属、地图版本、同名/占用、节点归属）。只读。 */
+testApi.get('/drafts/:id/preflight', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    res.json({ data: preflightDraft(req.params.id, testType) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_PREFLIGHT');
+  }
+});
+
+/** T06507/FR-SPLIT-07：草稿条目批量操作（优先级/目标项目/删除/勾选）。写接口：testType 必填。 */
+testApi.post('/drafts/:id/items/batch', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const action = String(body.action ?? '') as BatchDraftItemsInput['action'];
+    const result = batchUpdateDraftItems(req.params.id, testType, {
+      action,
+      itemIds: Array.isArray(body.itemIds) ? body.itemIds.map(String) : undefined,
+      priority: body.priority === undefined ? undefined : String(body.priority),
+      targetProjectId: body.targetProjectId === undefined ? undefined : String(body.targetProjectId),
+    }, String(actorOf(req).id ?? 'local'));
+    emitTestChange('drafts', testType, { kind: 'draft', id: req.params.id }, { dimension: 'project' });
+    res.json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_DRAFT_BATCH');
+  }
+});
+
 /** 确认草稿：事务内建任务 + 标签 + test_task_meta + dedupe 占用；幂等重放返回首次结果。写接口：testType 必填。 */
 testApi.post('/drafts/:id/confirm', (req, res) => {
   try {
     const testType = requestTestType(req, true, 'ui');
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = confirmDraft(req.params.id, testType, String(body.actor ?? 'local'));
+    const result = confirmDraft(req.params.id, testType, String(body.actor ?? 'local'), {
+      acknowledgeWarnings: body.acknowledgeWarnings === true,
+    });
     notifyChange('tasks');
     res.json({ data: result });
   } catch (e) {

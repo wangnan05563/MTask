@@ -467,6 +467,239 @@ export interface UpdateDraftInput {
   items?: DraftItemPatch[];
 }
 
+/** T06507（FR-SPLIT-10）：拆分预检问题；blocking 阻断确认，warning 展示/按需二次确认。 */
+export interface DraftPreflightIssue {
+  code: string;
+  severity: 'blocking' | 'warning';
+  message: string;
+  itemId?: string;
+  title?: string;
+  targetProjectId?: string;
+  taskNo?: string;
+  requiresConfirm?: boolean;
+}
+
+export interface DraftPreflightResult {
+  ok: boolean;
+  requiresConfirmation: boolean;
+  draftStatus: string;
+  mapVersion: string;
+  mapStatus: string;
+  selectedCount: number;
+  blocking: DraftPreflightIssue[];
+  warnings: DraftPreflightIssue[];
+  items: Array<{ itemId: string; title: string; targetProjectId: string; dedupeKey: string; occupiedTaskNo: string }>;
+}
+
+interface ProjectRow {
+  id: string;
+  name: string;
+  product_key: string | null;
+  archived: number | null;
+  history_at: string | null;
+}
+
+function loadDraftOrThrow(draftId: string, testType: TestType): Record<string, unknown> {
+  const db = getDb();
+  const draft = db.prepare('SELECT * FROM test_drafts WHERE id = ?').get(draftId) as Record<string, unknown> | undefined;
+  if (!draft) throw new TestDraftError('TEST_404_DRAFT', 404, `草稿不存在：${draftId}`);
+  assertEntityTestType(draft.test_type, testType, '草稿');
+  return draft;
+}
+
+function loadProjectRow(projectId: string): ProjectRow | undefined {
+  return getDb()
+    .prepare('SELECT id,name,product_key,archived,history_at FROM projects WHERE id = ?')
+    .get(projectId) as ProjectRow | undefined;
+}
+
+function dedupeKeyForItem(item: Record<string, unknown>, draft: Record<string, unknown>, targetProjectId: string, testType: TestType): string {
+  const code = String(
+    (getDb().prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? '',
+  );
+  const fingerprint = String(
+    (getDb().prepare('SELECT fingerprint FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { fingerprint?: string } | undefined)?.fingerprint ?? '',
+  );
+  return dedupeKeyOf({
+    testType,
+    nodeCode: code,
+    granularity: String(draft.granularity) as SplitGranularity | 'scenario',
+    targetProjectId,
+    scenarioId: String(item.scenario_id ?? draft.scenario_id ?? '') || undefined,
+    fingerprint,
+  });
+}
+
+/**
+ * T06507（FR-SPLIT-10）：确认前预检——目标项目存在/未归档、产品归属、地图版本、同名/占用、节点归属。
+ * 返回 blocking（必须修复）与 warning（可确认但需二次确认）；dedupe 占用按既有口径在确认事务内跳过。
+ */
+export function preflightDraft(draftId: string, testType: TestType): DraftPreflightResult {
+  const db = getDb();
+  const draft = loadDraftOrThrow(draftId, testType);
+  const map = db.prepare('SELECT id,version,status,is_active,product_key,map_scope,project_id FROM test_maps WHERE id=?').get(String(draft.map_id)) as
+    | { id: string; version: string; status: string; is_active: number; product_key: string; map_scope: string; project_id: string | null }
+    | undefined;
+  const blocking: DraftPreflightIssue[] = [];
+  const warnings: DraftPreflightIssue[] = [];
+  if (!map) {
+    blocking.push({ code: 'TEST_404_MAP', severity: 'blocking', message: `草稿关联地图不存在：${String(draft.map_id)}` });
+  } else {
+    if (map.status === 'archived') blocking.push({ code: 'TEST_409_MAP_ARCHIVED', severity: 'blocking', message: `地图版本 ${map.version} 已归档，不能确认` });
+    if (Number(map.is_active) !== 1) blocking.push({ code: 'TEST_409_MAP_INACTIVE', severity: 'blocking', message: `地图版本 ${map.version} 非 active，不能确认` });
+    if (map.status === 'stale') warnings.push({ code: 'TEST_409_MAP_STALE', severity: 'warning', message: `地图版本 ${map.version} 已过期（stale），建议重新分析发布后再拆分` });
+  }
+  const draftStatus = String(draft.status);
+  if (!['draft', 'reviewing'].includes(draftStatus)) {
+    blocking.push({ code: 'TEST_422_STATE', severity: 'blocking', message: `草稿状态为 ${draftStatus}，仅 draft/reviewing 可确认` });
+  } else if (draftStatus === 'draft') {
+    warnings.push({ code: 'TEST_422_NOT_REVIEWING', severity: 'warning', message: '草稿仍为 draft，确认前建议进入 reviewing（勾选/编辑会自动进入审查）' });
+  }
+  const selected = db
+    .prepare("SELECT * FROM test_draft_items WHERE draft_id=? AND test_type=? AND selected=1 AND status='pending' ORDER BY created_at ASC")
+    .all(draftId, testType) as Array<Record<string, unknown>>;
+  const rules = (() => {
+    try { return JSON.parse(String(draft.rules_json || '{}')) as Record<string, unknown>; } catch { return {}; }
+  })();
+  const scope = String(rules.scope ?? map?.map_scope ?? 'project');
+  const items: DraftPreflightResult['items'] = [];
+  for (const item of selected) {
+    const targetProjectId = String(item.target_project_id ?? '');
+    const target = targetProjectId ? loadProjectRow(targetProjectId) : undefined;
+    const dedupeKey = String(item.dedupe_key || dedupeKeyForItem(item, draft, targetProjectId, testType));
+    const occupation = db.prepare('SELECT task_id FROM test_task_dedupe WHERE dedupe_key=?').get(dedupeKey) as { task_id: string } | undefined;
+    const occupiedTaskNo = occupation
+      ? String((db.prepare('SELECT task_no FROM tasks WHERE id=?').get(occupation.task_id) as { task_no?: string } | undefined)?.task_no ?? occupation.task_id.slice(0, 8))
+      : '';
+    items.push({ itemId: String(item.id), title: String(item.title), targetProjectId, dedupeKey, occupiedTaskNo });
+    if (!targetProjectId || !target) {
+      blocking.push({ code: 'TEST_422_TARGET_PROJECT', severity: 'blocking', message: `目标项目不存在：${targetProjectId || '（空）'}`, itemId: String(item.id), title: String(item.title) });
+      continue;
+    }
+    if (Number(target.archived ?? 0) === 1 || target.history_at) {
+      blocking.push({ code: 'TEST_409_TARGET_PROJECT_ARCHIVED', severity: 'blocking', message: `目标项目已归档/沉淀：${target.name}`, itemId: String(item.id), title: String(item.title), targetProjectId });
+    }
+    if (scope === 'product' && map?.product_key && target.product_key && target.product_key !== map.product_key) {
+      blocking.push({ code: 'TEST_422_TARGET_PROJECT_PRODUCT', severity: 'blocking', message: `目标项目产品归属不一致（地图 ${map.product_key} / 项目 ${target.product_key}）`, itemId: String(item.id), targetProjectId });
+    }
+    const node = db.prepare('SELECT id,project_id,title FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as
+      | { id: string; project_id: string | null; title: string }
+      | undefined;
+    if (node?.project_id && node.project_id !== targetProjectId) {
+      warnings.push({ code: 'TEST_422_NODE_NOT_IN_PROJECT', severity: 'warning', message: `节点「${node.title}」不属于目标项目，需确认后再生成`, itemId: String(item.id), targetProjectId, requiresConfirm: true });
+    }
+    if (occupiedTaskNo) {
+      warnings.push({ code: 'TEST_409_DEDUPE_OCCUPIED', severity: 'warning', message: `条目已存在开放任务 ${occupiedTaskNo}，确认时将跳过`, itemId: String(item.id), taskNo: occupiedTaskNo });
+    } else {
+      const sameTitle = db
+        .prepare("SELECT task_no FROM tasks WHERE project_id=? AND title=? AND status IN ('todo','doing') AND archived=0 LIMIT 1")
+        .get(targetProjectId, String(item.title)) as { task_no?: string } | undefined;
+      if (sameTitle?.task_no) {
+        warnings.push({ code: 'TEST_409_TITLE_EXISTS', severity: 'warning', message: `目标项目存在同名任务 ${sameTitle.task_no}，请确认是否仍需生成`, itemId: String(item.id), taskNo: sameTitle.task_no, requiresConfirm: true });
+      }
+    }
+  }
+  return {
+    ok: blocking.length === 0,
+    requiresConfirmation: warnings.some((w) => w.requiresConfirm === true),
+    draftStatus,
+    mapVersion: String(map?.version ?? ''),
+    mapStatus: String(map?.status ?? ''),
+    selectedCount: selected.length,
+    blocking,
+    warnings,
+    items,
+  };
+}
+
+/** T06507（FR-SPLIT-07）：草稿条目批量操作——改优先级/目标项目/删除/勾选；目标项目变更重算 dedupe_key。 */
+export interface BatchDraftItemsInput {
+  action: 'priority' | 'target_project' | 'delete' | 'select' | 'unselect';
+  itemIds?: string[];
+  priority?: string;
+  targetProjectId?: string;
+}
+
+export function batchUpdateDraftItems(draftId: string, testType: TestType, input: BatchDraftItemsInput, actor = 'local'): {
+  action: string;
+  updated: number;
+  deleted: number;
+  draft: Record<string, unknown>;
+  items: unknown[];
+} {
+  const db = getDb();
+  const draft = loadDraftOrThrow(draftId, testType);
+  if (!['draft', 'reviewing'].includes(String(draft.status))) {
+    throw new TestDraftError('TEST_409_DRAFT_IMMUTABLE', 409, `草稿已定稿（${String(draft.status)}），不可批量编辑`);
+  }
+  const rows = db.prepare('SELECT * FROM test_draft_items WHERE draft_id=? AND test_type=? ORDER BY created_at ASC').all(draftId, testType) as Array<Record<string, unknown>>;
+  const wanted = new Set((input.itemIds ?? []).map(String));
+  const picked = rows.filter((r) => (wanted.size === 0 ? true : wanted.has(String(r.id))));
+  if (picked.length === 0) throw new TestDraftError('TEST_422_NO_SELECTION', 422, '请选择至少 1 条草稿条目');
+  const pending = picked.filter((r) => String(r.status) === 'pending');
+  const ts = now();
+  let updated = 0;
+  let deleted = 0;
+  const tx = db.transaction(() => {
+    if (input.action === 'priority') {
+      const priority = String(input.priority ?? '');
+      if (!ITEM_PRIORITIES.has(priority)) throw new TestDraftError('TEST_422_PRIORITY', 422, `非法优先级：${priority}`);
+      for (const item of pending) {
+        db.prepare('UPDATE test_draft_items SET priority=?, updated_at=? WHERE id=?').run(priority, ts, String(item.id));
+        updated += 1;
+      }
+    } else if (input.action === 'target_project') {
+      const targetProjectId = String(input.targetProjectId ?? '');
+      const target = targetProjectId ? loadProjectRow(targetProjectId) : undefined;
+      if (!target) throw new TestDraftError('TEST_422_TARGET_PROJECT', 422, `目标项目不存在：${targetProjectId || '（空）'}`);
+      if (Number(target.archived ?? 0) === 1 || target.history_at) {
+        throw new TestDraftError('TEST_409_TARGET_PROJECT_ARCHIVED', 409, `目标项目已归档/沉淀：${target.name}`);
+      }
+      const map = db.prepare('SELECT product_key,map_scope FROM test_maps WHERE id=?').get(String(draft.map_id)) as { product_key?: string; map_scope?: string } | undefined;
+      const rules = (() => { try { return JSON.parse(String(draft.rules_json || '{}')) as Record<string, unknown>; } catch { return {}; } })();
+      const scope = String(rules.scope ?? map?.map_scope ?? 'project');
+      if (scope === 'product' && map?.product_key && target.product_key && target.product_key !== map.product_key) {
+        throw new TestDraftError('TEST_422_TARGET_PROJECT_PRODUCT', 422, `目标项目产品归属不一致（地图 ${map.product_key} / 项目 ${target.product_key}）`);
+      }
+      for (const item of pending) {
+        const dedupeKey = dedupeKeyForItem(item, draft, targetProjectId, testType);
+        try {
+          db.prepare('UPDATE test_draft_items SET target_project_id=?, dedupe_key=?, updated_at=? WHERE id=?').run(targetProjectId, dedupeKey, ts, String(item.id));
+        } catch (e) {
+          throw new TestDraftError('TEST_422_DUPLICATE_TARGET', 422, `目标项目变更后条目与草稿内其它条目重复：${String(item.title)}`, { error: String(e) });
+        }
+        updated += 1;
+      }
+    } else if (input.action === 'delete') {
+      for (const item of picked) {
+        if (String(item.status) === 'task_created') {
+          throw new TestDraftError('TEST_409_ITEM_HAS_TASK', 409, `条目已生成任务，不能删除：${String(item.title)}`);
+        }
+        db.prepare('DELETE FROM test_draft_items WHERE id=?').run(String(item.id));
+        deleted += 1;
+      }
+    } else if (input.action === 'select' || input.action === 'unselect') {
+      for (const item of pending) {
+        db.prepare('UPDATE test_draft_items SET selected=?, updated_at=? WHERE id=?').run(input.action === 'select' ? 1 : 0, ts, String(item.id));
+        updated += 1;
+      }
+    } else {
+      throw new TestDraftError('TEST_422_BATCH_ACTION', 422, `非法批量动作：${String(input.action)}`);
+    }
+    const itemCount = Number((db.prepare('SELECT COUNT(*) AS c FROM test_draft_items WHERE draft_id=?').get(draftId) as { c: number }).c);
+    const selectedCount = Number(
+      (db.prepare("SELECT COUNT(*) AS c FROM test_draft_items WHERE draft_id=? AND selected=1 AND status='pending'").get(draftId) as { c: number }).c,
+    );
+    db.prepare('UPDATE test_drafts SET status=?, item_count=?, selected_count=?, updated_at=? WHERE id=?').run(
+      draft.status === 'draft' ? 'draft' : 'reviewing', itemCount, selectedCount, ts, draftId,
+    );
+    writeTestAudit(testType, `draft.items_batch`, 'draft', draftId, { action: input.action, updated, deleted, priority: input.priority ?? '', targetProjectId: input.targetProjectId ?? '' }, actor);
+  });
+  tx();
+  const detail = getDraft(draftId, testType) as { draft: Record<string, unknown>; items: unknown[] };
+  return { action: input.action, updated, deleted, draft: detail.draft, items: detail.items };
+}
+
 const ITEM_PRIORITIES = new Set(['low', 'normal', 'high', 'urgent']);
 
 /** 草稿审查：勾选/编辑/驳回（驳回必填原因）；仅 draft/reviewing 可改。 */
@@ -568,7 +801,7 @@ export interface ConfirmDraftResult {
 }
 
 /** 确认草稿：事务锁内建任务 + 标签 + test_task_meta + test_task_dedupe；幂等重放返回首次结果。 */
-export function confirmDraft(draftId: string, testType: TestType, actor = 'local'): ConfirmDraftResult {
+export function confirmDraft(draftId: string, testType: TestType, actor = 'local', opts: { acknowledgeWarnings?: boolean } = {}): ConfirmDraftResult {
   const db = getDb();
   const draft = db.prepare('SELECT * FROM test_drafts WHERE id = ?').get(draftId) as Record<string, unknown> | undefined;
   if (!draft) throw new TestDraftError('TEST_404_DRAFT', 404, `草稿不存在：${draftId}`);
@@ -597,6 +830,25 @@ export function confirmDraft(draftId: string, testType: TestType, actor = 'local
     .prepare("SELECT * FROM test_draft_items WHERE draft_id=? AND test_type=? AND selected=1 AND status='pending'")
     .all(draftId, testType) as Array<Record<string, unknown>>;
   if (items.length === 0) throw new TestDraftError('TEST_422_NO_SELECTION', 422, '至少勾选 1 条草稿条目');
+
+  // T06507（FR-SPLIT-10）：确认前统一预检，blocking 整批失败；需确认警告必须显式 ack。
+  const preflight = preflightDraft(draftId, testType);
+  if (!preflight.ok) {
+    throw new TestDraftError(
+      'TEST_422_PREFLIGHT',
+      422,
+      `拆分预检失败：${preflight.blocking.map((b) => b.message).join('；')}`,
+      { preflight },
+    );
+  }
+  if (preflight.requiresConfirmation && opts.acknowledgeWarnings !== true) {
+    throw new TestDraftError(
+      'TEST_422_PREFLIGHT_CONFIRM',
+      422,
+      `预检存在需确认警告：${preflight.warnings.filter((w) => w.requiresConfirm).map((w) => w.message).join('；')}`,
+      { preflight },
+    );
+  }
 
   const map = db.prepare('SELECT * FROM test_maps WHERE id = ?').get(String(draft.map_id)) as
     | { id: string; version: string; product_key: string }

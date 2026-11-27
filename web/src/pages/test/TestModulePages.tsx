@@ -7,6 +7,7 @@ import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircl
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, openTestDeepLink } from '../../ui/testDeepLink';
 import { scopeQuery, useActiveScope } from '../../ui/activeScope';
+import { useProjectList } from '../../ui/projectList';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 import { saveBlob } from '../../utils/download';
 
@@ -576,6 +577,27 @@ interface DraftItem {
   status: 'pending' | 'approved' | 'rejected' | 'skipped' | 'task_created' | 'failed';
   selected: number;
   dedupe_key: string;
+  target_project_id?: string | null;
+}
+
+interface DraftPreflightIssue {
+  code: string;
+  severity: 'blocking' | 'warning';
+  message: string;
+  itemId?: string;
+  title?: string;
+  taskNo?: string;
+  requiresConfirm?: boolean;
+}
+interface DraftPreflightResult {
+  ok: boolean;
+  requiresConfirmation: boolean;
+  draftStatus: string;
+  mapVersion: string;
+  mapStatus: string;
+  selectedCount: number;
+  blocking: DraftPreflightIssue[];
+  warnings: DraftPreflightIssue[];
 }
 
 interface TestMapRow { id: string; version: string; status: string; is_active: number; node_count?: number }
@@ -606,6 +628,11 @@ export function TestTasksPage() {
   const [forceIncremental, setForceIncremental] = useState(false);
   const [forceReason, setForceReason] = useState('');
   const [rejectPick, setRejectPick] = useState<'误报' | '已覆盖' | '优先级低' | '其他'>('误报');
+  // T06507（FR-SPLIT-07/10）：批量操作与确认预检
+  const [preflight, setPreflight] = useState<DraftPreflightResult | null>(null);
+  const [batchPriority, setBatchPriority] = useState('normal');
+  const [batchProjectId, setBatchProjectId] = useState('');
+  const { projects } = useProjectList({ excludeInbox: true });
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:drafts', 'test:maps', 'test:archive'] });
 
   useEffect(() => {
@@ -642,6 +669,7 @@ export function TestTasksPage() {
       .catch(() => { if (alive) setItems([]); });
     return () => { alive = false; };
   }, [activeId, tick]);
+  useEffect(() => { setPreflight(null); }, [activeId]);
 
   const active = drafts.find((d) => d.id === activeId);
   const changedFiles = (): string[] => {
@@ -710,6 +738,7 @@ export function TestTasksPage() {
         items: [{ itemId: item.id, selected }],
       });
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
+      setPreflight(null);
       setMsg('');
     } catch (e) {
       setMsg(`保存失败：${e instanceof Error ? e.message : String(e)}`);
@@ -726,14 +755,69 @@ export function TestTasksPage() {
       setMsg(`导出失败：${e instanceof Error ? e.message : String(e)}`);
     } finally { setBusy(false); }
   };
-  const confirm = async () => {    if (!active) return;
+  const selectedPending = items.filter((it) => it.status === 'pending' && Boolean(it.selected));
+  const toggleAll = async (select: boolean) => {
+    if (!active) return;
     setBusy(true);
     try {
+      const r = await api.post<{ data: { items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}/items/batch`, {
+        testType: 'ui', action: select ? 'select' : 'unselect', itemIds: items.filter((it) => it.status === 'pending').map((it) => it.id),
+      });
+      setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
+      setPreflight(null);
+      setMsg(select ? '已全选待确认条目' : '已取消全选');
+    } catch (e) {
+      setMsg(`全选失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+  const batchApply = async (action: 'priority' | 'target_project' | 'delete') => {
+    if (!active || selectedPending.length === 0) return;
+    if (action === 'target_project' && !batchProjectId) { setMsg('请选择目标项目'); return; }
+    if (action === 'delete' && !window.confirm(`删除已选 ${selectedPending.length} 条草稿条目？该操作不可恢复。`)) return;
+    setBusy(true);
+    try {
+      const r = await api.post<{ data: { updated: number; deleted: number; items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}/items/batch`, {
+        testType: 'ui', action,
+        itemIds: selectedPending.map((it) => it.id),
+        ...(action === 'priority' ? { priority: batchPriority } : {}),
+        ...(action === 'target_project' ? { targetProjectId: batchProjectId } : {}),
+      });
+      setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
+      setPreflight(null);
+      setTick((n) => n + 1);
+      setMsg(action === 'delete' ? `已删除 ${r.data.deleted} 条` : `已更新 ${r.data.updated} 条`);
+    } catch (e) {
+      setMsg(`批量操作失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+  const runPreflight = async (): Promise<DraftPreflightResult | null> => {
+    if (!active) return null;
+    try {
+      const r = await api.get<{ data: DraftPreflightResult }>(`/test/drafts/${encodeURIComponent(active.id)}/preflight?testType=ui`);
+      setPreflight(r?.data ?? null);
+      return r?.data ?? null;
+    } catch (e) {
+      setMsg(`预检失败：${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  };
+  const confirm = async () => {
+    if (!active) return;
+    setBusy(true);
+    try {
+      const p = await runPreflight();
+      if (!p) return;
+      if (!p.ok) { setMsg(`预检未通过：${p.blocking.map((b) => b.message).join('；')}`); return; }
+      const targets = Array.from(new Set(selectedPending.map((it) => it.target_project_id ?? '')), (x) => x).filter(Boolean);
+      const targetText = targets.length ? targets.map((id) => projects.find((pr) => pr.id === id)?.name ?? id).join('、') : '目标项目';
+      if (p.requiresConfirmation && !window.confirm(`预检有警告：${p.warnings.map((w) => w.message).join('；')}\n\n仍将创建 ${p.selectedCount} 个任务到 ${targetText}，继续？`)) return;
+      if (!p.requiresConfirmation && !window.confirm(`将创建 ${p.selectedCount} 个任务到 ${targetText}，继续？`)) return;
       const r = await api.post<{ data: { createdCount: number; skippedCount: number; skipped: Array<{ reason: string }> } }>(
         `/test/drafts/${active.id}/confirm`,
-        { testType: 'ui', actor: 'local' },
+        { testType: 'ui', actor: 'local', acknowledgeWarnings: p.requiresConfirmation },
       );
       setMsg(`已创建 ${r.data.createdCount} 个任务${r.data.skippedCount ? `，跳过 ${r.data.skippedCount} 条（${r.data.skipped.map((s) => s.reason).join('；')}）` : ''}`);
+      setPreflight(null);
       setTick((n) => n + 1);
     } catch (e) {
       setMsg(`确认失败：${e instanceof Error ? e.message : String(e)}`);
@@ -786,9 +870,49 @@ export function TestTasksPage() {
         <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>共 {drafts.length} 份</span>
         {active ? <button disabled={busy} onClick={() => void exportDraftNow()} style={{ marginLeft: 'auto', padding: '5px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer' }} data-t06497="draft-export">导出草稿 CSV</button> : null}
         {active && ['draft', 'reviewing'].includes(active.status) ? (
-          <button disabled={busy} onClick={() => void confirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }}>确认生成任务</button>
+          <button disabled={busy} onClick={() => void confirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }} data-t06507="confirm">确认生成任务</button>
         ) : null}
       </div>
+      {active && ['draft', 'reviewing'].includes(active.status) ? (
+        <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }} data-t06507="draft-batch-bar">
+          <strong>批量</strong>
+          <span style={{ color: 'var(--text-secondary)' }}>{`已选 ${selectedPending.length} 条`}</span>
+          <button disabled={busy} onClick={() => void toggleAll(true)} style={issueBtn} data-t06507="select-all">全选</button>
+          <button disabled={busy} onClick={() => void toggleAll(false)} style={issueBtn} data-t06507="select-none">反选</button>
+          <select value={batchPriority} onChange={(e) => setBatchPriority(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-priority">
+            <option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option>
+          </select>
+          <button disabled={busy || selectedPending.length === 0} onClick={() => void batchApply('priority')} style={issueBtn}>应用优先级</button>
+          <select value={batchProjectId} onChange={(e) => setBatchProjectId(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-project">
+            <option value="">目标项目…</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <button disabled={busy || selectedPending.length === 0 || !batchProjectId} onClick={() => void batchApply('target_project')} style={issueBtn}>应用目标项目</button>
+          <button disabled={busy || selectedPending.length === 0} onClick={() => void batchApply('delete')} style={{ ...issueBtn, color: '#d92d20' }} data-t06507="batch-delete">删除条目</button>
+          <button disabled={busy || selectedPending.length === 0} onClick={() => void runPreflight()} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06507="preflight">确认预检</button>
+        </div>
+      ) : null}
+      {preflight ? (
+        <div style={{ ...card, display: 'grid', gap: 6, fontSize: 13 }} data-t06507="draft-preflight">
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <strong style={{ color: preflight.ok ? '#12a150' : '#d92d20' }}>{preflight.ok ? '预检通过' : '预检阻断'}</strong>
+            <span style={{ color: 'var(--text-secondary)' }}>{`地图 ${preflight.mapVersion} · ${preflight.mapStatus} · 已选 ${preflight.selectedCount} 条`}</span>
+          </div>
+          {preflight.blocking.length > 0 ? (
+            <div data-t06507="preflight-blocking" style={{ color: '#d92d20' }}>
+              {preflight.blocking.map((b) => <div key={`${b.code}-${b.itemId ?? ''}`}>{`${b.code}：${b.message}`}</div>)}
+            </div>
+          ) : null}
+          {preflight.warnings.length > 0 ? (
+            <div data-t06507="preflight-warnings" style={{ color: '#b26a00' }}>
+              {preflight.warnings.map((w) => <div key={`${w.code}-${w.itemId ?? ''}`}>{`${w.code}${w.requiresConfirm ? '（需确认）' : ''}：${w.message}`}</div>)}
+            </div>
+          ) : null}
+          {preflight.ok ? (
+            <button disabled={busy} onClick={() => void confirm()} style={{ justifySelf: 'start', padding: '4px 12px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }} data-t06507="preflight-confirm">按预检结果生成任务</button>
+          ) : null}
+        </div>
+      ) : null}
       {msg ? <div style={{ ...card, color: msg.includes('失败') ? '#d92d20' : '#12a150', fontSize: 13 }} data-t06485="draft-msg">{msg}</div> : null}
       <div style={card} data-t06485="draft-items">
         {!active ? <Empty text="暂无草稿：先在地图页拆分生成草稿。" /> : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : (
