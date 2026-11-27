@@ -7,6 +7,9 @@
  *   node scripts/mtask-test.mjs context --taskNo=T06401 --testType=ui [--noHistory]
  *   node scripts/mtask-test.mjs claim   --taskNo=T06401 --testType=ui --platform=chrome --sessionId=s1
  *   node scripts/mtask-test.mjs report  --runId=... --testType=ui --status=running --phase=执行 --pct=30
+ *   node scripts/mtask-test.mjs step    --runId=... --testType=ui --seq=1 --kind=assertion --status=passed --title=页面打开
+ *   node scripts/mtask-test.mjs evidence --runId=... --testType=ui --stepSeq=1 --kind=image --path=./shot.png
+ *   node scripts/mtask-test.mjs finish  --runId=... --testType=ui --status=passed
  *
  * 连接：MTASK_BASE_URL（默认 http://127.0.0.1:39876）；token 取 MTASK_TOKEN 或 ~/.workbuddy/mcp.json。
  */
@@ -77,8 +80,33 @@ try {
       tokens: f.tokens ? Number(f.tokens) : undefined, cost: f.cost ? Number(f.cost) : undefined,
       model: f.model ? String(f.model) : undefined, summary: f.summary ? String(f.summary) : undefined,
     }), null, 2));
+  } else if (cmd === 'step') {
+    if (!f.runId || !f.seq || !f.kind || !f.status || !f.title) throw new Error('缺 --runId / --seq / --kind / --status / --title');
+    console.log(JSON.stringify(await call('POST', '/agent/steps', {
+      runId: String(f.runId), testType: type, seq: Number(f.seq), kind: String(f.kind), status: String(f.status),
+      title: String(f.title), expected: f.expected ? String(f.expected) : undefined, actual: f.actual ? String(f.actual) : undefined,
+      durationMs: f.durationMs ? Number(f.durationMs) : undefined, screenshotPath: f.screenshotPath ? String(f.screenshotPath) : undefined,
+    }), null, 2));
+  } else if (cmd === 'evidence') {
+    if (!f.runId || !f.kind || (!f.path && !f.url)) throw new Error('缺 --runId / --kind / --path|--url');
+    console.log(JSON.stringify(await call('POST', '/agent/evidence', {
+      runId: String(f.runId), testType: type, stepSeq: f.stepSeq ? Number(f.stepSeq) : undefined,
+      kind: String(f.kind), path: f.path ? String(f.path) : undefined, url: f.url ? String(f.url) : undefined, caption: f.caption ? String(f.caption) : undefined,
+    }), null, 2));
+  } else if (cmd === 'finish') {
+    if (!f.runId || !f.status) throw new Error('缺 --runId / --status');
+    console.log(JSON.stringify(await call('POST', '/agent/finish', {
+      runId: String(f.runId), testType: type, status: String(f.status),
+      summary: f.summary ? String(f.summary) : undefined, durationMs: f.durationMs ? Number(f.durationMs) : undefined,
+      optimizeRounds: f.optimizeRounds ? Number(f.optimizeRounds) : undefined,
+      counts: f.totalCases ? { totalCases: Number(f.totalCases), passed: Number(f.passed ?? 0), failed: Number(f.failed ?? 0), assertionsTotal: Number(f.assertionsTotal ?? 0), assertionsFailed: Number(f.assertionsFailed ?? 0) } : undefined,
+      metricsIncomplete: f.metricsIncomplete === true,
+    }), null, 2));
+  } else if (cmd === 'timeline') {
+    if (!f.runId) throw new Error('缺 --runId');
+    console.log(JSON.stringify(await call('GET', `/agent/runs/${encodeURIComponent(String(f.runId))}/timeline?testType=${type}`), null, 2));
   } else {
-    console.error('命令：ready | context | claim | report');
+    console.error('命令：ready | context | claim | report | step | evidence | finish | timeline');
     process.exit(2);
   }
 } catch (e) {

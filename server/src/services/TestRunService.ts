@@ -11,6 +11,7 @@ import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { assertEntityTestType, emitTestChange } from './TestProtocolService';
 import { notifyTestEvent } from './TestNotificationService'; // T06486：run 失败站内信（按 testType 隔离）
+import { TaskService } from './TaskService'; // T06490：质量门通过 + run_policy.auto_complete_on_pass 时置任务 done
 
 export type TerminalRunStatus = 'passed' | 'failed' | 'blocked' | 'aborted';
 export type NodeHealth = 'untested' | 'green' | 'red' | 'flaky' | 'stale';
@@ -72,6 +73,12 @@ export interface FinishRunInput {
   };
   summary?: string;
   qualityScore?: number;
+  optimizeRounds?: number;
+  metrics?: {
+    p50?: number; p95?: number; p99?: number; throughputRps?: number; errorRate?: number;
+    resource?: Record<string, unknown>; metricsIncomplete?: boolean;
+  };
+  metricsIncomplete?: boolean;
 }
 
 export interface FinishRunResult {
@@ -80,6 +87,8 @@ export interface FinishRunResult {
   alreadyFinished: boolean;
   nodeHealth: NodeHealth | null;
   taskHealth: NodeHealth | null;
+  qualityGatePassed?: boolean | null;
+  taskCompleted?: boolean;
 }
 
 const TERMINAL = new Set(['passed', 'failed', 'blocked', 'aborted']);
@@ -100,15 +109,23 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       alreadyFinished: true,
       nodeHealth: run.node_id ? (computeNodeHealth(run.node_id, input.testType) as NodeHealth) : null,
       taskHealth: null,
+      qualityGatePassed: null,
+      taskCompleted: false,
     };
+  }
+  if (input.testType === 'performance' && !input.metrics && !input.metricsIncomplete) {
+    throw new TestRunError('TEST_422_METRICS_REQUIRED', 422, '性能运行收口必须带 metrics 或 metricsIncomplete=true');
   }
 
   const ts = new Date().toISOString();
   const c = input.counts ?? {};
+  const m = input.metrics ?? {};
   const tx = db.transaction(() => {
     db.prepare(
       `UPDATE test_runs SET status=?, ended_at=?, duration_ms=?, total_cases=?, passed=?, failed=?, blocked=?, skipped=?,
-        assertions_total=?, assertions_passed=?, assertions_failed=?, summary=?, quality_score=?, updated_at=?
+        assertions_total=?, assertions_passed=?, assertions_failed=?, summary=?, quality_score=?,
+        optimize_rounds=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput_rps=?, error_rate=?, resource_json=?, metrics_at=?,
+        metrics_incomplete=?, updated_at=?
        WHERE id=?`,
     ).run(
       input.status,
@@ -124,6 +141,15 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       Number(c.assertionsFailed ?? 0),
       String(input.summary ?? ''),
       input.qualityScore === undefined ? null : Number(input.qualityScore),
+      Math.max(0, Number(input.optimizeRounds ?? 0)),
+      Number(m.p50 ?? 0),
+      Number(m.p95 ?? 0),
+      Number(m.p99 ?? 0),
+      Number(m.throughputRps ?? 0),
+      Number(m.errorRate ?? 0),
+      JSON.stringify(m.resource ?? {}),
+      input.metrics || input.metricsIncomplete ? ts : null,
+      m.metricsIncomplete || input.metricsIncomplete ? 1 : 0,
       ts,
       runId,
     );
@@ -138,19 +164,55 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
         run.node_id,
         input.testType,
       );
-      const taskMeta = db.prepare('SELECT task_id FROM test_task_meta WHERE task_id = ? AND test_type = ?').get(
-        run.task_id,
-        input.testType,
-      ) as { task_id: string } | undefined;
-      if (taskMeta) {
-        taskHealth = nodeHealth;
-        db.prepare('UPDATE test_task_meta SET health=?, updated_at=? WHERE task_id=? AND test_type=?').run(
-          taskHealth,
-          ts,
-          run.task_id,
-          input.testType,
-        );
-      }
+    }
+    const meta = db.prepare('SELECT * FROM test_task_meta WHERE task_id=? AND test_type=?').get(run.task_id, input.testType) as
+      | Record<string, unknown>
+      | undefined;
+    let qualityGatePassed = false;
+    let autoComplete = false;
+    if (meta) {
+      taskHealth = nodeHealth;
+      const policy = (() => {
+        try { return JSON.parse(String(meta.run_policy ?? '{}')) as Record<string, unknown>; } catch { return {}; }
+      })();
+      const current = db.prepare('SELECT status,passed,failed,total_cases,assertions_failed,ended_at FROM test_runs WHERE id=?').get(runId) as
+        | Record<string, unknown>
+        | undefined;
+      const last2 = db.prepare(
+        `SELECT status,assertions_failed FROM test_runs WHERE task_id=? AND test_type=? AND status IN ('passed','failed')
+         ORDER BY COALESCE(ended_at,updated_at) DESC LIMIT 2`,
+      ).all(run.task_id, input.testType) as Array<{ status: string; assertions_failed: number }>;
+      const openCritical = db.prepare(
+        `SELECT COUNT(*) AS n FROM test_issues WHERE task_id=? AND test_type=? AND status IN ('open','fixing') AND severity IN ('P0','P1')`,
+      ).get(run.task_id, input.testType) as { n: number };
+      const assertionSteps = db.prepare(
+        `SELECT id FROM test_run_steps WHERE run_id=? AND test_type=? AND kind='assertion'`,
+      ).all(runId, input.testType) as Array<{ id: string }>;
+      const evidenceSteps = db.prepare(
+        `SELECT DISTINCT step_id FROM test_evidence WHERE run_id=? AND test_type=? AND step_id IS NOT NULL`,
+      ).all(runId, input.testType) as Array<{ step_id: string }>;
+      const hadFailure = db.prepare(
+        `SELECT 1 FROM test_runs WHERE task_id=? AND test_type=? AND status='failed' LIMIT 1`,
+      ).get(run.task_id, input.testType);
+      const evidenceMode = String(policy.evidence ?? 'on_failure');
+      const needEvidence = evidenceMode === 'required' || (evidenceMode === 'on_failure' && Boolean(hadFailure));
+      const allAssertionsHaveEvidence = assertionSteps.every((s) => evidenceSteps.some((e) => e.step_id === s.id));
+      qualityGatePassed =
+        last2.length === 2 &&
+        last2.every((r) => r.status === 'passed' && Number(r.assertions_failed) === 0) &&
+        Number(openCritical.n) === 0 &&
+        (!needEvidence || assertionSteps.length === 0 || allAssertionsHaveEvidence);
+      autoComplete = qualityGatePassed && input.status === 'passed' && policy.auto_complete_on_pass === true;
+      const passRate = Number(current?.total_cases ?? 0) > 0
+        ? Number(((Number(current?.passed ?? 0) / Number(current?.total_cases ?? 1)) * 100).toFixed(1))
+        : null;
+      db.prepare(
+        `UPDATE test_task_meta SET latest_run_id=?, last_run_at=?, pass_rate=?, run_count=COALESCE(run_count,0)+1,
+           optimize_rounds=?, health=?, quality_gate_passed=?, updated_at=? WHERE task_id=? AND test_type=?`,
+      ).run(
+        runId, ts, passRate, Number(input.optimizeRounds ?? 0), taskHealth ?? String(meta.health ?? 'untested'),
+        qualityGatePassed ? 1 : 0, ts, run.task_id, input.testType,
+      );
     }
     db.prepare(
       `INSERT INTO test_audit_logs (id,test_type,at,actor_type,actor_id,action,target_type,target_id,detail_json,result,created_at)
@@ -160,12 +222,21 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       input.testType,
       ts,
       runId,
-      JSON.stringify({ status: input.status, nodeHealth, counts: c }),
+      JSON.stringify({ status: input.status, nodeHealth, counts: c, qualityGatePassed }),
       ts,
     );
-    return { nodeHealth, taskHealth };
+    return { nodeHealth, taskHealth, qualityGatePassed, autoComplete };
   });
   const result = tx();
+  let taskCompleted = false;
+  if (result.autoComplete) {
+    try {
+      TaskService.update(run.task_id, { status: 'done' });
+      taskCompleted = true;
+    } catch {
+      taskCompleted = false;
+    }
+  }
   emitTestChange('runs', input.testType, { kind: 'run', id: runId }, { dimension: 'project', projectId: run.project_id });
   if (input.status === 'failed') {
     const task = db.prepare('SELECT task_no,title FROM tasks WHERE id = ?').get(run.task_id) as { task_no?: string; title?: string } | undefined;
@@ -180,6 +251,6 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       severity: 'danger',
     });
   }
-  return { runId, status: input.status, alreadyFinished: false, ...result };
+  return { runId, status: input.status, alreadyFinished: false, ...result, taskCompleted };
 }
 

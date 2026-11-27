@@ -19,7 +19,8 @@ description: MTask 测试菜单模块的 Agent 执行通道：领取 UI/性能�
 2. `context --taskNo=Txxxx --testType=ui` 拉任务/节点/验收/环境/历史失败（≤8KB，敏感信息已脱敏）。
 3. `claim --taskNo=Txxxx --testType=ui --platform=chrome --sessionId=<会话>` 原子领取，创建 running run，默认租约 90 分钟；重复领取报 `TEST_409_ALREADY_CLAIMED`。
 4. 执行中每阶段 `report --runId=<runId> --status=running --phase=... --pct=...`，心跳随之上报；监控页 2s 内可见。
-5. 失败可 `report --status=failed|blocked`；最终收口使用 `mtask_test_finish_run`（M3 后续任务提供）。
+5. 每步 `step` 回写动作/断言，截图或日志用 `evidence` 按 `stepSeq` 关联；重复 seq/证据幂等。
+6. 收口 `finish --status=passed|failed|blocked|aborted`；failed 不改任务状态，passed 且质量门+auto_complete_on_pass 才置 done。
 
 ## 命令
 
@@ -28,6 +29,10 @@ node scripts/mtask-test.mjs ready   --testType=ui
 node scripts/mtask-test.mjs context --taskNo=T06401 --testType=ui
 node scripts/mtask-test.mjs claim   --taskNo=T06401 --testType=ui --platform=chrome --sessionId=s1
 node scripts/mtask-test.mjs report  --runId=<id> --testType=ui --status=running --phase=执行第2页 --pct=35
+node scripts/mtask-test.mjs step    --runId=<id> --testType=ui --seq=1 --kind=assertion --status=passed --title=页面打开
+node scripts/mtask-test.mjs evidence --runId=<id> --testType=ui --stepSeq=1 --kind=image --path=./shot.png
+node scripts/mtask-test.mjs finish  --runId=<id> --testType=ui --status=passed
+node scripts/mtask-test.mjs timeline --runId=<id> --testType=ui
 ```
 
 环境变量：`MTASK_BASE_URL`、`MTASK_TOKEN`。

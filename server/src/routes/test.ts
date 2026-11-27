@@ -8,6 +8,7 @@ import {
   reportTestRun,
   TestAgentError,
 } from '../services/TestAgentService';
+import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
 import {
   addManualNode,
   listTombstones,
@@ -100,6 +101,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestPermissionError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestScopeError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestAgentError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestStepError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -727,6 +729,65 @@ testApi.post('/agent/claim', (req, res) => {
       }),
     });
   } catch (e) { handleError(res, e, 'TEST_500_AGENT_CLAIM'); }
+});
+
+testApi.get('/agent/runs/:runId/timeline', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    res.json({ data: listTestRunTimeline(req.params.runId, testType) });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_TIMELINE'); }
+});
+
+testApi.post('/agent/steps', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const testType = resolveTestType(body.testType, { required: true, fallback: 'ui' });
+    res.json({
+      data: appendTestStep({
+        runId: String(body.runId ?? ''), testType, seq: Number(body.seq ?? 0), kind: String(body.kind ?? ''),
+        status: String(body.status ?? 'pending'), title: String(body.title ?? ''),
+        expected: body.expected === undefined ? undefined : String(body.expected),
+        actual: body.actual === undefined ? undefined : String(body.actual),
+        durationMs: body.durationMs === undefined ? undefined : Number(body.durationMs),
+        screenshotPath: body.screenshotPath === undefined ? undefined : String(body.screenshotPath),
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_STEP'); }
+});
+
+testApi.post('/agent/evidence', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const testType = resolveTestType(body.testType, { required: true, fallback: 'ui' });
+    res.json({
+      data: attachTestEvidence({
+        runId: String(body.runId ?? ''), testType,
+        stepSeq: body.stepSeq === undefined ? undefined : Number(body.stepSeq),
+        kind: String(body.kind ?? ''), path: body.path === undefined ? undefined : String(body.path),
+        url: body.url === undefined ? undefined : String(body.url),
+        caption: body.caption === undefined ? undefined : String(body.caption),
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_EVIDENCE'); }
+});
+
+testApi.post('/agent/finish', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const testType = resolveTestType(body.testType, { required: true, fallback: 'ui' });
+    res.json({
+      data: finishRun(String(body.runId ?? ''), {
+        testType, status: String(body.status ?? '') as TerminalRunStatus,
+        counts: body.counts as Record<string, number> | undefined,
+        metrics: body.metrics as Record<string, unknown> | undefined,
+        optimizeRounds: body.optimizeRounds === undefined ? undefined : Number(body.optimizeRounds),
+        durationMs: body.durationMs === undefined ? undefined : Number(body.durationMs),
+        summary: body.summary === undefined ? undefined : String(body.summary),
+        qualityScore: body.qualityScore === undefined ? undefined : Number(body.qualityScore),
+        metricsIncomplete: body.metricsIncomplete === true,
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_AGENT_FINISH'); }
 });
 
 testApi.post('/agent/report', (req, res) => {

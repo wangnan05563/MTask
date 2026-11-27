@@ -30,6 +30,8 @@ import { EstimateService, ESTIMATE_META, ESTIMATE_PHASES, ESTIMATE_SOURCES } fro
 import { expected, sigma } from '../services/estimate-engine'; // T02044：回写后回执里的 E/σ 由引擎给，MCP 层不重算三点
 import { getTestContext, listReadyTestTasks, claimTestTask, reportTestRun } from '../services/TestAgentService'; // T06489（M3.2）：测试 Agent 协议工具
 import { assertToolScope } from '../services/TestTokenService'; // T06489：MCP 工具 test:read/write/admin 鉴权
+import { appendTestStep, attachTestEvidence, listTestRunTimeline } from '../services/TestStepService'; // T06490（M3.3）：步骤/证据回写
+import { finishRun } from '../services/TestRunService'; // T06490：运行收口（复用既有健康度/站内信链路）
 import { ESTIMATE_ARTIFACT_FORMATS, buildEstimateArtifact, estimatesSnapshot, parseAudience, parsePhases, parseScope } from '../routes/estimates'; // T02044：与 REST 同一份取数与导出流水线
 import {
   gatherReportData,
@@ -2222,6 +2224,94 @@ ${a.result}`;
       const data = reportTestRun({ runId: a.runId, testType: a.testType, status: a.status, phase: a.phase, pct: a.pct, counts: a.counts, metrics: a.metrics, model: a.model, tokens: a.tokens, cost: a.cost, summary: a.summary });
       return ok(json(data), data as unknown as Record<string, unknown>);
     } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_REPORT'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_append_step', {
+    title: '追加测试步骤',
+    description: '回写动作/断言/观察/修复/产物步骤；同 run 的 seq 唯一，重复覆盖；终态 run 不可写；需 test:write。',
+    inputSchema: {
+      runId: z.string(),
+      testType: TEST_TYPE_ENUM,
+      seq: z.number().int().min(1),
+      kind: z.enum(['action', 'assertion', 'observation', 'repair', 'artifact']),
+      status: z.enum(['pending', 'running', 'passed', 'failed', 'skipped', 'blocked']),
+      title: z.string(),
+      expected: z.string().optional(),
+      actual: z.string().optional(),
+      durationMs: z.number().optional(),
+      screenshotPath: z.string().optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_append_step');
+    if (denied) return err(denied);
+    try {
+      const data = appendTestStep(a);
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_STEP'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_attach_evidence', {
+    title: '挂测试证据',
+    description: '挂截图/录屏/日志/trace；传 path（工作空间或数据目录内，≤50MB）或 url；可按 stepSeq 关联步骤；需 test:write。',
+    inputSchema: {
+      runId: z.string(),
+      testType: TEST_TYPE_ENUM,
+      stepSeq: z.number().int().min(1).optional(),
+      kind: z.enum(['image', 'video', 'log', 'trace', 'html', 'other']),
+      path: z.string().optional(),
+      url: z.string().optional(),
+      caption: z.string().optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_attach_evidence');
+    if (denied) return err(denied);
+    try {
+      const data = attachTestEvidence(a);
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_EVIDENCE'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_finish_run', {
+    title: '测试运行收口',
+    description: '写 run 终态/计数/指标，更新任务汇总与节点健康度；failed 不改任务状态；auto_complete_on_pass 且质量门通过才置 done；需 test:write。',
+    inputSchema: {
+      runId: z.string(),
+      testType: TEST_TYPE_ENUM,
+      status: z.enum(['passed', 'failed', 'blocked', 'aborted']),
+      counts: z.record(z.string(), z.number()).optional(),
+      metrics: z.record(z.string(), z.unknown()).optional(),
+      optimizeRounds: z.number().int().min(0).optional(),
+      durationMs: z.number().optional(),
+      summary: z.string().optional(),
+      qualityScore: z.number().optional(),
+      metricsIncomplete: z.boolean().optional(),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_finish_run');
+    if (denied) return err(denied);
+    try {
+      const data = finishRun(a.runId, {
+        testType: a.testType, status: a.status,
+        counts: a.counts as Record<string, number> | undefined,
+        metrics: a.metrics as Record<string, unknown> | undefined,
+        optimizeRounds: a.optimizeRounds, durationMs: a.durationMs, summary: a.summary,
+        qualityScore: a.qualityScore, metricsIncomplete: a.metricsIncomplete,
+      });
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_FINISH'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_run_timeline', {
+    title: '读取运行时间线',
+    description: '按 seq 升序返回步骤及关联证据（T06491 详情页/CLI 复核）；需 test:read。',
+    inputSchema: { runId: z.string(), testType: TEST_TYPE_ENUM },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_run_timeline');
+    if (denied) return err(denied);
+    try {
+      const data = listTestRunTimeline(a.runId, a.testType);
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_TIMELINE'}: ${(e as Error).message}`); }
   });
 
   return server;
