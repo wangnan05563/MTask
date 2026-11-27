@@ -474,6 +474,9 @@ export function ensureTestSchema(db: Database.Database = getDb()): void {
   ensureColumn(db, 'test_task_dedupe', 'product_key', "product_key TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_task_dedupe', 'map_scope', "map_scope TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'api_tokens', 'scopes', "scopes TEXT NOT NULL DEFAULT '[]'");
+  // T06488（M3.1）：老库 read 凭据迁移 test:read（write 保持空，旧脚本行为不变）；
+  // 只处理空 scopes，重复执行幂等，不覆盖用户显式配置。
+  db.prepare("UPDATE api_tokens SET scopes = '[\"test:read\"]' WHERE scope = 'read' AND COALESCE(scopes,'') IN ('','[]')").run();
 }
 
 function ensureColumn(db: Database.Database, table: string, column: string, ddl: string): void {

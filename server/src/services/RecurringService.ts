@@ -331,7 +331,7 @@ function cryptoId(): string {
 }
 
 export const TokenService = {
-  list(): Array<{ id: string; name: string; token_masked: string; scope: TokenScope; enabled: number; created_at: string; last_used_at: string | null }> {
+  list(): Array<{ id: string; name: string; token_masked: string; scope: TokenScope; scopes: string[]; enabled: number; created_at: string; last_used_at: string | null }> {
     return (getDb().prepare('SELECT * FROM api_tokens ORDER BY created_at DESC').all() as Array<Record<string, unknown>>)
       .map((r) => ({
         id: String(r.id),
@@ -339,27 +339,34 @@ export const TokenService = {
         token_masked: mask(String(r.token)),
         // 老库补列前读不到 scope（undefined）→ 按 write 处理，保持既有凭据行为不变（NFR-4 向后兼容）
         scope: normalizeScope(r.scope),
+        scopes: parseTokenScopes(r.scopes),
         enabled: Number(r.enabled),
         created_at: String(r.created_at),
         last_used_at: (r.last_used_at as string | null) ?? null,
       }));
   },
 
-  /** 创建并返回**明文 token（仅此一次展示）**；scope 默认 write（读写） */
-  create(name: string, scope = 'write'): { id: string; name: string; token: string; scope: TokenScope } {
+  /** 创建并返回**明文 token（仅此一次展示）**；scope 默认 write（读写）；scopes 缺省按新凭据给 test:read/test:write */
+  create(name: string, scope = 'write', scopes?: string[]): { id: string; name: string; token: string; scope: TokenScope; scopes: string[] } {
     if (!name?.trim()) throw new Error('name 必填');
     const sc = normalizeScope(scope);
     const db = getDb();
     const id = cryptoId();
     const token = `sk-mtask-${randomBytes(24).toString('base64url')}`;
-    db.prepare('INSERT INTO api_tokens (id, name, token, scope, enabled, created_at) VALUES (?, ?, ?, ?, 1, ?)')
-      .run(id, name.trim(), token, sc, now());
-    return { id, name: name.trim(), token, scope: sc };
+    const testScopes = normalizeTestScopes(scopes ?? (sc === 'read' ? ['test:read'] : ['test:read', 'test:write']));
+    db.prepare('INSERT INTO api_tokens (id, name, token, scope, scopes, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
+      .run(id, name.trim(), token, sc, JSON.stringify(testScopes), now());
+    return { id, name: name.trim(), token, scope: sc, scopes: testScopes };
   },
 
   /** T01073 后续：调整权限范围（read 只读 / write 读写） */
   setScope(id: string, scope: string): void {
     getDb().prepare('UPDATE api_tokens SET scope = ? WHERE id = ?').run(normalizeScope(scope), id);
+  },
+
+  /** T06488：调整 test:* scopes（兼容旧 scope 字符串；越权由 TestTokenService 判定） */
+  setScopes(id: string, scopes: string[]): void {
+    getDb().prepare('UPDATE api_tokens SET scopes = ? WHERE id = ?').run(JSON.stringify(normalizeTestScopes(scopes)), id);
   },
 
   setEnabled(id: string, enabled: boolean): void {
@@ -388,6 +395,23 @@ export const TokenService = {
 /** 权限范围归一：非法/缺失一律按 write（既有凭据行为不变，避免升级后旧脚本突然 403） */
 export function normalizeScope(scope: unknown): TokenScope {
   return scope === 'read' ? 'read' : 'write';
+}
+
+export const TEST_TOKEN_SCOPES = ['test:read', 'test:write', 'test:admin'] as const;
+export type TestTokenScope = (typeof TEST_TOKEN_SCOPES)[number];
+
+/** T06488：scopes 列 JSON 归一；非法值丢弃，去重。 */
+export function normalizeTestScopes(scopes: unknown): TestTokenScope[] {
+  let raw: unknown = scopes;
+  if (typeof scopes === 'string') {
+    try { raw = JSON.parse(scopes); } catch { raw = []; }
+  }
+  if (!Array.isArray(raw)) return [];
+  return Array.from(new Set(raw.filter((s): s is TestTokenScope => TEST_TOKEN_SCOPES.includes(s as TestTokenScope))));
+}
+
+export function parseTokenScopes(raw: unknown): TestTokenScope[] {
+  return normalizeTestScopes(raw);
 }
 
 function mask(token: string): string {

@@ -50,7 +50,8 @@ import { listProductScopes, resolveScope } from '../services/TestScopeService';
 import { getTaskMonitor, listRuns, TestMonitorError } from '../services/TestMonitorService';
 import { listTestNotifications } from '../services/TestNotificationService'; // T06486：测试通知按类型隔离
 import { actorOf, can, listTestAudits, rbacEnabled, roleOf, TestPermissionError, writePermissionAudit, type TestAction } from '../services/TestPermissionService'; // T06487：RBAC 与审计
-import { setSetting } from '../services/AppSettings';
+import { getSetting, setSetting } from '../services/AppSettings';
+import { assertTestTokenAccess, TestScopeError } from '../services/TestTokenService'; // T06488：test:read/write/admin
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -90,6 +91,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestDraftError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMonitorError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestPermissionError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestScopeError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);
@@ -117,6 +119,16 @@ function testActionOf(method: string, path: string): TestAction | null {
   if (p.includes('/settings')) return 'audit.change';
   return null;
 }
+
+/** T06488：API Token 的 test scopes 门禁（主令牌/本地无令牌放行；api_tokens 缺 test:* 直接 403 TEST_403_SCOPE）。 */
+testApi.use((req, res, next) => {
+  try {
+    assertTestTokenAccess({ headers: req.headers as Record<string, unknown>, method: req.method, path: req.path });
+    next();
+  } catch (e) {
+    return handleError(res, e, 'TEST_403_SCOPE');
+  }
+});
 
 /** RBAC 中间件：rbacEnabled=0 时 owner 全允许；其它角色/Agent 仍按矩阵；越权 403 + 审计。 */
 testApi.use((req, res, next) => {

@@ -1254,9 +1254,16 @@ api.post('/tokens', (req, res) => {
   const name = String(req.body?.name ?? '');
   // T01073 后续：scope 默认 write（读写）；read=只读凭据，仅放行 GET（非 GET 返回 403）
   const scope = String(req.body?.scope ?? 'write');
-  try { res.status(201).json(TokenService.create(name, scope)); } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+  // T06488（M3.1）：test scopes 显式传入；缺省按新凭据给 test:read/test:write，老库令牌由迁移脚本处理。
+  const scopes = Array.isArray(req.body?.scopes) ? (req.body.scopes as string[]) : undefined;
+  try { res.status(201).json(TokenService.create(name, scope, scopes)); } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 api.put('/tokens/:id', (req, res) => {
+  const scopes = req.body?.scopes;
+  if (Array.isArray(scopes)) {
+    TokenService.setScopes(req.params.id, scopes as string[]);
+    return res.json({ ok: true });
+  }
   const scope = req.body?.scope;
   if (typeof scope === 'string') {
     TokenService.setScope(req.params.id, scope);
