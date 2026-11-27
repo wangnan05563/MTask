@@ -2,6 +2,12 @@ import { Router } from 'express';
 import { getDb } from '../db/connection';
 import { notifyChange } from '../services/ChangeBus';
 import {
+  addManualNode,
+  listTombstones,
+  patchMapNode,
+  type NodeEditAction,
+} from '../services/TestMapService';
+import {
   getJob,
   getMap,
   getMapNodes,
@@ -168,3 +174,58 @@ testApi.get('/maps/:id/diff/:baseId', (req, res) => {
     fail(res, 500, 'TEST_500_DIFF', e instanceof Error ? e.message : String(e));
   }
 });
+
+/** 节点人工校正（仅 draft；published/stale/archived → 409 TEST_409_MAP_IMMUTABLE）。 */
+testApi.patch('/maps/:mapId/nodes/:nodeId', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = patchMapNode(req.params.mapId, req.params.nodeId, {
+      action: String(body.action ?? '') as NodeEditAction,
+      title: body.title === undefined ? undefined : String(body.title),
+      description: body.description === undefined ? undefined : String(body.description),
+      targetCode: body.targetCode === undefined ? undefined : String(body.targetCode),
+      titles: Array.isArray(body.titles) ? body.titles.map((t) => String(t)) : undefined,
+      actor: body.actor === undefined ? undefined : String(body.actor),
+    });
+    notifyChange('projects');
+    res.json({ data: result });
+  } catch (e) {
+    if (e instanceof TestMapError) {
+      const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
+      return fail(res, status, e.code, e.message);
+    }
+    fail(res, 500, 'TEST_500_NODE_EDIT', e instanceof Error ? e.message : String(e));
+  }
+});
+
+/** 人工新增节点（仅 draft）。 */
+testApi.post('/maps/:mapId/nodes', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const node = addManualNode(req.params.mapId, {
+      level: body.level === undefined ? undefined : String(body.level),
+      title: body.title === undefined ? undefined : String(body.title),
+      parentId: body.parentId === undefined ? undefined : String(body.parentId),
+      actor: body.actor === undefined ? undefined : String(body.actor),
+    });
+    notifyChange('projects');
+    res.status(201).json({ data: node });
+  } catch (e) {
+    if (e instanceof TestMapError) {
+      const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
+      return fail(res, status, e.code, e.message);
+    }
+    fail(res, 500, 'TEST_500_NODE_ADD', e instanceof Error ? e.message : String(e));
+  }
+});
+
+/** 墓碑列表（合并 / 废弃的 node_code）。 */
+testApi.get('/maps/:mapId/tombstones', (req, res) => {
+  try {
+    res.json({ data: listTombstones(req.params.mapId) });
+  } catch (e) {
+    if (e instanceof TestMapError) return fail(res, 404, e.code, e.message);
+    fail(res, 500, 'TEST_500_TOMBSTONE', e instanceof Error ? e.message : String(e));
+  }
+});
+

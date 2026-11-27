@@ -18,6 +18,13 @@ import { discoverNestedRepos, type NestedRepo } from './nestedRepos';
 import { AIService } from './AIService';
 import { ConfigService } from './ConfigService';
 import { TEST_TYPES, normalizeNodeKey, type TestType } from '../domain/testEnums';
+import {
+  loadManualSnapshot,
+  writeTestAudit,
+  TestMapError,
+} from './TestMapService';
+
+export { TestMapError } from './TestMapService';
 
 export type AnalysisJobStatus = 'running' | 'done' | 'failed';
 
@@ -705,16 +712,6 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   };
 }
 
-interface NodeRow {
-  id: string;
-  code: string;
-  level: string;
-  title: string;
-  route: string;
-  source_refs: string;
-  parent_code: string | null;
-}
-
 interface NodeIdentity {
   code: string;
   level: string;
@@ -724,25 +721,46 @@ interface NodeIdentity {
   parentCode: string | null;
 }
 
-/** 节点继承（PRD §4.3.5）：同 code 先沿用 → route+refs 交集 → refs 交集 → 父 code+归一标题；命中即继承 code。 */
+/**
+ * 节点继承匹配（PRD §4.3.5，命中即停）：
+ *  1. route 相同 且 source_refs 有交集；
+ *  2. source_refs 有交集；
+ *  3. 父节点 code 相同 且 normalize(title) 相同；
+ *  4. 兜底：同层级同 code（生成规则稳定但证据路径变化时仍视为同一节点）。
+ * claimed 防止上一版一个节点被多个候选重复认领。
+ */
+export function matchPreviousNode(
+  previous: NodeIdentity[],
+  candidate: NodeIdentity,
+  claimed: Set<string> = new Set<string>(),
+): NodeIdentity | null {
+  const bind = (p: NodeIdentity) => {
+    claimed.add(p.code);
+    return p;
+  };
+  const sameLevel = previous.filter((p) => p.level === candidate.level && !claimed.has(p.code));
+  const overlap = (p: NodeIdentity) => candidate.sourceRefs.some((r) => p.sourceRefs.includes(r));
+  for (const p of sameLevel) {
+    if (p.route && candidate.route && p.route === candidate.route && overlap(p)) return bind(p);
+  }
+  for (const p of sameLevel) if (overlap(p)) return bind(p);
+  for (const p of sameLevel) {
+    if (!candidate.parentCode || p.parentCode !== candidate.parentCode) continue;
+    if (normalizeTitle(p.title) === normalizeTitle(candidate.title)) return bind(p);
+  }
+  for (const p of sameLevel) {
+    if (p.code === candidate.code) return bind(p);
+  }
+  return null;
+}
+
 export function inheritNodeCodes(previous: NodeIdentity[], candidate: NodeIdentity): string {
-  // 同层级同 code：直接沿用（改名不改 code 的常见路径，也避免同名功能点被重排序号）
-  if (previous.some((p) => p.level === candidate.level && p.code === candidate.code)) return candidate.code;
-  for (const prev of previous) {
-    if (prev.level !== candidate.level) continue;
-    const overlap = candidate.sourceRefs.some((r) => prev.sourceRefs.includes(r));
-    if (prev.route && candidate.route && prev.route === candidate.route && overlap) return prev.code;
-    if (overlap) return prev.code;
-  }
-  for (const prev of previous) {
-    if (prev.level !== candidate.level) continue;
-    if (!candidate.parentCode || prev.parentCode !== candidate.parentCode) continue;
-    if (normalizeTitle(prev.title) === normalizeTitle(candidate.title)) return prev.code;
-  }
-  return candidate.code;
+  return matchPreviousNode(previous, candidate)?.code ?? candidate.code;
 }
 
 const normalizeTitle = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+
+const levelRank = (level: string) => ({ menu: 0, page: 1, capability: 2, function: 3 })[level] ?? 9;
 
 function safeJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -792,7 +810,7 @@ function persistMap(
       mapId,
     );
 
-    // 继承基线：读取上一版节点（显式 baseMapId 或同 scope 最近 published/stale 版本）
+    // 继承基线：读取上一版节点与墓碑（显式 baseMapId 或同 scope 最近 published/stale 版本）
     const scopeKey = `project:${opts.projectId}`;
     let baseId = opts.baseMapId ?? '';
     if (!baseId) {
@@ -804,43 +822,79 @@ function persistMap(
         .get(scopeKey, opts.testType, mapId) as { id: string } | undefined;
       baseId = prevMap?.id ?? '';
     }
-    const previousRows = baseId
-      ? (db
-          .prepare(
-            `SELECT id, code, level, title, route, source_refs, parent_id AS parent_code
-               FROM test_map_nodes WHERE map_id = ? AND test_type = ?`,
-          )
-          .all(baseId, opts.testType) as NodeRow[])
-      : [];
-    const previousById = new Map(previousRows.map((p) => [p.id, p.code]));
-    const previousIdentity: NodeIdentity[] = previousRows.map((p) => ({
+    const snapshot = loadManualSnapshot(baseId, opts.testType);
+    const previousIdentity: NodeIdentity[] = snapshot.nodes.map((p) => ({
       code: p.code,
       level: p.level,
       title: p.title,
       route: p.route,
       sourceRefs: safeJson<string[]>(p.source_refs, []),
-      parentCode: p.parent_code ? previousById.get(p.parent_code) ?? null : null,
+      parentCode: p.parent_code,
     }));
 
     const insert = db.prepare(
       `INSERT INTO test_map_nodes
        (id, test_type, map_id, parent_id, project_id, level, code, title, route, entry, description,
         source_refs, fingerprint, confidence, needs_review, origin, status, health, sort_order, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'auto','active','untested',?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'untested', ?,?,?)`,
     );
     const idsByCandidateCode = new Map<string, string>();
+    const idsByFinalCode = new Map<string, string>();
     const usedCodes = new Set<string>();
+    const claimed = new Set<string>();
+    const manualStats = { inherited: 0, reinserted: 0, tombstoned: 0, conflicts: 0 };
+    const insertNode = (args: {
+      id: string;
+      parentId: string | null;
+      level: string;
+      code: string;
+      title: string;
+      route: string;
+      entry: string;
+      description: string;
+      sourceRefs: string[];
+      fingerprint: string;
+      confidence: number;
+      needsReview: boolean;
+      origin: 'auto' | 'manual';
+      status: 'active' | 'new';
+      sortOrder: number;
+    }) => {
+      insert.run(
+        args.id,
+        opts.testType,
+        mapId,
+        args.parentId,
+        opts.projectId,
+        args.level,
+        args.code,
+        args.title,
+        args.route,
+        args.entry,
+        args.description,
+        JSON.stringify(args.sourceRefs),
+        args.fingerprint,
+        args.confidence,
+        args.needsReview ? 1 : 0,
+        args.origin,
+        args.status,
+        args.sortOrder,
+        ts,
+        ts,
+      );
+    };
+
     // 先写父节点（菜单），再页面/功能：按 sort_order 天然有序
     for (const node of parsed.nodes) {
-      const inherited = inheritNodeCodes(previousIdentity, {
+      const matched = matchPreviousNode(previousIdentity, {
         code: node.code,
         level: node.level,
         title: node.title,
         route: node.route,
         sourceRefs: node.sourceRefs,
         parentCode: node.parentCode,
-      });
-      let code = inherited || node.code;
+      }, claimed);
+      let code = matched?.code || node.code;
       // 同版本内 code 唯一：同名功能点/按钮加序号，避免 UNIQUE(map_id,test_type,code) 冲突
       if (usedCodes.has(code)) {
         let i = 2;
@@ -848,29 +902,97 @@ function persistMap(
         code = `${code}-${i}`;
       }
       usedCodes.add(code);
+
+      // 墓碑命中：不复活、不入草稿、不生成任务（PRD §4.3.5）
+      const tombstone = snapshot.tombstoneByCode.get(code);
+      if (tombstone) {
+        manualStats.tombstoned += 1;
+        manualStats.conflicts += 1;
+        writeTestAudit(opts.testType, 'map.manual_override_conflict', 'node', code, {
+          mapId,
+          code,
+          reason: 'tombstone',
+          tombstoneReason: tombstone.reason,
+          replacedBy: tombstone.replaced_by,
+        });
+        continue;
+      }
+
+      // 人工值继承：以人工值为准，AI 冲突保留人工值并标 needs_review
+      const manual = snapshot.manualByCode.get(code);
+      let title = node.title;
+      let description = node.description;
+      let origin: 'auto' | 'manual' = 'auto';
+      let needsReview = Boolean(node.needsReview);
+      if (manual) {
+        title = manual.title;
+        description = manual.description || node.description;
+        origin = 'manual';
+        manualStats.inherited += 1;
+        if (normalizeTitle(node.title) !== normalizeTitle(manual.title)) {
+          needsReview = true;
+          manualStats.conflicts += 1;
+          writeTestAudit(opts.testType, 'map.manual_override_conflict', 'node', code, {
+            mapId,
+            code,
+            field: 'title',
+            manual: manual.title,
+            ai: node.title,
+          });
+        }
+      }
+
       const id = uuidv4();
       const parentId = node.parentCode ? idsByCandidateCode.get(node.parentCode) ?? null : null;
-      insert.run(
+      insertNode({
         id,
-        opts.testType,
-        mapId,
         parentId,
-        opts.projectId,
-        node.level,
+        level: node.level,
         code,
-        node.title,
-        node.route,
-        node.entry,
-        node.description,
-        JSON.stringify(node.sourceRefs),
-        node.fingerprint,
-        node.confidence,
-        node.needsReview ? 1 : 0,
-        node.sortOrder,
-        ts,
-        ts,
-      );
+        title,
+        route: node.route,
+        entry: node.entry,
+        description,
+        sourceRefs: node.sourceRefs,
+        fingerprint: node.fingerprint,
+        confidence: origin === 'manual' ? 1 : node.confidence,
+        needsReview,
+        origin,
+        status: matched ? 'active' : 'new',
+        sortOrder: node.sortOrder,
+      });
       idsByCandidateCode.set(node.code, id);
+      idsByFinalCode.set(code, id);
+    }
+
+    // 人工新增/拆分的节点静态解析不会再产出：按 code 原样克隆进新版本（仅非墓碑、非废弃）
+    const manualPrev = snapshot.nodes
+      .filter((n) => n.origin === 'manual' && n.status !== 'deprecated')
+      .sort((a, b) => levelRank(a.level) - levelRank(b.level) || a.sort_order - b.sort_order);
+    for (const prev of manualPrev) {
+      if (usedCodes.has(prev.code) || snapshot.tombstoneByCode.has(prev.code)) continue;
+      const parentId = prev.parent_code ? idsByFinalCode.get(prev.parent_code) ?? null : null;
+      const id = uuidv4();
+      insertNode({
+        id,
+        parentId,
+        level: prev.level,
+        code: prev.code,
+        title: prev.title,
+        route: prev.route,
+        entry: `${prev.route || prev.title} → ${prev.title}（人工）`,
+        description: prev.description,
+        sourceRefs: safeJson<string[]>(prev.source_refs, []),
+        fingerprint: prev.fingerprint,
+        confidence: 1,
+        needsReview: Boolean(prev.needs_review),
+        origin: 'manual',
+        status: 'active',
+        sortOrder: prev.sort_order,
+      });
+      usedCodes.add(prev.code);
+      idsByFinalCode.set(prev.code, id);
+      manualStats.reinserted += 1;
     }
 
     // 能力图边：capability --covers--> page/function（两端节点必须已落库）
@@ -884,6 +1006,15 @@ function persistMap(
       if (!fromId || !toId) continue;
       edgeInsert.run(uuidv4(), opts.testType, mapId, fromId, toId, edge.type, ts);
     }
+
+    // 人工继承统计并入 source_json，便于地图页与审计复核
+    const curSource = db.prepare('SELECT source_json FROM test_maps WHERE id = ?').get(mapId) as
+      | { source_json: string }
+      | undefined;
+    db.prepare('UPDATE test_maps SET source_json = ? WHERE id = ?').run(
+      JSON.stringify({ ...safeJson<Record<string, unknown>>(curSource?.source_json, {}), manual: manualStats }),
+      mapId,
+    );
 
     db.prepare(`UPDATE test_maps SET status='draft', updated_at=? WHERE id=?`).run(ts, mapId);
   });
@@ -1062,22 +1193,7 @@ export function getMapNodes(mapId: string, testType?: TestType): Array<Record<st
  * T06472（M1.3）：双地图版本发布事务与差异对比
  * ------------------------------------------------------------------ */
 
-export class TestMapError extends Error {
-  code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
-    this.name = 'TestMapError';
-  }
-}
 
-function writeAudit(testType: TestType, action: string, targetId: string, detail: Record<string, unknown>): void {
-  const db = getDb();
-  db.prepare(
-    `INSERT INTO test_audit_logs (id, test_type, at, actor_type, actor_id, action, target_type, target_id, detail_json, result, created_at)
-     VALUES (?,?,?,'system','map-service',?, 'map',?,?,'ok',?)`,
-  ).run(uuidv4(), testType, now(), action, targetId, JSON.stringify(detail), now());
-}
 
 /**
  * 发布地图版本（PRD §4.3.2 第 9 步）：
@@ -1101,7 +1217,7 @@ export function publishMap(mapId: string, actor = 'local'): Record<string, unkno
     db.prepare(
       `UPDATE test_maps SET status = 'published', is_active = 1, published_at = ?, updated_at = ? WHERE id = ?`,
     ).run(ts, ts, mapId);
-    writeAudit(testType, 'map.publish', mapId, { version: map.version, actor, scopeKey: map.scope_key });
+    writeTestAudit(testType, 'map.publish', 'map', mapId, { version: map.version, actor, scopeKey: map.scope_key });
   });
   try {
     tx.immediate();
