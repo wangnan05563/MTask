@@ -162,6 +162,15 @@ export function TestDashboardPage() {
   }, [scope.dimension, scope.lastProjectId, testType, tick]);
 
   const fpRate = feedback?.falsePositiveRate === undefined ? '—' : `${(feedback.falsePositiveRate * 100).toFixed(1)}%`;
+  const exportWeekly = async (format: 'md' | 'pdf') => {
+    try {
+      const q = scopeQuery(scope, testType);
+      const r = await api.getDownload(`/test/weekly-report?${q}&format=${format}`);
+      saveBlob(r.blob, r.filename || `test-weekly.${format}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const trendMax = Math.max(1, ...(data?.trend.map((t) => t.passRate ?? 0) ?? [0]));
   return (
     <PageShell title="测试看板" subtitle="覆盖率、通过率、FPR、Flaky、趋势、Top 失败与成本（KPI 服务端单源）" icon={<FlaskConical size={18} />}>
@@ -171,7 +180,9 @@ export function TestDashboardPage() {
         ))}
         <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`作用域 ${data?.scope.scopeKey ?? '—'} · 窗口 ${data?.window.days ?? 7} 天 · 地图 ${data?.maps.count ?? 0} 个 / 节点 ${data?.maps.nodeCount ?? 0}`}</span>
         {data?.scope.reason ? <span style={{ fontSize: 12, color: 'var(--warning)' }}>{data.scope.reason}</span> : null}
-        <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }}>刷新</button>
+        <button onClick={() => void exportWeekly('md')} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }} data-t06504="weekly-md">导出周报 MD</button>
+        <button onClick={() => void exportWeekly('pdf')} style={btn('#8a94a6')} data-t06504="weekly-pdf">导出周报 PDF</button>
+        <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6') }}>刷新</button>
       </div>
       {error ? <div style={{ ...card, color: 'var(--danger)' }} data-t06501="error">{`看板加载失败：${error}`}</div> : null}
       {budget ? (

@@ -20,6 +20,8 @@ export interface StatsInput {
   productKey?: string;
   windowDays?: number;
   trendDays?: number;
+  /** T06504：按指定时点回溯 N 天（周报用），缺省当前时间。 */
+  asOf?: string;
 }
 
 export interface KpiValue {
@@ -59,7 +61,8 @@ export function getTestStats(input: StatsInput = {}): Record<string, unknown> {
   const windowDays = Math.min(Math.max(Number(input.windowDays ?? 7), 1), 90);
   const trendDays = Math.min(Math.max(Number(input.trendDays ?? 14), 1), 90);
   const db = getDb();
-  const now = new Date();
+  const asOfRaw = input.asOf ? new Date(input.asOf) : new Date();
+  const now = Number.isNaN(asOfRaw.getTime()) ? new Date() : asOfRaw;
   const windowStart = new Date(now.getTime() - windowDays * 86400_000).toISOString();
   const trendStart = new Date(now.getTime() - (trendDays - 1) * 86400_000).toISOString().slice(0, 10);
 
@@ -185,7 +188,7 @@ export function getTestStats(input: StatsInput = {}): Record<string, unknown> {
   // 缺陷
   const issues = db.prepare(
     `SELECT COUNT(*) AS open FROM test_issues i LEFT JOIN test_runs r ON r.id=i.run_id
-     WHERE i.test_type=? AND i.status IN ('open','fixing')${projectIds.length ? ` AND r.project_id IN (${projectIds.map(() => '?').join(',')})` : ''}`,
+     WHERE i.test_type=? AND i.status IN ('open','fixing','fixed')${projectIds.length ? ` AND r.project_id IN (${projectIds.map(() => '?').join(',')})` : ''}`,
   ).get(testType, ...projectArgs) as { open: number };
   const mttrRows = db.prepare(
     `SELECT COUNT(*) AS n, AVG((julianday(i.closed_at)-julianday(i.created_at))*86400000) AS mttr

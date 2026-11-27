@@ -75,6 +75,7 @@ import { assertTestTokenAccess, TestScopeError } from '../services/TestTokenServ
 import { analyzeIncremental, getIncrementalFeedbackStats, TestIncrementalError } from '../services/TestIncrementalService'; // T06495：增量分析/误报统计
 import { attachmentHeader, exportDraft, exportMap } from '../services/TestExportService'; // T06497：地图/草稿导出
 import { budgetUsage, getTestBudget, TestBudgetError, updateTestBudget } from '../services/TestBudgetService'; // T06503：预算/熔断
+import { buildWeeklyReport } from '../services/TestWeeklyReportService'; // T06504：质量周报
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -640,6 +641,25 @@ testApi.get('/overview', (req, res) => {
       }),
     });
   } catch (e) { handleError(res, e, 'TEST_500_OVERVIEW'); }
+});
+
+/** T06504/FR-CLOSE-05：按自然周聚合质量周报，导出 md/json/pdf。 */
+testApi.get('/weekly-report', async (req, res) => {
+  try {
+    const actor = actorOf(req);
+    const report = await buildWeeklyReport({
+      projectId: String(req.query.projectId ?? '').trim() || undefined,
+      productKey: String(req.query.productKey ?? '').trim() || undefined,
+      dimension: String(req.query.dimension ?? '').trim() || undefined,
+      testType: String(req.query.testType ?? '').trim() || 'ui',
+      weekStart: String(req.query.weekStart ?? '').trim() || undefined,
+      format: String(req.query.format ?? 'md').trim(),
+      generatedBy: actor.id,
+    });
+    res.setHeader('Content-Type', report.contentType);
+    res.setHeader('Content-Disposition', attachmentHeader(report.filename));
+    res.send(report.content);
+  } catch (e) { handleError(res, e, 'TEST_500_WEEKLY_REPORT'); }
 });
 
 testApi.get('/tasks/:taskNo/monitor', (req, res) => {
