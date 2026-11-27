@@ -111,6 +111,7 @@ export function TestDashboardPage() {
 interface PerfMapRow { id: string; version: string; status: string; is_active: number; node_count?: number; service_count?: number; api_count?: number; transaction_count?: number; updated_at?: string }
 interface PerfNodeRow { id: string; level: string; code: string; title: string; environment?: string; method?: string; path?: string; transaction_name?: string; source_refs?: string; needs_review?: number }
 interface PerfScenarioRow { id: string; name: string; environment: string; load_model: string; concurrency: number; duration_sec: number; status: string; version: number; fingerprint: string }
+interface PerfBaselineRow { scenarioId: string; scenarioName?: string; mapId?: string; environment: string; fingerprint: string; runId: string; metrics: Record<string, unknown>; updatedAt?: string }
 
 const btn = (bg: string): React.CSSProperties => ({ padding: '4px 10px', borderRadius: 7, border: 0, background: bg, color: '#fff', cursor: 'pointer', fontSize: 12 });
 
@@ -122,6 +123,7 @@ export function TestMapPage() {
   const [activeId, setActiveId] = useState('');
   const [nodes, setNodes] = useState<PerfNodeRow[]>([]);
   const [scenarios, setScenarios] = useState<PerfScenarioRow[]>([]);
+  const [baselines, setBaselines] = useState<PerfBaselineRow[]>([]);
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -162,6 +164,15 @@ export function TestMapPage() {
     void api.get<{ data: PerfScenarioRow[] }>(`/test/performance/scenarios?mapId=${encodeURIComponent(activeId)}`)
       .then((r) => { if (alive) setScenarios(Array.isArray(r?.data) ? r.data : []); })
       .catch(() => { if (alive) setScenarios([]); });
+    return () => { alive = false; };
+  }, [activeId, tick]);
+
+  useEffect(() => {
+    if (!activeId) { setBaselines([]); return; }
+    let alive = true;
+    void api.get<{ data: PerfBaselineRow[] }>(`/test/performance/baselines?mapId=${encodeURIComponent(activeId)}`)
+      .then((r) => { if (alive) setBaselines(Array.isArray(r?.data) ? r.data : []); })
+      .catch(() => { if (alive) setBaselines([]); });
     return () => { alive = false; };
   }, [activeId, tick]);
 
@@ -242,6 +253,16 @@ export function TestMapPage() {
     } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
   };
 
+  const deleteBaseline = async (b: PerfBaselineRow) => {
+    if (!window.confirm(`删除基线 ${b.scenarioName ?? b.scenarioId} / ${b.environment} / ${b.fingerprint}？删除后该组合只显示绝对指标。`)) return;
+    setBusy(true); setMsg('');
+    try {
+      await api.del(`/test/performance/baselines/${encodeURIComponent(b.scenarioId)}?environment=${encodeURIComponent(b.environment)}&fingerprint=${encodeURIComponent(b.fingerprint)}`);
+      setMsg('基线已删除；后续同场景/环境/指纹运行回到 no_baseline。');
+      setTick((n) => n + 1);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
+
   return (
     <PageShell title="测试地图" subtitle="双地图浏览 / 编辑 / 版本 / 重分析（M3.6 性能地图与场景已接入）" icon={<MapIcon size={18} />}>
       <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -311,6 +332,23 @@ export function TestMapPage() {
             <button disabled={busy} onClick={() => void createScenario()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>校验并创建场景</button>
           </div>
         ) : null}
+      </div>
+
+      <div style={{ ...card, display: 'grid', gap: 8 }} data-t06499="perf-baselines">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><strong>性能基线</strong><span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>仅同场景+同环境+同指纹最近一次 passed 且指标完整的 run 入库；默认 P95×1.10 / 错误率 +0.005 / 吞吐×0.90 / 资源×1.15，可按场景阈值覆盖。</span></div>
+        {baselines.length === 0 ? <Empty text="当前地图暂无基线：先跑出一条 passed 且指标完整的性能运行。" /> : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>指纹</th><th>P95 / 吞吐 / 错误率</th><th>来源 run</th><th>更新时间</th><th>操作</th></tr></thead>
+            <tbody>{baselines.map((b) => (
+              <tr key={`${b.scenarioId}-${b.environment}-${b.fingerprint}`} style={{ borderTop: '1px solid var(--border)' }}>
+                <td>{b.scenarioName ?? b.scenarioId}</td><td>{b.environment || '—'}</td><td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.fingerprint.slice(0, 12)}…</td>
+                <td>{`${String(b.metrics.p95 ?? '—')}ms / ${String(b.metrics.throughput ?? '—')}rps / ${String(b.metrics.errorRate ?? '—')}`}</td>
+                <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.runId.slice(0, 8)}</td><td>{b.updatedAt ? new Date(b.updatedAt).toLocaleString() : '—'}</td>
+                <td><button disabled={busy} onClick={() => void deleteBaseline(b)} style={btn('#d92d20')}>删除基线</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
       </div>
     </PageShell>
   );

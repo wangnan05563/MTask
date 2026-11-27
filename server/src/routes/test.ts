@@ -9,7 +9,7 @@ import {
   TestAgentError,
 } from '../services/TestAgentService';
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
-import { assertValidMetrics, TestMetricsError } from '../services/TestPerformanceMetricsService';
+import { assertValidMetrics, deletePerformanceBaseline, listPerformanceBaselines, TestMetricsError } from '../services/TestPerformanceMetricsService';
 import {
   createRunReport, generateRunReport, retryRunReport, listRunReports, getRunReport, auditReportExport, TestReportError,
 } from '../services/TestRunReportService';
@@ -154,6 +154,7 @@ function testActionOf(method: string, path: string): TestAction | null {
   if (p.includes('/redispatch') || p.includes('/mark-passed')) return 'run.redispatch';
   if (p.includes('/issues')) return m === 'POST' ? 'issue.create' : 'issue.close';
   if (p.includes('/reports') && m === 'POST') return 'report.retry';
+  if (p.includes('/baselines')) return 'config.scenario';
   if (p.includes('/purge')) return 'archive.purge';
   if (p.includes('/settings')) return 'audit.change';
   return null;
@@ -1055,6 +1056,35 @@ testApi.get('/performance/scenarios', (req, res) => {
       }),
     });
   } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_LIST'); }
+});
+
+/** T06499/AC-47：性能基线列表（可按 scenarioId/mapId/environment/fingerprint 过滤）。 */
+testApi.get('/performance/baselines', (req, res) => {
+  try {
+    res.json({
+      data: listPerformanceBaselines({
+        scenarioId: String(req.query.scenarioId ?? '').trim() || undefined,
+        mapId: String(req.query.mapId ?? '').trim() || undefined,
+        environment: String(req.query.environment ?? '').trim() || undefined,
+        fingerprint: String(req.query.fingerprint ?? '').trim() || undefined,
+      }),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_BASELINE_LIST'); }
+});
+
+/** T06499/AC-47：删除基线（后续同场景/环境/指纹运行回到 no_baseline，只显示绝对指标）。 */
+testApi.delete('/performance/baselines/:scenarioId', (req, res) => {
+  try {
+    const actor = actorOf(req);
+    res.json({
+      data: deletePerformanceBaseline(
+        req.params.scenarioId,
+        String(req.query.environment ?? ''),
+        String(req.query.fingerprint ?? ''),
+        actor.id,
+      ),
+    });
+  } catch (e) { handleError(res, e, 'TEST_500_BASELINE_DELETE'); }
 });
 
 testApi.post('/performance/scenarios', (req, res) => {

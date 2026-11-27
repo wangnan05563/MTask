@@ -3,6 +3,7 @@
  * 性能指标校验、基线比较与回归结论。
  */
 import { getDb } from '../db/connection';
+import { writeTestAudit } from './TestMapService';
 
 export class TestMetricsError extends Error {
   code: string;
@@ -92,8 +93,7 @@ export function normalizePerformanceMetrics(input: PerformanceMetrics): Normaliz
   return { p50, p95, p99, throughputRps: throughput, errorRate, requests, failedRequests, resource, incomplete, errors };
 }
 
-export function assertValidMetrics(input: PerformanceMetrics): NormalizedMetrics {
-  const normalized = normalizePerformanceMetrics(input);
+export function assertValidMetrics(input: PerformanceMetrics): NormalizedMetrics {  const normalized = normalizePerformanceMetrics(input);
   if (normalized.errors.length) {
     throw new TestMetricsError('TEST_422_PERF_METRICS', 422, `性能指标校验失败（${normalized.errors.length} 项）`, normalized.errors);
   }
@@ -228,3 +228,38 @@ export function upsertPerformanceBaseline(runId: string): void {
        passed_at=excluded.passed_at, updated_at=excluded.updated_at`,
   ).run(String(run.scenario_id), String(run.environment ?? ''), String(run.fingerprint ?? ''), runId, JSON.stringify(metrics), ts, ts);
 }
+
+/** T06499/AC-47：列出基线（可按场景/地图/环境/指纹筛选），返回指标快照供“绝对指标/对比”展示。 */
+export function listPerformanceBaselines(filter: { scenarioId?: string; mapId?: string; environment?: string; fingerprint?: string }): Array<Record<string, unknown>> {
+  const db = getDb();
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (filter.scenarioId) { where.push('b.scenario_id=?'); args.push(filter.scenarioId); }
+  if (filter.mapId) { where.push('s.map_id=?'); args.push(filter.mapId); }
+  if (filter.environment) { where.push('b.environment=?'); args.push(filter.environment); }
+  if (filter.fingerprint) { where.push('b.fingerprint=?'); args.push(filter.fingerprint); }
+  const rows = db.prepare(
+    `SELECT b.scenario_id,b.environment,b.fingerprint,b.run_id,b.metrics_json,b.passed_at,b.updated_at,s.name AS scenario_name,s.map_id
+     FROM test_performance_baselines b LEFT JOIN test_performance_scenarios s ON s.id=b.scenario_id
+     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+     ORDER BY b.updated_at DESC`,
+  ).all(...args) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    scenarioId: r.scenario_id, scenarioName: r.scenario_name, mapId: r.map_id,
+    environment: r.environment, fingerprint: r.fingerprint, runId: r.run_id,
+    metrics: parseJson<Record<string, unknown>>(r.metrics_json, {}), passedAt: r.passed_at, updatedAt: r.updated_at,
+  }));
+}
+
+/** T06499/AC-47：删除基线（同场景+环境+指纹唯一定位）；后续 run 回到 no_baseline，只显示绝对指标。 */
+export function deletePerformanceBaseline(scenarioId: string, environment: string, fingerprint: string, actor = 'local'): Record<string, unknown> {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM test_performance_baselines WHERE scenario_id=? AND environment=? AND fingerprint=?')
+    .get(scenarioId, environment, fingerprint) as Record<string, unknown> | undefined;
+  if (!row) throw new TestMetricsError('TEST_404_BASELINE', 404, '基线不存在');
+  db.prepare('DELETE FROM test_performance_baselines WHERE scenario_id=? AND environment=? AND fingerprint=?')
+    .run(scenarioId, environment, fingerprint);
+  writeTestAudit('performance', 'baseline.delete', 'scenario', scenarioId, { environment, fingerprint, runId: row.run_id }, actor);
+  return { scenarioId, environment, fingerprint, deleted: true, runId: row.run_id };
+}
+
