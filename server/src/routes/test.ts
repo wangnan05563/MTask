@@ -13,7 +13,7 @@ import { deletePerformanceBaseline, listPerformanceBaselines, assertValidMetrics
 import { getTestStats } from '../services/TestStatsService';
 import { ensureRegressionDraft, regressionDraftOfIssue } from '../services/TestRegressionService';
 import {
-  createRunReport, generateRunReport, retryRunReport, listRunReports, getRunReport, auditReportExport, TestReportError,
+  createRunReport, generateRunReport, retryRunReport, listRunReports, getRunReport, auditReportExport, exportRunReportBundle, TestReportError,
 } from '../services/TestRunReportService';
 import {
   buildPerformanceMap, publishPerformanceMap, validatePerformanceMap, validateScenarioConfig,
@@ -979,6 +979,18 @@ testApi.post('/reports/:id/retry', (req, res) => {
   } catch (e) { handleError(res, e, 'TEST_500_REPORT_RETRY'); }
 });
 
+/** T06505/P2/AC-48：按 run + html/json/csv 一键导出（缺失自动生成，失败提示重试，写导出审计）。 */
+testApi.get('/runs/:runId/reports/export', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const actor = actorOf(req);
+    const out = exportRunReportBundle(req.params.runId, testType, String(req.query.format ?? 'html'), actor.id, actor.type);
+    res.type(out.mime);
+    res.setHeader('Content-Disposition', attachmentHeader(out.fileName));
+    res.send(out.content);
+  } catch (e) { handleError(res, e, 'TEST_500_REPORT_EXPORT'); }
+});
+
 testApi.get('/reports/:id', (req, res) => {
   try {
     const testType = requestTestType(req, true);
@@ -1003,9 +1015,10 @@ testApi.get('/reports/:id/download', (req, res) => {
   try {
     const testType = requestTestType(req, true);
     const out = getRunReport(req.params.id, testType);
-    auditReportExport(req.params.id, testType, 'local', 'user');
+    const actor = actorOf(req);
+    auditReportExport(req.params.id, testType, actor.id, actor.type);
     res.type(out.mime);
-    res.setHeader('Content-Disposition', `attachment; filename="${out.fileName}"`);
+    res.setHeader('Content-Disposition', attachmentHeader(out.fileName));
     res.send(out.content);
   } catch (e) { handleError(res, e, 'TEST_500_REPORT_DOWNLOAD'); }
 });

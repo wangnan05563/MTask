@@ -1094,6 +1094,14 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
       setTick((n) => n + 1);
     } catch (e) { setReportMsg(`重试失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBusyReport(''); }
   };
+  const exportReport = async (format: 'html' | 'json' | 'csv') => {
+    setBusyReport(format); setReportMsg('');
+    try {
+      const r = await api.getDownload(`/test/runs/${encodeURIComponent(run.id)}/reports/export?testType=${testType}&format=${format}`);
+      saveBlob(r.blob, r.filename || `test-report.${format}`);
+      setReportMsg(`已导出 ${format.toUpperCase()}：${r.filename || ''}`);
+    } catch (e) { setReportMsg(`导出失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBusyReport(''); }
+  };
   const resourceRows = (() => {
     try {
       const obj = JSON.parse(String(run.resource_json ?? '{}')) as Record<string, { p95?: number; peak?: number; unit?: string }>;
@@ -1195,6 +1203,9 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>pending → ready / failed；失败不动运行终态与指标</span>
           {['html', 'json', 'csv'].map((f) => (
             <button key={f} disabled={!RUN_TERMINAL.has(run.status) || Boolean(busyReport)} onClick={() => void createReport(f)} style={{ border: '1px solid var(--border)', background: 'var(--surface)', color: 'inherit', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>{`生成 ${f.toUpperCase()}`}</button>
+          ))}
+          {(['html', 'json', 'csv'] as const).map((f) => (
+            <button key={`export-${f}`} disabled={!RUN_TERMINAL.has(run.status) || Boolean(busyReport)} onClick={() => void exportReport(f)} style={{ border: '1px solid var(--accent)', background: 'transparent', color: 'var(--accent)', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }} data-t06505="report-export">{`导出 ${f.toUpperCase()}`}</button>
           ))}
         </div>
         {reportMsg && <div data-t06494="report-msg" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: reportMsg.includes('失败') ? 'var(--danger)' : 'var(--success)' }}>{reportMsg}</div>}

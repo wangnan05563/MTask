@@ -256,6 +256,45 @@ export function queueAutomaticReport(runId: string, testType: TestType): void {
   if (!created.alreadyExists) setTimeout(() => { try { generateRunReport(String(created.report.id)); } catch { /* 失败状态已落库 */ } }, 20);
 }
 
+/**
+ * T06505（P2/AC-48）：按 run + 格式一键导出。
+ * 已有 ready 直接导出；缺失同步创建并生成；failed 提示重试；导出写 `report.export` 审计（真实操作者）。
+ */
+export function exportRunReportBundle(
+  runId: string,
+  testType: TestType,
+  format: string,
+  actor = 'local',
+  actorType: 'user' | 'agent' | 'system' = 'user',
+): { content: string; mime: string; fileName: string; report: Record<string, unknown> } {
+  const fmt = String(format || 'html').toLowerCase();
+  if (!new Set(['html', 'json', 'csv']).has(fmt)) throw new TestReportError('TEST_422_REPORT_FORMAT', 422, `不支持的报告导出格式：${format}（仅 html|json|csv）`);
+  if (testType !== 'performance') throw new TestReportError('TEST_409_TEST_TYPE_MISMATCH', 409, '性能报告仅适用于 performance 运行');
+  loadRun(runId, testType);
+  const db = getDb();
+  let report = db.prepare(
+    `SELECT * FROM test_run_reports WHERE run_id=? AND test_type=? AND format=? AND status='ready' ORDER BY created_at DESC LIMIT 1`,
+  ).get(runId, testType, fmt) as ReportRow | undefined;
+  if (!report) {
+    const created = createRunReport(runId, testType, fmt);
+    report = created.report as unknown as ReportRow;
+  }
+  if (report.status === 'failed') throw new TestReportError('TEST_409_REPORT_FAILED', 409, `报告生成失败：${report.error_message || '请重试'}`);
+  if (report.status !== 'ready') {
+    generateRunReport(report.id, { actor });
+    report = loadReport(report.id, testType);
+  }
+  if (report.status !== 'ready') throw new TestReportError('TEST_409_REPORT_NOT_READY', 409, `报告未就绪：${report.status}`);
+  const out = getRunReport(report.id, testType);
+  auditReportExport(report.id, testType, actor, actorType);
+  return {
+    content: out.content,
+    mime: out.mime,
+    fileName: `test-report-${safeId(runId).slice(0, 8)}.${fmt}`,
+    report: report as unknown as Record<string, unknown>,
+  };
+}
+
 export function getRunReport(id: string, testType: TestType): { report: Record<string, unknown>; content: string; mime: string; fileName: string } {
   const report = loadReport(id, testType);
   if (report.status !== 'ready' || !report.path || !existsSync(report.path)) {
