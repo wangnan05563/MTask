@@ -34,10 +34,10 @@ export interface PrdDemoMeta {
   storagePath: string;
 }
 
-/** 注入提示词/任务描述的统一个 Demo 引用文案（含预览 URL、本地路径与 MCP 读取入口） */
-export function formatPrdDemoReference(meta: Pick<PrdDemoMeta, 'filename' | 'size' | 'url' | 'path'>): string {
+/** 注入提示词/任务描述的统一个 Demo 引用文案（稳定引用，不含本机绝对路径） */
+export function formatPrdDemoReference(meta: Pick<PrdDemoMeta, 'filename' | 'size' | 'url'>): string {
   const kb = meta.size > 0 ? `，${Math.max(1, Math.round(meta.size / 1024))}KB` : '';
-  return `HTML Demo 参考：${meta.filename}${kb}（PRD 管理视图可预览；URL ${meta.url}；本地文件 ${meta.path}）——开发前先核对结构、样式与交互，内容可经 mtask_get_prd_demo 读取`;
+  return `HTML Demo 参考：${meta.filename}${kb}（PRD 管理视图可预览；相对地址 ${meta.url}）——开发前先核对结构、样式与交互，内容经 mtask_get_prd_demo 分段读取`;
 }
 
 interface DemoRow {
@@ -51,7 +51,12 @@ interface DemoRow {
 }
 
 function safeSegment(value: string, fallback: string): string {
-  const cleaned = value.replaceAll(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '').slice(0, 80);
+  // 2026-11-27 P1：保留中文等 Unicode 文件名，不再把「测试菜单模块-DEMO.html」落成「______-DEMO.html」；
+  // 仅替换路径分隔符、控制字符与保留符号，仍保证单段路径安全。
+  const cleaned = value
+    .replaceAll(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 120);
   return cleaned || fallback;
 }
 
@@ -180,6 +185,104 @@ export function readPrdDemo(prdId: string, maxChars = PRD_DEMO_CONTENT_LIMIT): {
   const raw = readFileSync(meta.path, 'utf8');
   if (raw.length <= maxChars) return { meta, content: raw, truncated: false };
   return { meta, content: raw.slice(0, maxChars), truncated: true };
+}
+
+/** Demo 结构分段：标题、正文/主区/脚本等锚点，供 MCP 先看目录再按段读取。 */
+export interface PrdDemoSection {
+  id: string;
+  title: string;
+  level: number;
+  start: number;
+  end: number;
+  chars: number;
+  kind: 'heading' | 'landmark';
+}
+
+function stripHtmlText(raw: string): string {
+  return raw.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ').trim();
+}
+
+/** 提取 HTML 结构分段；偏移量按 UTF-16 字符索引，与 MCP 的 offset 同口径。 */
+export function listPrdDemoSections(content: string): PrdDemoSection[] {
+  const out: PrdDemoSection[] = [];
+  const push = (sec: Omit<PrdDemoSection, 'chars'>): void => {
+    if (sec.end <= sec.start) return;
+    out.push({ ...sec, chars: sec.end - sec.start });
+  };
+  const landmarks: Array<{ id: string; title: string; re: RegExp }> = [
+    { id: 'head', title: 'HEAD（样式/元信息）', re: /<head\b[^>]*>[\s\S]*?<\/head>/i },
+    { id: 'body', title: 'BODY（页面主体）', re: /<body\b[^>]*>[\s\S]*?<\/body>/i },
+    { id: 'main', title: 'MAIN（主内容区）', re: /<main\b[^>]*>[\s\S]*?<\/main>/i },
+  ];
+  for (const lm of landmarks) {
+    const m = lm.re.exec(content);
+    if (m?.index != null) push({ id: lm.id, title: lm.title, level: 0, start: m.index, end: m.index + m[0].length, kind: 'landmark' });
+  }
+  const scriptRe = /<script\b[^>]*>[\s\S]*?<\/script>/gi;
+  let sm: RegExpExecArray | null;
+  let scriptNo = 0;
+  while ((sm = scriptRe.exec(content)) !== null) {
+    scriptNo += 1;
+    push({
+      id: `script-${scriptNo}`,
+      title: `SCRIPT ${scriptNo}`,
+      level: 0,
+      start: sm.index,
+      end: sm.index + sm[0].length,
+      kind: 'landmark',
+    });
+  }
+  const headingRe = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
+  const heads: Array<{ start: number; end: number; level: number; title: string }> = [];
+  let hm: RegExpExecArray | null;
+  while ((hm = headingRe.exec(content)) !== null) {
+    heads.push({ start: hm.index, end: hm.index + hm[0].length, level: Number(hm[1]), title: stripHtmlText(hm[2]).slice(0, 120) });
+  }
+  heads.forEach((h, i) => {
+    const end = heads[i + 1]?.start ?? content.length;
+    push({ id: `h${h.level}-${i + 1}`, title: h.title || `标题 ${i + 1}`, level: h.level, start: h.start, end, kind: 'heading' });
+  });
+  return out.sort((a, b) => a.start - b.start || a.level - b.level);
+}
+
+/** 按 section/offset/maxChars 读取一段 Demo；不传 section 时按全文读取。 */
+export function readPrdDemoSegment(
+  prdId: string,
+  opts: { section?: string; offset?: number; maxChars?: number } = {},
+): {
+  meta: PrdDemoMeta;
+  content: string;
+  totalChars: number;
+  start: number;
+  end: number;
+  truncated: boolean;
+  section?: PrdDemoSection;
+  sections: PrdDemoSection[];
+} | null {
+  const meta = getPrdDemoMeta(prdId);
+  if (!meta) return null;
+  const raw = readFileSync(meta.path, 'utf8');
+  const sections = listPrdDemoSections(raw);
+  const section = opts.section
+    ? sections.find((s) => s.id === opts.section || s.title === opts.section || s.title.includes(opts.section ?? ''))
+    : undefined;
+  if (opts.section && !section) throw new Error(`未找到 Demo 分段：${opts.section}`);
+  const base = section?.start ?? 0;
+  const endLimit = section?.end ?? raw.length;
+  const offset = Math.max(0, Math.min(endLimit - base, Math.round(opts.offset ?? 0)));
+  const start = base + offset;
+  const maxChars = Math.max(1, Math.round(opts.maxChars ?? PRD_DEMO_CONTENT_LIMIT));
+  const end = Math.min(endLimit, start + maxChars);
+  return {
+    meta,
+    content: raw.slice(start, end),
+    totalChars: raw.length,
+    start,
+    end,
+    truncated: end < endLimit,
+    section,
+    sections,
+  };
 }
 
 /** 彻底删除 PRD 时清理整目录（归档软删不调用，保持可恢复） */

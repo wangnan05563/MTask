@@ -140,8 +140,10 @@ const PRD_PARSE_OUTPUT_BUDGET_MIN = 16_000;
 const PRD_PARSE_SINGLE_MAX_TOKENS = 32_768;
  /** 2026-11-18：骨架模式输出预算——只输出 5 个里程碑 + 30~40 条 normal 标题/关联，不写长描述。 */
 const PRD_PARSE_SKELETON_MAX_TOKENS = 16_384;
- /** 2026-11-18：单次 PRD 解析的最终需求上限（FR/NFR/AC/EX 四类），防止分片把风险/开放项也算成需求。 */
-const PRD_PARSE_MAX_REQUIREMENTS = 65;
+ /** 2026-11-18：单次 PRD 解析的最终需求上限（FR/NFR/AC/EX 四类），防止分片把风险/开放项也算成需求。
+  *  2026-11-27：原文含 58 FR + 51 AC 时 65 会先保住 AC、挤掉整块 FR；上限抬到 160，
+  *  且原文需求由 extractPrdSourceRequirements 全量重建，不参与该上限裁剪。 */
+const PRD_PARSE_MAX_REQUIREMENTS = 160;
  /** 2026-11-18：单次 PRD 解析的可执行 normal 上限。超过时先按优先级/关联度保留，再交给质量门复核。 */
 const PRD_PARSE_MAX_NORMALS = 45;
 /** 2026-11-18：PRD 解析失败的可执行错误码——路由层原样回传，前端据此提示「调模型」还是「改文档」。 */
@@ -1144,8 +1146,8 @@ function applyPrdPlanDefaults(drafts: PrdPlanDraft[]): void {
     // 空描述会让整批导入被 blocked。这里确定性补「做什么/边界/完成定义」，不依赖模型二次输出。
     const descLen = (d.description ?? '').replace(/\s/g, '').length;
     if (descLen < 50) {
-      const req = (d.reqNos ?? []).slice(0, 4).join('、');
-      const ac = (d.acceptanceRefs ?? []).slice(0, 4).join('、');
+      const req = (d.reqNos ?? []).filter(Boolean).slice(0, 4).join('、');
+      const ac = (d.acceptanceRefs ?? []).filter(Boolean).slice(0, 4).join('、');
       const suffix = `做什么：${d.title}；边界：不扩展本期范围外功能，不改变既有生产口径；完成定义：交付${d.deliverable || '可验收结果'}${req ? `，关联 ${req}` : ''}${ac ? `，通过 ${ac}` : ''}，并有可复核证据。`;
       d.description = [ (d.description ?? '').trim(), suffix ].filter(Boolean).join(' ');
     }
@@ -1352,7 +1354,11 @@ export function finalizePrdParseResult(
   uncoveredReqNos?: string[];
   wbsGroups: number;
 } {
-  ensurePrdSourceRequirements(requirements, docText);
+  // 2026-11-27 P0：原文编号/原文条目优先。模型常把 FR-MAP-01 改写成 REQ-001，
+  // 或把 51 条 AC 压缩/改题；这里先以原文表格重建权威需求，再把计划引用重映射回原文编号。
+  const reconciled = reconcilePrdRequirements(requirements, docText);
+  requirements = reconciled.requirements;
+  remapPrdPlanRefs(drafts, reconciled.remap);
   // 2026-11-19：模型自造的「需求追溯与覆盖核对」卡先移除，避免把 normal 总数撑过质量门；
   // 真正的未覆盖需求由 ensurePrdAcceptanceCoverage / ensurePrdRequirementCoverage 统一兜底。
   dropPrdCoveragePlans(drafts);
@@ -1482,43 +1488,54 @@ async function parsePrdSkeleton(
   // 拆成两次小调用：先需求清单，再基于需求清单生成计划，避免「计划整块丢失」。
   const reqSystem = [
     '你是 MTask 的 PRD 需求抽取助手。只输出需求清单，不生成计划。',
-    '输出 JSON：{"requirements":[{"reqNo":"REQ-001","title":"需求简述","type":"FR|NFR|AC|EX","priority":"P0|P1|P2|P3","sourceRef":"§x.y"}]}',
-    '硬性要求：只保留 FR/NFR/AC/EX 四类；最多 65 条；title ≤24 字；AC 不得省略；按 PRD 章节顺序；只输出完整闭合 JSON，不要解释或代码围栏。',
+    '输出 JSON：{"requirements":[{"reqNo":"FR-XXX-01","title":"需求简述","type":"FR|NFR|AC|EX","priority":"P0|P1|P2|P3","sourceRef":"§x.y"}]}',
+    '硬性要求：只保留 FR/NFR/AC/EX 四类；最多 160 条；title ≤24 字；AC 与 FR 均不得省略；按 PRD 章节顺序；'
+      + '**reqNo 必须原样沿用原文编号（如 FR-MAP-01、NFR-01、AC-13b）；原文没有编号时才用 REQ-001 起编，禁止把 FR/NFR/AC 改写成 REQ-###**；'
+      + '只输出完整闭合 JSON，不要解释或代码围栏。',
   ].join('\n');
-  const reqAi = await AIService.askJson(toolId, reqSystem, `【PRD 文档】\n${docText}`, (content) =>
-    parseJsonObjectWithRecovery(content, 'AI 未返回有效的 PRD 需求清单（需 JSON 对象）'),
-    {
-      timeoutMs: PRD_PARSE_TIMEOUT_MS,
-      maxTokens: PRD_PARSE_SKELETON_MAX_TOKENS,
-      minMaxTokens: 4_096,
-      signal,
-      cardKey: PRD_IMPORT_CARD,
-      rateLimitBackoffMs: 15_000,
-      retrySystem: `${reqSystem}\n【需求压缩重试】requirements ≤30 条；只输出 reqNo/title/type/priority，必须闭合。`,
-    },
-  );
+  // 2026-11-27 P0：原文已有 FR/NFR/AC/EX 编号时，先确定性重建需求清单，再让模型只生成计划。
+  // 旧实现让模型从 REQ-001 起编，导致 58 条 FR 全部变成 13 条自造 REQ；这里不再把编号权交回模型。
+  const sourceRequirements = extractPrdSourceRequirements(docText);
   let requirements: PrdParsePart['requirements'] = [];
-  if (reqAi.ok) {
-    const obj = reqAi.data as Record<string, unknown>;
-    requirements = normalizeRequirements(Array.isArray(obj.requirements) ? obj.requirements : []);
+  if (sourceRequirements.length > 0) {
+    const reconciled = reconcilePrdRequirements([], docText);
+    requirements = reconciled.requirements;
+  } else {
+    const reqAi = await AIService.askJson(toolId, reqSystem, `【PRD 文档】\n${docText}`, (content) =>
+      parseJsonObjectWithRecovery(content, 'AI 未返回有效的 PRD 需求清单（需 JSON 对象）'),
+      {
+        timeoutMs: PRD_PARSE_TIMEOUT_MS,
+        maxTokens: PRD_PARSE_SKELETON_MAX_TOKENS,
+        minMaxTokens: 4_096,
+        signal,
+        cardKey: PRD_IMPORT_CARD,
+        rateLimitBackoffMs: 15_000,
+        retrySystem: `${reqSystem}\n【需求压缩重试】requirements ≤30 条；只输出 reqNo/title/type/priority，必须闭合。`,
+      },
+    );
+    if (reqAi.ok) {
+      const obj = reqAi.data as Record<string, unknown>;
+      requirements = normalizeRequirements(Array.isArray(obj.requirements) ? obj.requirements : []);
+      requirements = capPrdRequirements(filterPrdRequirements(requirements));
+    }
+    // 低预算模型可能只写少量 FR；原文标题与 AC 表确定性补齐，避免计划清单里没有可引用的编号。
+    ensurePrdSourceRequirements(requirements, docText);
+    for (const ac of extractPrdAcceptanceCriteria(docText)) {
+      const key = normalizedReqNoKey(ac.reqNo);
+      if (key && !requirements.some((r) => normalizedReqNoKey(r.reqNo ?? '') === key)) requirements.push(ac);
+    }
     requirements = capPrdRequirements(filterPrdRequirements(requirements));
   }
-  // 低预算模型可能只写少量 FR；原文标题与 AC 表确定性补齐，避免计划清单里没有可引用的编号。
-  ensurePrdSourceRequirements(requirements, docText);
-  for (const ac of extractPrdAcceptanceCriteria(docText)) {
-    const key = normalizedReqNoKey(ac.reqNo);
-    if (key && !requirements.some((r) => normalizedReqNoKey(r.reqNo ?? '') === key)) requirements.push(ac);
-  }
-  requirements = capPrdRequirements(filterPrdRequirements(requirements));
 
   const planSystem = [
     '你是 MTask 的 PRD WBS 骨架计划助手。只输出计划数组，不输出需求清单、不写长描述。',
     '输出 JSON：{"plans":[{"wbsCode":"M1","title":"阶段交付名","kind":"milestone","priority":"P0","durationDays":10},'
-      + '{"wbsCode":"M1.1","parentCode":"M1","title":"动词开头的可交付任务","kind":"normal","priority":"P0|P1","durationDays":2,"reqNos":["REQ-001"],"acceptanceRefs":["AC-01"],"sourceSection":"§x.y"}]}',
+      + '{"wbsCode":"M1.1","parentCode":"M1","title":"动词开头的可交付任务","kind":"normal","priority":"P0|P1","durationDays":2,"reqNos":["FR-XXX-01"],"acceptanceRefs":["AC-01"],"sourceSection":"§x.y"}]}',
     '硬性要求：',
     '1. 只建一套 WBS，正好 5 个里程碑 M1…M5；每个里程碑 6~8 条 normal，总计 30~40 条；只允许 P0/P1 进入 plans。',
     '2. 每条 normal 只写一个可交付动作，标题 ≤24 字，不要求 description；系统会自动补完成定义。',
     '3. reqNos 只能引用下方【需求清单】里的 reqNo，每个 normal 只挂直接承接的 1~3 条；AC 必须放进 acceptanceRefs。',
+    '3.5. reqNos/acceptanceRefs 必须使用需求清单里的原文编号（FR-…/NFR-…/AC-…），不得改写成 REQ-001，也不得引用清单外编号。',
     '4. 禁止把全部未覆盖需求堆到同一条测试任务；无法确定 sourceSection 时留空，禁止写 §?。',
     '5. **禁止生成“需求追溯/覆盖核对/矩阵核对”类任务**：这类任务不是交付物，系统会在解析后统一兜底；不要为了“每条需求都有计划”而增加核对卡。',
     '6. 不要输出解释、Markdown 围栏、startDate、deliverable、dependsOn、taskType、complexity；只输出完整闭合 JSON。',
@@ -1638,15 +1655,122 @@ function isPrdEnablerPlan(p: PrdImportPlanItem): boolean {
   return engineeringGovernance && descOk;
 }
 
+/** 需求标题归一（用于同号不同题校验）：去 AC 前缀、省略号、空白与标点。 */
+function normalizedPrdTitle(raw: string): string {
+  return (raw ?? '')
+    .replace(/^验收标准[:：]/, '')
+    .replace(/…$/, '')
+    .replaceAll(/[\s\p{P}\p{S}]+/gu, '')
+    .toLowerCase();
+}
+
+/** 文本里的需求/验收编号（用于比对计划描述与 req_ids 是否同源）。 */
+function extractPrdRefsFromText(text: string): string[] {
+  return [...(text ?? '').matchAll(/(?:FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/gi)]
+    .map((m) => normalizedReqNoKey(m[0]))
+    .filter(Boolean);
+}
+
+/**
+ * 2026-11-27 P0：原文—矩阵—计划三方追溯校验。
+ * 仅当传入 PRD 原文时启用；阻断项围绕「编号丢失/自造、同号不同题、计划引用不在 req_ids」，
+ * 避免模型改题后仍以 ready 状态落库（本次十一期 37/38 张计划引用错位即此类）。
+ */
+function validatePrdSourceTraceability(
+  docText: string,
+  plans: PrdImportPlanItem[],
+  reqs: Array<{ reqNo?: string; title: string; sourceRef?: string; type?: string; priority?: string; acceptanceRefs?: string[] }>,
+): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const source = extractPrdSourceRequirements(docText);
+  if (source.length === 0) return { errors, warnings };
+  const sourceByKey = new Map(source.map((r) => [normalizedReqNoKey(r.reqNo), r]));
+  const reqByKey = new Map<string, { reqNo?: string; title: string }>();
+  for (const r of reqs) {
+    const key = normalizedReqNoKey(r.reqNo ?? '');
+    if (key && !reqByKey.has(key)) reqByKey.set(key, r);
+  }
+  const missing = source.filter((r) => !reqByKey.has(normalizedReqNoKey(r.reqNo)));
+  if (missing.length > 0) {
+    const acMissing = missing.filter((r) => r.type === 'AC');
+    const frMissing = missing.filter((r) => r.type !== 'AC');
+    errors.push(
+      `原文需求未进入矩阵 ${missing.length} 条`
+      + (acMissing.length ? `（AC ${acMissing.length}：${acMissing.slice(0, 6).map((r) => r.reqNo).join('、')}${acMissing.length > 6 ? '…' : ''}）` : '')
+      + (frMissing.length ? `（FR/NFR/EX ${frMissing.length}：${frMissing.slice(0, 6).map((r) => r.reqNo).join('、')}${frMissing.length > 6 ? '…' : ''}）` : '')
+      + '——请重新解析原文，禁止用模型自造编号替代',
+    );
+  }
+  const extra = reqs.filter((r) => {
+    const key = normalizedReqNoKey(r.reqNo ?? '');
+    if (!key || sourceByKey.has(key)) return false;
+    // 原文已有编号体系时，任何 REQ-### 或同族对不上的 AC 都视为自造/臆造。
+    return isSyntheticPrdReqNo(r.reqNo ?? '') || /^AC[-_:：]/.test(r.reqNo ?? '');
+  });
+  if (extra.length > 0) {
+    errors.push(`矩阵存在 ${extra.length} 条原文没有的需求编号（${extra.slice(0, 8).map((r) => r.reqNo).join('、')}）——不得把 FR/AC 改写成 REQ-### 或凭空造 AC`);
+  }
+  const mismatched: string[] = [];
+  for (const r of reqs) {
+    const key = normalizedReqNoKey(r.reqNo ?? '');
+    const src = key ? sourceByKey.get(key) : undefined;
+    if (!src) continue;
+    const a = normalizedPrdTitle(src.title);
+    const b = normalizedPrdTitle(r.title);
+    if (a && b && a !== b && !a.includes(b) && !b.includes(a)) mismatched.push(`${src.reqNo}「${src.title}」≠「${r.title}」`);
+  }
+  if (mismatched.length > 0) {
+    errors.push(`矩阵有 ${mismatched.length} 条同号不同题（${mismatched.slice(0, 5).join('；')}${mismatched.length > 5 ? '…' : ''}）——请以原文标题为准重新解析`);
+  }
+  const reqKeys = new Set(reqs.map((r) => normalizedReqNoKey(r.reqNo ?? '')).filter(Boolean));
+  const unknownRefs = new Set<string>();
+  const descRefIssues: string[] = [];
+  for (const p of plans) {
+    const linked = new Set([
+      ...(p.reqNos ?? []).map((x) => normalizedReqNoKey(x)),
+      ...(p.acceptanceRefs ?? []).map((x) => normalizedReqNoKey(x)),
+    ].filter(Boolean));
+    for (const ref of linked) if (!reqKeys.has(ref)) unknownRefs.add(ref);
+    // 描述/交付物里点名了原文编号，却没有写进 reqNos/acceptanceRefs → 执行卡与矩阵断链。
+    const textRefs = extractPrdRefsFromText(`${p.title ?? ''}\n${p.description ?? ''}\n${p.deliverable ?? ''}`)
+      .filter((ref) => reqKeys.has(ref) && !linked.has(ref));
+    if (textRefs.length > 0) descRefIssues.push(`「${p.title}」描述引用 ${[...new Set(textRefs)].slice(0, 4).join('、')} 未写入 req_ids`);
+  }
+  if (unknownRefs.size > 0) {
+    errors.push(`计划引用了 ${unknownRefs.size} 个矩阵中不存在的需求编号（${[...unknownRefs].slice(0, 8).join('、')}）——请修正 reqNos/acceptanceRefs`);
+  }
+  if (descRefIssues.length > 0) {
+    errors.push(`有 ${descRefIssues.length} 条计划描述与 req_ids 不一致（${descRefIssues.slice(0, 4).join('；')}${descRefIssues.length > 4 ? '…' : ''}）——请把描述中的验收编号同步进关联字段`);
+  }
+  // 原文 AC 必须至少被一条计划承接；只看矩阵内 AC 会漏掉「AC 行干脆没导入」的上一类错误。
+  const planLinked = new Set<string>();
+  for (const p of plans) {
+    for (const ref of [...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])].map((x) => normalizedReqNoKey(x))) if (ref) planLinked.add(ref);
+  }
+  const sourceAc = source.filter((r) => r.type === 'AC');
+  const unmappedAc = sourceAc.filter((r) => !planLinked.has(normalizedReqNoKey(r.reqNo)));
+  if (unmappedAc.length > 0) {
+    errors.push(`原文 AC 未映射 ${unmappedAc.length} 条（${unmappedAc.slice(0, 8).map((r) => r.reqNo).join('、')}${unmappedAc.length > 8 ? '…' : ''}）——验收标准必须由实现/验收任务承接`);
+  }
+  return { errors, warnings };
+}
+
 /** 2026-11-17：导入前质量门（服务端二次校验）。
  *  前端预演负责让用户看见问题；这里负责「即使绕开前端/MCP 直调，也不把坏结构落库」。
  *  只对带 PRD 结构信号（wbsCode/parentCode/prdDocs/prdMd）的导入生效，普通计划回写不受影响。 */
 function validatePrdImportDraft(
   plans: PrdImportPlanItem[],
   reqs: Array<{ reqNo?: string; title: string; sourceRef?: string; type?: string; priority?: string; acceptanceRefs?: string[] }>,
+  docText?: string,
 ): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
+  if (docText?.trim()) {
+    const trace = validatePrdSourceTraceability(docText, plans, reqs);
+    errors.push(...trace.errors);
+    warnings.push(...trace.warnings);
+  }
   const kinds = plans.map((p) => resolvePrdKind(p.title, p.kind, p.wbsCode));
   const normalRowsAll = plans.filter((_, i) => kinds[i] === 'normal');
   // 2026-11-22：覆盖核对卡是管理动作，不是交付任务——不占 45 条可执行上限，也不计入里程碑工期。
@@ -2448,7 +2572,6 @@ function buildPrdTaskDescription(p: PrdImportPlanItem, reqByNo: Map<string, PrdT
   const refs = [...new Set(p.reqNos ?? [])];
   if (refs.length === 0) return `${base}${demoBlock}`;
   let total = base.length + demoBlock.length;
-  let omitted = 0;
   const lines: string[] = [];
   for (const no of refs) {
     const r = reqByNo.get(normalizedReqNoKey(no));
@@ -2460,14 +2583,14 @@ function buildPrdTaskDescription(p: PrdImportPlanItem, reqByNo: Map<string, PrdT
     const p2 = /p[23]/i.test(r.priority ?? '');
     const line = `- ${no}（${r.type === 'AC' ? '验收项' : '需求'}${p2 ? '，P2/P3 仅核对不纳入本轮' : ''}）：${text}`;
     if (lines.length >= PRD_MAX_TASK_CARD_REQ_LINES || total + line.length + 1 > PRD_MAX_TASK_CARD_DESC) {
-      omitted += 1;
       continue;
     }
     lines.push(line);
     total += line.length + 1;
   }
   if (lines.length === 0) return `${base}${demoBlock}`;
-  if (omitted > 0) lines.push(`- 另有 ${omitted} 条关联需求/验收项见需求矩阵（req_ids 已保留）`);
+  // 2026-11-27 P1：一张执行卡最多 6 条关联需求，超载已在 prepare 阶段拆成续卡；
+  // 不再生成「另有 N 条关联需求见矩阵」的兜底文案，避免执行 AI 只看到 5 条却误以为已覆盖 30 条。
   return `${base}${demoBlock}\n\n关联需求/验收准则：\n${lines.join('\n')}`;
 }
 
@@ -2512,7 +2635,7 @@ function createPrdImportTodos(
     // 2026-11-17：里程碑是汇总节点，不派生执行待办——否则 20 个里程碑各自一条 todo，
     // 会把「当前排期」污染成「里程碑待办」，且与「先子后父」口径冲突。
     if (planKinds[i] === 'milestone') return;
-    const ids = (p.reqNos ?? []).map((n) => findReqId(n)).filter((x): x is string => !!x);
+    const ids = [...new Set((p.reqNos ?? []).map((n) => findReqId(n)).filter((x): x is string => !!x))];
     if (target.reuseId) {
       // T01875 reuse：原行已有派生待办 → 不再造第二条（同标题待办会在任务列表并排重复，
       // 也破坏 T01874 的「一个待办只由一个计划承载」口径）；未归档的那条只把本次需求编号并入 req_ids（只增不减），
@@ -2544,7 +2667,7 @@ function createPrdImportTodos(
       projectId,
       `[PRD] ${target.title}`,
       buildPrdTaskDescription(p, reqByNo, demo),
-      taskPriorityOf(p.priority),
+      prdTaskPriorityOf(p, reqByNo),
       ids.length ? JSON.stringify(ids) : null,
       t,
       t,
@@ -2721,7 +2844,7 @@ function writeBackImportPlanLinks(db: ReturnType<typeof getDb>, ctx: ImportPlanL
     if (!p) return;
     const rawNos = p.reqNos ?? [];
     for (const n of rawNos) if (!findReqId(n)) unlinkedReqNos.add(n);
-    const ids = rawNos.map((n) => findReqId(n)).filter((x): x is string => !!x);
+    const ids = [...new Set(rawNos.map((n) => findReqId(n)).filter((x): x is string => !!x))];
     for (const rid of ids) linkedReqIds.add(rid); // T01995：零关联清点用
     if (target.reuseId) {
       updateReusedPlanRow(db, updReuse, target.reuseId, p, ids, t, demo);
@@ -2895,89 +3018,256 @@ function linkBatchDeps(
   });
 }
 
-/** 2026-11-17：从 PRD 验收标准表确定性提取 AC 条目。
- *  模型可能把 AC 只当成任务属性而不建需求行，导致「AC 未映射」无法被质量门发现；
- *  这里按原文 `| AC-xx | ... |` 表格兜底，保证每条 AC 都有独立需求编号。 */
-function extractPrdAcceptanceCriteria(docText: string): Array<{ reqNo: string; title: string; content: string; sourceRef: string; priority: string; type: string }> {
-  const out: Array<{ reqNo: string; title: string; content: string; sourceRef: string; priority: string; type: string }> = [];
-  const seen = new Set<string>();
+/** 原文可追溯需求（编号使用原文写法，不把 FR/AC 改写成 REQ-###）。 */
+type PrdSourceRequirement = {
+  reqNo: string;
+  title: string;
+  content: string;
+  sourceRef: string;
+  priority: string;
+  type: string;
+};
+
+/** Markdown 表格单元格清洗：去粗体/行内代码/转义竖线，保留原文可读文本。 */
+function cleanPrdCell(raw: string): string {
+  return raw
+    .replaceAll('\\|', '|')
+    .replaceAll('**', '')
+    .replaceAll('`', '')
+    .replaceAll(/<br\s*\/?>/gi, '；')
+    .replaceAll(/\s+/g, ' ')
+    .trim();
+}
+
+/** 拆 Markdown 表格行；未转义的 `|` 才是分隔符。 */
+function splitPrdTableRow(line: string): string[] {
+  const body = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return body.split(/(?<!\\)\|/).map(cleanPrdCell);
+}
+
+/** 从 Markdown 章节标题取定位号；`### 4.1` 优先于 `## 4`。 */
+function prdSectionOfHeading(line: string): string {
+  const h = /^\s*(##|###)\s+([0-9]+(?:\.[0-9]+)*)\s*/.exec(line);
+  if (!h) return '';
+  return `§${h[2]}`;
+}
+
+/**
+ * 2026-11-27 P0：从 PRD 原文确定性提取 FR/NFR/AC/EX 条目。
+ *
+ * 背景：模型会把原文 `FR-MAP-01` 改写成 `REQ-001`，或只写少数 FR 让 AC 占满 65 条上限；
+ * 旧实现只认 `#### FR-1.1` 标题和 `AC-数字` 表格，`§4.1` 的 58 条 FR 表与 `AC-13b` 全部丢失。
+ * 本函数同时扫描 Markdown 表格首列与 `####/### FR-*` 标题，编号保留原文大小写与后缀，
+ * 作为需求矩阵的权威行；模型输出只做内容补全与语义补挂，不再决定原文编号。
+ */
+function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
+  const out: PrdSourceRequirement[] = [];
+  const byKey = new Map<string, PrdSourceRequirement>();
+  let section = '';
+  let inFence = false;
+  const add = (row: PrdSourceRequirement): void => {
+    const key = normalizedReqNoKey(row.reqNo);
+    if (!key) return;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, row);
+      out.push(row);
+      return;
+    }
+    // 同号重复（目录/汇总表/详细表）保留信息更完整的一条，但编号与原文标题以首见为准。
+    if ((row.content?.length ?? 0) > (prev.content?.length ?? 0)) prev.content = row.content;
+    if (!prev.sourceRef && row.sourceRef) prev.sourceRef = row.sourceRef;
+  };
   for (const line of docText.split('\n')) {
-    const m = /^\s*\|\s*(AC[-_ ]?\d{1,3})\s*\|\s*(.*?)\s*\|/.exec(line.replaceAll('**', ''));
-    if (!m) continue;
-    const reqNo = m[1].replaceAll(' ', '').replaceAll('_', '-').toUpperCase().replace(/^AC-?/, 'AC-');
-    if (seen.has(reqNo)) continue;
-    const content = m[2].trim();
-    if (!content) continue;
-    seen.add(reqNo);
-    const rawTitle = content.length > 24 ? `${content.slice(0, 24)}…` : content;
-    out.push({
-      reqNo,
-      title: /^验收标准[:：]/.test(rawTitle) ? rawTitle : `验收标准：${rawTitle}`,
+    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const sec = prdSectionOfHeading(line);
+    if (sec) section = sec;
+    if (!line.trim().startsWith('|')) continue;
+    const cells = splitPrdTableRow(line);
+    const idIdx = cells.findIndex((c) => /^(?:FR|NFR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
+    if (idIdx < 0) continue;
+    const rawId = cells[idIdx].replaceAll(/\s+/g, '');
+    const title = cells[idIdx + 1] ?? '';
+    if (!title) continue;
+    const type = (/^(FR|NFR|AC|EX)/i.exec(rawId)?.[1] ?? '').toUpperCase();
+    const priorityCell = cells.find((c, i) => i !== idIdx && i !== idIdx + 1 && /^P[0-3]$/i.test(c));
+    const priority = (priorityCell?.toLowerCase() ?? (type === 'AC' ? 'p1' : 'p1'));
+    const contentParts = cells.filter((_, i) => i !== idIdx && i !== idIdx + 1 && !/^P[0-3]$/i.test(cells[i] ?? ''));
+    const content = [title, ...contentParts].filter(Boolean).join('；');
+    add({
+      reqNo: rawId,
+      title,
       content,
-      sourceRef: '§11 验收标准',
-      priority: 'p1',
-      type: 'AC',
+      sourceRef: section || '§4',
+      priority,
+      type,
     });
   }
+  // 兼容 `#### FR-1.1 标题` / `### NFR-2 标题` 的旧式 PRD：表格没有覆盖时按标题正文补行。
+  let pending: PrdSourceRequirement | null = null;
+  const flush = (): void => {
+    if (pending) add(pending);
+    pending = null;
+  };
+  for (const line of docText.split('\n')) {
+    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const sec = prdSectionOfHeading(line);
+    const head = /^\s*#{3,4}\s+((?:FR|NFR|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*)$/i.exec(line);
+    if (head) {
+      flush();
+      const rawId = head[1].replaceAll(/\s+/g, '');
+      const title = cleanPrdCell(head[2]).replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
+      pending = {
+        reqNo: rawId,
+        title: title || rawId,
+        content: '',
+        sourceRef: sec || section || '§4',
+        priority: (/P([0-3])/.exec(title)?.[1] ? `p${/P([0-3])/.exec(title)?.[1]}` : 'p1'),
+        type: (/^(FR|NFR|EX)/i.exec(rawId)?.[1] ?? 'FR').toUpperCase(),
+      };
+      continue;
+    }
+    if (pending && /^\s*#{1,4}\s/.test(line)) { flush(); continue; }
+    if (pending && line.trim()) {
+      pending.content = `${pending.content}${pending.content ? '\n' : ''}${line.replace(/^[-*]\s*/gm, '').trim()}`.slice(0, 1000);
+    }
+  }
+  flush();
   return out;
 }
 
-/** 2026-11-18：从原文标题确定性补齐 FR/NFR 需求行。
- *  低预算模型（如 4K 输出）在骨架模式下常只写 8~10 条需求，AC 虽由原文兜底，
- *  但 FR 会整块丢失（实测同一份 PRD 只剩 38 条需求）。这里按 `#### FR-1.1` 标题抽取，
- *  与模型已写标题做 bigram 相似判重，只补未覆盖项；不生成计划，只保证矩阵可追溯。 */
+/** 从模型需求中识别「原文没有、解析器自造」的通用编号。 */
+function isSyntheticPrdReqNo(reqNo: string): boolean {
+  return /^REQ[-_:：]?\d+$/i.test((reqNo ?? '').trim());
+}
+
+/** 2026-11-27 P1：计划里的 AC-13B 与库内 AC-13b 是同一编号，查找时按归一键兜底。 */
+function findPrdReqId(map: ReadonlyMap<string, string>, raw: string): string | null {
+  const key = (raw ?? '').trim();
+  if (!key) return null;
+  const direct = map.get(key);
+  if (direct) return direct;
+  const norm = normalizedReqNoKey(key);
+  if (!norm) return null;
+  for (const [k, v] of map) {
+    if (normalizedReqNoKey(k) === norm) return v;
+  }
+  return null;
+}
+
+/** 在原文需求里按标题/章节找同一条（用于把模型自造的 REQ-001 回挂到真实 FR/AC）。 */
+function findPrdSourceMatch(
+  model: PrdParsePart['requirements'][number],
+  source: PrdSourceRequirement[],
+): { row: PrdSourceRequirement; score: number } | null {
+  const modelGrams = titleBigrams(model.title ?? '');
+  let best: PrdSourceRequirement | undefined;
+  let bestScore = 0;
+  for (const row of source) {
+    const score = gramOverlap(modelGrams, titleBigrams(row.title));
+    if (score > bestScore) { best = row; bestScore = score; }
+  }
+  if (best && bestScore >= 0.35) return { row: best, score: bestScore };
+  const ref = usableSourceSection(model.sourceRef);
+  if (ref) {
+    const sameSection = source.filter((row) => usableSourceSection(row.sourceRef) === ref);
+    if (sameSection.length === 1) return { row: sameSection[0], score: 0.3 };
+  }
+  return null;
+}
+
+/**
+ * 2026-11-27 P0：原文需求为权威，模型需求做合并/回挂。
+ *  - 同号：原文标题/编号/章节优先，模型只补更长正文；
+ *  - 自造 `REQ-###`：按标题相似度回挂到原文 FR/AC，计划里的 REQ 引用随后重映射；
+ *  - 原文有同类编号却对不上的 AC：视为模型重复/臆造行，丢弃；
+ *  - 原文完全没有编号时才保留模型 REQ（保持旧 PRD 兼容）。
+ */
+function reconcilePrdRequirements(
+  requirements: PrdParsePart['requirements'],
+  docText: string,
+): { requirements: PrdParsePart['requirements']; remap: Map<string, string>; sourceCount: number; dropped: number } {
+  const source = extractPrdSourceRequirements(docText);
+  const remap = new Map<string, string>();
+  if (source.length === 0) {
+    for (const r of requirements) remap.set(normalizedReqNoKey(r.reqNo ?? ''), r.reqNo ?? '');
+    return { requirements, remap, sourceCount: 0, dropped: 0 };
+  }
+  const sourceByKey = new Map(source.map((r) => [normalizedReqNoKey(r.reqNo), r]));
+  const final: PrdParsePart['requirements'] = source.map((r) => ({ ...r }));
+  const finalByKey = new Map(final.map((r) => [normalizedReqNoKey(r.reqNo), r]));
+  let dropped = 0;
+  for (const r of requirements) {
+    const key = normalizedReqNoKey(r.reqNo ?? '');
+    if (!key) continue;
+    const exact = sourceByKey.get(key);
+    if (exact) {
+      const target = finalByKey.get(key);
+      if (!target) continue;
+      if ((r.content?.length ?? 0) > (target.content?.length ?? 0)) target.content = r.content;
+      if (r.acceptanceRefs?.length) target.acceptanceRefs = r.acceptanceRefs;
+      remap.set(key, target.reqNo);
+      continue;
+    }
+    const match = (isSyntheticPrdReqNo(r.reqNo ?? '') || /^AC[-_:：]/.test(r.reqNo ?? ''))
+      ? findPrdSourceMatch(r, source)
+      : null;
+    if (match) {
+      if ((r.content?.length ?? 0) > (match.row.content?.length ?? 0)) match.row.content = r.content;
+      remap.set(key, match.row.reqNo);
+      continue;
+    }
+    // 原文已有编号体系时，不再把模型自造的通用 REQ 或对不上的 AC 放进矩阵。
+    if (isSyntheticPrdReqNo(r.reqNo ?? '') || /^AC[-_:：]/.test(r.reqNo ?? '')) {
+      dropped += 1;
+      continue;
+    }
+    if (!finalByKey.has(key)) {
+      const row = { ...r, reqNo: r.reqNo ?? '' };
+      final.push(row);
+      finalByKey.set(key, row);
+      remap.set(key, row.reqNo);
+    }
+  }
+  return { requirements: final, remap, sourceCount: source.length, dropped };
+}
+
+/** 把计划 reqNos/acceptanceRefs 与描述里的模型编号换成原文编号。 */
+function remapPrdPlanRefs(drafts: PrdPlanDraft[], remap: Map<string, string>): void {
+  if (remap.size === 0) return;
+  const rewriteText = (text: string): string => {
+    if (!text) return text;
+    return text.replace(/(?:REQ|FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g, (raw) => {
+      const hit = remap.get(normalizedReqNoKey(raw));
+      return hit || raw;
+    });
+  };
+  for (const p of drafts) {
+    if (p.reqNos?.length) p.reqNos = [...new Set(p.reqNos.map((x) => remap.get(normalizedReqNoKey(x)) || x).filter(Boolean))];
+    if (p.acceptanceRefs?.length) p.acceptanceRefs = [...new Set(p.acceptanceRefs.map((x) => remap.get(normalizedReqNoKey(x)) || x).filter(Boolean))];
+    if (p.description) p.description = rewriteText(p.description);
+  }
+}
+
+/** 兼容旧调用：只保留 AC 子集，供验收覆盖兜底使用。 */
+function extractPrdAcceptanceCriteria(docText: string): Array<{ reqNo: string; title: string; content: string; sourceRef: string; priority: string; type: string }> {
+  return extractPrdSourceRequirements(docText).filter((r) => r.type === 'AC');
+}
+
+/** 兼容旧调用：把原文需求中尚未出现在矩阵里的行追加进去。 */
 function ensurePrdSourceRequirements(
   requirements: PrdParsePart['requirements'],
   docText: string,
 ): void {
-  const modelTitles = requirements
-    .filter((r) => r.type !== 'AC')
-    .map((r) => titleBigrams(r.title));
-  const has = new Set(requirements.map((r) => normalizedReqNoKey(r.reqNo)));
-  let section = '';
-  let pending: { reqNo: string; title: string; sourceRef: string; priority: string; body: string[] } | null = null;
-  const flush = () => {
-    if (!pending) return;
-    const title = pending.title.replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
-    const content = pending.body.join('\n').replace(/^[-*]\s*/gm, '').replace(/\*\*/g, '').trim();
-    const p = pending;
-    pending = null;
-    if (!title || has.has(normalizedReqNoKey(p.reqNo)) || requirements.length >= PRD_PARSE_MAX_REQUIREMENTS) return;
-    const grams = titleBigrams(title);
-    const dup = modelTitles.some((g) => gramOverlap(g, grams) >= 0.5);
-    if (dup) return;
-    requirements.push({
-      reqNo: p.reqNo,
-      title: title.length > 48 ? `${title.slice(0, 48)}…` : title,
-      content: content.slice(0, 600) || title,
-      sourceRef: p.sourceRef,
-      priority: p.priority,
-      type: p.reqNo.startsWith('NFR') ? 'NFR' : 'FR',
-    });
-    modelTitles.push(grams);
-    has.add(normalizedReqNoKey(p.reqNo));
-  };
-  for (const line of docText.split('\n')) {
-    const sec = /^\s*###\s+([0-9]+(?:\.[0-9]+)*)/.exec(line);
-    if (sec) { flush(); section = `§${sec[1]}`; }
-    const head = /^\s*####\s+(FR|NFR)-([0-9.]+)\s+(.*)$/i.exec(line);
-    if (head) {
-      flush();
-      const priority = /P([0-3])/.exec(head[3])?.[1] ?? '1';
-      pending = {
-        reqNo: `${head[1].toUpperCase()}-${head[2]}`,
-        title: head[3].trim(),
-        sourceRef: section || '§6',
-        priority: `p${priority}`,
-        body: [],
-      };
-      continue;
-    }
-    if (!pending) continue;
-    if (/^\s*(?:##|###|####)\s/.test(line)) { flush(); continue; }
-    if (pending.body.length < 8) pending.body.push(line);
+  const reconciled = reconcilePrdRequirements(requirements, docText);
+  const existing = new Set(requirements.map((r) => normalizedReqNoKey(r.reqNo ?? '')));
+  for (const r of reconciled.requirements) {
+    if (existing.has(normalizedReqNoKey(r.reqNo))) continue;
+    requirements.push(r);
+    existing.add(normalizedReqNoKey(r.reqNo));
   }
-  flush();
 }
 
 function titleBigrams(raw: string): Set<string> {
@@ -3064,6 +3354,125 @@ function prdPlanReqKeys(p: { reqNos?: string[]; acceptanceRefs?: string[] }): st
     ...(p.reqNos ?? []),
     ...(p.acceptanceRefs ?? []),
   ].map((x) => normalizedReqNoKey(x)).filter(Boolean))];
+}
+
+/** 拆分超载执行卡时去掉旧描述里的「验收项」段落，避免子卡继续引用不在本组的 AC。 */
+function stripPlanAcceptanceSuffix(description: string): string {
+  return (description ?? '')
+    .replace(/\s*验收项[:：][^。]*。/g, '')
+    .replace(/\s*另有\s*\d+\s*条关联需求\/验收项见需求矩阵[^。]*。?/g, '')
+    .trim();
+}
+
+/** 描述里出现了原文编号但没进 reqNos/acceptanceRefs → 自动补挂（P1 语义追溯闭环）。 */
+function syncPrdPlanLinksFromText(
+  rows: PrdImportPlanItem[],
+  requirements?: Array<{ reqNo?: string; title?: string; content?: string; sourceRef?: string; type?: string; priority?: string; acceptanceRefs?: string[] }>,
+): void {
+  const byKey = new Map<string, { reqNo: string; type: string }>();
+  for (const r of requirements ?? []) {
+    const key = normalizedReqNoKey(r.reqNo ?? '');
+    if (key) byKey.set(key, { reqNo: r.reqNo ?? '', type: r.type ?? '' });
+  }
+  if (byKey.size === 0) return;
+  for (const p of rows) {
+    const linked = new Set(prdPlanReqKeys(p));
+    const textRefs = extractPrdRefsFromText(`${p.description ?? ''}\n${p.deliverable ?? ''}`);
+    for (const key of textRefs) {
+      const hit = byKey.get(key);
+      if (!hit || linked.has(key)) continue;
+      p.reqNos = [...new Set([...(p.reqNos ?? []), hit.reqNo])];
+      if (hit.type === 'AC' || /^AC[-_.]/.test(hit.reqNo)) {
+        p.acceptanceRefs = [...new Set([...(p.acceptanceRefs ?? []), hit.reqNo])];
+      }
+      linked.add(key);
+    }
+  }
+}
+
+/** 去掉描述中不属于本组需求的编号，避免续卡继续引用别组 AC/FR 造成追溯错位。 */
+function prunePrdPlanDescriptionRefs(description: string, allowedKeys: Set<string>): string {
+  return (description ?? '').replace(
+    /(?:REQ|FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g,
+    (raw) => (allowedKeys.has(normalizedReqNoKey(raw)) ? raw : ''),
+  ).replace(/\s*[、,，；;]\s*(?=[、,，；;]|$)/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+/**
+ * 2026-11-27 P1：一张 normal 最多承接 6 条需求（reqNos ∪ acceptanceRefs）。
+ * 超出时按标题/交付物语义保留最相关的 6 条，其余按 6 条一组拆成同阶段续卡；
+ * 不再把 25 条无关需求塞进同一张「验证类型隔离」卡后在描述里写「另有 25 条」。
+ */
+function splitOverloadedPrdPlans(
+  rows: PrdImportPlanItem[],
+  requirements?: Array<{ reqNo?: string; title?: string; content?: string; sourceRef?: string; type?: string; priority?: string }>,
+): void {
+  const reqByKey = new Map<string, PrdRequirementLite>();
+  for (const r of requirements ?? []) {
+    const key = normalizedReqNoKey(r.reqNo ?? '');
+    if (key && !reqByKey.has(key)) reqByKey.set(key, r);
+  }
+  const acKeys = new Set((requirements ?? [])
+    .filter((r) => (r.type ?? '').toUpperCase() === 'AC' || /^AC[-_.]?\d/i.test(r.reqNo ?? ''))
+    .map((r) => normalizedReqNoKey(r.reqNo ?? ''))
+    .filter(Boolean));
+  const normals = rows.filter((p) => resolvePrdKind(p.title, p.kind, p.wbsCode) === 'normal');
+  let normalCount = normals.length;
+  const maxSeqOf = (parent: string): number => rows.reduce((max, p) => {
+    if ((p.parentCode ?? '') !== parent) return max;
+    const m = /(?:^|\.)(\d+)$/.exec((p.wbsCode ?? '').trim());
+    return m ? Math.max(max, Number(m[1])) : max;
+  }, 0);
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const p = rows[i];
+    if (resolvePrdKind(p.title, p.kind, p.wbsCode) !== 'normal') continue;
+    const refs = prdPlanReqKeys(p);
+    if (refs.length <= PRD_MAX_REQS_PER_NORMAL) continue;
+    const scored = refs
+      .map((no) => {
+        const req = reqByKey.get(no);
+        return { no, score: req ? prdPlanMatchScore(req, p) : 0 };
+      })
+      .sort((a, b) => b.score - a.score);
+    const groups: string[][] = [];
+    for (let k = 0; k < scored.length; k += PRD_MAX_REQS_PER_NORMAL) {
+      groups.push(scored.slice(k, k + PRD_MAX_REQS_PER_NORMAL).map((x) => x.no));
+    }
+    if (groups.length === 0) continue;
+    const extra = groups.length - 1;
+    // 剩余正常任务配额不足时只做截断，溢出需求由后续覆盖兜底承接（不静默塞回同一张卡）。
+    if (normalCount + extra > PRD_PARSE_MAX_NORMALS) {
+      p.reqNos = groups[0];
+      p.acceptanceRefs = (p.acceptanceRefs ?? []).filter((x) => groups[0].includes(normalizedReqNoKey(x)));
+      p.description = prunePrdPlanDescriptionRefs(stripPlanAcceptanceSuffix(p.description ?? ''), new Set(groups[0]));
+      continue;
+    }
+    p.reqNos = groups[0];
+    p.acceptanceRefs = (p.acceptanceRefs ?? []).filter((x) => groups[0].includes(normalizedReqNoKey(x)));
+    p.description = prunePrdPlanDescriptionRefs(stripPlanAcceptanceSuffix(p.description ?? ''), new Set(groups[0]));
+    const parent = (p.parentCode ?? '').trim() || (p.wbsCode ?? '').split('.')[0] || 'M1';
+    let seq = maxSeqOf(parent);
+    const splitRows: PrdImportPlanItem[] = [];
+    for (let g = 1; g < groups.length; g += 1) {
+      seq += 1;
+      const code = `${parent}.${seq}`;
+      const prevCode = g === 1 ? (p.wbsCode ?? '') : splitRows[splitRows.length - 1].wbsCode ?? '';
+      splitRows.push({
+        ...p,
+        title: `${p.title}（续${g}）`.slice(0, 40),
+        description: `实现并验收本组需求：${groups[g].join('、')}。边界：只承接本组直接相关的需求，不扩展到其它范围；完成定义：本组每条需求有明确实现/验收结论并留存证据。`,
+        reqNos: groups[g],
+        acceptanceRefs: groups[g].filter((no) => acKeys.has(no)),
+        wbsCode: code,
+        parentCode: parent,
+        phaseCode: parent,
+        dependsOn: prevCode ? [prevCode] : p.dependsOn,
+        deliverable: `${(p.deliverable ?? p.title).trim()}（第${g + 1}组）`,
+      });
+    }
+    rows.splice(i + 1, 0, ...splitRows);
+    normalCount += extra;
+  }
 }
 
 /** 在候选 normal 中找语义最接近、且未超载的任务。 */
@@ -3458,11 +3867,23 @@ function ensurePrdAcceptanceCoverage(
 }
 
 /** 2026-11-17：计划优先级 → 待办优先级。P0 映射 urgent、P1 映射 high，
- *  避免 PRD 导入生成的 33 条待办全部落成 normal，任务列表无法分辨先后。 */
+ *  避免 PRD 导入生成的 33 条待办全部落成 normal，任务列表无法分辨先后。
+ *  2026-11-27 P2：若执行卡只承接 P2/P3 需求，待办落 normal，不能借计划行的 P0/P1 伪装高优。 */
 function taskPriorityOf(priority?: string): 'urgent' | 'high' | 'normal' {
   if (/p0/i.test(priority ?? '')) return 'urgent';
   if (/p1/i.test(priority ?? '')) return 'high';
   return 'normal';
+}
+
+function prdTaskPriorityOf(
+  p: PrdImportPlanItem,
+  reqByNo: Map<string, PrdTaskReqLookup>,
+): 'urgent' | 'high' | 'normal' {
+  const linked = (p.reqNos ?? []).map((no) => reqByNo.get(normalizedReqNoKey(no))).filter((x): x is PrdTaskReqLookup => !!x);
+  if (linked.some((r) => /p0/i.test(r.priority ?? ''))) return 'urgent';
+  if (linked.some((r) => /p1/i.test(r.priority ?? ''))) return 'high';
+  if (linked.length > 0 && linked.every((r) => /p[23]/i.test(r.priority ?? ''))) return 'normal';
+  return taskPriorityOf(p.priority);
 }
 
 /** 2026-11-17：隔离导入识别。只有测试数据目录 + 非生产端口才改写执行边界，
@@ -3598,6 +4019,11 @@ function fillPlanDescription(
     if (!/完成定义/.test(raw)) {
       p.description = `${raw} 完成定义：交付${deliverable}，其下全部子任务完成且相关 AC 验收通过。`.trim();
     }
+    // 2026-11-27 P2：里程碑是汇总节点，不派生执行待办；在描述里显式标注，
+    // 避免用户误以为 5 个里程碑漏建待办，也避免 AI 把阶段汇总当成可执行任务。
+    if (!/汇总节点/.test(p.description ?? '')) {
+      p.description = `${(p.description ?? '').trim()} 汇总节点：本阶段按子项进度与工期汇总，不派生执行待办。`.trim();
+    }
     return;
   }
   const acText = activeAcs.length > 0
@@ -3637,6 +4063,12 @@ function preparePrdImportPlanRows(
   if (requirements && requirements.length > 0) ensurePrdRequirementCoverage(requirements, rows);
   // 2026-11-21：重建后立即按唯一引用压缩；不能等到解析收口，否则导入路径会绕过压缩。
   compactPrdCoveragePlans(rows as PrdCoveragePlan[], (requirements ?? []) as PrdRequirementLite[]);
+  // 2026-11-27 P1：先把描述里点到、但没挂进 reqNos 的原文编号补挂，再按 6 条上限拆卡；
+  // 这样质量门看到的「描述引用」和「req_ids」始终同源。
+  syncPrdPlanLinksFromText(rows, requirements);
+  // 2026-11-27 P1：无论解析/预览/直接 import 走哪条路径，最终落库前一张 normal 最多 6 条需求；
+  // 超载卡按语义拆成续卡，禁止再出现「另有 25 条见矩阵」的兜底描述。
+  splitOverloadedPrdPlans(rows, requirements);
   const p2Refs = new Set<string>();
   for (const r of requirements ?? []) {
     if (/p[23]/i.test(r.priority ?? '') && r.reqNo) p2Refs.add(normalizedReqNoKey(r.reqNo));
@@ -4700,11 +5132,11 @@ export const PlanService = {
     const system = [
       '你是 MTask 的 PRD 结构解析助手。目标不是「把原文每个编号都变成任务」，而是先建立可交付的 WBS 骨架，再给骨架填执行卡。',
       '给定一份 PRD / 需求文档（Markdown 或纯文本），输出**一个 JSON 对象**（不是数组）：',
-      '{"requirements":[{"reqNo":"REQ-001","title":"需求简述","content":"原文要点","sourceRef":"§章节","priority":"P0|P1|P2|P3","type":"FR|NFR|AC|EX"},{"reqNo":"AC-01","title":"验收标准简述","content":"Given…When…Then…","sourceRef":"§11","priority":"P0","type":"AC"}],',
+      '{"requirements":[{"reqNo":"FR-XXX-01","title":"需求简述","content":"原文要点","sourceRef":"§章节","priority":"P0|P1|P2|P3","type":"FR|NFR|AC|EX"},{"reqNo":"AC-01","title":"验收标准简述","content":"Given…When…Then…","sourceRef":"§8","priority":"P0","type":"AC"}],',
       ' "plans":[{"wbsCode":"M1","parentCode":"","phaseCode":"M1","title":"阶段交付名","description":"阶段目标与完成定义","durationDays":10,"reqNos":[],"kind":"milestone","priority":"P0","sourceSection":"§x","deliverable":"阶段可验收产物","acceptanceRefs":[],"dependsOn":[],"estimateDays":10,"taskType":"phase","complexity":3},',
-      '          {"wbsCode":"M1.1","parentCode":"M1","phaseCode":"M1","title":"可交付任务名","description":"做什么/边界/完成定义（≥50字）","durationDays":2,"reqNos":["REQ-001"],"kind":"normal","priority":"P0","sourceSection":"§x.y","deliverable":"代码/接口/页面/文档","acceptanceRefs":["AC-01"],"dependsOn":[],"estimateDays":2,"taskType":"design|backend|frontend|test|verify|ops|enabler","complexity":2}]}',
+      '          {"wbsCode":"M1.1","parentCode":"M1","phaseCode":"M1","title":"可交付任务名","description":"做什么/边界/完成定义（≥50字）","durationDays":2,"reqNos":["FR-XXX-01"],"kind":"normal","priority":"P0","sourceSection":"§x.y","deliverable":"代码/接口/页面/文档","acceptanceRefs":["AC-01"],"dependsOn":[],"estimateDays":2,"taskType":"design|backend|frontend|test|verify|ops|enabler","complexity":2}]}',
       '硬性要求：',
-      '1. **先识别 PRD 的真实骨架**：FR（功能需求）、NFR（非功能要求）、AC（验收标准）、EX（异常场景）四类才是需求；RISK（风险）、OPEN（待确认问题）、REF（引用/代码路径/§条目）、CONTEXT（背景）不得生成 requirements，更不得生成 plans。',
+      '1. **先识别 PRD 的真实骨架**：FR（功能需求）、NFR（非功能要求）、AC（验收标准）、EX（异常场景）四类才是需求；RISK（风险）、OPEN（待确认问题）、REF（引用/代码路径/§条目）、CONTEXT（背景）不得生成 requirements，更不得生成 plans。**reqNo 必须原样沿用原文编号：FR/NFR/AC/EX 有编号时禁止改写成 REQ-001；原文完全没有编号时才用 REQ-001 起编。**',
       '2. **只建一套 WBS，必须正好 5 个里程碑（M1…M5），且全部为 P0/P1**：wbsCode 用 M1…M5，parentCode 为空；每个里程碑下必须挂 6~8 条 normal 明细，P0/P1 的 normal 总数必须达到 30~40 条。M5 固定为「发布验收与回归」阶段（构建、迁移、全量 AC 验收、发布检查），不得把 M5 留给 P2/P3。禁止再出现 1/2/3 章号、P0-1/P1-2/EX/Q/F/R 等第二套编号，禁止把原文的 §x.y 条目直接当任务。',
       '3. **每个 normal 任务必须是一个可交付动作**：标题以动词开头（设计/实现/改造/联调/验证/补测/上线），写清对象与范围；description ≥50 字，必须包含「做什么 + 边界/不做什么 + 完成定义」；不得只写「实现某功能」「开发某模块」。**每个里程碑至少拆到 6 条**；如果你只写出 3~4 条，说明粒度过粗或漏项，必须继续拆到 30~40 条总量。',
       '4. **结构字段必须齐全**：wbsCode（M1/M1.1）、parentCode（明细指向所属里程碑 code）、phaseCode（同 parentCode）、priority（P0/P1；本期禁止 P2/P3 进入 plans）、sourceSection（对应 PRD 章节）、deliverable（可验收产物）、acceptanceRefs（该任务承接的 AC-xx 验收编号，**不是 REQ-xxx**）、dependsOn（前置任务 wbsCode，数组）、estimateDays（1~5 的整数）、taskType、complexity（1~5）。',
@@ -4713,8 +5145,8 @@ export const PlanService = {
       '7. **依赖**：同一里程碑下按执行顺序给 dependsOn 填前一条任务的 wbsCode；跨里程碑只填真实前置。不得编造依赖。',
       '8. **禁止重复**：同一功能/同一交付物只能出现一次；原文在多个章节重复描述时合并为一条任务，在 sourceSection 里列出多个章节。',
       '9. **不要输出 startDate**；status 一律 "todo"；durationDays 与 estimateDays 保持一致，按工作日计。',
-      '10. **输出规模**：requirements 最多 65 条（FR/NFR/AC/EX 全量，AC 不得省略）；plans 必须实际输出 5 个里程碑 + 30~40 条 normal（不是建议，是硬性验收；系统不会替你补齐缺口行）；title ≤30 字。每条 plan 必须写 priority（P0/P1，不得省略/留空）和 wbsCode/parentCode（normal 必须指到所属里程碑）。只输出 JSON 对象本身，不要解释或 Markdown 围栏；必须完整闭合。',
-      '11. **AC 强制提取**：PRD 的验收标准章节（通常为 §11）里每条 AC-xx 都必须单独输出为一条 requirement：reqNo 严格沿用原文 AC-xx，type="AC"，content 保留 Given/When/Then，sourceRef 指向验收章节，priority 按它约束的功能优先级（无明确优先级用 P1）。禁止把 AC 合并成一条，禁止只引用不建条目。',
+      '10. **输出规模**：requirements 最多 160 条（FR/NFR/AC/EX 全量，AC 与 FR 均不得省略）；plans 必须实际输出 5 个里程碑 + 30~40 条 normal（不是建议，是硬性验收；系统不会替你补齐缺口行）；title ≤30 字。每条 plan 必须写 priority（P0/P1，不得省略/留空）和 wbsCode/parentCode（normal 必须指到所属里程碑）。只输出 JSON 对象本身，不要解释或 Markdown 围栏；必须完整闭合。',
+      '11. **AC 强制提取**：PRD 的验收标准章节（通常为 §8 或 §11）里每条 AC-xx（含 AC-13b 这类字母后缀）都必须单独输出为一条 requirement：reqNo 严格沿用原文 AC-xx，type="AC"，content 保留 Given/When/Then，sourceRef 指向验收章节，priority 按它约束的功能优先级（无明确优先级用 P1）。禁止把 AC 合并成一条，禁止只引用不建条目。',
       '12. **输出长度控制（必须遵守，否则会触发截断/分片并破坏 WBS）**：requirements 的 content ≤80 字；每个 plan 的 description 50~90 字；title ≤24 字；每个 normal 的 reqNos ≤2 个、acceptanceRefs ≤3 个（全量验收任务除外）；不要输出解释、不要重复原文长段落。',
       '13. **禁止生成需求追溯/覆盖核对/矩阵核对类计划**：这类任务不是交付物，只会虚增 normal 条数；系统会在解析完成后按需求覆盖情况统一生成兜底卡。模型只输出实现、联调、测试、验收等真实交付任务。',
     ].join('\n');
@@ -4744,6 +5176,14 @@ export const PlanService = {
       const budgetWarn = outputBudget > 0 && outputBudget < PRD_PARSE_OUTPUT_BUDGET_MIN
         ? `当前模型配置输出预算 ${outputBudget} tokens，低于建议值 ${PRD_PARSE_OUTPUT_BUDGET_MIN}；已切换骨架模式（骨架请求实际按 ${PRD_PARSE_SKELETON_MAX_TOKENS} tokens 发送，供应商拒收才回退到 4K）。建议在「模型管理」把 max_tokens 调到 16K~32K，让单轮路径也可用。`
         : undefined;
+
+      // 2026-11-27 P0：原文有完整 FR/AC 编号目录时，需求清单可由原文确定性重建（无需模型重编编号）。
+      // 直接走骨架路径：先建权威需求清单，再单独生成 WBS，避免单轮模型把 58 FR 改写成 13 REQ。
+      const sourceCatalog = extractPrdSourceRequirements(docText);
+      if (sourceCatalog.length >= 20 && !opts?.allowChunked) {
+        const skeleton = await parsePrdSkeleton(toolId, docText, totalAc.signal, budgetWarn);
+        if (skeleton) return skeleton;
+      }
 
       // 仅超长文档（>200k 字符）直接分片：单轮输入本身已不可控；其余文档先走单轮/骨架。
       if (docText.length > PRD_DIRECT_CHUNK_CHARS || opts?.allowChunked === true) {
@@ -5046,7 +5486,12 @@ export const PlanService = {
     const qualitySignal = !!input.prdMd || (input.prdDocs?.length ?? 0) > 0
       || planItems.some((p) => !!p.wbsCode || !!p.parentCode || !!p.sourceSection || !!p.acceptanceRefs?.length);
     if (qualitySignal) {
-      const gate = validatePrdImportDraft(planItems, reqs);
+      // 2026-11-27 P0：把本次导入的 PRD 原文交给质量门，校验原文编号是否完整进入矩阵、
+      // 计划引用是否与 req_ids 同源；旧签名（无原文）保持兼容。
+      const gateDocText = (input.prdMd ?? '').trim()
+        || (input.prdDocs ?? []).map((d) => d.contentMd ?? '').find((x) => x.trim())?.trim()
+        || '';
+      const gate = validatePrdImportDraft(planItems, reqs, gateDocText);
       if (gate.errors.length > 0 && !input.allowQualityOverride) {
         throw new Error(`PRD 导入质量门未通过（${gate.errors.length} 项）：\n- ${gate.errors.join('\n- ')}`);
       }
@@ -5180,7 +5625,7 @@ export const PlanService = {
       // 并静默丢关联，正是四期 K1~K8「计划无矩阵、无待办」那类孤儿的成因之一。
       // 项目内 req_no 唯一（T01872 唯一索引），按号定位是确定性的。
       const existingReqId = makeExistingReqLookup(db, projectId);
-      const findReqId = (n: string) => requestedToId.get(n) ?? noToId.get(n) ?? existingReqId(n);
+      const findReqId = (n: string) => findPrdReqId(requestedToId, n) ?? findPrdReqId(noToId, n) ?? existingReqId(n);
       // T01867 / T01995：需求项落库与两个编号空间登记（口径见 insertPrdRequirementsForImport）
       // T02300：判重+让号摘成纯读函数，落库只消费其结果——preview 与 import 从此共用同一张查找表，
       // 「预演报的数」与「实落库的数」不可能分叉（分叉正是 T01869 那类误判的温床）。
@@ -5326,7 +5771,7 @@ export const PlanService = {
       if (row.requested) requestedToId.set(row.requested, row.targetRef);
     }
     const existingReqId = makeExistingReqLookup(db, projectId);
-    const findReqId = (n: string) => requestedToId.get(n) ?? noToId.get(n) ?? existingReqId(n);
+    const findReqId = (n: string) => findPrdReqId(requestedToId, n) ?? findPrdReqId(noToId, n) ?? existingReqId(n);
     const unlinkedReqNos = new Set<string>();
     const linkedRefs = new Set<string>();
     for (const p of planItems) {

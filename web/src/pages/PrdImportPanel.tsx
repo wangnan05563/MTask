@@ -441,7 +441,7 @@ function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy
   readonly allowCoverageGap: boolean;
   readonly onAllowCoverageGap: (v: boolean) => void;
 }) {
-  const severe = s.wbsGroups > 1 || s.versionConflicts > 0 || s.durationIssues > 0 || s.constraintReqs > 0;
+  const severe = s.readiness === 'blocked' || s.traceabilityErrors > 0 || s.wbsGroups > 1 || s.versionConflicts > 0 || s.durationIssues > 0 || s.constraintReqs > 0;
   const prdNames = sources.filter((x) => (x.role ?? 'prd') === 'prd').map((x) => x.name);
   const gapGroups = s.coverage.filter((g) => g.missing.length > 0);
   return (
@@ -487,6 +487,8 @@ function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy
       <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', margin: '6px 0' }}>{formatQualitySummary(s)}</div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
         <QualityMetric label="来源 PRD/设计/测试" value={`${s.docCounts.prd}/${s.docCounts.design}/${s.docCounts.test}`} bad={s.docCounts.prd === 0} hint="设计/测试文档按当前设计只归档、不参与 AI 解析" />
+        <QualityMetric label="原文需求" value={`${s.sourceReqCount} 条 / AC ${s.sourceAcCount}`} bad={s.traceabilityErrors > 0} hint="从原文 FR/NFR/AC/EX 表格与标题确定性提取；原文有编号时矩阵必须同号同题" />
+        <QualityMetric label="追溯阻断" value={s.traceabilityErrors} bad={s.traceabilityErrors > 0} hint="编号缺失/自造、同号不同题、计划引用不在 req_ids；先修追溯再导入" />
         <QualityMetric label="并行 WBS" value={`${s.wbsGroups} 套`} bad={s.wbsGroups > 1} hint="分片各自产出完整里程碑后直接拼接会造成重复排期" />
         <QualityMetric label="同题重复" value={`${s.duplicateGroups} 组 / ${s.duplicateRows} 行`} bad={s.duplicateRows > 0} hint="归一化标题（去掉章号/空白/标点）后相同" />
         <QualityMetric label="占位模板" value={s.gapFillRows} bad={s.qualityErrors.some((e) => e.includes('系统补齐占位行'))} hint="默认未勾选；改写并勾选后才参与导入与覆盖统计" />

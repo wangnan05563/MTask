@@ -520,6 +520,133 @@ export function normalizeReqRefKey(raw: string): string {
   return s;
 }
 
+/** 原文可追溯编号（前端预演用，与服务端 extractPrdSourceRequirements 同口径的轻量版）。 */
+export interface SourceReqRef {
+  id: string;
+  title: string;
+  type: string;
+}
+
+function splitQualityTableRow(line: string): string[] {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((x) => x.replaceAll('**', '').replaceAll('`', '').trim());
+}
+
+/** 从来源文档扫描 `| FR-… | 标题 |` 表格与 `#### FR-… 标题`；只取编号/标题/类型，不重建正文。 */
+export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): SourceReqRef[] {
+  const out: SourceReqRef[] = [];
+  const seen = new Set<string>();
+  const add = (id: string, title: string, type: string): void => {
+    const key = normalizeReqRefKey(id);
+    if (!key || !title || seen.has(key)) return;
+    seen.add(key);
+    out.push({ id: id.replaceAll(/\s+/g, ''), title, type });
+  };
+  for (const s of sources) {
+    let inFence = false;
+    for (const raw of (s.text ?? '').split(/\r?\n/)) {
+      if (/^\s*```/.test(raw)) { inFence = !inFence; continue; }
+      if (inFence) continue;
+      if (raw.trim().startsWith('|')) {
+        const cells = splitQualityTableRow(raw);
+        const idIdx = cells.findIndex((c) => /^(?:FR|NFR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
+        if (idIdx >= 0 && cells[idIdx + 1]) {
+          add(cells[idIdx], cells[idIdx + 1], (/^(FR|NFR|AC|EX)/i.exec(cells[idIdx])?.[1] ?? '').toUpperCase());
+          continue;
+        }
+      }
+      const h = /^\s*#{3,4}\s+((?:FR|NFR|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*)$/i.exec(raw);
+      if (h) add(h[1], h[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (/^(FR|NFR|EX)/i.exec(h[1])?.[1] ?? 'FR').toUpperCase());
+    }
+  }
+  return out;
+}
+
+/** 计划描述点名了需求编号、却没写进 reqNos/acceptanceRefs → 执行卡与矩阵断链。 */
+function findUnlinkedTextRefs(
+  plans: ReadonlyArray<QualityPlan>,
+  reqKeys: Set<string>,
+): Array<{ title: string; refs: string[] }> {
+  const out: Array<{ title: string; refs: string[] }> = [];
+  for (const p of plans) {
+    const linked = new Set([...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])].map(normalizeReqRefKey).filter(Boolean));
+    const refs = [...new Set(
+      [...`${p.title ?? ''}\n${p.description ?? ''}\n${p.deliverable ?? ''}`.matchAll(/(?:FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/gi)]
+        .map((m) => normalizeReqRefKey(m[0]))
+        .filter((x) => reqKeys.has(x) && !linked.has(x)),
+    )];
+    if (refs.length > 0) out.push({ title: p.title, refs: refs.slice(0, 4) });
+  }
+  return out;
+}
+
+/**
+ * 2026-11-27 P0：前端预演的三方追溯校验（与服务端 validatePrdSourceTraceability 同口径）。
+ * 只做阻断判定，不改用户已勾选的数据；原文有明确编号时，模型自造 REQ/改题/计划引用错位都必须先修。
+ */
+export function evaluateSourceTraceability(
+  sources: ReadonlyArray<QualitySource>,
+  reqs: ReadonlyArray<QualityReq>,
+  plans: ReadonlyArray<QualityPlan>,
+): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const sourceReqs = extractSourceReqRefs(sources);
+  if (sourceReqs.length === 0) return { errors, warnings };
+  const activeReqs = reqs.filter((r) => r.include !== false);
+  const activePlans = plans.filter((p) => p.include !== false);
+  const sourceByKey = new Map(sourceReqs.map((r) => [normalizeReqRefKey(r.id), r]));
+  const reqByKey = new Map(activeReqs.map((r) => [normalizeReqRefKey(r.reqNo ?? ''), r]).filter(([k]) => !!k) as Array<[string, QualityReq]>);
+  const missing = sourceReqs.filter((r) => !reqByKey.has(normalizeReqRefKey(r.id)));
+  if (missing.length > 0) {
+    const ac = missing.filter((r) => r.type === 'AC');
+    const other = missing.filter((r) => r.type !== 'AC');
+    errors.push(`原文需求未进入矩阵 ${missing.length} 条`
+      + (ac.length ? `（AC ${ac.length}：${ac.slice(0, 6).map((r) => r.id).join('、')}${ac.length > 6 ? '…' : ''}）` : '')
+      + (other.length ? `（FR/NFR/EX ${other.length}：${other.slice(0, 6).map((r) => r.id).join('、')}${other.length > 6 ? '…' : ''}）` : '')
+      + '——请重新解析原文，禁止用模型自造编号替代');
+  }
+  const extra = activeReqs.filter((r) => {
+    const key = normalizeReqRefKey(r.reqNo ?? '');
+    if (!key || sourceByKey.has(key)) return false;
+    return /^REQ-\d+$/i.test(r.reqNo ?? '') || /^AC-/i.test(r.reqNo ?? '');
+  });
+  if (extra.length > 0) {
+    errors.push(`矩阵存在 ${extra.length} 条原文没有的需求编号（${extra.slice(0, 8).map((r) => r.reqNo).join('、')}）——不得把 FR/AC 改写成 REQ-### 或凭空造 AC`);
+  }
+  const titleKey = (t: string): string => (t ?? '').replace(/^验收标准[:：]/, '').replace(/…$/, '').replaceAll(/[\s\p{P}\p{S}]+/gu, '').toLowerCase();
+  const mismatched: string[] = [];
+  for (const r of activeReqs) {
+    const src = sourceByKey.get(normalizeReqRefKey(r.reqNo ?? ''));
+    if (!src) continue;
+    const a = titleKey(src.title);
+    const b = titleKey(r.title);
+    if (a && b && a !== b && !a.includes(b) && !b.includes(a)) mismatched.push(`${src.id}「${src.title}」≠「${r.title}」`);
+  }
+  if (mismatched.length > 0) errors.push(`矩阵有 ${mismatched.length} 条同号不同题（${mismatched.slice(0, 5).join('；')}${mismatched.length > 5 ? '…' : ''}）——请以原文标题为准重新解析`);
+  const reqKeys = new Set(activeReqs.map((r) => normalizeReqRefKey(r.reqNo ?? '')).filter(Boolean));
+  const unknown = new Set<string>();
+  for (const p of activePlans) {
+    for (const ref of [...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])].map(normalizeReqRefKey)) {
+      if (ref && !reqKeys.has(ref)) unknown.add(ref);
+    }
+  }
+  if (unknown.size > 0) errors.push(`计划引用了 ${unknown.size} 个矩阵中不存在的需求编号（${[...unknown].slice(0, 8).join('、')}）——请修正 reqNos/acceptanceRefs`);
+  const unlinked = findUnlinkedTextRefs(activePlans, reqKeys);
+  if (unlinked.length > 0) {
+    errors.push(`有 ${unlinked.length} 条计划描述与 req_ids 不一致（${unlinked.slice(0, 4).map((x) => `「${x.title}」${x.refs.join('、')}`).join('；')}${unlinked.length > 4 ? '…' : ''}）——请把描述中的验收编号同步进关联字段`);
+  }
+  const planLinked = new Set<string>();
+  for (const p of activePlans) {
+    for (const ref of [...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])].map(normalizeReqRefKey)) if (ref) planLinked.add(ref);
+  }
+  const sourceAc = sourceReqs.filter((r) => r.type === 'AC');
+  const unmappedAc = sourceAc.filter((r) => !planLinked.has(normalizeReqRefKey(r.id)));
+  if (unmappedAc.length > 0) {
+    errors.push(`原文 AC 未映射 ${unmappedAc.length} 条（${unmappedAc.slice(0, 8).map((r) => r.id).join('、')}${unmappedAc.length > 8 ? '…' : ''}）——验收标准必须由实现/验收任务承接`);
+  }
+  return { errors, warnings };
+}
+
 export type ImportReadiness = 'ready' | 'needs_review' | 'blocked';
 
 /** 2026-11-17 质量门：与 server/src/services/PlanService.validatePrdImportDraft 同口径的前端只读版本。
@@ -527,9 +654,15 @@ export type ImportReadiness = 'ready' | 'needs_review' | 'blocked';
 export function evaluateImportReadiness(
   reqs: ReadonlyArray<QualityReq>,
   plans: ReadonlyArray<QualityPlan>,
+  sources?: ReadonlyArray<QualitySource>,
 ): { readiness: ImportReadiness; errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
+  if (sources && sources.length > 0) {
+    const trace = evaluateSourceTraceability(sources, reqs, plans);
+    errors.push(...trace.errors);
+    warnings.push(...trace.warnings);
+  }
   const ms = plans.filter((p) => p.kind === 'milestone');
   // 2026-11-22：覆盖核对卡是管理动作，不是交付任务——不占 45 条 executable 上限，也不计入里程碑工期。
   const allNormals = plans.filter((p) => p.kind !== 'milestone');
@@ -719,6 +852,10 @@ export interface QualitySummary {
   readiness: ImportReadiness;
   qualityErrors: string[];
   qualityWarnings: string[];
+  /** 2026-11-27 P2：原文需求目录与矩阵/计划的追溯摘要 */
+  sourceReqCount: number;
+  sourceAcCount: number;
+  traceabilityErrors: number;
 }
 
 export function analyzeImportQuality(input: {
@@ -736,7 +873,8 @@ export function analyzeImportQuality(input: {
   const durationDetails = findMilestoneDurationIssues(activePlans);
   const docCounts = { prd: 0, design: 0, test: 0 };
   for (const s of sources) docCounts[s.role ?? 'prd'] += 1;
-  const gate = evaluateImportReadiness(activeReqs, activePlans);
+  const sourceRefs = extractSourceReqRefs(sources);
+  const gate = evaluateImportReadiness(activeReqs, activePlans, sources);
   return {
     docCounts,
     reqCount: reqs.length,
@@ -763,6 +901,9 @@ export function analyzeImportQuality(input: {
     readiness: gate.readiness,
     qualityErrors: gate.errors,
     qualityWarnings: gate.warnings,
+    sourceReqCount: sourceRefs.length,
+    sourceAcCount: sourceRefs.filter((r) => r.type === 'AC').length,
+    traceabilityErrors: gate.errors.filter((e) => /原文需求未进入矩阵|原文没有的需求编号|同号不同题|计划引用了|描述与 req_ids|原文 AC 未映射/.test(e)).length,
   };
 }
 
@@ -772,6 +913,7 @@ export function formatQualitySummary(s: QualitySummary): string {
     + `${s.reqCount} 需求、${s.planCount} 计划（${s.milestoneCount} 里程碑）；`
     + `WBS ${s.wbsGroups} 套、同题重复 ${s.duplicateRows} 行、占位 ${s.gapFillRows} 行、工期不符 ${s.durationIssues} 个、`
     + `否定口径 ${s.constraintReqs} 条、溯源未标注 ${s.unattributedReqs} 条、版本冲突 ${s.versionConflicts} 项、硬覆盖缺口 ${s.coverageGaps} 项、软定位缺口 ${s.coverageSectionGaps} 项（章节/设计决策，仅提示）；`
+    + `原文需求 ${s.sourceReqCount} 条（AC ${s.sourceAcCount}），编号/标题/计划引用追溯阻断 ${s.traceabilityErrors} 项；`
     + `另有 ${s.inferredFieldRows} 行工期/复杂度/优先级属推定值（源文档无依据）`;
 }
 
