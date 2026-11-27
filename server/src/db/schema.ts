@@ -7,6 +7,7 @@ import { ensureImportKeySchema } from './importKeySchema'; // T06304（REQ-010 /
 import { ensureTemplateSchema } from './templateSchema'; // T06305（REQ-010 / PRD §B2）：任务/项目模板与实例化记录
 import { ensureModelRoutingSchema } from './modelRoutingSchema'; // T06311（REQ-038 / PRD §B9）：模型路由画像、预算与决策审计
 import { ensureMergeSchema } from './mergeSchema'; // T01115：任务/需求/提示词 AI 合并标记与审计表
+import { ensureTestSchema } from './testSchema'; // T06470（十一期 M1.1）：测试菜单模块增量表（地图/草稿/运行/报告）
 
 /** 首次启动建表。DDL 与 docs/技术设计.md 第 3 节保持一致。 */
 export function initSchema(): void {
@@ -1258,6 +1259,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
   ensureModelRoutingSchema();
   // T01115：三张业务表补 merged_into + merge_logs 审计表（幂等）
   ensureMergeSchema();
+  // T06470（十一期 M1.1）：测试地图/草稿/运行/报告增量表；纯增量、老库启动自动建表
+  ensureTestSchema();
 
   seedPromptCategories();
   // 移动端随手记默认归属项目（收件箱）：确定性 id，保证每次启动只创建一次

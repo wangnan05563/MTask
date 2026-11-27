@@ -1,0 +1,739 @@
+/**
+ * T06470（十一期 M1.1）：测试地图静态解析与指纹计算（PRD §4.3 / FR-MAP-01）。
+ *
+ * 口径（硬规则）：
+ *  1. 静态事实优先：导航/路由/页面文件是事实来源，AI 只做语义补全（M1.2），不造页面；
+ *  2. page 节点必须有 route 或 source_refs；function 节点必须有 source_refs；
+ *  3. 分析过程可观测：job 内存态 + SSE 进度；分析失败落 failed 并保留错误；
+ *  4. 所有实体带 testType，scope_key = product:{product_key} | project:{project_id}。
+ */
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { v4 as uuidv4 } from 'uuid';
+import { getDb } from '../db/connection';
+import { discoverNestedRepos, type NestedRepo } from './nestedRepos';
+import { TEST_TYPES, type TestType } from '../domain/testEnums';
+
+export type AnalysisJobStatus = 'running' | 'done' | 'failed';
+
+export interface AnalysisJobView {
+  jobId: string;
+  mapId: string;
+  projectId: string;
+  productKey: string;
+  testType: TestType;
+  status: AnalysisJobStatus;
+  phase: string;
+  progress: number;
+  nodeCount: number;
+  error: string;
+  startedAt: string;
+  endedAt: string;
+}
+
+export interface AnalyzeMapOptions {
+  projectId: string;
+  testType?: TestType;
+  createdBy?: string;
+  /** 重分析时传入上一版 mapId，用于 node_code 继承（M1.4） */
+  baseMapId?: string;
+}
+
+interface JobInternal extends AnalysisJobView {
+  listeners: Set<(view: AnalysisJobView) => void>;
+}
+
+/** 内存 job 注册表（单进程单用户，与 ChangeBus 同口径）。 */
+const jobs = new Map<string, JobInternal>();
+/** 分析进度事件：SSE 路由按 jobId 过滤。 */
+export const mapAnalyzeEvents = new EventEmitter();
+mapAnalyzeEvents.setMaxListeners(50);
+
+interface ProjectRow {
+  id: string;
+  name: string;
+  workspace_path: string | null;
+  product_key: string | null;
+}
+
+export interface ParsedNode {
+  code: string;
+  level: 'menu' | 'page' | 'capability' | 'function';
+  title: string;
+  parentCode: string | null;
+  route: string;
+  entry: string;
+  description: string;
+  sourceRefs: string[];
+  fingerprint: string;
+  confidence: number;
+  sortOrder: number;
+}
+
+export interface ParsedMap {
+  workspacePath: string;
+  baseCommit: Record<string, string>;
+  workspaceFingerprint: string;
+  nodes: ParsedNode[];
+  stats: { nodes: number; menus: number; pages: number; functions: number; capabilities: number };
+}
+
+const sha1 = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex');
+const now = () => new Date().toISOString();
+const posix = (p: string) => p.split(path.sep).join('/');
+
+const JOB_PHASES = {
+  discover: '工作空间发现',
+  parse: '静态解析导航/路由/页面',
+  functions: '提取功能点与证据',
+  fingerprint: '计算指纹与校验',
+  persist: '版本落库',
+  done: '完成',
+} as const;
+
+function emitJob(job: JobInternal): void {
+  const view: AnalysisJobView = { ...job };
+  delete (view as unknown as { listeners?: unknown }).listeners;
+  for (const listener of job.listeners) listener(view);
+  mapAnalyzeEvents.emit(job.jobId, view);
+}
+
+function progress(job: JobInternal, phase: string, pct: number): void {
+  job.phase = phase;
+  job.progress = Math.max(0, Math.min(99, pct));
+  emitJob(job);
+}
+
+/** 读取项目工作空间；不存在时抛可读错误（分析直接 failed）。 */
+function loadProject(projectId: string): ProjectRow {
+  const db = getDb();
+  const row = db.prepare('SELECT id, name, workspace_path, product_key FROM projects WHERE id = ?').get(projectId) as
+    | ProjectRow
+    | undefined;
+  if (!row) throw new Error(`项目不存在：${projectId}`);
+  if (!row.workspace_path || !row.workspace_path.trim()) throw new Error('项目未绑定工作空间，无法生成测试地图');
+  return row;
+}
+
+/** 读取各仓库 HEAD；无 git 的目录跳过，不阻断地图生成。 */
+function readBaseCommits(repos: NestedRepo[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const repo of repos) {
+    try {
+      const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo.absPath, encoding: 'utf8' }).trim();
+      if (sha) out[repo.subPath || '.'] = sha;
+    } catch {
+      /* 非 git 目录/无提交：留空，地图仍可生成 */
+    }
+  }
+  return out;
+}
+
+interface NavTabDef {
+  key: string;
+  label: string;
+  hidden?: boolean;
+}
+
+interface NavGroupDef {
+  key: string;
+  label: string;
+  defaultTab: string;
+  tabs: NavTabDef[];
+}
+
+/** 解析 primaryNavGroups.ts 的 NAV_GROUPS 常量（事实来源，失败时返回空）。 */
+export function parseNavGroups(source: string): NavGroupDef[] {
+  const groups: NavGroupDef[] = [];
+  // 以 `key: 'x'` + `label: 'x'` 为组起点，向后截取到下一个组起点
+  const starts = [...source.matchAll(/\n\s{2,}\{\s*\n\s*key:\s*'([^']+)'\s*,\s*\n\s*label:\s*'([^']+)'/g)];
+  for (let i = 0; i < starts.length; i++) {
+    const m = starts[i];
+    const start = m.index ?? 0;
+    const end = i + 1 < starts.length ? starts[i + 1].index ?? source.length : source.length;
+    const block = source.slice(start, end);
+    const defaultTab = /\bdefaultTab:\s*'([^']+)'/.exec(block)?.[1] ?? '';
+    const tabs: NavTabDef[] = [];
+    const tabsPart = /tabs:\s*\[([\s\S]*?)\]\s*,?\s*\}/.exec(block)?.[1] ?? '';
+    for (const t of tabsPart.matchAll(/\{\s*key:\s*'([^']+)'\s*,\s*label:\s*'([^']+)'(?:\s*,[^}]*)?\s*\}/g)) {
+      tabs.push({ key: t[1], label: t[2], hidden: /\bhidden:\s*true/.test(t[0]) });
+    }
+    if (tabs.length === 0) {
+      // 单页签组可能写成一行：{ key: 'tasks', label: '任务' }
+      const one = /\{\s*key:\s*'([^']+)'\s*,\s*label:\s*'([^']+)'\s*\}/.exec(block);
+      if (one) tabs.push({ key: one[1], label: one[2] });
+    }
+    if (m[1] && m[2]) groups.push({ key: m[1], label: m[2], defaultTab, tabs });
+  }
+  return groups;
+}
+
+/** 解析 tabs.ts 的 TABS（用于补齐未挂在导航组里的页面键）。 */
+export function parseTabs(source: string): NavTabDef[] {
+  const tabs: NavTabDef[] = [];
+  for (const m of source.matchAll(/\{\s*key:\s*'([^']+)'\s*,\s*label:\s*'([^']+)'/g)) {
+    tabs.push({ key: m[1], label: m[2] });
+  }
+  return tabs;
+}
+
+const PASCAL = (key: string) =>
+  key
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+    .join('');
+
+/** 从页面文件中提取交互功能点（按钮/输入/选择/菜单项），只取有可见文案或 aria-label 的。 */
+export function extractFunctions(fileRel: string, content: string): Array<{ title: string; symbol: string; semanticKey: string; text: string }> {
+  const out: Array<{ title: string; symbol: string; semanticKey: string; text: string }> = [];
+  const seen = new Set<string>();
+  const push = (title: string, symbol: string, text: string) => {
+    const clean = title.replace(/\s+/g, ' ').trim();
+    if (!clean || clean.length > 60) return;
+    const key = `${symbol}|${clean}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const i18n = /\bt\(\s*['"]([^'"]+)['"]\s*\)/.exec(text)?.[1];
+    const semanticKey = i18n || `button:${clean.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '-')}`;
+    out.push({ title: clean, symbol, semanticKey, text });
+  };
+
+  // 按钮：可见文本 / aria-label / title 兜底
+  for (const m of content.matchAll(/<button\b([^>]*)>([\s\S]{0,160}?)<\/button>/g)) {
+    const attrs = m[1] ?? '';
+    const inner = m[2] ?? '';
+    const aria = /aria-label=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ?? '';
+    const text = inner.replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+    const handler = /onClick=\{([^}]+)\}/.exec(attrs)?.[1]?.trim();
+    const symbol = handler && /^[A-Za-z_$][\w$]*$/.test(handler) ? handler : `button:${text || aria || 'action'}`;
+    push(aria || text, symbol, `${attrs}${inner}`);
+  }
+
+  // 输入/选择：placeholder 或 aria-label 作为功能点
+  for (const m of content.matchAll(/<(input|textarea|select)\b([^>]*)\/?>/g)) {
+    const attrs = m[2] ?? '';
+    const label =
+      /placeholder=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ??
+      /aria-label=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ??
+      /name=['"]([^'"]+)['"]/i.exec(attrs)?.[1] ??
+      '';
+    if (!label) continue;
+    const tag = m[1];
+    push(`填写${label}`.replace(/^填写填写/, '填写'), `${tag}:${label}`, attrs);
+  }
+  return out.slice(0, 80);
+}
+
+interface RepoWebApp {
+  repo: NestedRepo;
+  webRoot: string; // 绝对路径
+  navFile: string;
+  tabsFile: string;
+  pagesDir: string;
+}
+
+async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
+  const apps: RepoWebApp[] = [];
+  for (const repo of repos) {
+    const candidates = [path.join(repo.absPath, 'web'), path.join(repo.absPath, 'frontend'), path.join(repo.absPath, 'client')];
+    for (const webRoot of candidates) {
+      const navFile = path.join(webRoot, 'src', 'ui', 'nav', 'primaryNavGroups.ts');
+      const tabsFile = path.join(webRoot, 'src', 'ui', 'tabs.ts');
+      const pagesDir = path.join(webRoot, 'src', 'pages');
+      const hasPages = await fs.stat(pagesDir).then((s) => s.isDirectory()).catch(() => false);
+      const hasNav = await fs.stat(navFile).then((s) => s.isFile()).catch(() => false);
+      if (hasPages || hasNav) apps.push({ repo, webRoot, navFile, tabsFile, pagesDir });
+    }
+  }
+  return apps;
+}
+
+/** 页面文件 → 页签 key 的映射：优先按命名约定，其次全目录扫描标题。 */
+async function indexPages(pagesDir: string): Promise<Map<string, { file: string; component: string; content: string }>> {
+  const map = new Map<string, { file: string; component: string; content: string }>();
+  let entries: string[] = [];
+  try {
+    entries = (await fs.readdir(pagesDir)).filter((f) => f.endsWith('.tsx') || f.endsWith('.jsx'));
+  } catch {
+    return map;
+  }
+  for (const file of entries) {
+    const component = file.replace(/\.(tsx|jsx)$/, '');
+    const abs = path.join(pagesDir, file);
+    const content = await fs.readFile(abs, 'utf8').catch(() => '');
+    if (!content) continue;
+    map.set(component, { file: posix(path.relative(path.dirname(pagesDir), abs)), component, content });
+  }
+  return map;
+}
+
+const stripHtml = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** 解析工作空间并生成节点（纯函数式：不写库，便于单测）。 */
+export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
+  const project = loadProject(projectId);
+  const workspacePath = path.resolve(project.workspace_path as string);
+  const stat = await fs.stat(workspacePath).catch(() => null);
+  if (!stat || !stat.isDirectory()) throw new Error(`工作空间不存在或不可访问：${workspacePath}`);
+
+  const discovery = await discoverNestedRepos(workspacePath, { maxDepth: 2, maxCount: 40 });
+  const webApps = await findWebApps(discovery.repos);
+  if (webApps.length === 0) throw new Error('未在工作空间内发现前端工程（web/src/pages 或导航配置），无法生成 UI 地图');
+
+  const nodes: ParsedNode[] = [];
+  const fileHashes: string[] = [];
+  const baseCommit = readBaseCommits(discovery.repos);
+  let mediaRoot = '';
+  let sort = 0;
+
+  for (const app of webApps) {
+    if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
+
+    const navSource = await fs.readFile(app.navFile, 'utf8').catch(() => '');
+    const tabsSource = await fs.readFile(app.tabsFile, 'utf8').catch(() => '');
+    if (navSource) fileHashes.push(sha1(navSource));
+    if (tabsSource) fileHashes.push(sha1(tabsSource));
+
+    let groups = navSource ? parseNavGroups(navSource) : [];
+    if (groups.length === 0) {
+      // 降级：无导航配置时用 TABS 单页签组铺平，标记低置信（结构推测）
+      const tabs = tabsSource ? parseTabs(tabsSource) : [];
+      groups = tabs.map((t) => ({ key: t.key, label: t.label, defaultTab: t.key, tabs: [t] }));
+    }
+    if (groups.length === 0) throw new Error('未能解析导航配置（NAV_GROUPS/TABS 均为空）');
+
+    const pageIndex = await indexPages(app.pagesDir);
+
+    for (const group of groups) {
+      const groupCode = `menu:${group.key}`;
+      nodes.push({
+        code: groupCode,
+        level: 'menu',
+        title: group.label,
+        parentCode: null,
+        route: '',
+        entry: group.label,
+        description: `${group.label}（一级导航）`,
+        sourceRefs: [`${posix(path.relative(workspacePath, app.navFile))}#NAV_GROUPS.${group.key}`],
+        fingerprint: sha1(`menu|${group.key}|${group.label}|${navSource.length}`),
+        confidence: navSource ? 0.95 : 0.5,
+        sortOrder: sort++,
+      });
+
+      const visibleTabs = group.tabs.filter((t) => !t.hidden);
+      for (const tab of visibleTabs) {
+        const tabCode = `menu:${group.key}.${tab.key}`;
+        nodes.push({
+          code: tabCode,
+          level: 'menu',
+          title: tab.label,
+          parentCode: groupCode,
+          route: tab.key,
+          entry: `${group.label} → ${tab.label}`,
+          description: `${group.label} / ${tab.label}（二级页签）`,
+          sourceRefs: [`${posix(path.relative(workspacePath, app.navFile))}#NAV_GROUPS.${group.key}.tabs.${tab.key}`],
+          fingerprint: sha1(`tab|${group.key}|${tab.key}|${tab.label}`),
+          confidence: navSource ? 0.95 : 0.5,
+          sortOrder: sort++,
+        });
+
+        const pageCode = `page:${tab.key}`;
+        // 命名约定：PlanPage / TasksPage；找不到时按页签 label 搜索组件标题
+        const pageEntry =
+          pageIndex.get(`${PASCAL(tab.key)}Page`) ??
+          [...pageIndex.values()].find((p) => stripHtml(p.content.slice(0, 400)).includes(tab.label));
+        if (!pageEntry) continue; // 无页面文件 = 无证据，不生成页面节点（硬规则：AI 不造页面）
+
+        fileHashes.push(sha1(pageEntry.content));
+        const relFile = posix(path.relative(workspacePath, path.join(app.webRoot, pageEntry.file)));
+        nodes.push({
+          code: pageCode,
+          level: 'page',
+          title: tab.label,
+          parentCode: tabCode,
+          route: tab.key,
+          entry: `${group.label} → ${tab.label}`,
+          description: `${tab.label}页面`,
+          sourceRefs: [`${relFile}#${pageEntry.component}`],
+          fingerprint: sha1(`page|${tab.key}|${pageEntry.component}|${sha1(pageEntry.content)}`),
+          confidence: 0.9,
+          sortOrder: sort++,
+        });
+
+        const fns = extractFunctions(relFile, pageEntry.content);
+        for (const fn of fns) {
+          nodes.push({
+            code: `fn:${pageCode.replace(/^page:/, '')}:${fn.semanticKey}`,
+            level: 'function',
+            title: fn.title,
+            parentCode: pageCode,
+            route: tab.key,
+            entry: `${group.label} → ${tab.label} → ${fn.title}`,
+            description: `${tab.label}页面功能点：${fn.title}`,
+            sourceRefs: [`${relFile}#${fn.symbol}`],
+            fingerprint: sha1(`fn|${tab.key}|${fn.semanticKey}|${fn.title}`),
+            confidence: fn.title ? 0.72 : 0.45,
+            sortOrder: sort++,
+          });
+        }
+      }
+    }
+    break; // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
+  }
+
+  // 证据校验：page 必须有 route 或 source_refs；function 必须有 source_refs（不满足直接丢弃）
+  const filtered = nodes.filter((n) => {
+    if (n.level === 'page') return Boolean(n.route || n.sourceRefs.length);
+    if (n.level === 'function') return n.sourceRefs.length > 0;
+    return true;
+  });
+  // code 同版本唯一（PRD §4.3.5）：解析阶段即收敛，避免落库时才补序号导致跨版本不稳定
+  const used = new Set<string>();
+  const cleaned = filtered.map((n) => {
+    let code = n.code;
+    if (used.has(code)) {
+      let i = 2;
+      while (used.has(`${code}-${i}`)) i += 1;
+      code = `${code}-${i}`;
+    }
+    used.add(code);
+    return { ...n, code };
+  });
+
+  const stats = {
+    nodes: cleaned.length,
+    menus: cleaned.filter((n) => n.level === 'menu').length,
+    pages: cleaned.filter((n) => n.level === 'page').length,
+    functions: cleaned.filter((n) => n.level === 'function').length,
+    capabilities: cleaned.filter((n) => n.level === 'capability').length,
+  };
+
+  return {
+    workspacePath,
+    baseCommit,
+    workspaceFingerprint: sha1(fileHashes.sort().join('|')),
+    nodes: cleaned,
+    stats,
+  };
+}
+
+interface NodeRow {
+  id: string;
+  code: string;
+  level: string;
+  title: string;
+  route: string;
+  source_refs: string;
+  parent_code: string | null;
+}
+
+interface NodeIdentity {
+  code: string;
+  level: string;
+  title: string;
+  route: string;
+  sourceRefs: string[];
+  parentCode: string | null;
+}
+
+/** 节点继承（PRD §4.3.5）：同 code 先沿用 → route+refs 交集 → refs 交集 → 父 code+归一标题；命中即继承 code。 */
+export function inheritNodeCodes(previous: NodeIdentity[], candidate: NodeIdentity): string {
+  // 同层级同 code：直接沿用（改名不改 code 的常见路径，也避免同名功能点被重排序号）
+  if (previous.some((p) => p.level === candidate.level && p.code === candidate.code)) return candidate.code;
+  for (const prev of previous) {
+    if (prev.level !== candidate.level) continue;
+    const overlap = candidate.sourceRefs.some((r) => prev.sourceRefs.includes(r));
+    if (prev.route && candidate.route && prev.route === candidate.route && overlap) return prev.code;
+    if (overlap) return prev.code;
+  }
+  for (const prev of previous) {
+    if (prev.level !== candidate.level) continue;
+    if (!candidate.parentCode || prev.parentCode !== candidate.parentCode) continue;
+    if (normalizeTitle(prev.title) === normalizeTitle(candidate.title)) return prev.code;
+  }
+  return candidate.code;
+}
+
+const normalizeTitle = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+
+function safeJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 写入节点（事务）；返回 mapId 与统计。 */
+function persistMap(
+  opts: { mapId: string; projectId: string; productKey: string; testType: TestType; baseMapId?: string },
+  parsed: ParsedMap,
+): void {
+  const db = getDb();
+  const mapId = opts.mapId;
+  const ts = now();
+  const tx = db.transaction(() => {
+    db.prepare(
+      `UPDATE test_maps SET base_commit=?, workspace_fingerprint=?, node_count=?, page_count=?,
+        function_count=?, capability_count=?, coverage_json=?, source_json=?, updated_at=?
+       WHERE id = ?`,
+    ).run(
+      JSON.stringify(parsed.baseCommit),
+      parsed.workspaceFingerprint,
+      parsed.stats.nodes,
+      parsed.stats.pages,
+      parsed.stats.functions,
+      parsed.stats.capabilities,
+      JSON.stringify({
+        nodes: parsed.stats.nodes,
+        pages: parsed.stats.pages,
+        functions: parsed.stats.functions,
+        tested: 0,
+        pageCoverage: 0,
+      }),
+      JSON.stringify({ workspacePath: parsed.workspacePath, generatedAt: ts }),
+      ts,
+      mapId,
+    );
+
+    // 继承基线：读取上一版节点（显式 baseMapId 或同 scope 最近 published/stale 版本）
+    const scopeKey = `project:${opts.projectId}`;
+    let baseId = opts.baseMapId ?? '';
+    if (!baseId) {
+      const prevMap = db
+        .prepare(
+          `SELECT id FROM test_maps WHERE scope_key = ? AND test_type = ? AND id <> ? AND status IN ('published','stale')
+           ORDER BY published_at DESC LIMIT 1`,
+        )
+        .get(scopeKey, opts.testType, mapId) as { id: string } | undefined;
+      baseId = prevMap?.id ?? '';
+    }
+    const previousRows = baseId
+      ? (db
+          .prepare(
+            `SELECT id, code, level, title, route, source_refs, parent_id AS parent_code
+               FROM test_map_nodes WHERE map_id = ? AND test_type = ?`,
+          )
+          .all(baseId, opts.testType) as NodeRow[])
+      : [];
+    const previousById = new Map(previousRows.map((p) => [p.id, p.code]));
+    const previousIdentity: NodeIdentity[] = previousRows.map((p) => ({
+      code: p.code,
+      level: p.level,
+      title: p.title,
+      route: p.route,
+      sourceRefs: safeJson<string[]>(p.source_refs, []),
+      parentCode: p.parent_code ? previousById.get(p.parent_code) ?? null : null,
+    }));
+
+    const insert = db.prepare(
+      `INSERT INTO test_map_nodes
+       (id, test_type, map_id, parent_id, project_id, level, code, title, route, entry, description,
+        source_refs, fingerprint, confidence, origin, status, health, sort_order, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'auto','active','untested',?,?,?)`,
+    );
+    const idsByCandidateCode = new Map<string, string>();
+    const usedCodes = new Set<string>();
+    // 先写父节点（菜单），再页面/功能：按 sort_order 天然有序
+    for (const node of parsed.nodes) {
+      const inherited = inheritNodeCodes(previousIdentity, {
+        code: node.code,
+        level: node.level,
+        title: node.title,
+        route: node.route,
+        sourceRefs: node.sourceRefs,
+        parentCode: node.parentCode,
+      });
+      let code = inherited || node.code;
+      // 同版本内 code 唯一：同名功能点/按钮加序号，避免 UNIQUE(map_id,test_type,code) 冲突
+      if (usedCodes.has(code)) {
+        let i = 2;
+        while (usedCodes.has(`${code}-${i}`)) i += 1;
+        code = `${code}-${i}`;
+      }
+      usedCodes.add(code);
+      const id = uuidv4();
+      const parentId = node.parentCode ? idsByCandidateCode.get(node.parentCode) ?? null : null;
+      insert.run(
+        id,
+        opts.testType,
+        mapId,
+        parentId,
+        opts.projectId,
+        node.level,
+        code,
+        node.title,
+        node.route,
+        node.entry,
+        node.description,
+        JSON.stringify(node.sourceRefs),
+        node.fingerprint,
+        node.confidence,
+        node.sortOrder,
+        ts,
+        ts,
+      );
+      idsByCandidateCode.set(node.code, id);
+    }
+
+    db.prepare(`UPDATE test_maps SET status='draft', updated_at=? WHERE id=?`).run(ts, mapId);
+  });
+  tx();
+}
+
+/** 启动分析：先建 job 与 mapId 占位，异步跑解析。返回 job 视图（立即可用于订阅）。 */
+export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
+  const db = getDb();
+  const testType: TestType = (TEST_TYPES as readonly string[]).includes(opts.testType ?? 'ui')
+    ? ((opts.testType ?? 'ui') as TestType)
+    : 'ui';
+  const project = loadProject(opts.projectId);
+  const jobId = uuidv4();
+  const mapId = uuidv4();
+  // 先落 building 行：分析失败时仍能在列表里看到 failed 版本与错误原因（PRD 状态机）
+  const scopeKey = `project:${project.id}`;
+  const versionSeq =
+    (db.prepare('SELECT COUNT(*) AS c FROM test_maps WHERE scope_key = ? AND test_type = ?').get(scopeKey, testType) as {
+      c: number;
+    }).c + 1;
+  const stamp = new Date();
+  const version = `v${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, '0')}${String(stamp.getDate()).padStart(2, '0')}-${versionSeq}`;
+  const ts = now();
+  db.prepare(
+    `INSERT INTO test_maps
+     (id, test_type, product_key, project_id, map_scope, scope_key, is_active, status, version,
+      base_commit, workspace_fingerprint, default_project_id, created_by, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,0,'building',?,'{}','',?,?,?,?)`,
+  ).run(mapId, testType, project.product_key ?? '', project.id, 'project', scopeKey, version, project.id, opts.createdBy ?? 'agent', ts, ts);
+
+  const job: JobInternal = {
+    jobId,
+    mapId,
+    projectId: project.id,
+    productKey: project.product_key ?? '',
+    testType,
+    status: 'running',
+    phase: '排队',
+    progress: 0,
+    nodeCount: 0,
+    error: '',
+    startedAt: now(),
+    endedAt: '',
+    listeners: new Set(),
+  };
+  jobs.set(jobId, job);
+  void runAnalyze(job, opts, project).catch((e) => {
+    job.status = 'failed';
+    job.error = e instanceof Error ? e.message : String(e);
+    job.endedAt = now();
+    emitJob(job);
+    try {
+      db.prepare(`UPDATE test_maps SET status='failed', error=?, updated_at=? WHERE id=?`).run(job.error, now(), mapId);
+    } catch {
+      /* 忽略二次失败 */
+    }
+  });
+  return job;
+}
+
+async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: ProjectRow): Promise<void> {
+  const db = getDb();
+  progress(job, JOB_PHASES.discover, 10);
+  const parsed = await parseWorkspaceMap(project.id);
+
+  progress(job, JOB_PHASES.parse, 45);
+  progress(job, JOB_PHASES.functions, 65);
+  progress(job, JOB_PHASES.fingerprint, 80);
+
+  progress(job, JOB_PHASES.persist, 90);
+  persistMap(
+    {
+      mapId: job.mapId,
+      projectId: project.id,
+      productKey: project.product_key ?? '',
+      testType: job.testType,
+      baseMapId: opts.baseMapId,
+    },
+    parsed,
+  );
+  const mapId = job.mapId;
+
+  const count = (db.prepare('SELECT COUNT(*) AS c FROM test_map_nodes WHERE map_id = ?').get(mapId) as { c: number }).c;
+  job.nodeCount = count;
+  job.status = 'done';
+  job.phase = JOB_PHASES.done;
+  job.progress = 100;
+  job.endedAt = now();
+  emitJob(job);
+  notifyJobDone(job);
+}
+
+/** 分析完成通知（SSE 关闭 + ChangeBus 刷新由路由层负责，此处只广播 job）。 */
+function notifyJobDone(job: JobInternal): void {
+  mapAnalyzeEvents.emit(`done:${job.jobId}`, job);
+}
+
+export function getJob(jobId: string): AnalysisJobView | null {
+  const job = jobs.get(jobId);
+  if (!job) return null;
+  const view: AnalysisJobView = { ...job };
+  delete (view as unknown as { listeners?: unknown }).listeners;
+  return view;
+}
+
+export function subscribeJob(jobId: string, listener: (view: AnalysisJobView) => void): () => void {
+  const job = jobs.get(jobId);
+  if (!job) return () => {};
+  job.listeners.add(listener);
+  return () => job.listeners.delete(listener);
+}
+
+/** 读取地图列表（按项目/状态/类型过滤；默认同项目）。 */
+export function listMaps(filter: { projectId?: string; testType?: TestType; status?: string; limit?: number }): unknown[] {
+  const db = getDb();
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (filter.projectId) {
+    where.push('m.project_id = ?');
+    args.push(filter.projectId);
+  }
+  if (filter.testType) {
+    where.push('m.test_type = ?');
+    args.push(filter.testType);
+  }
+  if (filter.status) {
+    where.push('m.status = ?');
+    args.push(filter.status);
+  }
+  const sql = `SELECT m.*, p.name AS project_name FROM test_maps m
+    LEFT JOIN projects p ON p.id = m.project_id
+    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY m.created_at DESC LIMIT ?`;
+  args.push(Math.min(Math.max(filter.limit ?? 50, 1), 200));
+  return db.prepare(sql).all(...args);
+}
+
+export function getMap(mapId: string): Record<string, unknown> | null {
+  const db = getDb();
+  const row = db.prepare('SELECT m.*, p.name AS project_name FROM test_maps m LEFT JOIN projects p ON p.id = m.project_id WHERE m.id = ?').get(mapId) as
+    | Record<string, unknown>
+    | undefined;
+  return row ?? null;
+}
+
+export function getMapNodes(mapId: string, testType?: TestType): Array<Record<string, unknown>> {
+  const db = getDb();
+  const args: unknown[] = [mapId];
+  let sql = 'SELECT * FROM test_map_nodes WHERE map_id = ?';
+  if (testType) {
+    sql += ' AND test_type = ?';
+    args.push(testType);
+  }
+  sql += ' ORDER BY sort_order ASC, code ASC';
+  return db.prepare(sql).all(...args) as Array<Record<string, unknown>>;
+}

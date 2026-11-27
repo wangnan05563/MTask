@@ -27,6 +27,7 @@
     "verify:t06415-ui": "node scripts/tests/verify-t06415-new-project-required-ui.mjs",
     "verify:t06309": "node scripts/tests/run-esbuild-gate.mjs scripts/tests/verify-t06309-global-error.mts",
     "verify:t06309-ui": "node scripts/tests/verify-t06309-ui.mjs",
+    "verify:t06393-map": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06393-test-map.mts",
     "verify:t06310": "node scripts/tests/verify-t06310-a11y.mjs",
     "verify:t06290": "node scripts/tests/lint-t06290-hardcoded-colors.mjs && node scripts/tests/codemod-t06290-colors.mjs",
     "verify:t06291": "npm run verify:t06290 && node scripts/verify-t06286-tokens.mjs && node scripts/tests/verify-t06291-visual.mjs",
