@@ -11,6 +11,7 @@ import { GitCommitTab } from '../components/GitCommitTab'; // 八期 §3.2：任
 import { DispatchMenu } from './DispatchMenu'; // T06252：任务详情手动派发入口
 import { DispatchRecent } from './DispatchRecent'; // T06267：最近派发审计回显
 import { MarkdownContent } from '../ui/Markdown';
+import { openTestDeepLink } from '../ui/testDeepLink'; // T06484（十一期 M2.4 续1）：任务详情「测试运行」区块跳专属监控
 import { ResultDiffPanel } from '../ui/ResultDiff'; // T01607：结果历史 diff/回滚——与行内共用同一组件
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
 import { SlideOver } from './SlideOver';
@@ -125,6 +126,23 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
   readonly flash?: (m: string) => void;
 }) {
   const [tab, setTab] = useState<TaskDetailTab>(initialTab ?? 'desc');
+  // T06484（M2.4 续1 / AC-13）：测试任务详情内嵌「测试运行」区块；非测试任务 404 时静默隐藏。
+  const [testMonitor, setTestMonitor] = useState<{
+    nodePath: string;
+    map: { version: string; status: string } | null;
+    runs: Array<{ id: string; status: string; progress?: number; created_at?: string }>;
+    latestRun: { id: string; status: string; progress?: number } | null;
+  } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setTestMonitor(null);
+    const no = String(task.task_no ?? '');
+    if (!no) return;
+    void api.get<{ data: typeof testMonitor }>(`/test/tasks/${encodeURIComponent(no)}/monitor?testType=ui`)
+      .then((r) => { if (alive) setTestMonitor(r?.data ?? null); })
+      .catch(() => { if (alive) setTestMonitor(null); });
+    return () => { alive = false; };
+  }, [task]);
   const [dispatchRefresh, setDispatchRefresh] = useState(0);
   const [editing, setEditing] = useState<null | 'desc' | 'result'>(null);
   const [busy, setBusy] = useState(false);
@@ -378,6 +396,26 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
             <button onClick={() => { setDescDraft(desc); setEditing('desc'); }} className="tbtn-anim" style={{ marginTop: 10, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-s)' }}>
               <Pencil size={12} /> 编辑描述
             </button>
+          </div>
+        )}
+        {testMonitor && (
+          <div data-t06484="test-block" style={{ marginTop: 14, padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--fs-s)' }}>
+              <strong>测试运行</strong>
+              {testMonitor.map ? <span style={{ color: testMonitor.map.status === 'active' ? 'var(--accent)' : '#b26a00' }}>地图 v{testMonitor.map.version}</span> : null}
+              <span style={{ color: 'var(--text-muted)' }}>节点：{testMonitor.nodePath || '—'}</span>
+              <span>共 {testMonitor.runs.length} 次运行</span>
+              {testMonitor.latestRun ? <span>最近：{testMonitor.latestRun.status}{testMonitor.latestRun.progress != null ? ` ${testMonitor.latestRun.progress}%` : ''}</span> : <span style={{ color: 'var(--text-muted)' }}>尚未运行</span>}
+            </div>
+            {task.task_no ? (
+              <button
+                type="button"
+                onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: task.task_no! })}
+                style={{ marginTop: 8, padding: '4px 10px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--accent)', fontSize: 'var(--fs-s)' }}
+              >
+                打开专属监控页 →
+              </button>
+            ) : null}
           </div>
         )}
         {task.images.length > 0 && (
