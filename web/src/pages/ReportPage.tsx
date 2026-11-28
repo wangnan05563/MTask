@@ -4,7 +4,7 @@ import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视
 import { api, type Project, type AITool } from '../api/client';
 import { ProjectListHint, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
 import { useActiveProject } from '../ui/activeProject'; // T06329：报表范围跟随顶栏全局项目
-import { ProjectScopePicker, scopeSummary } from '../ui/projectScopePicker'; // T02857：范围多选器提到 ui 层（总结汇表面板复用同一份）
+import { scopeSummary } from '../ui/projectScopePicker'; // T02857：范围多选器提到 ui 层（总结汇表面板复用同一份）
 import { NoticeToast, useNotice } from '../ui/notice';
 import { ResourceHint, useResource, type ResourceHintView } from '../ui/resourceState'; // T02213：开关状态取数改走可见失败态层
 import { streamEvents, GATE_BUSY_MSG } from '../api/sse';
@@ -12,6 +12,7 @@ import { describeStreamFailure } from '../api/streamError'; // T03999：传输�
 import { reportStream, useReportStream, type ReportProvenanceView, type ReportArtifactView, type AiRunUsageView, type AiRunDeviationView } from '../reportStream';
 import { ReportConsole } from './ReportConsole';
 import { AiCapabilityCards } from './AiCapabilityCards'; // T06577：AI 分析能力卡区（FR-01）
+import { AiAnalysisToolbar } from './AiAnalysisToolbar'; // T06578：AI Sheet 周期/范围工具条（FR-05）
 import type { AiCapabilityKey } from './aiCapabilities';
 import { withContextCapacity } from '../utils/modelContext';
 import { AiPlanImportPanel } from './AiPlanImportPanel';
@@ -72,13 +73,6 @@ const PERIODS = [
   { key: 'day', label: '日报' },
   { key: 'week', label: '周报' },
   { key: 'month', label: '月报' },
-] as const;
-
-const FORMATS = [
-  { key: 'xlsx', label: 'Excel (.xlsx)' },
-  { key: 'docx', label: 'Word (.docx)' },
-  { key: 'pdf', label: 'PDF (.pdf)' },
-  { key: 'pptx', label: 'PPT (.pptx)' },
 ] as const;
 
 type ReportFormat = 'xlsx' | 'docx' | 'pdf' | 'pptx';
@@ -1783,9 +1777,23 @@ export function ReportPage() {
         onCardView={setCardView}
       />
 
+      {/* T06578（FR-05）：周期/范围工具条固定在 AI Sheet 顶部，周期类卡徽标与 job 参数共用同一状态 */}
+      <AiAnalysisToolbar
+        period={period}
+        onPeriodChange={setPeriod}
+        format={format}
+        onFormatChange={setFormat}
+        projects={projects}
+        projectIds={projectIds}
+        onProjectIdsChange={setProjectIds}
+        scopeLabel={scopeLabel}
+        projectHint={<ProjectListHint view={projectList} />}
+      />
+
       {/* T06577（FR-01）：AI 分析能力卡区——7 张卡按固定分组与断点布局展示 */}
       <AiCapabilityCards
         period={period}
+        scopeLabel={scopeLabel}
         disabled={aiDown}
         onRun={(key) => setCapabilityTrigger({ key, nonce: Date.now() })}
       />
@@ -1864,48 +1872,7 @@ export function ReportPage() {
       {/* T00908：「已上传 PRD 文档」弹层——选择文档即关联到计划导入流程 */}
       <PrdDocsPopup open={prdDocsOpen} projectId={projectId} onAssociate={associatePrdDoc} onClose={() => setPrdDocsOpen(false)} />
 
-      {/* 公共配置：周期 / 格式 / 项目范围，离线与 AI 两条路径共用 */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, margin: '14px 0 0', padding: '10px 14px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--card-bg)' }}>
-        <div>
-          <div style={labelStyle}>报表周期</div>
-          <div style={{ display: 'flex', gap: 4 }}>
-            {PERIODS.map((p) => (
-              <button
-                key={p.key}
-                onClick={() => setPeriod(p.key)}
-                title={`生成${p.label}`}
-                style={{
-                  padding: '5px 12px', borderRadius: 6, cursor: 'pointer', fontSize: 'var(--fs-m)',
-                  background: period === p.key ? 'var(--accent)' : 'var(--card-bg)',
-                  color: period === p.key ? 'var(--accent-text)' : 'var(--text)',
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <div style={labelStyle}>输出格式</div>
-          <select aria-label="报表输出格式" value={format} onChange={(e) => setFormat(e.target.value as ReportFormat)} style={fieldStyle}>
-            {FORMATS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-          </select>
-        </div>
-        <div>
-          {/* T02165：单选下拉 → 复选多选（可勾 2~8 个项目聚合，勾选顺序即报表分块顺序）；
-              宿主给确定宽度，面板里的触发钮才能按 width:100% 铺满而不随内容塌陷 */}
-          <div style={labelStyle}>项目范围（可多选）</div>
-          <div style={{ width: 240, maxWidth: '100%' }}>
-            <ProjectScopePicker projects={projects} value={projectIds} onChange={setProjectIds} />
-          </div>
-          <div style={{ marginTop: 4, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-            报表范围独立于顶栏；顶栏项目仅首次进入时作为默认值
-          </div>
-          {/* T02201：取数失败/加载中显式化（此前一次失败即整页项目选择器空到下次进页，且无提示） */}
-          <ProjectListHint view={projectList} />
-        </div>
-      </div>
-
+      {/* T06578：原「公共配置」块已上移为 AI Sheet 顶部工具条（周期/格式/范围），此处不再重复选择器 */}
       {/* T00621：工作面板区——由上方三卡片点击展开（互斥，默认收起保持页面简洁） */}
       <div style={{ display: 'flex', gap: 16, margin: '12px 0', flexWrap: 'wrap' }}>
         {/* 离线报表生成工作面板：本地聚合 + 模板管理（模板列表/导入整合于此） */}

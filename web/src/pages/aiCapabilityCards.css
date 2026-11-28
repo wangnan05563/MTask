@@ -1,4 +1,78 @@
 /* T06577：AI 分析能力卡区（FR-01 / FR-10）——结构走 DOM，断点与焦点态集中在此 */
+.ai-analysis-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2, var(--surface));
+}
+
+.ai-toolbar-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ai-toolbar-label {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.ai-toolbar-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg);
+}
+
+.ai-toolbar-seg button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  background: transparent;
+  font-size: var(--fs-s);
+  cursor: pointer;
+}
+
+.ai-toolbar-seg button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+
+.ai-toolbar-seg button:focus-visible,
+.ai-toolbar-select:focus-visible,
+.ai-toolbar-scope-picker button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ai-toolbar-select {
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--card-bg);
+  font-size: var(--fs-s);
+}
+
+.ai-toolbar-scope {
+  margin-left: auto;
+}
+
+.ai-toolbar-scope-picker {
+  width: 220px;
+  max-width: 100%;
+}
+
 .ai-capabilities {
   margin-top: 14px;
 }

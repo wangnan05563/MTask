@@ -23,6 +23,8 @@ const PERIOD_LABEL: Record<string, string> = { day: '日报', week: '周报', mo
 export interface AiCapabilityCardsProps {
   /** 当前报表周期：周期类卡片副标右侧实时显示徽标 */
   readonly period?: 'day' | 'week' | 'month';
+  /** 范围摘要：周期类卡片 hover 时回显项目名；空=全部项目 */
+  readonly scopeLabel?: string;
   /** 无可用 AI 工具时 7 张卡整体禁用 */
   readonly disabled?: boolean;
   /** 卡片点击：由页面把 category 交给控制台（不在卡区直接造 job） */
@@ -32,16 +34,19 @@ export interface AiCapabilityCardsProps {
 function CapabilityCard({
   capability,
   period,
+  scopeLabel,
   disabled,
   onRun,
 }: {
   readonly capability: AiCapability;
   readonly period?: 'day' | 'week' | 'month';
+  readonly scopeLabel?: string;
   readonly disabled?: boolean;
   readonly onRun: (key: AiCapabilityKey) => void;
 }) {
   const Icon = ICONS[capability.icon] ?? BarChart3;
   const periodLabel = capability.usesPeriod && period ? PERIOD_LABEL[period] : '';
+  const scopeHint = capability.usesPeriod ? ` · 范围：${scopeLabel || '全部项目'}` : '';
   return (
     <button
       type="button"
@@ -49,6 +54,7 @@ function CapabilityCard({
       data-cap-key={capability.key}
       data-group={capability.group}
       disabled={disabled}
+      title={`${capability.label} — ${capability.subtitle}${scopeHint}`}
       aria-label={`${capability.label}：${capability.subtitle}`}
       onClick={() => onRun(capability.key)}
     >
@@ -77,7 +83,7 @@ function CapabilityCard({
  * 7 张能力卡按「报告洞察 5 / 数据治理 1 / 自由提问 1」固定顺序渲染；
  * 布局由 CSS 断点控制（≥1281 三列、801-1280 两列、≤800 单列，最小宽 220px）。
  */
-export function AiCapabilityCards({ period, disabled = false, onRun }: AiCapabilityCardsProps) {
+export function AiCapabilityCards({ period, scopeLabel, disabled = false, onRun }: AiCapabilityCardsProps) {
   return (
     <section className="ai-capabilities" aria-label="AI 分析能力">
       <div className="ai-cap-head">
@@ -107,6 +113,7 @@ export function AiCapabilityCards({ period, disabled = false, onRun }: AiCapabil
                   key={capability.key}
                   capability={capability}
                   period={period}
+                  scopeLabel={scopeLabel}
                   disabled={disabled}
                   onRun={onRun}
                 />
