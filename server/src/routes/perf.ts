@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { listPerfJmx, probePerfEnv } from '../services/PerfEnvService';
-import { PerfRunError, createPerfRun } from '../services/PerfRunService';
+import { PerfRunError, createPerfRun, previewPerfRun } from '../services/PerfRunService';
 import { PerfJmxSelftestError, selftestPerfJmx } from '../services/PerfJmxSelftest';
 import { readPerfConfig } from '../services/PerfConfigService';
 import { PerfWritebackError, writebackPerfRun } from '../services/PerfWritebackService';
@@ -101,7 +101,12 @@ perfApi.post('/perf/run/:id/writeback', (req, res) => {
 
 perfApi.post('/perf/run', async (req, res) => {
   try {
-    const row = await createPerfRun((req.body ?? {}) as Record<string, unknown>);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.dryRun === true) {
+      res.json(await previewPerfRun(body));
+      return;
+    }
+    const row = await createPerfRun(body);
     res.status(201).json({ runId: row.id, run: row });
   } catch (e) {
     if (e instanceof PerfRunError) {

@@ -310,6 +310,18 @@ export interface PerfGateResult {
   exceeded: Array<{ key: 'defectPct' | 'p95Ms'; label: string; actual: number; limit: number; unit: '%' | 'ms' }>;
 }
 
+/** T06645：POST /perf/run 的 dryRun 回执（只校验 + 写审计，不落 run）。 */
+export interface PerfRunPreview {
+  dryRun: true;
+  auditRequired: boolean;
+  auditWritten: boolean;
+  isWrite: boolean;
+  targetBaseUrl: string;
+  sandbox: { enabled: boolean; port: number; cwd: string };
+  jmx: { path: string; sha256: string };
+  mode: 'jmeter' | 'python_replay';
+}
+
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）

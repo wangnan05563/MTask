@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Gauge, RefreshCw, Settings2, X } from 'lucide-react';
-import { api, type PerfConfigView, type PerfEnvView, type PerfJmxFile, type PerfJmxSelftestResult, type Project } from '../api/client';
+import { api, type PerfConfigView, type PerfEnvView, type PerfJmxFile, type PerfJmxSelftestResult, type PerfRunPreview, type Project } from '../api/client';
 import { FIELD_QUIET, PILL } from '../ui/primitives';
 import type { GitScope } from '../ui/gitScopePicker';
 import { applyDeepLink } from '../ui/deepLink';
@@ -74,6 +74,24 @@ export const FALLBACK_PROFILES = [
 ];
 const DEFAULT_PROFILE = 'load50';
 
+interface RampOverride {
+  set: boolean;
+  sec: string;
+}
+const NO_RAMP_OVERRIDE: RampOverride = { set: false, sec: '' };
+
+/** FR-3.2：ramp > 时长 1/2 时稳态样本不足，必须显式提示而不是静默接受。 */
+export function rampWarning(rampSec: number, durationSec: number): string {
+  if (!Number.isFinite(rampSec) || !Number.isFinite(durationSec) || durationSec <= 0) return '';
+  return rampSec > durationSec / 2 ? '爬坡过长会导致稳态样本不足' : '';
+}
+
+/** FR-3.4 / AC-27：写场景（writes/mixed/写）在关闭沙箱时必须二次确认。 */
+export function isWriteScenario(file: Pick<PerfJmxFile, 'path' | 'phaseName'> | null): boolean {
+  if (!file) return false;
+  return /writ|write|mixed|写/i.test(`${file.path} ${file.phaseName}`);
+}
+
 function optionalNumber(raw: string): number | null {
   const text = raw.trim();
   if (!text) return null;
@@ -108,6 +126,12 @@ export function JmeterPerfPanel({
   const [shaAtSelection, setShaAtSelection] = useSessionState<string>('perf.jmx.sha', '');
   const [gateOverride, setGateOverride] = usePersistentState<GateOverride>('perf.gate.override', NO_GATE_OVERRIDE);
   const [profileChoice, setProfileChoice] = usePersistentState<string>('perf.profile', '');
+  const [sandboxChoice, setSandboxChoice] = usePersistentState<boolean | null>('perf.sandboxEnabled', null);
+  const [rampOverride, setRampOverride] = usePersistentState<RampOverride>('perf.ramp', NO_RAMP_OVERRIDE);
+  const [targetUrl, setTargetUrl] = useState('http://127.0.0.1:{port}');
+  const [confirmSandboxOff, setConfirmSandboxOff] = useState(false);
+  const [auditBusy, setAuditBusy] = useState(false);
+  const [auditMessage, setAuditMessage] = useState('');
   const [selftest, setSelftest] = useState<SelftestState>({ running: false, result: null, error: '' });
   const envDown = envDownOf(env, envError);
   const envReady = Boolean(env?.ok && env.mode && !envError);
@@ -124,6 +148,12 @@ export function JmeterPerfPanel({
   const defaultProfile = config?.defaultProfile || DEFAULT_PROFILE;
   const activeProfile = profiles.find((p) => p.name === (profileChoice || defaultProfile)) ?? profiles[0] ?? FALLBACK_PROFILES[2];
   const profileIsOverride = Boolean(profileChoice && profileChoice !== defaultProfile);
+  const sandboxEnabled = sandboxChoice === null ? (env?.sandbox?.enabled ?? true) : sandboxChoice;
+  const sandboxIsOverride = sandboxChoice !== null && Boolean(env) && sandboxChoice !== env?.sandbox.enabled;
+  const rampSec = rampOverride.set ? (optionalNumber(rampOverride.sec) ?? 0) : activeProfile.rampSec;
+  const rampIsOverride = rampOverride.set && optionalNumber(rampOverride.sec) !== activeProfile.rampSec;
+  const rampWarn = rampWarning(rampSec, activeProfile.durationSec);
+  const writeScenario = isWriteScenario(selectedFile);
 
   const refreshEnv = useCallback(async () => {
     if (!projectId) { setEnv(null); setEnvError(''); return; }
@@ -187,18 +217,67 @@ export function JmeterPerfPanel({
     }
   }
 
-  /** 修改任一阈值即进入 override；首次覆盖用配置默认值补齐另一项，避免误清空。 */
+  /** AC-27：沙箱关闭 + 写场景先弹确认；其余直接走阶段②自检。 */
+  function beginStart() {
+    if (!selectedFile) return;
+    setAuditMessage('');
+    if (writeScenario && !sandboxEnabled) {
+      setConfirmSandboxOff(true);
+      return;
+    }
+    void runSelftest();
+  }
+
+  function cancelSandboxOff() {
+    setConfirmSandboxOff(false);
+    setAuditMessage('已取消：未发起压测，未写审计');
+  }
+
+  /** 确认后先走 /perf/run 的 dryRun 校验并写审计；失败则不开跑。 */
+  async function confirmSandboxOffStart() {
+    if (!selectedFile) return;
+    setConfirmSandboxOff(false);
+    setAuditBusy(true);
+    setAuditMessage('正在校验参数并写审计…');
+    try {
+      const preview = await api.post<PerfRunPreview>('/perf/run', {
+        dryRun: true,
+        confirmSandboxOff: true,
+        write: true,
+        projectId,
+        targetBaseUrl: targetUrl,
+        mode: env?.mode ?? 'auto',
+        sandbox: { enabled: false, port: 0 },
+        scenario: selectedFile.phaseName || selectedFile.path,
+        jmxPath: selectedFile.path,
+        profile: activeProfile.name,
+        threads: activeProfile.threads,
+        rampSec,
+        durationSec: activeProfile.durationSec,
+      });
+      if (!preview.auditWritten) throw new Error('审计未写入，已阻止发起');
+      setAuditMessage(`已写审计（${selectedFile.path}，沙箱关闭的写场景），继续阶段②自检`);
+      await runSelftest();
+    } catch (e) {
+      const body = (e as { body?: { code?: string; error?: string } }).body;
+      setAuditMessage(`审计/校验失败，未发起：${body?.code ? `[${body.code}] ` : ''}${body?.error ?? (e instanceof Error ? e.message : String(e))}`);
+    } finally {
+      setAuditBusy(false);
+    }
+  }
+
   function updateGate(patch: Partial<Pick<GateOverride, 'defectPct' | 'p95Ms'>>) {
     if (gateOverride.set) setGateOverride({ ...gateOverride, ...patch });
     else setGateOverride({ set: true, defectPct: String(configGate.defectPct), p95Ms: String(configGate.p95Ms), ...patch });
   }
 
   /** 开始按钮悬浮说明：环境未就绪优先，其次说明本阶段尚未接入发起 */
-  const startDisabled = !envReady || !selectedFile || selftest.running;
+  const startDisabled = !envReady || !selectedFile || selftest.running || auditBusy;
   const startTitle = !envReady
     ? envError ? `环境探测失败：${envError}` : !env ? '正在探测 JMeter/Java/Python 环境' : '环境不可用：请先在设置页补齐 JMeter/Java 或 Python'
     : !selectedFile ? '请先选择一份 JMX 脚本'
-      : '开始即执行阶段②脚本自检；实际压测发起将在后续步骤接入';
+      : writeScenario && !sandboxEnabled ? '沙箱关闭的写场景：开始前会弹「将在目标实例真实写数据」确认'
+        : '开始即执行阶段②脚本自检；实际压测发起将在后续步骤接入';
 
   return (
     <div data-t06641="jmeter-perf-panel" style={{ marginTop: 12, border: '1px solid var(--accent)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
@@ -244,9 +323,19 @@ export function JmeterPerfPanel({
           </label>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', minWidth: 260, flex: 1 }}>
             目标地址
-            <input aria-label="压测目标地址" defaultValue="http://127.0.0.1:{port}" placeholder="http://127.0.0.1:{port}"
+            <input aria-label="压测目标地址" value={targetUrl} onChange={(e) => setTargetUrl(e.target.value)} placeholder="http://127.0.0.1:{port}"
               style={{ ...FIELD_QUIET, flex: 1, minWidth: 200 }} />
           </label>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontSize: 'var(--fs-xs)' }}>
+          <label data-t06645="sandbox-toggle" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <input type="checkbox" checked={sandboxEnabled} onChange={(e) => setSandboxChoice(e.target.checked)} />
+            本轮沙箱
+          </label>
+          <span style={{ ...PILL, color: sandboxEnabled ? 'var(--text-muted)' : '#b45309' }}>
+            {sandboxEnabled ? `端口 ${env?.sandbox.port ?? '—'}（与 dev/生产三分）` : '已关闭：写场景必须二次确认并写审计'}
+          </span>
+          {sandboxIsOverride && <span data-t06645="sandbox-override" style={{ ...PILL, color: '#b45309', borderColor: '#f59e0b' }}>已覆盖配置默认值</span>}
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontSize: 'var(--fs-xs)' }}>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 360 }}>
@@ -320,7 +409,7 @@ export function JmeterPerfPanel({
             const active = p.name === activeProfile.name;
             return (
               <button key={p.name} type="button" aria-pressed={active} data-profile={p.name}
-                onClick={() => setProfileChoice(p.name)}
+                onClick={() => { setProfileChoice(p.name); setRampOverride(NO_RAMP_OVERRIDE); }}
                 style={{
                   ...PILL, cursor: 'pointer',
                   ...(active ? { borderColor: '#2563eb', color: '#1d4ed8', background: '#eff6ff', fontWeight: 600 } : {}),
@@ -334,6 +423,26 @@ export function JmeterPerfPanel({
         <div data-t06644="profile-summary" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
           当前档位 {activeProfile.name}：{activeProfile.threads} 线程 · ramp {activeProfile.rampSec}s · 时长 {activeProfile.durationSec}s；默认 {defaultProfile}（{config?.profileSource === 'config' ? 'jmeter-config.yml' : 'PRD 默认值'}）。
         </div>
+        <div data-t06645="ramp-row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)', marginTop: 6 }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            Ramp
+            <input aria-label="爬坡秒数" type="number" min={0} max={600} step={1}
+              value={rampOverride.set ? rampOverride.sec : String(activeProfile.rampSec)}
+              onChange={(e) => setRampOverride({ set: true, sec: e.target.value })}
+              style={{ ...FIELD_QUIET, width: 80 }} />
+            s
+          </label>
+          <span style={{ color: 'var(--text-muted)' }}>默认按档位 {activeProfile.rampSec}s</span>
+          {rampIsOverride && <span data-t06645="ramp-override" style={{ ...PILL, color: '#b45309', borderColor: '#f59e0b' }}>已覆盖配置默认值</span>}
+        </div>
+        {rampWarn && (
+          <div data-t06645="ramp-warning" role="alert" style={{ marginTop: 5, fontSize: 'var(--fs-xs)', color: '#92400e', background: 'var(--warning-bg, #fffbeb)', border: '1px solid var(--warning-border, #f59e0b)', borderRadius: 6, padding: '4px 7px' }}>
+            {rampWarn}（ramp {rampSec}s &gt; 时长 {activeProfile.durationSec}s 的 1/2）
+          </div>
+        )}
+        <div data-t06645="data-quality-policy" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 6 }}>
+          数据有效性：min_output_lines {config?.minOutputLines ?? 10} 条；样本不足自动重跑一次；429 占比 &gt; 0 时结论首行标「限流污染」。
+        </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)', marginTop: 6 }}>
           <span style={PILL}>资源监控 · 基线对比 · 缺陷回写（随后接入开关）</span>
         </div>
@@ -343,12 +452,13 @@ export function JmeterPerfPanel({
       <section aria-label="执行" data-t06641="section-run">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" disabled={startDisabled} title={startTitle}
-            onClick={() => void runSelftest()}
+            onClick={beginStart}
             style={{ ...PILL, padding: '6px 12px', cursor: startDisabled ? 'not-allowed' : 'pointer', color: startDisabled ? 'var(--text-muted)' : 'var(--text)', border: '1px solid var(--border)' }}>
             {selftest.running ? '自检中…' : '开始压测'}
           </button>
           {envReady && env && <span data-t06642="mode" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>生效模式：{env.mode === 'jmeter' ? '原生 JMeter' : 'Python 回放'}</span>}
           {runHint && <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{runHint}</span>}
+          {auditMessage && <span data-t06645="audit-status" role="status" style={{ fontSize: 'var(--fs-xs)', color: auditMessage.includes('失败') || auditMessage.includes('未发起') ? '#b91c1c' : 'var(--text-muted)' }}>{auditMessage}</span>}
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>开始即执行阶段②自检；通过后才允许进入冒烟</span>
         </div>
         {(selftest.error || selftest.result) && (
@@ -379,6 +489,26 @@ export function JmeterPerfPanel({
           实时曲线、控制台与结果四块将在后续任务接入；本阶段完成脚本列表、指纹与阶段②自检。
         </div>
       </section>
+
+      {confirmSandboxOff && (
+        <div data-t06645="sandbox-off-confirm" role="presentation"
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="perf-sandbox-off-title"
+            style={{ width: 'min(440px, 92vw)', background: 'var(--card-bg, #fff)', borderRadius: 10, border: '1px solid #fca5a5', padding: 14, boxShadow: '0 12px 32px rgba(15,23,42,0.28)' }}>
+            <strong id="perf-sandbox-off-title" style={{ display: 'block', color: '#991b1b', fontSize: 'var(--fs-l)' }}>将在目标实例真实写数据</strong>
+            <div style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--text)', lineHeight: 1.6 }}>
+              沙箱已关闭，脚本 <code>{selectedFile?.path ?? '—'}</code> 属于写场景。确认后会先写审计日志，再进入阶段②自检；取消则不发起、不写审计。
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+              <button type="button" onClick={cancelSandboxOff} style={{ ...PILL, cursor: 'pointer' }}>取消</button>
+              <button type="button" onClick={() => void confirmSandboxOffStart()} disabled={auditBusy}
+                style={{ ...PILL, cursor: auditBusy ? 'wait' : 'pointer', borderColor: '#fca5a5', color: '#991b1b', background: '#fef2f2' }}>
+                {auditBusy ? '写审计中…' : '确认并写审计'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <footer style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
         <Settings2 size={12} aria-hidden="true" />

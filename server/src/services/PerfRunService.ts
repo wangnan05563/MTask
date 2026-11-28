@@ -152,12 +152,13 @@ export async function validatePerfRun(body: Record<string, unknown>): Promise<Pe
   const durationSec = intField(body.durationSec, 'durationSec', 1, 3600);
   const defaults = sandboxDefaults();
   const sb = (body.sandbox ?? {}) as Record<string, unknown>;
+  const sandboxEnabled = sb.enabled === undefined ? defaults.enabled : sb.enabled === true;
+  const providedPort = sb.port === undefined ? null : intField(sb.port, 'sandbox.port', 0, 65535);
   const sandbox = {
-    enabled: sb.enabled === undefined ? defaults.enabled : sb.enabled === true,
-    port: sb.port === undefined ? defaults.port : intField(sb.port, 'sandbox.port', 1, 65535),
+    enabled: sandboxEnabled,
+    port: sandboxEnabled ? (providedPort && providedPort > 0 ? providedPort : defaults.port) : 0,
     cwd: typeof sb.cwd === 'string' && sb.cwd.trim() ? sb.cwd.trim() : defaults.cwd,
   };
-  if (!sandbox.enabled) sandbox.port = 0;
   const devPort = portOfSetting('perf.devPort', 3000);
   const prodPort = portOfSetting('perf.prodPort', 8001);
   if (sandbox.enabled && (sandbox.port === devPort || sandbox.port === prodPort)) {
@@ -230,6 +231,42 @@ export function assertPerfConcurrencyAvailable(projectId: string): { active: num
       '不排队避免两个压测同时打满目标；请等待当前 run 结束后再发起');
   }
   return { active, limit };
+}
+
+export interface PerfRunPreview {
+  dryRun: true;
+  auditRequired: boolean;
+  auditWritten: boolean;
+  isWrite: boolean;
+  targetBaseUrl: string;
+  sandbox: { enabled: boolean; port: number; cwd: string };
+  jmx: { path: string; sha256: string };
+  engine: PerfEngineSelection;
+  mode: PerfMode;
+}
+
+/**
+ * T06645（AC-27）：只做发起前校验与「关闭沙箱的写场景」审计，不落 queued run。
+ * 供卡片二次确认使用——执行器尚未接线时不能留下卡死的 queued run。
+ */
+export async function previewPerfRun(body: Record<string, unknown>): Promise<PerfRunPreview> {
+  const v = await validatePerfRun(body);
+  if (v.auditRequired) {
+    writeTestAudit('performance', 'perf.sandbox_off', 'run', `perf-preview-${randomUUID()}`, {
+      projectId: v.input.projectId, scenario: v.input.scenario, target: v.targetBaseUrl, jmxPath: v.jmx.path, preview: true,
+    }, v.input.createdBy ?? 'local', 'user');
+  }
+  return {
+    dryRun: true,
+    auditRequired: v.auditRequired,
+    auditWritten: v.auditRequired,
+    isWrite: v.isWrite,
+    targetBaseUrl: v.targetBaseUrl,
+    sandbox: v.sandbox,
+    jmx: v.jmx,
+    engine: v.engine,
+    mode: v.engine.mode,
+  };
 }
 
 /** 校验通过后落 queued run；执行器由后续阶段机接手。 */
