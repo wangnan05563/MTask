@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { FIELD_XS } from '../ui/primitives'; // PM-302 ① 单源 ui/primitives.ts（取值与整改前逐字段相同）
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api, type Project, type AITool } from '../api/client';
@@ -13,7 +13,7 @@ import { reportStream, useReportStream, type ReportProvenanceView, type ReportAr
 import { ReportConsole } from './ReportConsole';
 import { AiCapabilityCards } from './AiCapabilityCards'; // T06577：AI 分析能力卡区（FR-01）
 import { AiAnalysisToolbar } from './AiAnalysisToolbar'; // T06578：AI Sheet 周期/范围工具条（FR-05）
-import type { AiCapabilityKey } from './aiCapabilities';
+import { AI_CAPABILITIES, type AiCapabilityKey } from './aiCapabilities';
 import { withContextCapacity } from '../utils/modelContext';
 import { AiPlanImportPanel } from './AiPlanImportPanel';
 import { PrdImportPanel } from './PrdImportPanel'; // T00662：从 PRD 导入项目计划
@@ -883,36 +883,78 @@ function ReadyPlansBar({ plans }: { readonly plans: readonly ReadyPlanRow[] }) {
   );
 }
 
-/** T06013：功能卡片标题行——标题在左，视图切换（图标）与全屏按钮依次靠右。 */
-function WorkbenchHeader({ consoleCollapsed, onToggleConsole, cardCount, favoriteCount, cardView, onCardView }: {
+/** T06013：工作台标题行——T06580 起改为两个 Sheet 页签（AI 分析能力 / 功能卡片）+ 右侧视图与全屏控件。 */
+type WorkbenchSheet = 'capabilities' | 'functions';
+
+function WorkbenchHeader({ consoleCollapsed, onToggleConsole, sheet, onSheetChange, capabilityCount, cardCount, favoriteCount, cardView, onCardView }: {
   readonly consoleCollapsed: boolean;
   readonly onToggleConsole: () => void;
+  readonly sheet: WorkbenchSheet;
+  readonly onSheetChange: (sheet: WorkbenchSheet) => void;
+  readonly capabilityCount: number;
   readonly cardCount: number;
   readonly favoriteCount: number;
   readonly cardView: 'all' | 'favorite';
   readonly onCardView: (view: 'all' | 'favorite') => void;
 }) {
+  const tabs: readonly { key: WorkbenchSheet; label: string; count: number; panelId: string; tabId: string }[] = [
+    { key: 'capabilities', label: 'AI 分析能力', count: capabilityCount, panelId: 'workbench-sheet-capabilities', tabId: 'workbench-tab-capabilities' },
+    { key: 'functions', label: '功能卡片', count: cardCount, panelId: 'workbench-sheet-functions', tabId: 'workbench-tab-functions' },
+  ];
   const iconTab = (active: boolean): CSSProperties => ({
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 24,
     borderRadius: 6, border: `1px solid ${active ? 'var(--accent)' : 'transparent'}`,
     background: active ? 'var(--accent-soft)' : 'transparent',
     color: active ? 'var(--accent)' : 'var(--text)', cursor: 'pointer', padding: 0,
   });
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+    if (event.key === 'ArrowLeft') nextIndex = (index + tabs.length - 1) % tabs.length;
+    if (event.key === 'Home') nextIndex = 0;
+    if (event.key === 'End') nextIndex = tabs.length - 1;
+    if (nextIndex == null) return;
+    event.preventDefault();
+    onSheetChange(tabs[nextIndex].key);
+    requestAnimationFrame(() => document.getElementById(tabs[nextIndex].tabId)?.focus());
+  };
   return (
-    <div data-t06009="function-cards-header" style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 0 0', padding: '0 2px 9px', borderBottom: '1px solid var(--border)' }}>
-      <LayoutGrid size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} aria-hidden />
-      <span style={{ fontSize: 'var(--fs-l)', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' }}>功能卡片</span>
-      <span data-t06009="function-card-count" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{cardCount} 项能力</span>
+    <div data-t06580="workbench-sheet-header" style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 0 0', padding: '0 2px 0', borderBottom: '1px solid var(--border)' }}>
+      <div role="tablist" aria-label="工作台页面" style={{ display: 'inline-flex', alignItems: 'stretch', gap: 4, minWidth: 0 }}>
+        {tabs.map((tab, index) => {
+          const selected = sheet === tab.key;
+          return (
+            <button
+              key={tab.key}
+              id={tab.tabId}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={tab.panelId}
+              tabIndex={selected ? 0 : -1}
+              className={`workbench-sheet-tab${selected ? ' is-active' : ''}`}
+              title={`${tab.label}（${tab.count} 项）`}
+              onClick={() => onSheetChange(tab.key)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+            >
+              {tab.key === 'capabilities' ? <Sparkles size={14} aria-hidden="true" /> : <LayoutGrid size={14} aria-hidden="true" />}
+              <span>{tab.label}</span>
+              <span className="workbench-sheet-count">{tab.count} 项</span>
+            </button>
+          );
+        })}
+      </div>
       <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <div role="tablist" aria-label="功能卡片视图" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 2, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)' }}>
-          <button type="button" role="tab" data-t06008="view-all" aria-selected={cardView === 'all'} title={`全量卡片（${cardCount}）`} aria-label={`全量卡片（${cardCount}）`} onClick={() => onCardView('all')} style={iconTab(cardView === 'all')}>
-            <LayoutGrid size={13} />
-          </button>
-          <button type="button" role="tab" data-t06008="view-favorite" aria-selected={cardView === 'favorite'} title={`常用卡片（${favoriteCount}）`} aria-label={`常用卡片（${favoriteCount}）`} onClick={() => onCardView('favorite')} style={iconTab(cardView === 'favorite')}>
-            <Star size={13} />
-          </button>
-        </div>
-        {/* 点击隐藏右侧控制台让本窗格全屏，再点还原；全屏中按钮仍在本窗格内可见，无需额外恢复入口 */}
+        {sheet === 'functions' && (
+          <div role="tablist" aria-label="功能卡片视图" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 2, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)' }}>
+            <button type="button" role="tab" data-t06008="view-all" aria-selected={cardView === 'all'} title={`全量卡片（${cardCount}）`} aria-label={`全量卡片（${cardCount}）`} onClick={() => onCardView('all')} style={iconTab(cardView === 'all')}>
+              <LayoutGrid size={13} />
+            </button>
+            <button type="button" role="tab" data-t06008="view-favorite" aria-selected={cardView === 'favorite'} title={`常用卡片（${favoriteCount}）`} aria-label={`常用卡片（${favoriteCount}）`} onClick={() => onCardView('favorite')} style={iconTab(cardView === 'favorite')}>
+              <Star size={13} />
+            </button>
+          </div>
+        )}
         <button
           type="button"
           onClick={onToggleConsole}
@@ -1249,6 +1291,10 @@ export function ReportPage() {
   const [cardView, setCardView] = usePersistentState<'all' | 'favorite'>('mtask.report.cards.view', 'all');
   const [cardFavorites, setCardFavorites] = usePersistentState<string[]>('mtask.report.cards.favorites', []);
   const [cardOrder, setCardOrder] = usePersistentState<string[]>('mtask.report.cards.order', []);
+  // T06580：工作台两个 Sheet；默认 AI 分析能力，选择值会话级保留
+  const [workbenchSheet, setWorkbenchSheet] = usePersistentState<WorkbenchSheet>('mtask.report.workbench.sheet', 'capabilities');
+  const workbenchHeaderRef = useRef<HTMLDivElement>(null);
+  const sheetScrollRef = useRef<Record<WorkbenchSheet, number>>({ capabilities: 0, functions: 0 });
   // T06577/T06581：能力卡只向控制台递「点击意图」，job 的构造/防重留在 ReportConsole
   const [capabilityTrigger, setCapabilityTrigger] = useState<{ key: AiCapabilityKey; nonce: number } | null>(null);
   const [draggingCardKey, setDraggingCardKey] = useState<string | null>(null);
@@ -1745,6 +1791,20 @@ export function ReportPage() {
   /** T02165：范围摘要（全部项目 / 单项目名 / 「A + B 等 N 个项目」），生成按钮与 AI 控制台回显共用 */
   const scopeLabel = scopeSummary(projectIds.map((id) => projects.find((p) => p.id === id)?.name ?? id));
 
+  /** T06580/T06593：切换 Sheet 前记录相对页头的滚动偏移，切回时恢复（控制台在面板外，不重建） */
+  const changeWorkbenchSheet = (next: WorkbenchSheet) => {
+    if (next === workbenchSheet) return;
+    const headerTop = workbenchHeaderRef.current?.getBoundingClientRect().top ?? 0;
+    sheetScrollRef.current[workbenchSheet] = Math.max(0, -headerTop);
+    setWorkbenchSheet(next);
+    requestAnimationFrame(() => {
+      const nextTop = workbenchHeaderRef.current?.getBoundingClientRect().top ?? 0;
+      const viewportTop = window.scrollY + nextTop;
+      const desired = Math.min(sheetScrollRef.current[next], document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo({ top: Math.max(0, viewportTop + desired), behavior: 'auto' });
+    });
+  };
+
   return (
     <section>
       {/* T06015：卡片操作按钮默认隐藏，hover/focus 时显现；触屏设备常显，避免无法操作。 */}
@@ -1757,156 +1817,174 @@ export function ReportPage() {
           收起文档区后左侧主区隐藏，控制台 flex 自动占满整行，实现全屏浏览 AI 洞察 */}
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0, display: splitCollapsed ? 'none' : 'block' }}>
+      <div ref={workbenchHeaderRef} data-t06580="sheet-header-anchor">
       <WorkbenchHeader
         consoleCollapsed={consoleCollapsed}
         onToggleConsole={() => setConsoleCollapsed((v) => !v)}
+        sheet={workbenchSheet}
+        onSheetChange={changeWorkbenchSheet}
+        capabilityCount={AI_CAPABILITIES.length + 2}
         cardCount={reportCards.length}
         favoriteCount={favoriteCount}
         cardView={effectiveCardView}
         onCardView={setCardView}
       />
-
-      {/* T06578（FR-05）：周期/范围工具条固定在 AI Sheet 顶部，周期类卡徽标与 job 参数共用同一状态 */}
-      <AiAnalysisToolbar
-        period={period}
-        onPeriodChange={setPeriod}
-        format={format}
-        onFormatChange={setFormat}
-        projects={projects}
-        projectIds={projectIds}
-        onProjectIdsChange={setProjectIds}
-        scopeLabel={scopeLabel}
-        projectHint={<ProjectListHint view={projectList} />}
-      />
-
-      {/* T06577（FR-01）：AI 分析能力卡区——7 张卡按固定分组与断点布局展示 */}
-      <AiCapabilityCards
-        period={period}
-        scopeLabel={scopeLabel}
-        disabled={aiDown}
-        reportCards={{
-          offline: {
-            label: offlineReportLabel,
-            subtitle: `基于本周期任务数据生成${periodLabel}`,
-            active: showOffline,
-            onClick: () => { openOfflineTiming(); togglePanel('offline'); },
-          },
-          aiLive: {
-            label: aiReportLabel,
-            subtitle: `调用 AI 生成完整${periodLabel}正文`,
-            active: showAiLive,
-            disabled: aiDown,
-            onClick: () => { openAiReportTiming(); togglePanel('aiLive'); },
-          },
-        }}
-        onRun={(key) => setCapabilityTrigger({ key, nonce: Date.now() })}
-      />
+      </div>
 
       {/* T01058-FR1.3：「现在做这个」就绪任务推荐条——deps 前置均完成的执行行（有就绪项时置顶展示，点击定位任务） */}
       {projectId && <ReadyPlansBar plans={readyPlans} />}
 
-      {/* T03176（D-14）：AI 不可用只提示一次（而非每张卡重复一遍），卡片本身保留可见但禁用 */}
-      {aiDown && readiness && <AiUnavailableHint r={readiness} style={{ margin: '14px 0 0' }} />}
+      {/* T06580（FR-01A）：两个 Sheet 始终保持挂载，只切换 hidden；任务/周期/展开状态不重建 */}
+      <div
+        id="workbench-sheet-capabilities"
+        role="tabpanel"
+        aria-labelledby="workbench-tab-capabilities"
+        className="workbench-sheet-panel"
+        hidden={workbenchSheet !== 'capabilities'}
+      >
+        {/* T03176（D-14）：AI 不可用只提示一次（而非每张卡重复一遍），卡片本身保留可见但禁用 */}
+        {aiDown && readiness && <AiUnavailableHint r={readiness} style={{ margin: '14px 0 0' }} />}
 
-      {/* T00621：AI 能力入口五卡片同行（统一风格：图标 + 标题 + 描述 + 底部展开提示；S3776 数据驱动抽取） */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, margin: '14px 0 0' }}>
-        {visibleReportCards.map((c) => {
-          const st = cardStatus(c.key);
-          const cardDown = Boolean(c.needsAi) && aiDown;
-          return (
-            <div
-              key={c.key}
-              data-t06008="function-card-shell"
-              onDragOver={(e) => overCard(e, c.key)}
-              onDrop={(e) => dropCard(e, c.key)}
-              style={{
-                position: 'relative', borderRadius: 10,
-                opacity: draggingCardKey === c.key ? 0.45 : 1,
-                transition: 'opacity .15s ease',
-              }}
-            >
-              {dragOverCardKey === c.key && draggingCardKey !== c.key && (
-                <div style={{ position: 'absolute', inset: 0, border: '2px dashed var(--accent)', borderRadius: 10, background: 'var(--accent-soft)', opacity: 0.55, pointerEvents: 'none', zIndex: 2 }} />
-              )}
-              <ReportCard
-                icon={c.icon}
-                title={c.title}
-                hint={cardDown ? aiBlockedTitle(readiness, c.hint) : c.hint}
-                aria={c.aria}
-                open={c.open}
-                action={c.action}
-                onReset={c.onReset}
-                blocked={cardDown}
-                blockedVisual={c.blockedVisual}
-                favorite={cardFavorites.includes(c.key)}
-                onToggleFavorite={() => toggleCardFavorite(c.key)}
-                onCardDragStart={(e) => startCardDrag(e, c.key)}
-                onCardDragEnd={endCardDrag}
-                onBlocked={() => flash(`「${c.title}」暂不可用：${readiness?.reason ?? 'AI 未就绪'}——点击上方「去模型管理」配置后重试`)}
-                glow={st.status === 'running'} /* T01068-FR4.4：运行中卡片光晕呼吸 */
-                onOpen={c.onOpen}
-                onToggle={c.onToggle}
-                statusNode={<RunStatusBadge status={st.status} startedAt={st.startedAt} finalElapsed={st.finalElapsed} size={12} showLabel={false} />}
-              />
-            </div>
-          );
-        })}
-        {visibleReportCards.length === 0 && (
-          <div data-t06008="favorites-empty" style={{ gridColumn: '1 / -1', padding: '24px 16px', border: '1px dashed var(--border-strong)', borderRadius: 10, background: 'var(--card-bg)', textAlign: 'center' }}>
-            <Star size={20} style={{ color: 'var(--text-muted)' }} />
-            <div style={{ marginTop: 8, fontSize: 'var(--fs-m)', fontWeight: 600, color: 'var(--text)' }}>常用卡片为空</div>
-            <div style={{ marginTop: 4, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>切到「全量卡片」，点击卡片右上角星标即可固定到这里；再次点击星标可取消。</div>
-          </div>
-        )}
+        {/* T06578（FR-05）：周期/范围工具条固定在 AI Sheet 顶部，周期类卡徽标与 job 参数共用同一状态 */}
+        <AiAnalysisToolbar
+          period={period}
+          onPeriodChange={setPeriod}
+          format={format}
+          onFormatChange={setFormat}
+          projects={projects}
+          projectIds={projectIds}
+          onProjectIdsChange={setProjectIds}
+          scopeLabel={scopeLabel}
+          projectHint={<ProjectListHint view={projectList} />}
+        />
+
+        {/* T06577（FR-01）：AI 分析能力卡区——7 张卡按固定分组与断点布局展示 */}
+        <AiCapabilityCards
+          period={period}
+          scopeLabel={scopeLabel}
+          disabled={aiDown}
+          reportCards={{
+            offline: {
+              label: offlineReportLabel,
+              subtitle: `基于本周期任务数据生成${periodLabel}`,
+              active: showOffline,
+              onClick: () => { openOfflineTiming(); togglePanel('offline'); },
+            },
+            aiLive: {
+              label: aiReportLabel,
+              subtitle: `调用 AI 生成完整${periodLabel}正文`,
+              active: showAiLive,
+              disabled: aiDown,
+              onClick: () => { openAiReportTiming(); togglePanel('aiLive'); },
+            },
+          }}
+          onRun={(key) => setCapabilityTrigger({ key, nonce: Date.now() })}
+        />
+
+        {/* T00621：周报生成工作面板区——由 AI Sheet 的两张周报卡展开（互斥，默认收起） */}
+        <div style={{ display: 'flex', gap: 16, margin: '12px 0', flexWrap: 'wrap' }}>
+          {showOffline && (
+            <OfflineWorkPanel label={offlineReportLabel} templates={templates} templateId={templateId}
+              onTemplateChange={setTemplateId} format={format} periodLabel={periodLabel} scopeLabel={scopeLabel} busy={busy}
+              onRequestUpload={() => fileRef.current?.click()} onRemoveTemplate={(id, name) => { void removeTemplate(id, name); }}
+              onGenerate={() => { void generate(); }} onClose={() => setShowOffline(false)} />
+          )}
+          {showAiLive && (
+            <AiLiveWorkPanel label={aiReportLabel} format={format} periodLabel={periodLabel}
+              aiStreaming={aiStreaming} aiDown={aiDown} aiPreflighting={aiPreflighting} readiness={readiness}
+              aiEstimate={aiEstimate} aiResult={aiResult} aiAttemptFailed={aiAttemptFailed} lastArtifact={lastArtifact}
+              summaryView={summaryInboxView} summaryChecked={summaryToInbox} onSummaryChange={changeSummaryInbox}
+              usageRevision={usageRevision} onClose={() => setShowAiLive(false)}
+              onPreflight={() => { void aiPreflight(); }} onGenerate={() => { void aiGenerate(); }}
+              onCancelEstimate={() => setAiEstimate(null)} onDownload={aiDownload} />
+          )}
+        </div>
+
+        <div style={{ marginTop: 12, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+          说明：报表按本周期内更新过的任务（未归档）聚合，包含各项目汇总与任务明细；选用 Word 模板时以 {`{period}`}、{`{periodLabel}`}、{`{startDate}`}、{`{endDate}`}、{`{projects}`}、{`{tasks}`} 占位符渲染。模板导入入口在「{offlineReportLabel}」工作面板内（仅支持 .xlsx / .docx，≤10MB）。
+        </div>
       </div>
 
-      <ReportWorkPanels aiToolId={activeToolId} projectId={projectId} projectIds={projectIds} onProjectIdsChange={setProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
-        showKickoffPpt={showKickoffPpt} closeKickoffPpt={closeKickoffPpt} openCard={openCard}
-        showSummaryPpt={showSummaryPpt} closeSummaryPpt={() => setShowSummaryPpt(false)}
-        showReviewLecture={showReviewLecture} closeReviewLecture={() => setShowReviewLecture(false)}
-        showGitExtract={showGitExtract} closeGitExtract={() => setShowGitExtract(false)}
-        gitScope={gitScope} onGitScopeChange={setGitScope} onGitEnvDown={setGitEnvDown} onFlash={flash}
-        showSonarScan={showSonarScan} closeSonarScan={() => setShowSonarScan(false)} onSonarEnvDown={setSonarEnvDown}
-        showPrdGen={showPrdGen} closePrdGen={closePrdGen} prdGenSaved={prdGenSaved}
-        showTcGen={showTcGen} closeTcGen={closeTcGen} tcImported={tcImported}
-        showPrdImport={showPrdImport} closePrdImport={closePrdImport} prdImportSaved={prdImportSaved}
-        showAiImport={showAiImport} closeAiImport={closeAiImport} aiImportSaved={aiImportSaved}
-        prdImportKey={prdRemountKey} />
+      <div
+        id="workbench-sheet-functions"
+        role="tabpanel"
+        aria-labelledby="workbench-tab-functions"
+        className="workbench-sheet-panel"
+        hidden={workbenchSheet !== 'functions'}
+      >
+        {/* T00621：功能入口九卡片同行（统一风格：图标 + 标题 + 描述 + 底部展开提示；S3776 数据驱动抽取） */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, margin: '14px 0 0' }}>
+          {visibleReportCards.map((c) => {
+            const st = cardStatus(c.key);
+            const cardDown = Boolean(c.needsAi) && aiDown;
+            return (
+              <div
+                key={c.key}
+                data-t06008="function-card-shell"
+                onDragOver={(e) => overCard(e, c.key)}
+                onDrop={(e) => dropCard(e, c.key)}
+                style={{
+                  position: 'relative', borderRadius: 10,
+                  opacity: draggingCardKey === c.key ? 0.45 : 1,
+                  transition: 'opacity .15s ease',
+                }}
+              >
+                {dragOverCardKey === c.key && draggingCardKey !== c.key && (
+                  <div style={{ position: 'absolute', inset: 0, border: '2px dashed var(--accent)', borderRadius: 10, background: 'var(--accent-soft)', opacity: 0.55, pointerEvents: 'none', zIndex: 2 }} />
+                )}
+                <ReportCard
+                  icon={c.icon}
+                  title={c.title}
+                  hint={cardDown ? aiBlockedTitle(readiness, c.hint) : c.hint}
+                  aria={c.aria}
+                  open={c.open}
+                  action={c.action}
+                  onReset={c.onReset}
+                  blocked={cardDown}
+                  blockedVisual={c.blockedVisual}
+                  favorite={cardFavorites.includes(c.key)}
+                  onToggleFavorite={() => toggleCardFavorite(c.key)}
+                  onCardDragStart={(e) => startCardDrag(e, c.key)}
+                  onCardDragEnd={endCardDrag}
+                  onBlocked={() => flash(`「${c.title}」暂不可用：${readiness?.reason ?? 'AI 未就绪'}——点击上方「去模型管理」配置后重试`)}
+                  glow={st.status === 'running'} /* T01068-FR4.4：运行中卡片光晕呼吸 */
+                  onOpen={c.onOpen}
+                  onToggle={c.onToggle}
+                  statusNode={<RunStatusBadge status={st.status} startedAt={st.startedAt} finalElapsed={st.finalElapsed} size={12} showLabel={false} />}
+                />
+              </div>
+            );
+          })}
+          {visibleReportCards.length === 0 && (
+            <div data-t06008="favorites-empty" style={{ gridColumn: '1 / -1', padding: '24px 16px', border: '1px dashed var(--border-strong)', borderRadius: 10, background: 'var(--card-bg)', textAlign: 'center' }}>
+              <Star size={20} style={{ color: 'var(--text-muted)' }} />
+              <div style={{ marginTop: 8, fontSize: 'var(--fs-m)', fontWeight: 600, color: 'var(--text)' }}>常用卡片为空</div>
+              <div style={{ marginTop: 4, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>切到「全量卡片」，点击卡片右上角星标即可固定到这里；再次点击星标可取消。</div>
+            </div>
+          )}
+        </div>
+
+        <ReportWorkPanels aiToolId={activeToolId} projectId={projectId} projectIds={projectIds} onProjectIdsChange={setProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
+          showKickoffPpt={showKickoffPpt} closeKickoffPpt={closeKickoffPpt} openCard={openCard}
+          showSummaryPpt={showSummaryPpt} closeSummaryPpt={() => setShowSummaryPpt(false)}
+          showReviewLecture={showReviewLecture} closeReviewLecture={() => setShowReviewLecture(false)}
+          showGitExtract={showGitExtract} closeGitExtract={() => setShowGitExtract(false)}
+          gitScope={gitScope} onGitScopeChange={setGitScope} onGitEnvDown={setGitEnvDown} onFlash={flash}
+          showSonarScan={showSonarScan} closeSonarScan={() => setShowSonarScan(false)} onSonarEnvDown={setSonarEnvDown}
+          showPrdGen={showPrdGen} closePrdGen={closePrdGen} prdGenSaved={prdGenSaved}
+          showTcGen={showTcGen} closeTcGen={closeTcGen} tcImported={tcImported}
+          showPrdImport={showPrdImport} closePrdImport={closePrdImport} prdImportSaved={prdImportSaved}
+          showAiImport={showAiImport} closeAiImport={closeAiImport} aiImportSaved={aiImportSaved}
+          prdImportKey={prdRemountKey} />
+      </div>
 
       {/* T00908：「已上传 PRD 文档」弹层——选择文档即关联到计划导入流程 */}
       <PrdDocsPopup open={prdDocsOpen} projectId={projectId} onAssociate={associatePrdDoc} onClose={() => setPrdDocsOpen(false)} />
-
-      {/* T06578：原「公共配置」块已上移为 AI Sheet 顶部工具条（周期/格式/范围），此处不再重复选择器 */}
-      {/* T00621：工作面板区——由上方三卡片点击展开（互斥，默认收起保持页面简洁） */}
-      <div style={{ display: 'flex', gap: 16, margin: '12px 0', flexWrap: 'wrap' }}>
-        {/* 离线报表生成工作面板：本地聚合 + 模板管理（模板列表/导入整合于此） */}
-        {showOffline && (
-          <OfflineWorkPanel label={offlineReportLabel} templates={templates} templateId={templateId}
-            onTemplateChange={setTemplateId} format={format} periodLabel={periodLabel} scopeLabel={scopeLabel} busy={busy}
-            onRequestUpload={() => fileRef.current?.click()} onRemoveTemplate={(id, name) => { void removeTemplate(id, name); }}
-            onGenerate={() => { void generate(); }} onClose={() => setShowOffline(false)} />
-        )}
-
-        {/* AI 报表生成工作面板：AI 洞察 + 内置技能说明（技能依据整合于此） */}
-        {showAiLive && (
-          <AiLiveWorkPanel label={aiReportLabel} format={format} periodLabel={periodLabel}
-            aiStreaming={aiStreaming} aiDown={aiDown} aiPreflighting={aiPreflighting} readiness={readiness}
-            aiEstimate={aiEstimate} aiResult={aiResult} aiAttemptFailed={aiAttemptFailed} lastArtifact={lastArtifact}
-            summaryView={summaryInboxView} summaryChecked={summaryToInbox} onSummaryChange={changeSummaryInbox}
-            usageRevision={usageRevision} onClose={() => setShowAiLive(false)}
-            onPreflight={() => { void aiPreflight(); }} onGenerate={() => { void aiGenerate(); }}
-            onCancelEstimate={() => setAiEstimate(null)} onDownload={aiDownload} />
-        )}
-      </div>
 
       <NoticeToast notice={notice} onDismiss={dismissNotice} />
 
       {/* T00621：原「内置技能」「模板管理」独立区块已整合进各自工作面板（AI 周报面板=内置技能；离线周报面板=模板管理），此处仅保留隐藏的上传入口与占位符说明 */}
       <input ref={fileRef} type="file" accept=".xlsx,.docx" aria-label="上传 Word 模板文件（.xlsx / .docx）" style={FILE_INPUT_SR_ONLY} onChange={(e) => void onUpload(e)} />
-
-      <div style={{ marginTop: 12, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-        说明：报表按本周期内更新过的任务（未归档）聚合，包含各项目汇总与任务明细；选用 Word 模板时以 {`{period}`}、{`{periodLabel}`}、{`{startDate}`}、{`{endDate}`}、{`{projects}`}、{`{tasks}`} 占位符渲染。模板导入入口在「{offlineReportLabel}」工作面板内（仅支持 .xlsx / .docx，≤10MB）。
-      </div>
         </div>
         <aside style={consoleAsideStyle(consoleCollapsed, splitCollapsed)}>
           <ReportConsole tools={aiTools} toolId={aiToolId} onToolIdChange={setAiToolId} onToolContextChange={(id, capacity) => void changeAiToolContext(id, capacity)} period={period} projectIds={projectIds} scopeLabel={scopeLabel} streaming={aiStreaming} logs={aiLogs} streamText={aiStreamText}

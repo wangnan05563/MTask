@@ -1,4 +1,67 @@
 /* T06577：AI 分析能力卡区（FR-01 / FR-10）——结构走 DOM，断点与焦点态集中在此 */
+/* T06580：工作台 Sheet 页签——固定两个页签，选中态下划线，未选中 tabindex=-1 由组件维护 */
+.workbench-sheet-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--text-muted);
+  background: transparent;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.workbench-sheet-tab:hover {
+  color: var(--text);
+  background: var(--surface-2, var(--surface));
+}
+
+.workbench-sheet-tab.is-active {
+  color: var(--accent);
+  background: var(--accent-soft, rgba(9, 105, 218, .10));
+  font-weight: 650;
+}
+
+.workbench-sheet-tab.is-active::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  bottom: -1px;
+  left: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.workbench-sheet-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.workbench-sheet-count {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: var(--card-bg);
+  font-size: 10px;
+  line-height: 17px;
+}
+
+.workbench-sheet-tab.is-active .workbench-sheet-count {
+  border-color: #bfdbfe;
+  color: var(--accent);
+}
+
+.workbench-sheet-panel[hidden] {
+  display: none;
+}
+
 .ai-analysis-toolbar {
   display: flex;
   align-items: center;
