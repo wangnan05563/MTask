@@ -33,6 +33,8 @@ export interface AiCapabilityCardsProps {
   readonly scopeLabel?: string;
   /** 无可用 AI 工具时 7 张卡整体禁用 */
   readonly disabled?: boolean;
+  /** T06588（FR-08）：AI 不可用原因原文；非空时卡区顶部展示原因条并整体禁用 */
+  readonly unavailableReason?: string;
   /** 周报生成 2 卡：由页面注入动态标题/展开状态/原行为 */
   readonly reportCards?: AiReportCardSet;
   /** T06586（FR-03）：控制台任务快照，用于派生五态；卡区不另发轮询 */
@@ -164,7 +166,9 @@ function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
  * 7 张能力卡按「报告洞察 5 / 数据治理 1 / 自由提问 1」固定顺序渲染；
  * 布局由 CSS 断点控制（≥1281 三列、801-1280 两列、≤800 单列，最小宽 220px）。
  */
-export function AiCapabilityCards({ period, scopeLabel, disabled = false, reportCards, snapshot, onRun }: AiCapabilityCardsProps) {
+export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavailableReason = '', reportCards, snapshot, onRun }: AiCapabilityCardsProps) {
+  // T06588（FR-08）：AI 不可用时 7 张分析卡整体禁用；离线周报卡不在此列，保持可用。
+  const cardsDisabled = disabled || Boolean(unavailableReason);
   // T06586（FR-03）：只在存在运行中任务时启动 1s ticker，避免空转；完成态相对时间也随 ticker 更新。
   const hasBusy = snapshot?.tasks.some((task) => task.status === 'busy') ?? false;
   const [now, setNow] = useState(() => Date.now());
@@ -200,6 +204,12 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, report
           <Info size={13} className="ai-cap-help" aria-hidden="true" />
         </span>
       </div>
+      {unavailableReason && (
+        <div className="ai-cap-unavailable" role="alert" data-t06588="unavailable-reason">
+          <AlertTriangle size={13} aria-hidden="true" />
+          <span>{unavailableReason}</span>
+        </div>
+      )}
       {reportCards && <ReportShortcutGroup cards={reportCards} />}
       {AI_CAPABILITY_GROUPS.map((group) => {
         const items = AI_CAPABILITIES.filter((capability) => capability.group === group.key);
@@ -217,7 +227,7 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, report
                   capability={capability}
                   period={period}
                   scopeLabel={scopeLabel}
-                  disabled={disabled}
+                  disabled={cardsDisabled}
                   onRun={onRun}
                   state={deriveCapabilityState(snapshot?.tasks ?? [], capability.key, snapshot?.cleanConfirmTaskId)}
                   now={now}

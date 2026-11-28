@@ -1336,6 +1336,8 @@ export function ReportPage() {
   // 不可用时本页 8 张 AI 卡仍可见但禁用，页面顶部给一次原因 + 「去模型管理」修复动作。
   const readiness = useAiReadiness();
   const aiDown = aiBlocked(readiness);
+  // T06588（FR-08）：卡区与控制台共用同一条不可用原因原文
+  const aiUnavailableReason = aiDown ? (readiness?.reason ?? '') : '';
   // 显式选中/持久化的工具优先（控制台选择器仍在），仅在为空时落到诊断给出的可用工具，
   // 避免与用户选择打架；loadAiTools 已排除停用工具，故 aiToolId 不会指向停用项。
   const activeToolId = aiToolId || readiness?.toolId || '';
@@ -1867,6 +1869,7 @@ export function ReportPage() {
           period={period}
           scopeLabel={scopeLabel}
           disabled={aiDown}
+          unavailableReason={aiUnavailableReason}
           snapshot={consoleSnapshot}
           reportCards={{
             offline: {
@@ -1995,7 +1998,7 @@ export function ReportPage() {
           <ReportConsole tools={aiTools} toolId={aiToolId} onToolIdChange={setAiToolId} onToolContextChange={(id, capacity) => void changeAiToolContext(id, capacity)} period={period} projectIds={projectIds} scopeLabel={scopeLabel} streaming={aiStreaming} logs={aiLogs} streamText={aiStreamText}
             trigger={capabilityTrigger}
             onSnapshot={setConsoleSnapshot}
-            unavailableReason={aiDown ? (readiness?.reason ?? '') : ''}
+            unavailableReason={aiUnavailableReason}
             onCollapse={() => setSplitCollapsed((v) => !v)} collapsed={splitCollapsed} />
         </aside>
       </div>
