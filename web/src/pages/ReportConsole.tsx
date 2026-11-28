@@ -1376,6 +1376,8 @@ export function ReportConsole({
   }
 
   /**
+   * T06597（AC-20）：合并/归档仍调用既有 `/ai/clean-tasks`，勾选与合并策略保持 T00652 原实现；
+   * 本页只承载清洗结果的展示、确认与焦点管理，不在前端复制或改写后端清洗逻辑。
    * T00652：提交数据清洗——按勾选分组调用 /ai/clean-tasks 合并并归档。
    * 后端写入走 TaskService.update（合并内容）+ ArchiveService.archive（归档，可还原），前端仅展示结果计数。
    */
