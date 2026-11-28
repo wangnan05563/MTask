@@ -30,6 +30,7 @@ import { MetricSnapshotService } from './services/MetricSnapshotService'; // T03
 import { WebhookService } from './services/WebhookService'; // T03196：PM-401 Webhook 投递/重试定时器
 import { maybeOrganizeMemories } from './services/MemoryMaintenanceService'; // T04150（MEM-307/F9）：记忆月度整理
 import { sweepPerfReportRetention } from './services/PerfArchiveService'; // T06655：性能报告 7 天保留到期清理
+import { startJenkinsReconciler } from './services/jenkins/reconcile'; // T06684：Jenkins 孤儿 Job 定时对账
 
 const PORT = Number(process.env.MTask_PORT ?? 39876);
 const HOST = '127.0.0.1';
@@ -366,6 +367,11 @@ const startupQueue: Array<{ name: string; run: () => void }> = [
       const r = sweepPerfReportRetention();
       if (r.deletedFiles > 0) console.log(`[perf] purged report retention: ${r.deletedFiles} file(s) removed, ${r.kept} kept`);
     },
+  },
+  {
+    // T06684：Jenkins 孤儿 Job 对账（仅在配置健康时联网；404 只标 unknown，不删历史）
+    name: 'jenkins-reconcile',
+    run: () => startJenkinsReconciler(),
   },
 ];
 
