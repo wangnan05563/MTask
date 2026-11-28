@@ -35,6 +35,9 @@ export interface PerfStageRunRow {
   stage_idx: number;
   gate_result: string | null;
   created_at: string;
+  /** T06651：中止文案只在真正拉起过沙箱时声明回收。 */
+  sandbox_enabled: number;
+  sandbox_port: number | null;
 }
 
 export interface PerfStageOutcome {
@@ -81,8 +84,16 @@ export function perfStageIndex(stage: string): number {
 
 export function getPerfStageRun(runId: string): PerfStageRunRow | null {
   return (getDb().prepare(
-    `SELECT id, project_id, mode, scenario, status, stage, stage_idx, gate_result, created_at FROM perf_runs WHERE id = ? AND deleted_at IS NULL`,
+    `SELECT id, project_id, mode, scenario, status, stage, stage_idx, gate_result, created_at, sandbox_enabled, sandbox_port
+     FROM perf_runs WHERE id = ? AND deleted_at IS NULL`,
   ).get(runId) as PerfStageRunRow | undefined) ?? null;
+}
+
+/** T06651：沙箱是否真正进入过（stage_idx>=2 且不是 sandbox 阶段失败）。 */
+export function perfSandboxStarted(run: Pick<PerfStageRunRow, 'sandbox_enabled' | 'stage_idx' | 'status' | 'stage'>): boolean {
+  if (!run.sandbox_enabled) return false;
+  if (run.status === 'failed' && run.stage === 'sandbox') return false;
+  return run.stage_idx >= 2;
 }
 
 function emitStage(runId: string, stage: PerfStageKey, idx: number, status: 'running', startedAt: string, detail = '', elapsedMs = 0): void {
@@ -124,6 +135,9 @@ export interface PerfFinalizeInput {
   errorHint?: string;
   errorStage?: string;
   detail?: string;
+  /** T06651：中止确认后由执行器显式传入；未传时前端不得声称“已回收”。 */
+  processReclaimed?: boolean;
+  processPids?: number[];
 }
 
 export function finalizePerfRun(runId: string, input: PerfFinalizeInput): PerfRunStatus {
@@ -139,8 +153,19 @@ export function finalizePerfRun(runId: string, input: PerfFinalizeInput): PerfRu
       failed ? (input.errorHint ?? perfErrorHint(input.errorCode)) : null,
       failed ? (input.errorStage ?? run.stage) : null,
       runId);
+  if (input.status === 'aborted') {
+    getDb().prepare(`UPDATE perf_runs SET abort_confirmed_at = COALESCE(abort_confirmed_at, ?),
+      abort_process_reclaimed = ?, abort_process_pids = ? WHERE id = ?`)
+      .run(now, input.processReclaimed === true ? 1 : 0, JSON.stringify(input.processPids ?? []), runId);
+  }
   stopPerfMetricStream(runId);
-  const base = { feature: 'perf', runId, status: input.status, gateResult: input.gateResult ?? null, finishedAt: now, detail: input.detail ?? '' };
+  const sandboxStarted = perfSandboxStarted(run);
+  const base = {
+    feature: 'perf', runId, status: input.status, gateResult: input.gateResult ?? null, finishedAt: now,
+    detail: input.detail ?? '', sandboxStarted, sandboxPort: run.sandbox_port ?? null,
+    processReclaimed: input.processReclaimed === true,
+    processPids: input.processPids ?? [],
+  };
   if (input.status === 'aborted') emitPerfEvent(runId, 'perf.aborted', base);
   else if (failed) emitPerfEvent(runId, 'perf.error', {
     ...base,

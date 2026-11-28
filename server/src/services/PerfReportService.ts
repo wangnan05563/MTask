@@ -118,6 +118,14 @@ export interface PerfFailureView {
   severity: 'error' | 'warn';
 }
 
+export interface PerfAbortView {
+  requestedAt: string | null;
+  confirmedAt: string | null;
+  sandboxStarted: boolean;
+  processReclaimed: boolean;
+  processPids: number[];
+}
+
 export interface PerfConclusionView {
   mode: string;
   modeLabel: string;
@@ -138,6 +146,8 @@ export interface PerfRunResultView {
   run: PerfRunOverview;
   /** T06650：失败轮次的错误码 + 可执行提示；非失败轮次为 null。 */
   failure: PerfFailureView | null;
+  /** T06651：中止请求/确认与定向回收证据。 */
+  abort: PerfAbortView;
   gate: PerfGateResult;
   overview: {
     samples: number;
@@ -171,6 +181,7 @@ export class PerfReportError extends Error {
 interface RunRow {
   id: string; project_id: string; task_id: string | null; linked_task_id: string | null;
   mode: string; scenario: string; target_base_url: string; jmx_path: string; jmx_sha256: string;
+  sandbox_enabled: number; sandbox_port: number | null;
   threads: number; ramp_sec: number; duration_sec: number; status: string; stage: string; stage_idx: number;
   started_at: string | null; finished_at: string | null; samples: number | null;
   err_rate_assert: number | null; err_rate_http: number | null; err_rate_defect: number | null;
@@ -178,6 +189,8 @@ interface RunRow {
   avg_ms: number | null; tps_avg: number | null; gate_result: string | null; baseline_run_id: string | null;
   /** T06650：失败信息列（旧库由 ensurePerfSchema 自动补）。 */
   error_code: string | null; error_message: string | null; error_hint: string | null; error_stage: string | null;
+  abort_requested_at: string | null; abort_confirmed_at: string | null;
+  abort_process_reclaimed: number | null; abort_process_pids: string | null;
   gate_err_pct: number | null; gate_p95_ms: number | null;
   comparable: number | null; report_path: string | null; sample_path: string | null; resource_csv: string | null;
   config_snapshot: string; created_at: string;
@@ -348,6 +361,22 @@ function failureOf(run: RunRow): PerfFailureView | null {
   };
 }
 
+function abortViewOf(run: RunRow): PerfAbortView {
+  let pids: number[] = [];
+  try {
+    const parsed = run.abort_process_pids ? JSON.parse(run.abort_process_pids) as unknown : [];
+    if (Array.isArray(parsed)) pids = parsed.filter((p): p is number => typeof p === 'number' && Number.isInteger(p) && p > 0);
+  } catch { pids = []; }
+  const sandboxStarted = Boolean(run.sandbox_enabled) && Number(run.stage_idx) >= 2 && !(run.status === 'failed' && run.stage === 'sandbox');
+  return {
+    requestedAt: run.abort_requested_at ?? null,
+    confirmedAt: run.abort_confirmed_at ?? null,
+    sandboxStarted,
+    processReclaimed: run.abort_process_reclaimed === 1,
+    processPids: pids,
+  };
+}
+
 export function buildResultView(runId: string): PerfRunResultView {
   const db = getDb();
   const run = db.prepare(`SELECT * FROM perf_runs WHERE id = ? AND deleted_at IS NULL`).get(runId) as RunRow | undefined;
@@ -402,6 +431,7 @@ export function buildResultView(runId: string): PerfRunResultView {
   const configHash = createHash('sha256').update(run.config_snapshot ?? '{}').digest('hex').slice(0, 12);
   const reportLocation = displayReportPath(run.project_id, run.report_path ?? null);
   const failure = failureOf(run);
+  const abort = abortViewOf(run);
   const downloadAllowed = !['failed', 'aborted'].includes(run.status);
   const downloadBlockedReason = downloadAllowed
     ? ''
@@ -439,6 +469,7 @@ export function buildResultView(runId: string): PerfRunResultView {
       reportPath: reportLocation.absolute, samplePath: run.sample_path, resourceCsv: run.resource_csv, createdAt: run.created_at,
     },
     failure,
+    abort,
     gate,
     overview: {
       samples: Number(run.samples ?? 0),

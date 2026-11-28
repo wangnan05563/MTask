@@ -403,6 +403,38 @@ export interface PerfFailureView {
   severity: 'error' | 'warn';
 }
 
+/** T06651（FR-4.4 / FR-4.5）：进行中 run 与中止回执。 */
+export interface PerfRunningRunView {
+  runId: string;
+  projectId: string;
+  status: string;
+  stage: string;
+  stageIdx: number;
+  sandboxStarted: boolean;
+  sandboxPort: number | null;
+  abortRequestedAt: string | null;
+}
+
+export interface PerfStopReceipt {
+  runId: string;
+  requested: boolean;
+  alreadyFinished: boolean;
+  status: string;
+  stage: string;
+  sandboxStarted: boolean;
+  sandboxPort: number | null;
+  abortRequestedAt: string | null;
+  message: string;
+}
+
+export interface PerfAbortView {
+  requestedAt: string | null;
+  confirmedAt: string | null;
+  sandboxStarted: boolean;
+  processReclaimed: boolean;
+  processPids: number[];
+}
+
 export interface PerfRunResultView {
   run: {
     id: string; scenario: string; mode: string; targetBaseUrl: string; jmxPath: string; jmxSha256: string;
@@ -412,6 +444,7 @@ export interface PerfRunResultView {
     gateResult: string;
   };
   failure: PerfFailureView | null;
+  abort: PerfAbortView;
   gate: PerfGateResult;
   overview: {
     samples: number; errRateAssertPct: number; errRateHttpPct: number; errRateDefectPct: number; rateLimitPct: number;

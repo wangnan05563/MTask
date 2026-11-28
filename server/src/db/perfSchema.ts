@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS perf_runs (
   error_message     TEXT,
   error_hint        TEXT,
   error_stage       TEXT,
+  /** T06651：中止请求/确认时间；请求只落标记，真实进程回收由执行器确认后写 confirmed。 */
+  abort_requested_at TEXT,
+  abort_confirmed_at TEXT,
+  abort_process_reclaimed INTEGER,
+  abort_process_pids TEXT,
   baseline_run_id   TEXT,
   comparable        INTEGER,
   report_path       TEXT,
@@ -105,6 +110,10 @@ export function ensurePerfSchema(): void {
     ['error_message', 'TEXT'],
     ['error_hint', 'TEXT'],
     ['error_stage', 'TEXT'],
+    ['abort_requested_at', 'TEXT'],
+    ['abort_confirmed_at', 'TEXT'],
+    ['abort_process_reclaimed', 'INTEGER'],
+    ['abort_process_pids', 'TEXT'],
   ] as const) {
     if (!columns.has(name)) getDb().exec(`ALTER TABLE perf_runs ADD COLUMN ${name} ${type}`);
   }

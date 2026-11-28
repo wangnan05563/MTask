@@ -9,6 +9,7 @@ import { startSseKeepalive } from './sseKeepalive';
 import { buildResultView, exportPerfReport, PerfReportError, type PerfReportFormat } from '../services/PerfReportService';
 import { listPerfRuns, PerfHistoryError } from '../services/PerfHistoryService';
 import { perfErrorHint } from '../services/PerfErrors';
+import { PerfControlError, findRunningPerfRun, requestPerfStop } from '../services/PerfRunControlService';
 
 /**
  * T06630（PRD-JMeter性能测试卡片 §7.2）：/perf/env 环境探测。
@@ -96,6 +97,31 @@ perfApi.get('/perf/runs', (req, res) => {
       return;
     }
     res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_HISTORY_FAILED' });
+  }
+});
+
+/** T06651（FR-4.5 / AC-15）：重进面板找回进行中的 run；不重跑、不重置阶段。 */
+perfApi.get('/perf/run/running', (req, res) => {
+  const projectId = String(req.query.projectId ?? '').trim();
+  if (!projectId) return res.status(400).json({ error: 'projectId 不能为空', code: 'PERF_400_PROJECT_ID', hint: perfErrorHint('PERF_400_PROJECT') });
+  try {
+    res.json({ ok: true, projectId, run: findRunningPerfRun(projectId) });
+  } catch (e) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_RUNNING_FAILED', hint: perfErrorHint('PERF_RUN_FAILED') });
+  }
+});
+
+/** T06651（FR-4.4 / AC-13、AC-14）：中止请求只落标记，不谎称已回收。 */
+perfApi.post('/perf/run/stop', (req, res) => {
+  try {
+    const receipt = requestPerfStop(String((req.body as { runId?: unknown })?.runId ?? ''));
+    res.status(receipt.requested ? 202 : 200).json(receipt);
+  } catch (e) {
+    if (e instanceof PerfControlError) {
+      res.status(e.status).json({ error: e.message, code: e.code, hint: e.hint || perfErrorHint(e.code) });
+      return;
+    }
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_STOP_FAILED', hint: perfErrorHint('PERF_RUN_FAILED') });
   }
 });
 

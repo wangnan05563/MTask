@@ -8,6 +8,7 @@ import { usePersistentState, useSessionState } from '../ui/session';
 import { PerfLiveMetrics } from './PerfLiveMetrics';
 import { PerfResultPanel } from './PerfResultPanel';
 import { PerfHistoryList } from './PerfHistoryList';
+import { PerfRuntimeBar } from './PerfRuntimeBar';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -140,7 +141,13 @@ export function JmeterPerfPanel({
   const [selftest, setSelftest] = useState<SelftestState>({ running: false, result: null, error: '' });
   /** T06648：历史列表选中的只读 run；当前运行 runId 变化时回到本轮。 */
   const [viewRunId, setViewRunId] = useState<string | null>(runId);
+  const [recoveredRunId, setRecoveredRunId] = useState<string | null>(null);
+  const effectiveRunId = runId ?? recoveredRunId;
   useEffect(() => { if (runId) setViewRunId(runId); }, [runId]);
+  const handleRecovered = useCallback((id: string | null) => {
+    setRecoveredRunId(id);
+    if (id) setViewRunId(id);
+  }, []);
   const envDown = envDownOf(env, envError);
   const envReady = Boolean(env?.ok && env.mode && !envError);
   const jmxCount = env?.jmxCount ?? 0;
@@ -494,7 +501,8 @@ export function JmeterPerfPanel({
             );
           })}
         </div>
-        <PerfLiveMetrics runId={runId} />
+        <PerfRuntimeBar projectId={projectId} runId={effectiveRunId} onRecovered={handleRecovered} />
+        <PerfLiveMetrics runId={effectiveRunId} />
         <PerfResultPanel runId={viewRunId} />
         <PerfHistoryList projectId={projectId} selectedRunId={viewRunId} onOpenRun={setViewRunId} />
         <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
