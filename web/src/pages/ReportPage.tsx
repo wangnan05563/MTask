@@ -1821,8 +1821,8 @@ export function ReportPage() {
       `}</style>
       {/* 左主区 + 右侧 AI 控制台：两栏布局，参考企业对比工具 AI 分析栏。
           收起文档区后左侧主区隐藏，控制台 flex 自动占满整行，实现全屏浏览 AI 洞察 */}
-      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
-        <div style={{ flex: 1, minWidth: 0, display: splitCollapsed ? 'none' : 'block' }}>
+      <div className="report-workbench-layout" data-t06590="responsive-layout" style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+        <div className="report-workbench-main" style={{ flex: 1, minWidth: 0, display: splitCollapsed ? 'none' : 'block' }}>
       <div ref={workbenchHeaderRef} data-t06580="sheet-header-anchor">
       <WorkbenchHeader
         consoleCollapsed={consoleCollapsed}
@@ -1994,7 +1994,7 @@ export function ReportPage() {
       {/* T00621：原「内置技能」「模板管理」独立区块已整合进各自工作面板（AI 周报面板=内置技能；离线周报面板=模板管理），此处仅保留隐藏的上传入口与占位符说明 */}
       <input ref={fileRef} type="file" accept=".xlsx,.docx" aria-label="上传 Word 模板文件（.xlsx / .docx）" style={FILE_INPUT_SR_ONLY} onChange={(e) => void onUpload(e)} />
         </div>
-        <aside style={consoleAsideStyle(consoleCollapsed, splitCollapsed)}>
+        <aside className="report-workbench-console" style={consoleAsideStyle(consoleCollapsed, splitCollapsed)}>
           <ReportConsole tools={aiTools} toolId={aiToolId} onToolIdChange={setAiToolId} onToolContextChange={(id, capacity) => void changeAiToolContext(id, capacity)} period={period} projectIds={projectIds} scopeLabel={scopeLabel} streaming={aiStreaming} logs={aiLogs} streamText={aiStreamText}
             trigger={capabilityTrigger}
             onSnapshot={setConsoleSnapshot}
