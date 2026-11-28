@@ -541,6 +541,11 @@
   .ai-cap-card[data-state="busy"] .ai-cap-progress {
     animation: none;
   }
+  /* 无动效时进度条改为静态填充，仍表达“运行中”，但不再左右位移 */
+  .ai-cap-card[data-state="busy"] .ai-cap-progress {
+    width: 35%;
+    opacity: .6;
+  }
   .ai-cap-card:hover:not(:disabled) {
     transform: none;
   }

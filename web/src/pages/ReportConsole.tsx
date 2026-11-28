@@ -397,7 +397,7 @@ function CleanModal({
             aria-label="确认合并"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: 'none', background: 'var(--accent)', color: 'var(--accent-text)' }}
           >
-            {cleaning && <Loader2 size={12} style={{ animation: 'mconsole-spin 1s linear infinite' }} />}
+            {cleaning && <Loader2 size={12} className="mconsole-loader" />}
             确认合并
           </button>
         </div>
@@ -606,7 +606,7 @@ function CategoryPicker({
   if (loading) {
     control = (
       <div style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-        <Loader2 size={12} style={{ animation: 'mconsole-spin 1s linear infinite' }} /> 加载分类…
+        <Loader2 size={12} className="mconsole-loader" /> 加载分类…
       </div>
     );
   } else if (cats.length === 0) {
@@ -748,7 +748,7 @@ function SaveReqModal({
             aria-label="确认转存"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: 'none', background: 'var(--accent)', color: 'var(--accent-text)' }}
           >
-            {saving && <Loader2 size={12} style={{ animation: 'mconsole-spin 1s linear infinite' }} />}
+            {saving && <Loader2 size={12} className="mconsole-loader" />}
             确认转存
           </button>
         </div>
@@ -1349,7 +1349,7 @@ export function ReportConsole({
 
   function statusIcon(s: AnalysisTask['status']) {
     switch (s) {
-      case 'busy': return <Loader2 size={12} style={{ animation: 'mconsole-spin 1s linear infinite' }} />;
+      case 'busy': return <Loader2 size={12} className="mconsole-loader" />;
       case 'done': return <CheckCircle2 size={12} style={{ color: 'var(--accent)' }} />;
       default: return <AlertTriangle size={12} style={{ color: 'var(--danger)' }} />;
     }
@@ -2140,13 +2140,25 @@ export function ReportConsole({
         @keyframes mconsole-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes mconsole-dot { 0%, 80%, 100% { transform: scale(.55); opacity: .35; } 40% { transform: scale(1); opacity: 1; } }
         .mconsole-caret { display: inline-block; margin-left: 2px; color: var(--accent); animation: mconsole-blink 1s steps(1) infinite; }
+        .mconsole-loader { display: inline-flex; animation: mconsole-spin 1s linear infinite; }
         .mconsole-msg-row { display: flex; gap: 8px; align-items: flex-start; animation: mconsole-rise .26s ease both; }
         .mconsole-avatar { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); background: var(--accent-soft, rgba(9,105,218,.10)); border: 1px solid var(--border); margin-top: 2px; }
         .mconsole-bubble { min-width: 0; max-width: min(760px, 92%); padding: 9px 12px; border-radius: 14px 14px 14px 4px; background: var(--card-bg); border: 1px solid var(--border); box-shadow: 0 2px 9px rgba(0,0,0,.045); animation: mconsole-rise .26s ease both; }
         .mconsole-user-bubble { align-self: flex-end; max-width: 82%; padding: 7px 11px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft, rgba(9,105,218,.10)); border: 1px solid var(--border); color: var(--text); font-size: var(--fs-s); white-space: pre-wrap; word-break: break-word; animation: mconsole-rise .26s ease both; }
         .mconsole-typing { display: inline-flex; gap: 4px; align-items: center; padding: 3px 0; }
         .mconsole-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; animation: mconsole-dot 1.2s infinite ease-in-out; }
-        .mconsole-typing i:nth-child(2) { animation-delay: .16s; } .mconsole-typing i:nth-child(3) { animation-delay: .32s; }`}</style>
+        .mconsole-typing i:nth-child(2) { animation-delay: .16s; } .mconsole-typing i:nth-child(3) { animation-delay: .32s; }
+        /* T06594（FR-09/AC-16）：系统开启减少动效时，仅保留透明度/文案，不旋转、不上浮、不脉冲 */
+        @media (prefers-reduced-motion: reduce) {
+          .mconsole-loader,
+          .mconsole-msg-row,
+          .mconsole-bubble,
+          .mconsole-user-bubble,
+          .mconsole-typing i,
+          .mconsole-caret { animation: none !important; }
+          .mconsole-caret { opacity: .85; }
+          .mconsole-msg-row, .mconsole-bubble, .mconsole-user-bubble { transform: none !important; }
+        }`}</style>
 
       {renderToolbar()}
       {renderTabBar()}
