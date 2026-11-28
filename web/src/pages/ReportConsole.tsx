@@ -332,14 +332,71 @@ function CleanModal({
 }) {
   const picked = rows.filter((r) => r.include);
   const archiveCount = picked.reduce((n, r) => n + r.merge.length, 0);
+  // T06596（FR-07/AC-21）：弹窗焦点陷阱、Esc/遮罩关闭与关闭后焦点归还触发按钮
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const cleaningRef = useRef(cleaning);
+  cleaningRef.current = cleaning;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const previous = document.activeElement;
+    previousFocusRef.current = previous instanceof HTMLElement ? previous : null;
+    panelRef.current?.focus();
+
+    const focusables = (): HTMLElement[] => {
+      const panel = panelRef.current;
+      if (!panel) return [];
+      return Array.from(panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      )).filter((el) => el.getAttribute('aria-hidden') !== 'true');
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (cleaningRef.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !panelRef.current?.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !panelRef.current?.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && panelRef.current && !panelRef.current.contains(event.target)) {
+        focusables()[0]?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn);
+      previousFocusRef.current?.focus();
+    };
+  }, []);
   return (
     <div data-t06582="clean-modal" role="dialog" aria-modal="true" aria-label="数据清洗 — 合并重复任务" style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {/* 遮罩层由原生 button 承担「点空白关闭」（清洗中禁用），弹窗内的关闭按钮仍是主要入口；
           面板是它的后续兄弟且 relative 定位，天然叠在遮罩之上，无需再阻断事件冒泡 */}
-      <button type="button" aria-label="关闭清洗弹窗" disabled={cleaning} onClick={onClose}
+      <button type="button" aria-label="关闭清洗弹窗" disabled={cleaning} onClick={onClose} tabIndex={-1}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', margin: 0, padding: 0, border: 'none', background: 'transparent' }} />
       <div
-        style={{ position: 'relative', background: 'var(--card-bg)', borderRadius: 8, width: 'min(680px, 92vw)', display: 'flex', flexDirection: 'column', boxShadow: '0 8px 30px rgba(0,0,0,0.18)' }}>
+        ref={panelRef}
+        tabIndex={-1}
+        data-t06596="clean-modal-panel"
+        style={{ position: 'relative', background: 'var(--card-bg)', borderRadius: 8, width: 'min(680px, 92vw)', display: 'flex', flexDirection: 'column', boxShadow: '0 8px 30px rgba(0,0,0,0.18)', outline: 'none' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '10px 14px', borderBottom: '1px solid var(--border)', fontSize: 'var(--fs-m)', fontWeight: 600 }}>
           <Sparkles size={14} style={{ color: 'var(--accent)' }} /> 数据清洗 — 合并重复任务
           <span style={{ flex: 1 }} />
