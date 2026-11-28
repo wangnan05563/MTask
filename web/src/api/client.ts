@@ -227,6 +227,53 @@ export interface TaskImage {
   created_at: string;
 }
 
+/** T06642（PRD §7.2）：GET /perf/env 的环境探测回包（与 server PerfEnvView 同构） */
+export interface PerfExecProbe {
+  available: boolean;
+  path: string;
+  version: string;
+  hint: string;
+}
+
+export interface PerfJmxStage {
+  name: string;
+  jmx: string;
+  threads: number;
+  durationSec: number;
+  threadsOverride: number | null;
+  durationOverride: number | null;
+  enabled: boolean;
+}
+
+export interface PerfJmxFile {
+  path: string;
+  scenario: string;
+  samplers: number;
+  assertions: number;
+  sha256: string;
+  size: number;
+  mtime: string;
+  threads: number;
+  durationSec: number;
+  stages: PerfJmxStage[];
+  phaseName: string;
+}
+
+export interface PerfEnvView {
+  ok: boolean;
+  java: PerfExecProbe;
+  jmeter: PerfExecProbe;
+  python: PerfExecProbe;
+  mode: 'jmeter' | 'python_replay' | null;
+  modeSetting: 'auto' | 'jmeter' | 'python_replay';
+  sandbox: { enabled: boolean; port: number; cwd: string };
+  jmx: PerfJmxFile[];
+  jmxCount: number;
+  limits: { maxThreads: number; maxDurationSec: number; keepCount: number };
+  busyBy: 'sonar' | 'perf' | null;
+  reasons: string[];
+}
+
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）

@@ -63,6 +63,8 @@ export interface PerfEnvView {
   modeSetting: PerfModeSetting;
   sandbox: { enabled: boolean; port: number; cwd: string };
   jmx: PerfJmxFile[];
+  /** T06642（FR-1.5）：脚本数由 jmx[].length 派生，避免前端各自再算一遍。 */
+  jmxCount: number;
   limits: { maxThreads: number; maxDurationSec: number; keepCount: number };
   busyBy: 'sonar' | 'perf' | null;
   reasons: string[];
@@ -313,12 +315,14 @@ export async function probePerfEnv(projectId: string, force = false): Promise<Pe
     python.available ? '' : python.hint,
     effective.reason,
   ].filter(Boolean);
+  const jmx = listPerfJmx(projectId);
   return {
     ok: effective.mode !== null && !(modeSetting === 'jmeter' && !java.available),
     java, jmeter, python,
     mode: effective.mode, modeSetting,
     sandbox: { enabled: sandboxEnabled, port: sandboxPort, cwd: sandboxCwd },
-    jmx: listPerfJmx(projectId),
+    jmx,
+    jmxCount: jmx.length,
     limits: { maxThreads: 1000, maxDurationSec: 3600, keepCount: 10 },
     busyBy: busyBy(projectId),
     reasons,
