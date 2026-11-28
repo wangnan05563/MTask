@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Eye, RefreshCw, Save, Workflow } from 'lucide-react';
+import { Eye, EyeOff, RefreshCw, Save, Trash2, Workflow } from 'lucide-react';
 import { api } from '../api/client';
+import { askConfirm } from '../ui/dialogs';
 import { SettingsHelpIcon } from '../ui/settingsHelp';
 
 /**
@@ -83,6 +84,39 @@ interface ProbeResponse {
   healthy: boolean;
 }
 
+interface AuditRow {
+  id: string;
+  event: string;
+  actor: string;
+  target: string;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+function auditLabel(event: string): string {
+  if (event === 'settings.jenkins.save') return '保存配置';
+  if (event === 'settings.jenkins.token.reveal') return '查看 Token';
+  if (event === 'settings.jenkins.token.clear') return '清除 Token';
+  if (event === 'settings.jenkins.probe.ok') return '探针通过';
+  if (event === 'settings.jenkins.probe.failed') return '探针失败';
+  return event;
+}
+
+function auditDetail(row: AuditRow): string {
+  if (row.event === 'settings.jenkins.token.reveal') {
+    return row.detail.ok === true ? '已确认查看（原文不回显在审计中）' : `拒绝：${String(row.detail.note ?? '未确认')}`;
+  }
+  if (row.event === 'settings.jenkins.token.clear') return '已清空密文并失效配置/健康';
+  if (row.event === 'settings.jenkins.save') {
+    const changed = Array.isArray(row.detail.changed) ? row.detail.changed as string[] : [];
+    return changed.length ? `变更：${changed.join('、')}` : '无字段变更';
+  }
+  if (row.event.startsWith('settings.jenkins.probe.')) {
+    return row.event.endsWith('.ok') ? '4/4 通过' : '未全部通过';
+  }
+  return '';
+}
+
 function ProbeLine({ probe }: { readonly probe: ProbeRow }) {
   return (
     <div style={{ display: 'flex', gap: 7, alignItems: 'flex-start', fontSize: 'var(--fs-xs)', lineHeight: 1.55 }}>
@@ -111,6 +145,9 @@ export function JenkinsSettingsTab() {
   const [probes, setProbes] = useState<ProbeRow[]>([]);
   const [testing, setTesting] = useState(false);
   const [probeNote, setProbeNote] = useState('');
+  const [revealed, setRevealed] = useState('');
+  const [tokenBusy, setTokenBusy] = useState<'' | 'reveal' | 'clear'>('');
+  const [audit, setAudit] = useState<AuditRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -140,7 +177,16 @@ export function JenkinsSettingsTab() {
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  async function refreshAudit() {
+    try {
+      const r = await api.get<{ rows: AuditRow[] }>('/settings/jenkins/audit?limit=20');
+      setAudit(r.rows.slice(0, 5));
+    } catch {
+      // 审计读取失败不阻断配置页；下一次操作会再次尝试。
+    }
+  }
+
+  useEffect(() => { void load(); void refreshAudit(); }, []);
 
   async function test() {
     setTesting(true);
@@ -172,6 +218,55 @@ export function JenkinsSettingsTab() {
       setProbes([]);
     } finally {
       setTesting(false);
+    }
+  }
+
+  /** AC-06：查看原文需二次确认，服务端也会写审计并拒绝缺少 confirm 的请求。 */
+  async function revealToken() {
+    if (!view.tokenConfigured) return;
+    const ok = await askConfirm('查看 Jenkins API Token 原文会写入审计记录（谁、何时、看了哪台 Jenkins 的 Token）。确认继续？');
+    if (!ok) return;
+    setTokenBusy('reveal');
+    setError('');
+    setNotice('');
+    try {
+      const r = await api.post<{ token: string; revealedAt: string }>('/settings/jenkins/reveal', { confirm: true });
+      setRevealed(r.token);
+      setNotice('原文已显示；点「隐藏」恢复掩码');
+      await refreshAudit();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      await refreshAudit();
+    } finally {
+      setTokenBusy('');
+    }
+  }
+
+  function hideToken() {
+    setRevealed('');
+    setNotice('已恢复掩码显示');
+  }
+
+  /** AC-07：清除是显式动作，必须二次确认；清除后配置与健康状态同步失效。 */
+  async function clearToken() {
+    const ok = await askConfirm('清除已保存的 Jenkins API Token？清除后配置与健康状态立即失效，需要重新录入并重新检测。此动作不可撤销。');
+    if (!ok) return;
+    setTokenBusy('clear');
+    setError('');
+    setNotice('');
+    try {
+      const next = await api.post<JenkinsConfigView>('/settings/jenkins/token/clear');
+      apply(next);
+      setTokenDraft('');
+      setRevealed('');
+      setProbes([]);
+      setProbeNote('');
+      setNotice('Token 已清除；配置与健康状态已失效');
+      await refreshAudit();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTokenBusy('');
     }
   }
 
@@ -254,13 +349,26 @@ export function JenkinsSettingsTab() {
 
           <div>
             <label style={LABEL} htmlFor="jenkins-token">API Token</label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', maxWidth: 480 }}>
-              <input id="jenkins-token" data-t06676="token" style={{ ...FIELD, flex: '1 1 auto' }}
-                type="password" value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', maxWidth: 640, flexWrap: 'wrap' }}>
+              <input id="jenkins-token" data-t06679="token" style={{ ...FIELD, flex: '1 1 260px' }}
+                type={revealed ? 'text' : 'password'} value={revealed || tokenDraft}
+                onChange={(e) => { setTokenDraft(e.target.value); if (revealed) setRevealed(''); }}
                 placeholder={view.tokenConfigured ? `已保存：${view.tokenMasked}` : '未配置'} autoComplete="new-password" />
-              <span title="查看原文在后续任务接入；当前只显示掩码" style={{ color: 'var(--text-muted)' }} aria-hidden="true">
-                <Eye size={16} />
-              </span>
+              {view.tokenConfigured && !revealed && (
+                <button type="button" data-t06679="reveal" style={BTN} onClick={() => void revealToken()} disabled={tokenBusy !== ''}>
+                  <Eye size={14} aria-hidden="true" />{tokenBusy === 'reveal' ? '读取中…' : '查看原文'}
+                </button>
+              )}
+              {revealed && (
+                <button type="button" data-t06679="hide" style={BTN} onClick={hideToken}>
+                  <EyeOff size={14} aria-hidden="true" />隐藏
+                </button>
+              )}
+              {view.tokenConfigured && (
+                <button type="button" data-t06679="clear" style={BTN} onClick={() => void clearToken()} disabled={tokenBusy !== ''}>
+                  <Trash2 size={14} aria-hidden="true" />{tokenBusy === 'clear' ? '清除中…' : '清除'}
+                </button>
+              )}
             </div>
             <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
               {view.tokenConfigured
@@ -362,6 +470,29 @@ export function JenkinsSettingsTab() {
               <dt style={{ color: 'var(--text-muted)' }}>最近探测</dt><dd style={{ margin: 0 }}>{view.healthCheckedAt || '—'}</dd>
               <dt style={{ color: 'var(--text-muted)' }}>更新时间</dt><dd style={{ margin: 0 }}>{view.updatedAt || '—'}</dd>
             </dl>
+          </section>
+          <section data-t06679="audit" style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <span style={{ fontSize: 'var(--fs-s)', fontWeight: 600 }}>审计</span>
+              <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>最近 5 条</span>
+            </div>
+            {audit.length === 0 ? (
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无审计记录</div>
+            ) : (
+              <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {audit.map((row) => (
+                  <li key={row.id} style={{ fontSize: 'var(--fs-xs)', lineHeight: 1.55, display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ fontWeight: 600 }}>{auditLabel(row.event)}</span>
+                      {auditDetail(row) && <span style={{ color: 'var(--text-muted)' }}> · {auditDetail(row)}</span>}
+                    </span>
+                    <time dateTime={row.createdAt} style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      {row.createdAt.slice(0, 19).replace('T', ' ')}
+                    </time>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </aside>
       </div>
