@@ -1295,6 +1295,8 @@ export function ReportPage() {
   const [workbenchSheet, setWorkbenchSheet] = usePersistentState<WorkbenchSheet>('mtask.report.workbench.sheet', 'capabilities');
   const workbenchHeaderRef = useRef<HTMLDivElement>(null);
   const sheetScrollRef = useRef<Record<WorkbenchSheet, number>>({ capabilities: 0, functions: 0 });
+  // T06593：记录待恢复的 Sheet，等 React 提交后再按新面板高度恢复，避免 rAF 读到旧 DOM
+  const pendingSheetScrollRef = useRef<WorkbenchSheet | null>(null);
   // T06581/T06592：能力卡只向控制台递「点击意图」，job 的构造/防重留在 ReportConsole
   const [capabilityTrigger, setCapabilityTrigger] = useState<{ key: AiCapabilityKey; nonce: number } | null>(null);
   // T06592：nonce 用单调递增计数器，避免 Date.now() 同毫秒连点得到相同值而被误判为重复
@@ -1799,19 +1801,26 @@ export function ReportPage() {
   /** T02165：范围摘要（全部项目 / 单项目名 / 「A + B 等 N 个项目」），生成按钮与 AI 控制台回显共用 */
   const scopeLabel = scopeSummary(projectIds.map((id) => projects.find((p) => p.id === id)?.name ?? id));
 
-  /** T06580/T06593：切换 Sheet 前记录相对页头的滚动偏移，切回时恢复（控制台在面板外，不重建） */
+  /** T06580/T06593：切换 Sheet 前记录相对页头的滚动偏移；提交后由 effect 恢复目标面板自己的偏移 */
   const changeWorkbenchSheet = (next: WorkbenchSheet) => {
     if (next === workbenchSheet) return;
     const headerTop = workbenchHeaderRef.current?.getBoundingClientRect().top ?? 0;
     sheetScrollRef.current[workbenchSheet] = Math.max(0, -headerTop);
+    pendingSheetScrollRef.current = next;
     setWorkbenchSheet(next);
-    requestAnimationFrame(() => {
-      const nextTop = workbenchHeaderRef.current?.getBoundingClientRect().top ?? 0;
-      const viewportTop = window.scrollY + nextTop;
-      const desired = Math.min(sheetScrollRef.current[next], document.documentElement.scrollHeight - window.innerHeight);
-      window.scrollTo({ top: Math.max(0, viewportTop + desired), behavior: 'auto' });
-    });
   };
+
+  // T06593（FR-01A/AC-26）：两个面板常驻只切 hidden；切回时按各自 scrollTop 恢复，控制台在面板外不重建
+  useEffect(() => {
+    const next = pendingSheetScrollRef.current;
+    if (!next) return;
+    pendingSheetScrollRef.current = null;
+    const headerTop = workbenchHeaderRef.current?.getBoundingClientRect().top ?? 0;
+    const viewportTop = window.scrollY + headerTop;
+    const maxTop = document.documentElement.scrollHeight - window.innerHeight;
+    const desired = Math.max(0, sheetScrollRef.current[next]);
+    window.scrollTo({ top: Math.min(maxTop, viewportTop + desired), behavior: 'auto' });
+  }, [workbenchSheet]);
 
   return (
     <section>
@@ -1848,6 +1857,7 @@ export function ReportPage() {
         role="tabpanel"
         aria-labelledby="workbench-tab-capabilities"
         className="workbench-sheet-panel"
+        data-t06593="sheet-capabilities"
         hidden={workbenchSheet !== 'capabilities'}
       >
         {/* T03176（D-14）：AI 不可用只提示一次（而非每张卡重复一遍），卡片本身保留可见但禁用 */}
@@ -1920,6 +1930,7 @@ export function ReportPage() {
         role="tabpanel"
         aria-labelledby="workbench-tab-functions"
         className="workbench-sheet-panel"
+        data-t06593="sheet-functions"
         hidden={workbenchSheet !== 'functions'}
       >
         {/* T00621：功能入口九卡片同行（统一风格：图标 + 标题 + 描述 + 底部展开提示；S3776 数据驱动抽取） */}
