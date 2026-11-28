@@ -80,9 +80,12 @@ interface CompareJob {
 /** 内置「AI 周报」tab 固定 id：始终存在，内容由父级传入的 SSE 流式状态驱动 */
 const REPORT_TAB = '__report__';
 
-/** 任务标题：自定义输入取前 18 字，预设分类取分类名（找不到分类时退回 key） */
+/** 任务标题：自定义输入保留完整问题（过长再截断），预设分类取分类名（找不到分类时退回 key） */
 function analysisTitle(category: AnalysisTask['category'], customText: string): string {
-  if (category === 'custom') return `自定义：${customText.slice(0, 18)}`;
+  if (category === 'custom') {
+    const compact = customText.replace(/\s+/g, ' ').trim();
+    return `自定义：${compact.length > 40 ? `${compact.slice(0, 40)}…` : compact}`;
+  }
   return CATEGORIES.find((c) => c.key === category)?.label ?? category;
 }
 
@@ -1562,8 +1565,9 @@ export function ReportConsole({
 
   function renderFocusTaskBody(focused: AnalysisTask) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="mconsole-focus-task" data-task-id={focused.id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {/* T05816：参考豆包工作任务的消息气泡——用户提问右对齐、AI 回答左对齐带头像，输出过程有轻微升起动画 */}
+        {/* T06591：正文始终绑定 focused 任务自身的 prompt/answer，切换 tab 不读取其他任务文本 */}
         {!!focused.prompt && (
           <div className="mconsole-user-bubble" title={focused.prompt}>{focused.prompt}</div>
         )}
