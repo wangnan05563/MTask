@@ -208,6 +208,30 @@ export async function validatePerfRun(body: Record<string, unknown>): Promise<Pe
   return { input, targetBaseUrl, sandbox, jmx, isWrite, auditRequired, engine };
 }
 
+/** T06638（FR-4.3）：同项目并发闸，默认 1、可配 2；超限直接 409，不排队。 */
+export function perfConcurrencyLimit(): number {
+  const n = Number((getSetting('perf.maxConcurrentRuns') ?? '1').trim());
+  return Number.isInteger(n) && n >= 1 && n <= 2 ? n : 1;
+}
+
+export function countActivePerfRuns(projectId: string): number {
+  const row = getDb().prepare(`SELECT COUNT(*) AS n FROM perf_runs WHERE project_id = ? AND status IN ('queued','running')`)
+    .get(projectId) as { n: number };
+  return Number(row?.n ?? 0);
+}
+
+/** 并发闸放行检查；返回当前活跃数与上限，便于日志与提示。 */
+export function assertPerfConcurrencyAvailable(projectId: string): { active: number; limit: number } {
+  const limit = perfConcurrencyLimit();
+  const active = countActivePerfRuns(projectId);
+  if (active >= limit) {
+    fail(409, 'PERF_409_RUN_BUSY',
+      `项目已有 ${active} 个压测在跑（上限 ${limit}）`,
+      '不排队避免两个压测同时打满目标；请等待当前 run 结束后再发起');
+  }
+  return { active, limit };
+}
+
 /** 校验通过后落 queued run；执行器由后续阶段机接手。 */
 export async function createPerfRun(body: Record<string, unknown>): Promise<PerfRunRow> {
   const v = await validatePerfRun(body);
@@ -226,16 +250,21 @@ export async function createPerfRun(body: Record<string, unknown>): Promise<Perf
       projectId: input.projectId, scenario: input.scenario, target: v.targetBaseUrl, jmxPath: v.jmx.path,
     }, input.createdBy ?? 'local', 'user');
   }
-  getDb().prepare(`INSERT INTO perf_runs
-    (id, project_id, task_id, auth_ref, mode, target_base_url, sandbox_enabled, sandbox_port, scenario,
-     jmx_path, jmx_sha256, threads, ramp_sec, duration_sec, gate_err_pct, gate_p95_ms, config_snapshot,
-     status, stage, stage_idx, created_by, created_at, baseline_run_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', 'preflight', -1, ?, ?, ?)`)
-    .run(id, input.projectId, input.taskId ?? null, authRef, v.engine.mode, v.targetBaseUrl,
-      v.sandbox.enabled ? 1 : 0, v.sandbox.enabled ? v.sandbox.port : null, input.scenario,
-      v.jmx.path, v.jmx.sha256, input.threads, input.rampSec, input.durationSec,
-      input.gate?.errPct ?? null, input.gate?.p95Ms ?? null, configSnapshot,
-      input.createdBy ?? 'local', now, input.baselineRunId ?? null);
+  const db = getDb();
+  // 先取写锁再数活跃 run，避免并发请求同时通过检查。
+  db.transaction(() => {
+    assertPerfConcurrencyAvailable(input.projectId);
+    db.prepare(`INSERT INTO perf_runs
+      (id, project_id, task_id, auth_ref, mode, target_base_url, sandbox_enabled, sandbox_port, scenario,
+       jmx_path, jmx_sha256, threads, ramp_sec, duration_sec, gate_err_pct, gate_p95_ms, config_snapshot,
+       status, stage, stage_idx, created_by, created_at, baseline_run_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', 'preflight', -1, ?, ?, ?)`)
+      .run(id, input.projectId, input.taskId ?? null, authRef, v.engine.mode, v.targetBaseUrl,
+        v.sandbox.enabled ? 1 : 0, v.sandbox.enabled ? v.sandbox.port : null, input.scenario,
+        v.jmx.path, v.jmx.sha256, input.threads, input.rampSec, input.durationSec,
+        input.gate?.errPct ?? null, input.gate?.p95Ms ?? null, configSnapshot,
+        input.createdBy ?? 'local', now, input.baselineRunId ?? null);
+  }).immediate();
   return {
     id, project_id: input.projectId, status: 'queued', stage: 'preflight', stage_idx: -1,
     target_base_url: v.targetBaseUrl, sandbox_port: v.sandbox.enabled ? v.sandbox.port : null,
