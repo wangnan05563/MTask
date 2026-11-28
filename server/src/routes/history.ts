@@ -4,6 +4,7 @@ import { notifyChange } from '../services/ChangeBus';
 import { cacheClear } from '../util/ttl-cache';
 import { ACTIVE_PROJECT_WHERE, findProjectNameOwners } from '../util/projectRouting'; // T02938：现行项目判据单源；T02943：快照恢复前的同名现行项目检查
 import { archiveProject, restoreProject, snapshotProject, statsForProject } from '../services/TestArchiveService'; // T06475：测试资产随项目生命周期联动；T06481：历史卡片测试统计
+import { archivePerfAssets, restoreArchivedPerfAssets, restorePerfAssets, snapshotPerfAssets } from '../services/PerfArchiveService'; // T06655：性能资产随项目生命周期联动
 
 function now(): string {
   return new Date().toISOString();
@@ -64,6 +65,10 @@ historyApi.get('/list', (_req, res) => {
   const allPlans = db
     .prepare(`SELECT id, project_id, title, description, kind, status, progress, start_date, end_date, duration_days FROM plan_tasks WHERE project_id IN (${ph}) ORDER BY sort_order`)
     .all(...ids) as Array<Record<string, unknown> & { project_id: string }>;
+  const perfStats = db
+    .prepare(`SELECT project_id, COUNT(*) AS runs, MAX(created_at) AS latest_at FROM perf_runs
+      WHERE project_id IN (${ph}) AND deleted_at IS NULL GROUP BY project_id`)
+    .all(...ids) as Array<{ project_id: string; runs: number; latest_at: string | null }>;
 
   // 内存分组：每组保持查询的 ORDER BY 顺序（任务按 task_no，计划按 sort_order）
   const tasksByProject = new Map<string, Array<Record<string, unknown>>>();
@@ -80,6 +85,7 @@ historyApi.get('/list', (_req, res) => {
     if (bucket) bucket.push(rest);
     else plansByProject.set(project_id, [rest]);
   }
+  const perfByProject = new Map(perfStats.map((r) => [r.project_id, { runs: Number(r.runs) || 0, latestAt: r.latest_at }]));
 
   const snapshots = projects.map((p) => {
     const tasks = tasksByProject.get(p.id) ?? [];
@@ -91,7 +97,10 @@ historyApi.get('/list', (_req, res) => {
         doneTasks: tasks.filter((t) => t.status === 'done').length,
         plans: plans.length,
         donePlans: plans.filter((x) => x.status === 'done').length,
+        perfRuns: perfByProject.get(p.id)?.runs ?? 0,
       },
+      // T06655：性能 run 结论/报告随项目快照保留；历史页只展示统计，不再是活跃压测入口。
+      perf: perfByProject.get(p.id) ?? { runs: 0, latestAt: null },
       // T06481（AC-38）：历史卡片展示测试统计——数据仍在库，只是测试菜单隐藏
       testStats: statsForProject(p.id).overall,
       tasks,
@@ -116,6 +125,7 @@ historyApi.post('/transfer', (req, res) => {
   db.transaction(() => {
     db.prepare('UPDATE projects SET history_at = ?, updated_at = ? WHERE id = ?').run(t, t, projectId);
     snapshotProject(projectId); // T06475：批次 snapshotted + 阻塞在途 run + 产品地图 stale（同一事务）
+    snapshotPerfAssets(projectId, t); // T06655：perf_runs 随项目快照打 history_at，报告/结论保留只读
   })();
   cacheClear('projects'); // 项目列表 5s TTL 缓存即时失效——沉淀后立即从任务/计划菜单的项目列表消失
   notifyChange('projects');
@@ -144,6 +154,7 @@ historyApi.post('/restore', (req, res) => {
   const r = db.transaction(() => {
     const updated = db.prepare('UPDATE projects SET history_at = NULL, updated_at = ? WHERE id = ?').run(now(), projectId);
     if (updated.changes > 0) restoreProject(projectId); // T06475：批次 active + 产品地图 stale
+    if (updated.changes > 0) restorePerfAssets(projectId); // T06655：清 perf_runs.history_at，恢复活跃只读态
     return updated;
   })();
   if (r.changes === 0) return res.status(400).json({ error: '项目不存在或未沉淀' });
@@ -173,6 +184,7 @@ historyApi.post('/to-archive', (req, res) => {
     cases = db.prepare('UPDATE test_cases SET archived = 1, archived_at = ? WHERE project_id = ? AND archived = 0').run(t, projectId).changes;
     db.prepare('UPDATE projects SET archived = 1, history_at = NULL, updated_at = ? WHERE id = ?').run(t, projectId);
     archiveProject(projectId); // T06475：批次 archived + 阻塞在途 run + 产品地图 stale（同一事务）
+    archivePerfAssets(projectId, t); // T06655：perf_runs 转只读归档，报告/结论随项目保留
   })();
   cacheClear('projects');
   notifyChange('projects');
@@ -212,6 +224,7 @@ historyApi.post('/restore-archived', (req, res) => {
     cases = db.prepare('UPDATE test_cases SET archived = 0, archived_at = NULL WHERE project_id = ? AND archived = 1').run(projectId).changes;
     db.prepare('UPDATE projects SET archived = 0, history_at = NULL, updated_at = ? WHERE id = ?').run(t, projectId);
     restoreProject(projectId);
+    restoreArchivedPerfAssets(projectId); // T06655：归档项目恢复为活跃，perf_runs 解除只读
   })();
   cacheClear('projects');
   notifyChange('projects');

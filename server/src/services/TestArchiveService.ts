@@ -10,6 +10,7 @@ import { getDb } from '../db/connection';
 import type { TestType } from '../domain/testEnums';
 import { writeTestAudit } from './TestMapService';
 import { emitLifecycleEvents } from './TestLinkageService'; // T06485（M2.5）：生命周期事件按 ui/performance 分类型广播
+import { purgePerfProjectAssets } from './PerfArchiveService'; // T06655：项目 purge 时性能三表/报告/标签联动
 
 export type BatchState = 'active' | 'snapshotted' | 'archived' | 'purged';
 
@@ -204,7 +205,7 @@ export function archiveProject(projectId: string, actor = 'history'): BatchRow {
 function emptyStats(): ReturnType<typeof purgePreview>['delete'] {
   return {
     maps: 0, nodes: 0, scenarios: 0, drafts: 0, testTasks: 0, runs: 0, reports: 0, lastRunAt: null,
-    issues: 0, evidence: 0, tombstones: 0, testTaskMeta: 0, dedupe: 0,
+    issues: 0, evidence: 0, tombstones: 0, testTaskMeta: 0, dedupe: 0, perfRuns: 0, perfEndpoints: 0,
   };
 }
 
@@ -270,7 +271,7 @@ export function purgePreview(batchId: string): {
   batchId: string;
   projectId: string;
   state: BatchState;
-  delete: TestAssetStats & { issues: number; evidence: number; tombstones: number; testTaskMeta: number; dedupe: number };
+  delete: TestAssetStats & { issues: number; evidence: number; tombstones: number; testTaskMeta: number; dedupe: number; perfRuns: number; perfEndpoints: number };
   keep: string[];
 } {
   const batch = getBatch(batchId);
@@ -292,8 +293,10 @@ export function purgePreview(batchId: string): {
       tombstones: count("SELECT COUNT(*) AS c FROM test_map_node_tombstones WHERE scope_key = ?", `project:${batch.project_id}`),
       testTaskMeta: count('SELECT COUNT(*) AS c FROM test_task_meta WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)', batch.project_id),
       dedupe: count('SELECT COUNT(*) AS c FROM test_task_dedupe WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)', batch.project_id),
+      perfRuns: count('SELECT COUNT(*) AS c FROM perf_runs WHERE project_id = ? AND deleted_at IS NULL', batch.project_id),
+      perfEndpoints: count('SELECT COUNT(*) AS c FROM perf_endpoints WHERE run_id IN (SELECT id FROM perf_runs WHERE project_id = ?)', batch.project_id),
     },
-    keep: ['任务', '计划', 'PRD 文档', '需求矩阵', '手工用例', '项目快照', '既有审计日志'],
+    keep: ['任务', '计划', 'PRD 文档', '需求矩阵', '手工用例', '项目快照', '既有审计日志', '性能报告文件（保留 7 天）'],
   };
 }
 
@@ -317,6 +320,7 @@ export function purgeBatch(batchId: string, actor = 'archive'): {
   const preview = purgePreview(batchId);
   const projectId = preview.projectId;
   const deleted = { ...preview.delete };
+  const ts = now();
 
   let purgedMapIds: string[] = [];
   let purgedDraftIds: string[] = [];
@@ -346,8 +350,11 @@ export function purgeBatch(batchId: string, actor = 'archive'): {
     }
     db.prepare('DELETE FROM test_map_node_tombstones WHERE scope_key = ?').run(`project:${projectId}`);
     staleProductMaps(projectId, true);
+    // T06655：性能资产随项目 purge 一并清三表；报告文件转 7 天保留登记，性能待办标签/前缀移除。
+    const perf = purgePerfProjectAssets(projectId, new Date(ts));
+    deleted.perfRuns = perf.runs;
+    deleted.perfEndpoints = perf.endpoints;
 
-    const ts = now();
     db.prepare(
       `UPDATE test_archive_batches SET state='purged', purged_at=?, stats_json=?, updated_at=? WHERE id=?`,
     ).run(

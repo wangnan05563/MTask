@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getDb } from '../db/connection';
 import { TaskService } from './TaskService';
+import { assertPerfProjectMutable } from './PerfArchiveService'; // T06655：沉淀/归档项目只读，不可再回写
 
 /**
  * T06640（PRD §6.8 FR-8.1/8.2/8.3 / AC-22）：性能缺陷回写。
@@ -210,6 +211,7 @@ export function writebackPerfRun(runId: string, opts: PerfWritebackOptions = {})
     status, archived, gate_result, err_rate_assert, err_rate_http, err_rate_defect, p95_ms, samples, scenario, created_at
     FROM perf_runs WHERE id = ?`).get(id) as RunRow | undefined;
   if (!run) fail(404, 'PERF_404_RUN', '压测运行不存在');
+  assertPerfProjectMutable(run.project_id); // T06655：项目已沉淀/归档时只读
   if (run.archived) fail(409, 'PERF_409_ARCHIVED', '该 run 已归档，只读不可回写');
   if (!['passed', 'failed', 'blocked', 'aborted'].includes(run.status)) {
     fail(409, 'PERF_409_RUN_ACTIVE', `run 当前状态 ${run.status}，结束后才能回写`);

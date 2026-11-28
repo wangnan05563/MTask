@@ -12,6 +12,7 @@ import { perfErrorHint } from '../services/PerfErrors';
 import { PerfControlError, findRunningPerfRun, requestPerfStop } from '../services/PerfRunControlService';
 import { getDb } from '../db/connection';
 import { redactPerfValue } from '../services/PerfTokenService';
+import { PerfProjectStateError } from '../services/PerfArchiveService'; // T06655：沉淀/归档项目只读错误
 
 /**
  * T06630（PRD-JMeter性能测试卡片 §7.2）：/perf/env 环境探测。
@@ -182,6 +183,10 @@ perfApi.post('/perf/run/:id/writeback', (req, res) => {
     });
     res.json(result);
   } catch (e) {
+    if (e instanceof PerfProjectStateError) {
+      res.status(e.status).json({ error: e.message, code: e.code, hint: e.hint || perfErrorHint(e.code) });
+      return;
+    }
     if (e instanceof PerfWritebackError) {
       res.status(e.status).json({ error: e.message, code: e.code, ...(e.hint ? { hint: e.hint } : {}) });
       return;

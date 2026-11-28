@@ -86,6 +86,10 @@ export const PERF_ERROR_SPECS: Record<string, PerfErrorSpec> = {
     code: 'PERF_404_RUN', title: '压测运行不存在', severity: 'warn',
     hint: '请检查 runId，或到历史列表重新选择。', action: '到历史列表重新选择',
   },
+  PERF_409_PROJECT_READONLY: {
+    code: 'PERF_409_PROJECT_READONLY', title: '项目已沉淀/归档，性能历史只读', severity: 'warn',
+    hint: '该项目的性能 run 与报告随历史资产保留，但不能发起压测或回写缺陷；恢复项目到活跃态后再操作。', action: '恢复项目到活跃态',
+  },
 };
 
 export interface PerfErrorDetail {

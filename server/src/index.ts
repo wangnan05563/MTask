@@ -29,6 +29,7 @@ import { startReportTmpSweeper } from './services/ReportService'; // T02144：�
 import { MetricSnapshotService } from './services/MetricSnapshotService'; // T03237：PM-205 日快照（长历史唯一来源）
 import { WebhookService } from './services/WebhookService'; // T03196：PM-401 Webhook 投递/重试定时器
 import { maybeOrganizeMemories } from './services/MemoryMaintenanceService'; // T04150（MEM-307/F9）：记忆月度整理
+import { sweepPerfReportRetention } from './services/PerfArchiveService'; // T06655：性能报告 7 天保留到期清理
 
 const PORT = Number(process.env.MTask_PORT ?? 39876);
 const HOST = '127.0.0.1';
@@ -357,6 +358,14 @@ const startupQueue: Array<{ name: string; run: () => void }> = [
     // T02144：导出令牌临时文件回收（启动清一轮 + 每小时兜底）
     name: 'report-tmp-sweeper',
     run: () => startReportTmpSweeper(),
+  },
+  {
+    // T06655：项目 purge 后报告文件保留 7 天；启动清一轮到期文件（登记缺失则无事发生）
+    name: 'perf-report-retention',
+    run: () => {
+      const r = sweepPerfReportRetention();
+      if (r.deletedFiles > 0) console.log(`[perf] purged report retention: ${r.deletedFiles} file(s) removed, ${r.kept} kept`);
+    },
   },
 ];
 

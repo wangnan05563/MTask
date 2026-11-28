@@ -146,8 +146,14 @@ export interface PerfRunValidation {
 export async function validatePerfRun(body: Record<string, unknown>): Promise<PerfRunValidation> {
   const projectId = String(body.projectId ?? '').trim();
   if (!projectId) fail(400, 'PERF_400_PROJECT', 'projectId 不能为空', '请先选择项目');
-  const project = getDb().prepare('SELECT id FROM projects WHERE id = ?').get(projectId);
+  const project = getDb().prepare('SELECT id, archived, history_at FROM projects WHERE id = ?').get(projectId) as
+    | { id: string; archived: number; history_at: string | null }
+    | undefined;
   if (!project) fail(404, 'PERF_404_PROJECT', '项目不存在');
+  if (project.archived || project.history_at) {
+    fail(409, 'PERF_409_PROJECT_READONLY', '项目已沉淀/归档，性能历史只读，不能发起压测',
+      '恢复项目到活跃态后再发起；历史结论与报告仍可查看/导出');
+  }
   const scenario = String(body.scenario ?? '').trim();
   if (!scenario) fail(400, 'PERF_400_SCENARIO', 'scenario 不能为空', '请选择读/写场景');
   const threads = intField(body.threads, 'threads', 1, 1000);
