@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { getDb } from '../db/connection';
 import { getSetting } from './AppSettings';
+import { engineSelectionFromEnv, PerfEngineError, type PerfEngineSelection } from './PerfEngineService';
 import { probePerfEnv, type PerfMode } from './PerfEnvService';
 import { writeTestAudit } from './TestMapService';
 
@@ -48,6 +49,10 @@ export interface PerfRunRow {
   sandbox_port: number | null;
   jmx_sha256: string;
   created_at: string;
+  /** T06634：落库的是实际生效引擎；requestedMode 保留在 config_snapshot。 */
+  mode: PerfMode;
+  engineLabel: string;
+  engineFallback: boolean;
 }
 
 export class PerfRunError extends Error {
@@ -132,6 +137,7 @@ export interface PerfRunValidation {
   jmx: { path: string; sha256: string };
   isWrite: boolean;
   auditRequired: boolean;
+  engine: PerfEngineSelection;
 }
 
 export async function validatePerfRun(body: Record<string, unknown>): Promise<PerfRunValidation> {
@@ -167,9 +173,13 @@ export async function validatePerfRun(body: Record<string, unknown>): Promise<Pe
   }
   const modeRaw = String(body.mode ?? 'auto').trim();
   const mode: PerfRunMode = modeRaw === 'jmeter' || modeRaw === 'python_replay' || modeRaw === 'auto' ? modeRaw : 'auto';
-  if (mode === 'jmeter') {
-    const env = await probePerfEnv(projectId);
-    if (!env.jmeter.available) fail(400, 'PERF_400_MODE', '强制 JMeter 模式，但未检测到 JMeter', '请安装 JMeter 或改用 auto/回放');
+  const env = await probePerfEnv(projectId);
+  let engine: PerfEngineSelection;
+  try {
+    engine = engineSelectionFromEnv(mode, env);
+  } catch (e) {
+    if (e instanceof PerfEngineError) fail(e.status, e.code, e.message, e.hint);
+    throw e;
   }
   const gate = (body.gate ?? {}) as Record<string, unknown>;
   const input: PerfRunInput = {
@@ -195,7 +205,7 @@ export async function validatePerfRun(body: Record<string, unknown>): Promise<Pe
     confirmSandboxOff: body.confirmSandboxOff === true,
     createdBy: typeof body.createdBy === 'string' && body.createdBy.trim() ? body.createdBy.trim() : 'local',
   };
-  return { input, targetBaseUrl, sandbox, jmx, isWrite, auditRequired };
+  return { input, targetBaseUrl, sandbox, jmx, isWrite, auditRequired, engine };
 }
 
 /** 校验通过后落 queued run；执行器由后续阶段机接手。 */
@@ -207,6 +217,8 @@ export async function createPerfRun(body: Record<string, unknown>): Promise<Perf
   const authRef = input.auth?.from ? `${input.auth.from}:${input.auth.ref ?? ''}` : null;
   const configSnapshot = JSON.stringify({
     ...input,
+    requestedMode: input.mode ?? 'auto',
+    engine: v.engine,
     auth: input.auth ? { from: input.auth.from, ref: input.auth.ref ?? null } : null,
   });
   if (v.auditRequired) {
@@ -219,7 +231,7 @@ export async function createPerfRun(body: Record<string, unknown>): Promise<Perf
      jmx_path, jmx_sha256, threads, ramp_sec, duration_sec, gate_err_pct, gate_p95_ms, config_snapshot,
      status, stage, stage_idx, created_by, created_at, baseline_run_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', 'preflight', -1, ?, ?, ?)`)
-    .run(id, input.projectId, input.taskId ?? null, authRef, input.mode ?? 'auto', v.targetBaseUrl,
+    .run(id, input.projectId, input.taskId ?? null, authRef, v.engine.mode, v.targetBaseUrl,
       v.sandbox.enabled ? 1 : 0, v.sandbox.enabled ? v.sandbox.port : null, input.scenario,
       v.jmx.path, v.jmx.sha256, input.threads, input.rampSec, input.durationSec,
       input.gate?.errPct ?? null, input.gate?.p95Ms ?? null, configSnapshot,
@@ -228,5 +240,6 @@ export async function createPerfRun(body: Record<string, unknown>): Promise<Perf
     id, project_id: input.projectId, status: 'queued', stage: 'preflight', stage_idx: -1,
     target_base_url: v.targetBaseUrl, sandbox_port: v.sandbox.enabled ? v.sandbox.port : null,
     jmx_sha256: v.jmx.sha256, created_at: now,
+    mode: v.engine.mode, engineLabel: v.engine.label, engineFallback: v.engine.fallback,
   };
 }
