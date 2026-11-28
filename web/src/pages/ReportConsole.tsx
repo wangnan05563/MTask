@@ -859,6 +859,8 @@ export function ReportConsole({
   const lecSnap = useSyncExternalStore(codeReviewLectureStore.subscribe, codeReviewLectureStore.get);
   const onReviewLectureTab = activeId === REVIEW_LECTURE_TAB;
   const activeTask = tasks.find((t) => t.id === activeId) ?? null;
+  // T06585（FR-04）：操作栏只读 chip 回显当前聚焦任务的能力；没有聚焦任务时显示「待命」。
+  const chipLabel = activeTask ? (CATEGORIES.find((c) => c.key === activeTask.category)?.label ?? activeTask.category) : '待命';
   const onReportTab = activeId === REPORT_TAB;
   const runningCount = tasks.filter((t) => t.status === 'busy').length;
   const noTool = !toolId;
@@ -1637,7 +1639,33 @@ export function ReportConsole({
         {/* 操作栏：AI 工具 / 分析内容 / 开始分析 / 重置 合并为一行；自定义输入在底部常驻输入区 */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <ToolSelect tools={tools} toolId={toolId} onChange={onToolIdChange} onContextChange={onToolContextChange} unavailableReason={unavailableReason} />
-          {/* T06584（FR-04）：旧「分析内容」下拉已删除；能力只由左侧卡区选择，T06585 在原位置显示只读 chip */}
+          {/* T06584/T06585（FR-04）：旧「分析内容」下拉已删除；能力只由左侧卡区选择，此处只读回显 */}
+          <span
+            className="current-capability-chip"
+            data-t06585="current-capability"
+            role="status"
+            aria-live="polite"
+            aria-label={`当前能力：${chipLabel}`}
+            title="请在左侧能力卡中选择"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              maxWidth: 160,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontSize: 'var(--fs-xs)',
+              color: 'var(--text-muted)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              padding: '2px 8px',
+              background: 'var(--card-bg)',
+              cursor: 'default',
+              flex: '0 1 auto',
+            }}
+          >
+            当前能力：{chipLabel}
+          </span>
           {/* T02165：回显本次分析的项目范围——分析结论出来后最容易忘记的就是「这是哪几个项目的」 */}
           {projectIds.length > 0 && (
             <span
