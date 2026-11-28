@@ -5,6 +5,7 @@ import { getDb } from '../db/connection';
 import { evaluatePerfGate, type PerfGateResult } from './PerfGateService';
 import { perfErrorHint, perfErrorSpec } from './PerfErrors';
 import { readPerfConfig } from './PerfConfigService';
+import { assertPerfNoPlaintext } from './PerfTokenService';
 
 /**
  * T06647（PRD §6.6 FR-6.1~6.6 / AC-23）：
@@ -617,6 +618,8 @@ export function exportPerfReport(runId: string, format: PerfReportFormat): PerfR
   const filename = reportFileName(view.run, format);
   const absolutePath = join(outputDir, filename);
   const content = format === 'md' ? renderMarkdownReport(view) : format === 'csv' ? renderEndpointsCsv(view) : renderJsonReport(view);
+  // T06653（AC-28）：报告出口最后一刀；命中令牌/未脱敏键直接拒绝落盘。
+  assertPerfNoPlaintext(content);
   writeFileSync(absolutePath, content, 'utf8');
   const db = getDb();
   db.prepare(`UPDATE perf_runs SET report_path = ? WHERE id = ?`).run(absolutePath, runId);

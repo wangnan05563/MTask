@@ -10,6 +10,8 @@ import { buildResultView, exportPerfReport, PerfReportError, type PerfReportForm
 import { listPerfRuns, PerfHistoryError } from '../services/PerfHistoryService';
 import { perfErrorHint } from '../services/PerfErrors';
 import { PerfControlError, findRunningPerfRun, requestPerfStop } from '../services/PerfRunControlService';
+import { getDb } from '../db/connection';
+import { redactPerfValue } from '../services/PerfTokenService';
 
 /**
  * T06630（PRD-JMeter性能测试卡片 §7.2）：/perf/env 环境探测。
@@ -123,6 +125,17 @@ perfApi.post('/perf/run/stop', (req, res) => {
     }
     res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_STOP_FAILED', hint: perfErrorHint('PERF_RUN_FAILED') });
   }
+});
+
+/** T06653（FR-1.6 / AC-28）：配置快照只读出口，任何历史明文令牌都在出口二次脱敏。 */
+perfApi.get('/perf/run/:id/config', (req, res) => {
+  const runId = String(req.params.id ?? '').trim();
+  const row = getDb().prepare(`SELECT config_snapshot FROM perf_runs WHERE id = ? AND deleted_at IS NULL`)
+    .get(runId) as { config_snapshot?: string | null } | undefined;
+  if (!row) return res.status(404).json({ error: '压测运行不存在', code: 'PERF_404_RUN' });
+  let parsed: unknown = {};
+  try { parsed = JSON.parse(String(row.config_snapshot ?? '{}')); } catch { parsed = { raw: String(row.config_snapshot ?? '') }; }
+  res.json({ runId, config: redactPerfValue(parsed) });
 });
 
 /** T06647（PRD §6.6 / AC-23）：结果四块视图，只读同一份 run + endpoint 聚合。 */

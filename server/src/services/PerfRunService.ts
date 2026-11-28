@@ -6,6 +6,7 @@ import { getSetting } from './AppSettings';
 import { engineSelectionFromEnv, PerfEngineError, type PerfEngineSelection } from './PerfEngineService';
 import { probePerfEnv, type PerfMode } from './PerfEnvService';
 import { writeTestAudit } from './TestMapService';
+import { buildPerfConfigSnapshot, normalizePerfAuth, PerfTokenError, type PerfAuthRef } from './PerfTokenService';
 
 /**
  * T06631（PRD §7.2 / §7.3）：POST /perf/run 的发起与参数校验。
@@ -22,7 +23,7 @@ export interface PerfRunInput {
   projectId: string;
   taskId?: string | null;
   targetBaseUrl: string;
-  auth?: { from?: string; ref?: string | null } | null;
+  auth?: PerfAuthRef | null;
   mode?: PerfRunMode;
   sandbox?: { enabled?: boolean; port?: number; cwd?: string } | null;
   scenario: string;
@@ -53,6 +54,8 @@ export interface PerfRunRow {
   mode: PerfMode;
   engineLabel: string;
   engineFallback: boolean;
+  /** T06653：literal 只回掩码引用，不回明文。 */
+  authDisplay?: PerfAuthRef | null;
 }
 
 export class PerfRunError extends Error {
@@ -183,11 +186,18 @@ export async function validatePerfRun(body: Record<string, unknown>): Promise<Pe
     throw e;
   }
   const gate = (body.gate ?? {}) as Record<string, unknown>;
+  let auth: PerfAuthRef | null;
+  try {
+    auth = normalizePerfAuth(body.auth, projectId);
+  } catch (e) {
+    if (e instanceof PerfTokenError) fail(400, e.code, e.message, e.hint);
+    throw e;
+  }
   const input: PerfRunInput = {
     projectId,
     taskId: body.taskId ? String(body.taskId) : null,
     targetBaseUrl,
-    auth: (body.auth ?? null) as PerfRunInput['auth'],
+    auth,
     mode,
     sandbox,
     scenario,
@@ -275,13 +285,11 @@ export async function createPerfRun(body: Record<string, unknown>): Promise<Perf
   const id = `perf-${randomUUID()}`;
   const now = new Date().toISOString();
   const input = v.input;
-  const authRef = input.auth?.from ? `${input.auth.from}:${input.auth.ref ?? ''}` : null;
-  const configSnapshot = JSON.stringify({
-    ...input,
-    requestedMode: input.mode ?? 'auto',
-    engine: v.engine,
-    auth: input.auth ? { from: input.auth.from, ref: input.auth.ref ?? null } : null,
-  });
+  const authRef = input.auth?.ref ?? null;
+  const configSnapshot = buildPerfConfigSnapshot(
+    { ...input, requestedMode: input.mode ?? 'auto', engine: v.engine },
+    input.auth ?? null,
+  );
   if (v.auditRequired) {
     writeTestAudit('performance', 'perf.sandbox_off', 'run', id, {
       projectId: input.projectId, scenario: input.scenario, target: v.targetBaseUrl, jmxPath: v.jmx.path,
@@ -307,5 +315,6 @@ export async function createPerfRun(body: Record<string, unknown>): Promise<Perf
     target_base_url: v.targetBaseUrl, sandbox_port: v.sandbox.enabled ? v.sandbox.port : null,
     jmx_sha256: v.jmx.sha256, created_at: now,
     mode: v.engine.mode, engineLabel: v.engine.label, engineFallback: v.engine.fallback,
+    authDisplay: input.auth,
   };
 }

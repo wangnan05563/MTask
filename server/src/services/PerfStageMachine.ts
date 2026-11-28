@@ -3,6 +3,7 @@ import { getDb } from '../db/connection';
 import { emitPerfEvent } from './PerfRunStreamService';
 import { startPerfMetricStream, stopPerfMetricStream } from './PerfMetricStreamService';
 import { perfErrorHint } from './PerfErrors';
+import { redactPerfValue } from './PerfTokenService';
 import type { PerfRunStatus } from './PerfRunService';
 
 /**
@@ -225,6 +226,8 @@ export function retryPerfRun(prevRunId: string, createdBy?: string): string {
   const now = new Date().toISOString();
   let snapshot: Record<string, unknown> = {};
   try { snapshot = JSON.parse(String(row.config_snapshot ?? '{}')); } catch { snapshot = {}; }
+  // T06653：历史快照可能带明文令牌，重试复制前先脱敏。
+  snapshot = redactPerfValue(snapshot) as Record<string, unknown>;
   snapshot.baselineRunId = prevRunId;
   getDb().prepare(`INSERT INTO perf_runs
     (id, project_id, task_id, linked_task_id, auth_ref, mode, target_base_url, sandbox_enabled, sandbox_port, scenario,
