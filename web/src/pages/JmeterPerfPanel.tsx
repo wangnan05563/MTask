@@ -7,6 +7,7 @@ import { applyDeepLink } from '../ui/deepLink';
 import { usePersistentState, useSessionState } from '../ui/session';
 import { PerfLiveMetrics } from './PerfLiveMetrics';
 import { PerfResultPanel } from './PerfResultPanel';
+import { PerfHistoryList } from './PerfHistoryList';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -137,6 +138,9 @@ export function JmeterPerfPanel({
   const [auditBusy, setAuditBusy] = useState(false);
   const [auditMessage, setAuditMessage] = useState('');
   const [selftest, setSelftest] = useState<SelftestState>({ running: false, result: null, error: '' });
+  /** T06648：历史列表选中的只读 run；当前运行 runId 变化时回到本轮。 */
+  const [viewRunId, setViewRunId] = useState<string | null>(runId);
+  useEffect(() => { if (runId) setViewRunId(runId); }, [runId]);
   const envDown = envDownOf(env, envError);
   const envReady = Boolean(env?.ok && env.mode && !envError);
   const jmxCount = env?.jmxCount ?? 0;
@@ -490,7 +494,8 @@ export function JmeterPerfPanel({
           })}
         </div>
         <PerfLiveMetrics runId={runId} />
-        <PerfResultPanel runId={runId} />
+        <PerfResultPanel runId={viewRunId} />
+        <PerfHistoryList projectId={projectId} selectedRunId={viewRunId} onOpenRun={setViewRunId} />
         <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
           实时指标已接入（5s 滑窗 / 1s 帧 / 120 点环形缓冲）；结果四块与报告导出于本任务接入，控制台随后。
         </div>

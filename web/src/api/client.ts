@@ -424,6 +424,31 @@ export interface PerfRunResultView {
   };
 }
 
+/** T06648（PRD §6.6 FR-6.7 / AC-24）：GET /perf/runs 的历史行；只读，不重跑。 */
+export interface PerfHistoryItem {
+  id: string;
+  scenario: string;
+  mode: string;
+  threads: number;
+  rampSec: number;
+  durationSec: number;
+  status: string;
+  stage: string;
+  gateResult: string;
+  createdAt: string;
+  finishedAt: string | null;
+  reportPath: string | null;
+  reportRelativePath: string | null;
+}
+
+export interface PerfHistoryView {
+  projectId: string;
+  limit: number;
+  keepCount: number;
+  total: number;
+  runs: PerfHistoryItem[];
+}
+
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）

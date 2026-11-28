@@ -7,6 +7,7 @@ import { PerfWritebackError, writebackPerfRun } from '../services/PerfWritebackS
 import { perfRunHeader, perfRunReplay, subscribePerfRun } from '../services/PerfRunStreamService';
 import { startSseKeepalive } from './sseKeepalive';
 import { buildResultView, exportPerfReport, PerfReportError, type PerfReportFormat } from '../services/PerfReportService';
+import { listPerfRuns, PerfHistoryError } from '../services/PerfHistoryService';
 
 /**
  * T06630（PRD-JMeter性能测试卡片 §7.2）：/perf/env 环境探测。
@@ -81,6 +82,19 @@ perfApi.get('/perf/run/stream', (req, res) => {
   const unsubscribe = subscribePerfRun(runId, send);
   req.on('close', unsubscribe);
   res.on('close', unsubscribe);
+});
+
+/** T06648（FR-6.7 / AC-24）：项目历史 run，按时间倒序 ≤ keep_count；只读，不重跑。 */
+perfApi.get('/perf/runs', (req, res) => {
+  try {
+    res.json(listPerfRuns(String(req.query.projectId ?? ''), Number(req.query.limit ?? 10)));
+  } catch (e) {
+    if (e instanceof PerfHistoryError) {
+      res.status(e.status).json({ error: e.message, code: e.code, ...(e.hint ? { hint: e.hint } : {}) });
+      return;
+    }
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_HISTORY_FAILED' });
+  }
 });
 
 /** T06647（PRD §6.6 / AC-23）：结果四块视图，只读同一份 run + endpoint 聚合。 */
