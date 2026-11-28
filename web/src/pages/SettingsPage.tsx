@@ -28,6 +28,7 @@ import { DashboardPage } from './DashboardPage'; // T01154：仪表盘迁入设�
 import { CustomFieldsTab } from './CustomFieldsTab'; // T03231（PM-203）：项目级自定义字段
 import { SonarSettingsTab } from './SonarSettingsTab'; // T03371（八期 §3.4.1）：SonarQube 环境配置子页
 import { JmeterSettingsTab } from './JmeterSettingsTab'; // T06649（十一期 §5.4）：JMeter 环境配置独立菜单
+import { JenkinsSettingsTab } from './JenkinsSettingsTab'; // T06676（十一期 FR-1 / AC-01）：Jenkins 配置独立菜单
 import { MemoryTab } from './MemoryTab'; // T04152（PRD MEM-502）：产品维度长期记忆管理
 
 /** 应用信息（与根 package.json 保持一致） */
@@ -211,6 +212,7 @@ export function SettingsPage() {
       {active === 'apitokens' && <ApiTokensTab />}
       {active === 'sonar' && <SonarSettingsTab />} {/* T03371（八期 §3.4.1）：SonarQube 环境配置，位于 API Token 之后 */}
       {active === 'jmeter' && <JmeterSettingsTab />} {/* T06649（十一期 §5.4 / AC-29）：JMeter 独立设置菜单 */}
+      {active === 'jenkins' && <JenkinsSettingsTab />} {/* T06676（十一期 FR-1 / AC-01）：Jenkins 连接配置 */}
       {active === 'tunnel' && <TunnelPanel />}
       {/* T00441：日志/归档入口从顶部菜单迁入设置页（内网穿透下方） */}
       {active === 'logs' && <LogsPage />}

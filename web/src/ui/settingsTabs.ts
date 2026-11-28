@@ -12,13 +12,14 @@
 import {
   Archive, ArrowLeftRight, Brain, CircleHelp, Database, History, Info, KeyRound,
   LayoutDashboard, ListPlus, Network, Repeat, ScanLine, ScrollText, Send, Settings2,
-  Gauge, ShieldCheck, SlidersHorizontal, Tags, Wrench, type LucideIcon,
+  Gauge, ShieldCheck, SlidersHorizontal, Tags, Wrench, Workflow, type LucideIcon,
 } from 'lucide-react';
 
 export type SettingsTabKey =
   | 'general' | 'help' | 'about'
   | 'dashboard' | 'categories' | 'fields' | 'recurring' | 'history' | 'archive' | 'memory' | 'migration' | 'dbadmin' | 'apitokens' | 'sonar' | 'jmeter'
-  | 'supervisor' | 'dispatch' | 'tunnel' | 'logs';
+  | 'supervisor' | 'dispatch' | 'tunnel' | 'logs'
+  | 'jenkins';
 
 export interface SettingsTab {
   readonly key: SettingsTabKey;
@@ -63,6 +64,8 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
       { key: 'sonar', label: 'SonarQube', icon: ScanLine, keywords: ['sonar', '质量扫描', '扫描器', '服务器地址', 'projectKey', 'java', 'token'] },
       // T06649（PRD §5.4 / FR-1.7）：JMeter 独立菜单，位于 SonarQube 之后；环境类配置唯一入口
       { key: 'jmeter', label: 'JMeter', icon: Gauge, keywords: ['jmeter', '性能测试', '压测', 'JAVA_HOME', '沙箱', '线程档', '性能'] },
+      // T06676（十一期 FR-1 / AC-01）：Jenkins 配置页，严格位于 JMeter 之后；命令面板由页签单源自动获得 jenkins 入口
+      { key: 'jenkins', label: 'Jenkins', icon: Workflow, keywords: ['jenkins', 'CI/CD', '流水线', 'Job', '构建', 'Token', '节点标签', 'Job 前缀'] },
     ],
   },
   {
