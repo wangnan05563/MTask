@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { listPerfJmx, probePerfEnv } from '../services/PerfEnvService';
 import { createPerfRun, PerfRunError } from '../services/PerfRunService';
+import { PerfWritebackError, writebackPerfRun } from '../services/PerfWritebackService';
 import { perfRunHeader, perfRunReplay, subscribePerfRun } from '../services/PerfRunStreamService';
 import { startSseKeepalive } from './sseKeepalive';
 
@@ -56,7 +57,23 @@ perfApi.get('/perf/run/stream', (req, res) => {
   res.on('close', unsubscribe);
 });
 
-/** 发起压测：只校验并落 queued run，执行由阶段机/引擎接管（T06634/T06635）。 */
+/** T06640：回写真实缺陷为待办；超上限合并 1 条，7 天内同指纹去重。 */
+perfApi.post('/perf/run/:id/writeback', (req, res) => {
+  try {
+    const result = writebackPerfRun(String(req.params.id ?? ''), {
+      codes: (req.body?.threshold ?? req.body?.codes) as string[] | undefined,
+      max: typeof req.body?.max === 'number' ? req.body.max : Number(req.body?.max ?? 50),
+    });
+    res.json(result);
+  } catch (e) {
+    if (e instanceof PerfWritebackError) {
+      res.status(e.status).json({ error: e.message, code: e.code, ...(e.hint ? { hint: e.hint } : {}) });
+      return;
+    }
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_WRITEBACK_FAILED' });
+  }
+});
+
 perfApi.post('/perf/run', async (req, res) => {
   try {
     const row = await createPerfRun((req.body ?? {}) as Record<string, unknown>);
