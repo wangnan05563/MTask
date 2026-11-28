@@ -12,12 +12,12 @@
 import {
   Archive, ArrowLeftRight, Brain, CircleHelp, Database, History, Info, KeyRound,
   LayoutDashboard, ListPlus, Network, Repeat, ScanLine, ScrollText, Send, Settings2,
-  ShieldCheck, SlidersHorizontal, Tags, Wrench, type LucideIcon,
+  Gauge, ShieldCheck, SlidersHorizontal, Tags, Wrench, type LucideIcon,
 } from 'lucide-react';
 
 export type SettingsTabKey =
   | 'general' | 'help' | 'about'
-  | 'dashboard' | 'categories' | 'fields' | 'recurring' | 'history' | 'archive' | 'memory' | 'migration' | 'dbadmin' | 'apitokens' | 'sonar'
+  | 'dashboard' | 'categories' | 'fields' | 'recurring' | 'history' | 'archive' | 'memory' | 'migration' | 'dbadmin' | 'apitokens' | 'sonar' | 'jmeter'
   | 'supervisor' | 'dispatch' | 'tunnel' | 'logs';
 
 export interface SettingsTab {
@@ -61,6 +61,8 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
       { key: 'apitokens', label: 'API 令牌', icon: KeyRound, keywords: ['令牌', '凭据', '接口', 'token', 'API Token'] },
       // T03371（八期 §3.4.1）：SonarQube 环境配置页，PRD 要求紧接「API Token」之后
       { key: 'sonar', label: 'SonarQube', icon: ScanLine, keywords: ['sonar', '质量扫描', '扫描器', '服务器地址', 'projectKey', 'java', 'token'] },
+      // T06649（PRD §5.4 / FR-1.7）：JMeter 独立菜单，位于 SonarQube 之后；环境类配置唯一入口
+      { key: 'jmeter', label: 'JMeter', icon: Gauge, keywords: ['jmeter', '性能测试', '压测', 'JAVA_HOME', '沙箱', '线程档', '性能'] },
     ],
   },
   {

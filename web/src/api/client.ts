@@ -449,6 +449,28 @@ export interface PerfHistoryView {
   runs: PerfHistoryItem[];
 }
 
+/** T06649（PRD §5.4 FR-1.7 / AC-29）：GET/PUT /settings/perf 的环境类配置视图。 */
+export interface PerfEnvSettings {
+  jmeterPath: string;
+  javaHome: string;
+  defaultMode: 'auto' | 'jmeter' | 'python_replay';
+  sandboxEnabled: boolean;
+  sandboxPort: number;
+  sandboxCwd: string;
+  defaultProfile: string;
+  configPath: string;
+}
+
+export interface PerfSettingsView {
+  settings: PerfEnvSettings;
+  source: {
+    explicit: Record<keyof PerfEnvSettings, boolean>;
+    config: { path: string; exists: boolean; readonly: true; source: 'app_settings' | 'project' | 'default' };
+  };
+  readonlyConfig: { note: string };
+  configSummary?: { path: string; exists: boolean; bytes: number; sha256Prefix: string };
+}
+
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）
