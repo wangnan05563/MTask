@@ -1295,8 +1295,10 @@ export function ReportPage() {
   const [workbenchSheet, setWorkbenchSheet] = usePersistentState<WorkbenchSheet>('mtask.report.workbench.sheet', 'capabilities');
   const workbenchHeaderRef = useRef<HTMLDivElement>(null);
   const sheetScrollRef = useRef<Record<WorkbenchSheet, number>>({ capabilities: 0, functions: 0 });
-  // T06577/T06581：能力卡只向控制台递「点击意图」，job 的构造/防重留在 ReportConsole
+  // T06581/T06592：能力卡只向控制台递「点击意图」，job 的构造/防重留在 ReportConsole
   const [capabilityTrigger, setCapabilityTrigger] = useState<{ key: AiCapabilityKey; nonce: number } | null>(null);
+  // T06592：nonce 用单调递增计数器，避免 Date.now() 同毫秒连点得到相同值而被误判为重复
+  const capabilityTriggerNonceRef = useRef(0);
   // T06581/T06586：控制台任务快照回传；卡区只读该快照派生状态，不另发轮询
   const [consoleSnapshot, setConsoleSnapshot] = useState<AiConsoleSnapshot>({
     tasks: [], activeTaskId: '__report__', chipCategory: null,
@@ -1886,7 +1888,7 @@ export function ReportPage() {
               onClick: () => { openAiReportTiming(); togglePanel('aiLive'); },
             },
           }}
-          onRun={(key) => setCapabilityTrigger({ key, nonce: Date.now() })}
+          onRun={(key) => setCapabilityTrigger({ key, nonce: ++capabilityTriggerNonceRef.current })}
         />
 
         {/* T00621：周报生成工作面板区——由 AI Sheet 的两张周报卡展开（互斥，默认收起） */}
