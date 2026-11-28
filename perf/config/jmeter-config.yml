@@ -195,7 +195,10 @@ scenarios:
     table2:        "task_categories"
     holiday_date:  "2026-12-25"
   thread_profiles:
-    smoke: { threads: 1,  ramp: 1, duration: 30 }
+    smoke:   { threads: 1,   ramp: 1,  duration: 30 }
+    load10:  { threads: 10,  ramp: 10, duration: 120 }
+    load50:  { threads: 50,  ramp: 10, duration: 60 }
+    load100: { threads: 100, ramp: 10, duration: 60 }
   list:
     # =================== 读端点（本地纯查询，无外部副作用）===================
     - name: "reads"
@@ -415,6 +418,13 @@ defect_rules:
 # 回归对比：本轮为全新确定性数据集，无同构历史基线 → 关闭
 # （组内并发梯度对比由引擎 --report 的总览 + 本报告自建端点表完成）
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# 门禁默认值：真实缺陷率与 P95（运行级 override 存 localStorage，不写回本文件）
+# ---------------------------------------------------------------------------
+gate:
+  defect_rate_max_pct: 1
+  p95_max_ms: 800
+
 comparison:
   enabled: false
   baseline_jtl: ""

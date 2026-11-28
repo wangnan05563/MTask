@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Gauge, RefreshCw, Settings2, X } from 'lucide-react';
-import { api, type PerfEnvView, type PerfJmxFile, type PerfJmxSelftestResult, type Project } from '../api/client';
+import { api, type PerfConfigView, type PerfEnvView, type PerfJmxFile, type PerfJmxSelftestResult, type Project } from '../api/client';
 import { FIELD_QUIET, PILL } from '../ui/primitives';
 import type { GitScope } from '../ui/gitScopePicker';
 import { applyDeepLink } from '../ui/deepLink';
-import { useSessionState } from '../ui/session';
+import { usePersistentState, useSessionState } from '../ui/session';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -56,6 +56,37 @@ interface SelftestState {
   error: string;
 }
 
+/** FR-3.8：运行级 override 落 localStorage；`set=false` 表示仍用配置默认值。 */
+interface GateOverride {
+  set: boolean;
+  defectPct: string;
+  p95Ms: string;
+}
+
+const NO_GATE_OVERRIDE: GateOverride = { set: false, defectPct: '', p95Ms: '' };
+const FALLBACK_GATE = { defectPct: 1, p95Ms: 800 };
+/** PRD FR-3.1 固定四档；配置缺失时仍能展示，避免空面板。 */
+export const FALLBACK_PROFILES = [
+  { name: 'smoke', threads: 1, rampSec: 1, durationSec: 30 },
+  { name: 'load10', threads: 10, rampSec: 10, durationSec: 120 },
+  { name: 'load50', threads: 50, rampSec: 10, durationSec: 60 },
+  { name: 'load100', threads: 100, rampSec: 10, durationSec: 60 },
+];
+const DEFAULT_PROFILE = 'load50';
+
+function optionalNumber(raw: string): number | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const n = Number(text);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/** 覆盖值与配置默认值是否不同（仅 set=true 才算覆盖）。 */
+export function gateOverridden(override: GateOverride, defaults: { defectPct: number; p95Ms: number }): boolean {
+  if (!override.set) return false;
+  return optionalNumber(override.defectPct) !== defaults.defectPct || optionalNumber(override.p95Ms) !== defaults.p95Ms;
+}
+
 export function JmeterPerfPanel({
   projects, scope, onScopeChange, onClose, onEnvState,
 }: {
@@ -69,11 +100,14 @@ export function JmeterPerfPanel({
   const projectId = scope.projectIds[0] ?? projects[0]?.id ?? '';
   const project = projects.find((p) => p.id === projectId);
   const [env, setEnv] = useState<PerfEnvView | null>(null);
+  const [config, setConfig] = useState<PerfConfigView | null>(null);
   const [envBusy, setEnvBusy] = useState(false);
   const [envError, setEnvError] = useState('');
   const [runHint, setRunHint] = useState('');
   const [selectedPath, setSelectedPath] = useSessionState<string>('perf.jmx.selected', '');
   const [shaAtSelection, setShaAtSelection] = useSessionState<string>('perf.jmx.sha', '');
+  const [gateOverride, setGateOverride] = usePersistentState<GateOverride>('perf.gate.override', NO_GATE_OVERRIDE);
+  const [profileChoice, setProfileChoice] = usePersistentState<string>('perf.profile', '');
   const [selftest, setSelftest] = useState<SelftestState>({ running: false, result: null, error: '' });
   const envDown = envDownOf(env, envError);
   const envReady = Boolean(env?.ok && env.mode && !envError);
@@ -81,16 +115,31 @@ export function JmeterPerfPanel({
   const files = env?.jmx ?? [];
   const selectedFile = files.find((f) => f.path === selectedPath) ?? null;
   const shaChanged = Boolean(selectedFile && shaAtSelection && selectedFile.sha256 !== shaAtSelection);
+  const configGate = config?.gate ?? FALLBACK_GATE;
+  const effectiveGate = gateOverride.set
+    ? { defectPct: optionalNumber(gateOverride.defectPct), p95Ms: optionalNumber(gateOverride.p95Ms) }
+    : configGate;
+  const gateIsOverridden = gateOverridden(gateOverride, configGate);
+  const profiles = config?.profiles?.length ? config.profiles : FALLBACK_PROFILES;
+  const defaultProfile = config?.defaultProfile || DEFAULT_PROFILE;
+  const activeProfile = profiles.find((p) => p.name === (profileChoice || defaultProfile)) ?? profiles[0] ?? FALLBACK_PROFILES[2];
+  const profileIsOverride = Boolean(profileChoice && profileChoice !== defaultProfile);
 
   const refreshEnv = useCallback(async () => {
     if (!projectId) { setEnv(null); setEnvError(''); return; }
     setEnvBusy(true);
     setEnvError('');
     try {
-      setEnv(await api.get<PerfEnvView>(`/perf/env?projectId=${encodeURIComponent(projectId)}`));
+      const [envView, configView] = await Promise.all([
+        api.get<PerfEnvView>(`/perf/env?projectId=${encodeURIComponent(projectId)}`),
+        api.get<PerfConfigView>(`/perf/config?projectId=${encodeURIComponent(projectId)}`).catch(() => null),
+      ]);
+      setEnv(envView);
+      setConfig(configView);
     } catch (e) {
       // 探测失败不能装作可用（FR-1.5）：置空、禁用开始，并把原因留在黄条里
       setEnv(null);
+      setConfig(null);
       setEnvError(e instanceof Error ? e.message : String(e));
     } finally {
       setEnvBusy(false);
@@ -136,6 +185,12 @@ export function JmeterPerfPanel({
         error: `${body?.code ? `[${body.code}] ` : ''}${body?.error ?? (e instanceof Error ? e.message : String(e))}`,
       });
     }
+  }
+
+  /** 修改任一阈值即进入 override；首次覆盖用配置默认值补齐另一项，避免误清空。 */
+  function updateGate(patch: Partial<Pick<GateOverride, 'defectPct' | 'p95Ms'>>) {
+    if (gateOverride.set) setGateOverride({ ...gateOverride, ...patch });
+    else setGateOverride({ set: true, defectPct: String(configGate.defectPct), p95Ms: String(configGate.p95Ms), ...patch });
   }
 
   /** 开始按钮悬浮说明：环境未就绪优先，其次说明本阶段尚未接入发起 */
@@ -233,9 +288,53 @@ export function JmeterPerfPanel({
       {/* ② 参数与门禁 */}
       <section aria-label="参数与门禁" data-t06641="section-tuning" style={{ marginBottom: 12 }}>
         <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>② 参数与门禁（本轮 override；刷新后回显并标记已覆盖默认值）</div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)' }}>
-          <span style={PILL}>档位 smoke / load10 / load50 / load100（随后接入配置默认值）</span>
-          <span style={PILL}>门禁 真实缺陷率 ≤ 1% · P95 ≤ 800ms</span>
+        <div data-t06644="gate-config" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            真实缺陷率 ≤
+            <input aria-label="真实缺陷率门禁百分比" type="number" min={0} max={100} step={0.01}
+              value={gateOverride.set ? gateOverride.defectPct : String(configGate.defectPct)}
+              onChange={(e) => updateGate({ defectPct: e.target.value })}
+              placeholder="清空=不门禁" style={{ ...FIELD_QUIET, width: 86 }} />
+            %
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            P95 ≤
+            <input aria-label="P95 门禁毫秒" type="number" min={0} step={1}
+              value={gateOverride.set ? gateOverride.p95Ms : String(configGate.p95Ms)}
+              onChange={(e) => updateGate({ p95Ms: e.target.value })}
+              placeholder="清空=不门禁" style={{ ...FIELD_QUIET, width: 96 }} />
+            ms
+          </label>
+          {gateIsOverridden && <span data-t06644="gate-override" style={{ ...PILL, color: '#b45309', borderColor: '#f59e0b' }}>已覆盖配置默认值</span>}
+          {gateOverride.set && <button type="button" onClick={() => setGateOverride(NO_GATE_OVERRIDE)} style={{ ...PILL, cursor: 'pointer' }}>恢复配置默认值</button>}
+          {!gateOverride.set && <span style={{ ...PILL, color: 'var(--text-muted)' }}>默认来源：{config?.gateSource === 'config' ? 'jmeter-config.yml' : 'PRD 默认值'}</span>}
+        </div>
+        <div style={{ fontSize: 'var(--fs-xs)', color: config ? 'var(--text-muted)' : '#b45309', marginTop: 4 }}>
+          {config
+            ? `配置默认值 ${config.gate.defectPct}% / ${config.gate.p95Ms}ms；${effectiveGate.defectPct === null && effectiveGate.p95Ms === null ? '本轮不门禁' : '未填项即不门禁'}。阈值只影响本轮，不写回 jmeter-config.yml。`
+            : '正在读取配置默认值；读取失败时仍可手动填写阈值。'}
+        </div>
+        <div data-t06644="profile-chips" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)', marginTop: 8 }}>
+          <span style={{ color: 'var(--text-muted)' }}>线程档</span>
+          {profiles.map((p) => {
+            const active = p.name === activeProfile.name;
+            return (
+              <button key={p.name} type="button" aria-pressed={active} data-profile={p.name}
+                onClick={() => setProfileChoice(p.name)}
+                style={{
+                  ...PILL, cursor: 'pointer',
+                  ...(active ? { borderColor: '#2563eb', color: '#1d4ed8', background: '#eff6ff', fontWeight: 600 } : {}),
+                }}>
+                {p.name} {p.threads}T/{p.durationSec}s
+              </button>
+            );
+          })}
+          {profileIsOverride && <span data-t06644="profile-override" style={{ ...PILL, color: '#b45309', borderColor: '#f59e0b' }}>已覆盖配置默认值</span>}
+        </div>
+        <div data-t06644="profile-summary" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
+          当前档位 {activeProfile.name}：{activeProfile.threads} 线程 · ramp {activeProfile.rampSec}s · 时长 {activeProfile.durationSec}s；默认 {defaultProfile}（{config?.profileSource === 'config' ? 'jmeter-config.yml' : 'PRD 默认值'}）。
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)', marginTop: 6 }}>
           <span style={PILL}>资源监控 · 基线对比 · 缺陷回写（随后接入开关）</span>
         </div>
       </section>

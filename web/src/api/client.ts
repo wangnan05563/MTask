@@ -287,6 +287,29 @@ export interface PerfJmxSelftestResult {
   message: string;
 }
 
+/** T06644：GET /perf/config 的只读默认值（卡片只展示，不提供编辑）。 */
+export interface PerfConfigView {
+  projectId: string;
+  path: string;
+  exists: boolean;
+  gate: { defectPct: number; p95Ms: number };
+  gateSource: 'config' | 'default';
+  minOutputLines: number;
+  profiles: Array<{ name: string; threads: number; rampSec: number; durationSec: number }>;
+  profileSource: 'config' | 'default';
+  defaultProfile: string;
+}
+
+/** T06644：门禁结论（报告结论区顶部与卡片徽标共用）。 */
+export interface PerfGateResult {
+  status: 'passed' | 'blocked' | 'not_gated';
+  passed: boolean;
+  blocked: boolean;
+  allowSuccessWriteback: boolean;
+  summary: string;
+  exceeded: Array<{ key: 'defectPct' | 'p95Ms'; label: string; actual: number; limit: number; unit: '%' | 'ms' }>;
+}
+
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）

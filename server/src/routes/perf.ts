@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { listPerfJmx, probePerfEnv } from '../services/PerfEnvService';
 import { PerfRunError, createPerfRun } from '../services/PerfRunService';
 import { PerfJmxSelftestError, selftestPerfJmx } from '../services/PerfJmxSelftest';
+import { readPerfConfig } from '../services/PerfConfigService';
 import { PerfWritebackError, writebackPerfRun } from '../services/PerfWritebackService';
 import { perfRunHeader, perfRunReplay, subscribePerfRun } from '../services/PerfRunStreamService';
 import { startSseKeepalive } from './sseKeepalive';
@@ -19,6 +20,17 @@ perfApi.get('/perf/env', async (req, res) => {
     res.json(env);
   } catch (e) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_ENV_FAILED' });
+  }
+});
+
+/** T06644：GET /perf/config?projectId= —— 只读配置默认值（门禁阈值 / 最小样本数），供卡片标记 override。 */
+perfApi.get('/perf/config', (req, res) => {
+  const projectId = String(req.query.projectId ?? '').trim();
+  if (!projectId) return res.status(400).json({ error: 'projectId 不能为空', code: 'PERF_400_PROJECT_ID' });
+  try {
+    res.json(readPerfConfig(projectId));
+  } catch (e) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_CONFIG_FAILED' });
   }
 });
 
