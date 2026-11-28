@@ -1,11 +1,15 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, BarChart3, BookOpen, FileSpreadsheet, Filter, Info, Layers, Lightbulb, MessageSquare, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
   AI_CAPABILITIES,
   AI_CAPABILITY_GROUPS,
+  capabilityStateText,
+  deriveCapabilityState,
   type AiCapability,
   type AiCapabilityKey,
+  type AiConsoleSnapshot,
+  type AiCapabilityState,
 } from './aiCapabilities';
 import './aiCapabilityCards.css';
 
@@ -30,35 +34,44 @@ export interface AiCapabilityCardsProps {
   readonly disabled?: boolean;
   /** 周报生成 2 卡：由页面注入动态标题/展开状态/原行为 */
   readonly reportCards?: AiReportCardSet;
+  /** T06586（FR-03）：控制台任务快照，用于派生五态；卡区不另发轮询 */
+  readonly snapshot?: AiConsoleSnapshot;
   /** 卡片点击：由页面把 category 交给控制台（不在卡区直接造 job） */
   readonly onRun: (key: AiCapabilityKey) => void;
 }
 
+/** T06586（FR-03）：五态文案由纯函数派生，便于门禁直接断言。 */
 function CapabilityCard({
   capability,
   period,
   scopeLabel,
   disabled,
   onRun,
+  state,
+  now,
 }: {
   readonly capability: AiCapability;
   readonly period?: 'day' | 'week' | 'month';
   readonly scopeLabel?: string;
   readonly disabled?: boolean;
   readonly onRun: (key: AiCapabilityKey) => void;
+  readonly state: AiCapabilityState;
+  readonly now: number;
 }) {
   const Icon = ICONS[capability.icon] ?? BarChart3;
   const periodLabel = capability.usesPeriod && period ? PERIOD_LABEL[period] : '';
   const scopeHint = capability.usesPeriod ? ` · 范围：${scopeLabel || '全部项目'}` : '';
+  const stateText = capabilityStateText(state, now);
   return (
     <button
       type="button"
       className="ai-cap-card"
       data-cap-key={capability.key}
       data-group={capability.group}
+      data-state={state.status}
       disabled={disabled}
       title={`${capability.label} — ${capability.subtitle}${scopeHint}`}
-      aria-label={`${capability.label}：${capability.subtitle}`}
+      aria-label={`${capability.label}：${capability.subtitle}；${stateText}`}
       onClick={() => onRun(capability.key)}
     >
       <span className="ai-cap-icon" data-group={capability.group} aria-hidden="true">
@@ -71,10 +84,12 @@ function CapabilityCard({
         </span>
         <span className="ai-cap-sub">{capability.subtitle}</span>
       </span>
-      <span className="ai-cap-foot" data-state="idle">
-        <span className="ai-state-dot" aria-hidden="true" />
-        <span className="ai-cap-state-text">待命</span>
-        <span className="ai-cap-run">运行 →</span>
+      <span className="ai-cap-foot" data-state={state.status}>
+        <span className="ai-state-dot" aria-hidden="true">
+          {state.status === 'done' ? '✓' : state.status === 'error' ? '!' : ''}
+        </span>
+        <span className="ai-cap-state-text">{stateText}</span>
+        {state.status === 'idle' && <span className="ai-cap-run">运行 →</span>}
       </span>
       <span className="ai-cap-progress" aria-hidden="true" />
     </button>
@@ -144,7 +159,17 @@ function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
  * 7 张能力卡按「报告洞察 5 / 数据治理 1 / 自由提问 1」固定顺序渲染；
  * 布局由 CSS 断点控制（≥1281 三列、801-1280 两列、≤800 单列，最小宽 220px）。
  */
-export function AiCapabilityCards({ period, scopeLabel, disabled = false, reportCards, onRun }: AiCapabilityCardsProps) {
+export function AiCapabilityCards({ period, scopeLabel, disabled = false, reportCards, snapshot, onRun }: AiCapabilityCardsProps) {
+  // T06586（FR-03）：只在存在运行中任务时启动 1s ticker，避免空转；完成态相对时间也随 ticker 更新。
+  const hasBusy = snapshot?.tasks.some((task) => task.status === 'busy') ?? false;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasBusy) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasBusy]);
+
   return (
     <section className="ai-capabilities" aria-label="AI 分析能力">
       <div className="ai-cap-head">
@@ -178,6 +203,8 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, report
                   scopeLabel={scopeLabel}
                   disabled={disabled}
                   onRun={onRun}
+                  state={deriveCapabilityState(snapshot?.tasks ?? [], capability.key, snapshot?.cleanConfirmTaskId)}
+                  now={now}
                 />
               ))}
             </div>

@@ -399,6 +399,27 @@
   background: #d97706;
 }
 
+/* T06586（FR-03）：done 绿勾 / error 橙叹号——状态区固定高度，仅字形变化不触发卡片跳动 */
+.ai-cap-foot[data-state="done"] .ai-state-dot,
+.ai-cap-foot[data-state="error"] .ai-state-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  background: transparent;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ai-cap-foot[data-state="done"] .ai-state-dot { color: var(--success, #16a34a); }
+.ai-cap-foot[data-state="error"] .ai-state-dot { color: #d97706; }
+.ai-cap-foot[data-state="done"] .ai-cap-state-text { color: var(--success, #16a34a); }
+.ai-cap-foot[data-state="error"] .ai-cap-state-text { color: #b45309; font-weight: 600; }
+.ai-cap-foot[data-state="confirm"] .ai-cap-state-text { color: #7c3aed; }
+
 .ai-cap-foot[data-state="confirm"] .ai-state-dot {
   background: #7c3aed;
 }

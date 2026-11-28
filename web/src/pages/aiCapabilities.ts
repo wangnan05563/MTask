@@ -250,3 +250,23 @@ export function formatCompletedAgo(endAt: number | undefined, now = Date.now()):
   if (hours < 24) return `${hours} 小时前完成`;
   return `${Math.floor(hours / 24)} 天前完成`;
 }
+
+/** T06586（FR-03）：能力卡状态区文案——busy 实时秒数、done 相对完成时间、error/confirm 固定文案。 */
+export function capabilityStateText(state: AiCapabilityState, now = Date.now()): string {
+  switch (state.status) {
+    case 'busy': {
+      const seconds = state.startedAt && state.startedAt > 0
+        ? Math.max(0, Math.floor((now - state.startedAt) / 1000))
+        : 0;
+      return `分析中 · ${seconds}s`;
+    }
+    case 'done':
+      return formatCompletedAgo(state.finishedAt, now);
+    case 'error':
+      return '失败 · 点击重试';
+    case 'confirm':
+      return '待确认 · 清洗方案';
+    default:
+      return '待命';
+  }
+}

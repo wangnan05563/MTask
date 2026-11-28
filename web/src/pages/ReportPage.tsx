@@ -1867,6 +1867,7 @@ export function ReportPage() {
           period={period}
           scopeLabel={scopeLabel}
           disabled={aiDown}
+          snapshot={consoleSnapshot}
           reportCards={{
             offline: {
               label: offlineReportLabel,
