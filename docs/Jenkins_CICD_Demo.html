@@ -8,7 +8,7 @@
   :root{
     --bg:#fff; --surface:#f8fafc; --surface-2:#f1f5f9;
     --border:#e5e7eb; --border-strong:#cbd5e1;
-    --text:#0f172a; --muted:#64748b; --faint:#94a3b8;
+    --text:#0f172a; --muted:#475569; --faint:#64748b;
     --accent:#2563eb; --accent-soft:#eff6ff; --accent-text:#fff;
     --green:#16a34a; --red:#dc2626; --amber:#d97706; --violet:#7c3aed;
     --shadow:0 8px 24px rgba(15,23,42,.10);
@@ -61,9 +61,10 @@
   .card-extra{margin-left:auto;}
   .field{margin-bottom:13px;}
   .field label{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);margin-bottom:5px;}
-  .field input,.field select{width:100%;height:30px;border:1px solid var(--border-strong);border-radius:7px;padding:0 9px;font-size:12px;color:var(--text);background:#fff;outline:none;transition:border-color .15s, box-shadow .15s;}
+  .field input:not([type="checkbox"]):not([type="radio"]),.field select{width:100%;height:30px;border:1px solid var(--border-strong);border-radius:7px;padding:0 9px;font-size:12px;color:var(--text);background:#fff;outline:none;transition:border-color .15s, box-shadow .15s;}
   .field input:focus,.field select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.10);}
   .field .hint{font-size:10px;color:var(--faint);margin-top:4px;line-height:1.5;}
+  .flag input[type="checkbox"],.flag input[type="radio"],.confirm-scroll input[type="checkbox"]{width:14px;height:14px;flex:0 0 14px;margin:0;accent-color:var(--accent);}
   .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
   .token-row{display:flex;gap:6px;align-items:center;}
   .token-row input{flex:1;}
@@ -99,7 +100,7 @@
   .center-title{font-size:16px;font-weight:750;}
   .center-count{font-size:11px;color:var(--muted);}
   .center-hint{margin-left:auto;font-size:11px;color:var(--muted);}
-  .fn-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
+  .fn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;}
   .fn-card{position:relative;text-align:left;border:1px solid var(--border);border-radius:11px;background:#fff;padding:11px 12px 12px;cursor:pointer;transition:transform .12s ease-out, box-shadow .12s, border-color .12s;display:flex;flex-direction:column;gap:7px;min-height:104px;}
   .fn-card:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:var(--border-strong);}
   .fn-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
@@ -123,7 +124,7 @@
   .blocked-card h3{margin:0 0 6px;font-size:13px;}
   .blocked-card p{margin:0 0 12px;font-size:11px;color:var(--muted);line-height:1.6;}
 
-  .stepper{display:flex;align-items:center;gap:0;margin:2px 0 14px;}
+  .stepper{display:flex;align-items:center;gap:0;margin:2px 0 14px;overflow-x:auto;padding-bottom:4px;}
   .step{display:flex;align-items:center;gap:6px;flex:0 0 auto;}
   .step-dot{width:20px;height:20px;border-radius:50%;border:1px solid var(--border-strong);background:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--muted);}
   .step[data-state="active"] .step-dot{background:var(--accent);border-color:var(--accent);color:#fff;}
@@ -191,10 +192,10 @@
   .filters select,.filters input{height:28px;border:1px solid var(--border);border-radius:7px;padding:0 8px;font-size:11px;background:#fff;color:var(--text);outline:none;}
   .filters input{width:200px;}
   .filters .grow{flex:1;}
-  .table-wrap{border:1px solid var(--border);border-radius:11px;overflow:hidden;background:#fff;}
-  table{width:100%;border-collapse:collapse;}
-  th,td{text-align:left;font-size:11px;padding:9px 10px;border-bottom:1px solid var(--border);}
-  th{background:var(--surface);color:var(--muted);font-weight:600;font-size:10px;letter-spacing:.2px;}
+  .table-wrap{border:1px solid var(--border);border-radius:11px;overflow-x:auto;background:#fff;}
+  table{width:100%;min-width:760px;border-collapse:collapse;}
+  th,td{text-align:left;font-size:12px;padding:9px 10px;border-bottom:1px solid var(--border);}
+  th{background:var(--surface);color:var(--muted);font-weight:600;font-size:11px;letter-spacing:.2px;}
   tr:last-child td{border-bottom:none;}
   tbody tr:hover{background:#f8fbff;}
   .status{display:inline-flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap;}
@@ -204,6 +205,7 @@
   .status[data-s="failure"] .dot{background:var(--red);}
   .status[data-s="queue"] .dot{background:var(--faint);}
   .status[data-s="aborted"] .dot{background:var(--amber);}
+  .status[data-s="unknown"] .dot{background:#7c3aed;}
   .status[data-s="success"]{color:#15803d;}
   .status[data-s="running"]{color:var(--accent);}
   .status[data-s="failure"]{color:var(--red);}
@@ -217,15 +219,17 @@
   .empty-row{text-align:center;color:var(--muted);padding:34px 10px;font-size:11px;}
 
   /* 抽屉 */
-  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(660px,96vw);background:#fff;border-left:1px solid var(--border);box-shadow:-18px 0 44px rgba(15,23,42,.16);z-index:70;transform:translateX(102%);transition:transform .26s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(660px,100vw);background:#fff;border-left:1px solid var(--border);box-shadow:-18px 0 44px rgba(15,23,42,.16);z-index:70;transform:translateX(102%);transition:transform .26s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;}
   .drawer[data-open="true"]{transform:translateX(0);}
+  .drawer[inert]{visibility:hidden;}
   .drawer-head{padding:12px 14px;border-bottom:1px solid var(--border);}
   .drawer-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:750;}
   .drawer-meta{font-size:10px;color:var(--muted);margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums;}
   .drawer-close{margin-left:auto;}
   .stage-bar{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;padding:12px 14px;border-bottom:1px solid var(--border);}
   .st-node{min-width:0;}
-  .st-bar{height:5px;border-radius:3px;background:var(--surface-2);}
+  .st-bar{height:5px;border-radius:3px;background:var(--surface-2);transition:background .24s ease, transform .24s ease;}
+  .st-node[data-s="running"] .st-bar{transform:scaleX(1.08);}
   .st-node[data-s="done"] .st-bar{background:var(--green);}
   .st-node[data-s="running"] .st-bar{background:var(--accent);animation:pulse 1.4s infinite;}
   .st-node[data-s="fail"] .st-bar{background:var(--red);}
@@ -238,7 +242,8 @@
   .log-bar{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted);margin-bottom:6px;}
   .log-bar .grow{flex:1;}
   .log-box{background:#0f172a;color:#e2e8f0;border-radius:9px;padding:8px 0;font-family:var(--mono);font-size:10.5px;line-height:1.7;min-height:320px;max-height:460px;overflow:auto;}
-  .log-line{display:flex;gap:10px;padding:0 10px;white-space:pre-wrap;word-break:break-all;}
+  .log-line{display:flex;gap:10px;padding:0 10px;white-space:pre-wrap;word-break:break-all;animation:fadeIn .12s ease-out;}
+  .log-line.err{background:rgba(220,38,38,.12);}
   .log-line .ln{width:30px;flex:0 0 30px;color:#64748b;text-align:right;user-select:none;}
   .log-line .lt{flex:1;color:#e2e8f0;}
   .log-line.err .lt{color:#fca5a5;}
@@ -255,6 +260,7 @@
   /* 模态 */
   .modal{position:fixed;inset:0;background:rgba(15,23,42,.36);z-index:80;display:none;align-items:center;justify-content:center;padding:18px;}
   .modal[data-open="true"]{display:flex;}
+  .modal[inert]{display:none;}
   .modal-card{width:min(520px,94vw);background:#fff;border-radius:13px;box-shadow:0 22px 60px rgba(15,23,42,.25);overflow:hidden;animation:pop .22s cubic-bezier(.2,.8,.2,1) both;}
   .modal-head{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--border);}
   .modal-head h3{margin:0;font-size:13px;font-weight:750;}
@@ -276,14 +282,14 @@
   @keyframes toastIn{to{opacity:1;transform:translateY(0);}}
   @keyframes toastOut{to{opacity:0;transform:translateY(6px);}}
   @keyframes fadeUp{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
+  @keyframes fadeIn{from{opacity:0;}to{opacity:1;}}
   .fade-up{animation:fadeUp .2s ease-out both;}
 
   @media (prefers-reduced-motion: reduce){
     *{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important;}
   }
 
-  @media (max-width: 1180px){
-    .fn-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+  @media (max-width: 1024px){
     .settings-grid{grid-template-columns:1fr;}
   }
   @media (max-width: 980px){
@@ -296,6 +302,12 @@
     .topbar{padding:0 10px;gap:8px;height:auto;flex-wrap:wrap;padding-top:8px;padding-bottom:8px;}
     .crumb{display:none;}
     .fn-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+    .step-label{display:none;}
+    .step-line{width:18px;margin:0 4px;}
+    .drawer{width:100vw;}
+    .toast-wrap{top:66px;bottom:auto;width:calc(100% - 24px);}
+    .toast{max-width:100%;text-align:center;}
+    .stage-bar{overflow-x:auto;grid-auto-flow:column;grid-auto-columns:minmax(72px,1fr);}
     .row2{grid-template-columns:1fr;}
     .stage-flag{grid-template-columns:1fr;}
     .page{padding:12px;}
@@ -365,6 +377,7 @@
             <div class="token-row">
               <input id="jk-token" type="password" placeholder="Jenkins → 用户 → 配置 → API Token" />
               <button class="btn" type="button" id="btnRevealToken" disabled>查看原文</button>
+              <button class="btn" type="button" id="btnHideToken" disabled>隐藏</button>
               <button class="btn" type="button" id="btnClearToken" disabled>清除</button>
             </div>
             <div class="hint" id="tokenState">未配置 Token；填写后可点「连接测试」验证认证。</div>
@@ -403,6 +416,18 @@
             <input id="jk-poll" type="number" value="5" min="3" max="30" style="max-width:160px" />
           </div>
 
+          <div class="field">
+            <label for="jk-probe-mode">DEMO 探针场景</label>
+            <select id="jk-probe-mode">
+              <option value="auto">按输入自动判断</option>
+              <option value="unreachable">模拟控制器不可达</option>
+              <option value="auth">模拟认证失败</option>
+              <option value="nodes">模拟节点不可用</option>
+              <option value="csrf">模拟 CSRF 失败</option>
+            </select>
+            <div class="hint">仅用于评审失败分支；不会发出网络请求。</div>
+          </div>
+
           <div class="actions">
             <button class="btn primary" type="button" id="btnSave">保存配置</button>
             <button class="btn" type="button" id="btnTest">连接测试（四项）</button>
@@ -417,7 +442,7 @@
           <div class="card" style="margin-bottom:12px;">
             <div class="card-head">
               <span class="card-title">自动检测</span>
-              <span class="card-extra"><span id="probeSummary" style="font-size:10px;color:var(--faint);">未测试</span></span>
+              <span class="card-extra"><span id="probeSummary" role="status" aria-live="polite" style="font-size:10px;color:var(--faint);">未测试</span></span>
             </div>
             <div id="probes"></div>
           </div>
@@ -437,10 +462,10 @@
   <div class="page">
     <div class="center-head">
       <span class="center-title">功能卡片</span>
-      <span class="center-count" id="cardCount">13 项能力</span>
+      <span class="center-count" id="cardCount">11 项能力</span>
       <span class="center-hint">点击卡片展开对应面板；Jenkins 卡为本次新增</span>
     </div>
-    <div class="fn-grid" id="fnGrid" role="list"></div>
+    <div class="fn-grid" id="fnGrid" aria-label="功能卡片"></div>
     <div id="jkPanelHost"></div>
   </div>
 </section>
@@ -452,6 +477,11 @@
       <span class="cicd-title">CI/CD 流水线</span>
       <span class="cicd-sub">Jenkins 任务、构建状态与日志</span>
       <span class="grow"></span>
+      <select id="demoBuildOutcome" aria-label="DEMO 构建结果" style="height:28px;border:1px solid var(--border);border-radius:7px;padding:0 8px;font-size:11px;background:#fff;color:var(--text);">
+        <option value="success">DEMO：构建成功</option>
+        <option value="failure">DEMO：认证失败</option>
+        <option value="aborted">DEMO：构建中止</option>
+      </select>
       <button class="btn" type="button" id="btnNewPipeline">+ 新建流程</button>
     </div>
 
@@ -469,9 +499,11 @@
 
     <div class="filters">
       <select id="filterProduct"><option value="">全部产品</option><option>BEMP5.0</option><option>MTask</option><option>AirMirror三期</option><option>QuietSentry</option></select>
-      <select id="filterStatus"><option value="">全部状态</option><option value="running">构建中</option><option value="success">成功</option><option value="failure">失败</option><option value="queue">排队</option></select>
+      <select id="filterEnv" aria-label="按环境过滤"><option value="">全部环境</option><option value="dev">dev</option><option value="test">test</option><option value="staging">staging</option><option value="prod">prod</option></select>
+      <select id="filterStatus"><option value="">全部状态</option><option value="running">构建中</option><option value="success">成功</option><option value="failure">失败</option><option value="queue">排队</option><option value="aborted">已中止</option><option value="unknown">结果未知</option><option value="idle">未构建</option></select>
       <input id="filterSearch" placeholder="搜索 Job 名…" />
       <span class="grow"></span>
+      <button class="op" type="button" id="btnOpenCurrentJenkins">打开 Jenkins</button>
       <span style="font-size:10px;color:var(--faint);" id="tableHint"></span>
     </div>
 
@@ -485,7 +517,7 @@
 </section>
 
 <!-- 详情抽屉 -->
-<div class="drawer" id="drawer" data-open="false" role="dialog" aria-modal="true" aria-label="构建详情">
+<div class="drawer" id="drawer" data-open="false" role="dialog" aria-modal="true" aria-labelledby="dTitle" aria-hidden="true" inert>
   <div class="drawer-head">
     <div class="drawer-title"><span id="dTitle">—</span><span class="status" id="dStatus" data-s="queue" style="font-size:10px;"><span class="dot"></span><span>—</span></span><button class="icon-btn drawer-close" type="button" id="btnDrawerClose" aria-label="关闭">✕</button></div>
     <div class="drawer-meta" id="dMeta"></div>
@@ -498,7 +530,7 @@
   </div>
   <div class="drawer-body">
     <div id="tabLog">
-      <div class="log-bar"><span id="logState">等待构建</span><span class="grow"></span><button class="op" type="button" id="btnLogFollow">暂停跟随</button><button class="op" type="button" id="btnLogCopy">复制日志</button></div>
+      <div class="log-bar"><span id="logState">等待构建</span><span class="grow"></span><button class="op" type="button" id="btnAbortBuild">中止</button><button class="op" type="button" id="btnLogFollow">暂停跟随</button><button class="op" type="button" id="btnLogCopy">复制日志</button></div>
       <div class="log-box" id="logBox"></div>
     </div>
     <div id="tabHist" hidden></div>
@@ -507,7 +539,7 @@
 </div>
 
 <!-- 通用模态 -->
-<div class="modal" id="modal" data-open="false" role="dialog" aria-modal="true">
+<div class="modal" id="modal" data-open="false" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-hidden="true" inert>
   <div class="modal-card">
     <div class="modal-head"><h3 id="modalTitle">确认</h3><span class="grow"></span><button class="icon-btn" type="button" id="btnModalClose" aria-label="关闭">✕</button></div>
     <div class="modal-body" id="modalBody"></div>
@@ -530,6 +562,17 @@
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   };
   const durText = (sec) => (sec >= 60 ? Math.floor(sec / 60) + 'm ' + (sec % 60) + 's' : sec + 's');
+  const hashText = (text) => {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(16);
+  };
+  const redactLog = (text) => String(text).replace(/((?:token|password|secret|authorization|cookie)\s*[:=]\s*)([^\s]+)/gi, '$1***');
+  const atDaysAgo = (days, hour, minute) => {
+    const d = new Date(); d.setDate(d.getDate() - days); d.setHours(hour, minute, 0, 0);
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  };
 
   const PRODUCTS = {
     'BEMP5.0': {
@@ -542,20 +585,30 @@
     },
     'MTask': { code: 'MTask', repo: 'https://github.com/hspcadmin/MTask.git', branch: 'main', commit: 'f6e5d4c', dir: 'D:/deploy/MTask', script: '' },
     'AirMirror三期': { code: 'AirMirror', repo: 'https://github.com/hspcadmin/AirMirror.git', branch: 'release/3.0', commit: '9c8b7a6', dir: 'D:/deploy/AirMirror', script: '' },
-    'QuietSentry': { code: 'QuietSentry', repo: 'https://github.com/hspcadmin/QuietSentry.git', branch: 'main', commit: 'd4e5f60', dir: 'D:/deploy/QuietSentry', script: '' }
+    'QuietSentry': { code: 'QuietSentry', repo: '', branch: 'main', commit: '—', dir: 'D:/deploy/QuietSentry', script: '' }
   };
 
-  const STAGES_SERVED = ['代码拉取', 'Maven 编译打包', 'SonarQube 扫描', '应用备份', '部署包上传', '配置文件替换', 'Redis & Zookeeper', 'bemp-served 启动'];
-  const STAGES_FRONTEND = ['代码拉取', 'npm 编译打包', 'SonarQube 扫描', '应用备份', '部署包上传', 'Nginx 启动'];
+  const STAGE_FLAGS = [
+    ['code', '代码拉取', 'SKIP_CODE_PULL'], ['maven', 'Maven 编译打包', 'SKIP_MAVEN_BUILD'],
+    ['sonar', 'SonarQube 扫描', 'SKIP_SONAR'], ['backup', '应用备份', 'SKIP_BACKUP'],
+    ['upload', '部署包上传', 'SKIP_UPLOAD'], ['config', '配置文件替换', 'SKIP_CONFIG_REPLACE'],
+    ['redis', 'Redis 启动', 'SKIP_REDIS'], ['zk', 'Zookeeper 启动', 'SKIP_ZOOKEEPER'],
+    ['serve', 'bemp-served 启动', 'SKIP_BEMP_SERVED']
+  ];
+  const STAGES_SERVED = STAGE_FLAGS.map((f) => f[1]);
+  const defaultStages = () => Object.fromEntries(STAGE_FLAGS.map((f) => [f[0], true]));
 
   const S = {
     view: 'report',
     jenkins: {
       configured: false,
+      healthy: false,
+      probeHash: '',
       baseUrl: 'http://127.0.0.1:8080',
       user: 'admin',
       token: '',
       tokenMasked: '',
+      tokenRevealed: false,
       node: 'windows-bemp',
       prefix: 'MTask-',
       workspace: 'D:/deploy/BEMP5.0DEV',
@@ -573,25 +626,26 @@
     wiz: {
       open: false, step: 1, product: 'BEMP5.0', env: 'test', template: 'served',
       installDir: '', scriptPath: '', node: 'windows-bemp',
-      stages: { sonar: true, backup: true, upload: true, config: true, redis: true, zk: true, serve: true },
+      stages: defaultStages(),
       previewConfirmed: false, editing: false, draftScript: '', jobName: '',
       createdJobId: ''
     },
     jobs: [
       {
-        id: 'j1', name: 'MTask-BEMP5-dev', product: 'BEMP5.0', env: 'dev', branch: 'feature/hnnxbank/dev',
-        status: 'success', buildNo: 23, duration: 142, at: '2026-11-28 10:12', stageIdx: 8, failStage: -1,
-        template: 'served', logs: [], trigger: 'admin · 手动', history: [{ no: 23, result: 'SUCCESS', duration: 142, at: '2026-11-28 10:12' }, { no: 22, result: 'SUCCESS', duration: 138, at: '2026-11-27 16:40' }]
+        id: 'j1', name: 'MTask-BEMP5-dev', product: 'BEMP5.0', env: 'dev', branch: 'feature/hnnxbank/dev', installDir: 'D:/deploy/BEMP5.0DEV',
+        status: 'success', buildNo: 23, duration: 142, at: atDaysAgo(0, 9, 12), stageIdx: 9, failStage: -1,
+        template: 'served', stages: defaultStages(), logs: [], trigger: 'admin · 手动', stageSource: 'log', history: [{ no: 23, result: 'SUCCESS', duration: 142, at: atDaysAgo(0, 9, 12) }, { no: 22, result: 'SUCCESS', duration: 138, at: atDaysAgo(1, 16, 40) }]
       },
       {
-        id: 'j2', name: 'MTask-AirMirror-test', product: 'AirMirror三期', env: 'test', branch: 'release/3.0',
-        status: 'running', buildNo: 8, duration: 0, at: '2026-11-28 19:48', stageIdx: 4, failStage: -1,
-        template: 'frontend', logs: [], trigger: 'GitLab Webhook', history: [{ no: 8, result: 'RUNNING', duration: 0, at: '2026-11-28 19:48' }]
+        id: 'j2', name: 'MTask-AirMirror-test', product: 'AirMirror三期', env: 'test', branch: 'release/3.0', installDir: 'D:/deploy/AirMirror',
+        status: 'success', buildNo: 8, duration: 96, at: atDaysAgo(0, 8, 48), stageIdx: 9, failStage: -1,
+        template: 'served', stages: defaultStages(), logs: [], trigger: 'admin · 手动', stageSource: 'log', history: [{ no: 8, result: 'SUCCESS', duration: 96, at: atDaysAgo(0, 8, 48) }]
       },
       {
-        id: 'j3', name: 'MTask-QuietSentry-prod', product: 'QuietSentry', env: 'prod', branch: 'main',
-        status: 'failure', buildNo: 3, duration: 61, at: '2026-11-27 21:05', stageIdx: 3, failStage: 3,
-        template: 'served', logs: [], trigger: 'admin · 手动', history: [{ no: 3, result: 'FAILURE', duration: 61, at: '2026-11-27 21:05' }, { no: 2, result: 'SUCCESS', duration: 155, at: '2026-11-26 09:31' }]
+        id: 'j3', name: 'MTask-QuietSentry-prod', product: 'QuietSentry', env: 'prod', branch: 'main', installDir: 'D:/deploy/QuietSentry',
+        status: 'failure', buildNo: 3, duration: 61, at: atDaysAgo(1, 21, 5), stageIdx: 3, failStage: 3,
+        template: 'served', logs: [], trigger: 'admin · 手动', stageSource: 'log', errorCode: 'JENKINS_AUTH', errorHint: '用户名/Token 不正确或已过期；请在设置 → Jenkins 重新测试。',
+        history: [{ no: 3, result: 'FAILURE', duration: 61, at: atDaysAgo(1, 21, 5) }, { no: 2, result: 'SUCCESS', duration: 155, at: atDaysAgo(2, 9, 31) }]
       }
     ],
     detail: { jobId: '', tab: 'log', follow: true },
@@ -635,15 +689,19 @@
 
   function renderConn() {
     const badge = $('#connBadge');
-    badge.setAttribute('data-ok', S.jenkins.configured ? 'true' : 'false');
-    $('#connText').textContent = S.jenkins.configured ? 'Jenkins 已连接' : 'Jenkins 未连接';
+    const ready = S.jenkins.configured && S.jenkins.healthy;
+    badge.setAttribute('data-ok', ready ? 'true' : 'false');
+    $('#connText').textContent = ready ? 'Jenkins 已连接' : S.jenkins.configured ? 'Jenkins 已保存 · 待检测' : 'Jenkins 未连接';
   }
 
   function renderTokenState() {
     const el = $('#tokenState');
     const has = !!S.jenkins.tokenMasked;
-    $('#btnRevealToken').disabled = !has;
+    $('#btnRevealToken').disabled = !has || S.jenkins.tokenRevealed;
+    $('#btnHideToken').disabled = !has || !S.jenkins.tokenRevealed;
     $('#btnClearToken').disabled = !has;
+    $('#jk-token').type = S.jenkins.tokenRevealed ? 'text' : 'password';
+    $('#jk-token').value = S.jenkins.tokenRevealed ? 'jenkins-demo-token-9f8e' : '';
     el.textContent = has
       ? '当前：' + S.jenkins.tokenMasked + '（AES-256-GCM 密文落库；查看原文需二次确认并写审计）'
       : '未配置 Token；填写后可点「连接测试」验证认证。';
@@ -696,11 +754,28 @@
     };
   }
 
+  function settingsHash(d) {
+    return hashText(JSON.stringify([d.baseUrl, d.user, d.token || S.jenkins.tokenMasked, d.node, d.prefix, d.workspace, d.branch, d.timeout, d.poll]));
+  }
+
+  function validateSettings(d) {
+    let url;
+    try { url = new URL(d.baseUrl); } catch { return '服务器地址格式不正确'; }
+    if (!/^https?:$/.test(url.protocol)) return '服务器地址仅允许 http/https';
+    if (url.username || url.password) return '服务器地址不能内嵌账号或口令';
+    if (!/^[A-Za-z0-9_-]{1,20}$/.test(d.prefix)) return 'Job 名称前缀仅允许字母、数字、-、_，长度 ≤ 20';
+    if (!d.branch) return '默认分支不能为空';
+    if (d.timeout < 30 || d.timeout > 3600) return '请求超时必须在 30–3600 秒之间';
+    if (d.poll < 3 || d.poll > 30) return '轮询间隔必须在 3–30 秒之间';
+    return '';
+  }
+
   async function testConnection() {
     const d = collectSettingsDraft();
-    if (!/^https?:\/\/.+/.test(d.baseUrl)) {
+    const invalid = validateSettings(d);
+    if (invalid) {
       $('#settingsError').hidden = false;
-      $('#settingsError').textContent = '服务器地址必须以 http:// 或 https:// 开头';
+      $('#settingsError').textContent = invalid;
       return;
     }
     $('#settingsError').hidden = true;
@@ -708,39 +783,57 @@
     S.probes = S.probes.map((p) => ({ ...p, state: 'loading', value: '检测中…', hint: '' }));
     renderProbes();
     $('#btnTest').disabled = true;
+    $('#btnReprobe').disabled = true;
 
+    const mode = $('#jk-probe-mode').value;
+    const effectiveMode = mode === 'auto' && !d.token && !S.jenkins.tokenMasked ? 'auth' : mode;
+    const hints = {
+      version: '确认地址与端口；HTTPS 证书是否受信',
+      auth: '检查用户名/API Token；Token 是否过期',
+      nodes: '在 Jenkins → 节点管理启动 Agent；或修改节点标签',
+      csrf: '确认 API Token 可用，并检查反向代理是否剥离 crumb Header'
+    };
     const results = [
-      { key: 'version', value: 'Jenkins 2.462.1 · LTS', ok: true },
-      { key: 'auth', value: '已认证：' + (d.user || 'anonymous') + ' · 权限 Job/Build', ok: true },
-      { key: 'nodes', value: d.node ? '命中标签 ' + d.node + '（1 台在线）' : '控制器内置节点可用（2 executors）', ok: true },
-      { key: 'csrf', value: '已开启 CSRF，已获取 Jenkins-Crumb', ok: true }
+      { key: 'version', value: 'Jenkins 2.462.1 · LTS（模拟）', ok: effectiveMode !== 'unreachable' },
+      { key: 'auth', value: (d.user || 'anonymous') + ' · 权限 Job/Build（模拟）', ok: effectiveMode !== 'auth' && effectiveMode !== 'unreachable' },
+      { key: 'nodes', value: d.node ? '命中标签 ' + d.node + '（模拟）' : '控制器内置节点可用（模拟）', ok: effectiveMode !== 'nodes' && effectiveMode !== 'unreachable' },
+      { key: 'csrf', value: '已开启 CSRF，已获取 Jenkins-Crumb（模拟）', ok: effectiveMode !== 'csrf' && effectiveMode !== 'unreachable' }
     ];
+    results.forEach((r) => { if (!r.ok) r.value = effectiveMode === 'unreachable' ? '控制器不可达（模拟）' : '检测失败（模拟）'; });
     for (let i = 0; i < results.length; i++) {
-      await new Promise((r) => setTimeout(r, 280));
+      await new Promise((r) => setTimeout(r, 220));
       const target = S.probes.find((p) => p.key === results[i].key);
-      target.state = 'ok';
+      target.state = results[i].ok ? 'ok' : 'fail';
       target.value = results[i].value;
-      target.hint = '';
+      target.hint = results[i].ok ? '' : hints[results[i].key];
       renderProbes();
-      if (i === 0) $('#probeSummary').textContent = '测试中…';
     }
+    S.probeHash = settingsHash(d);
+    const ok = results.filter((r) => r.ok).length;
     $('#btnTest').disabled = false;
-    $('#settingsNotice').hidden = false;
-    $('#settingsNotice').textContent = '连接测试完成：4/4 通过。可以保存配置。';
-    pushAudit('settings.jenkins.test', '4/4 通过');
-    toast('连接测试通过：4/4');
+    $('#btnReprobe').disabled = false;
+    $('#settingsNotice').hidden = ok !== 4;
+    $('#settingsNotice').textContent = '连接测试完成：4/4 通过。保存后即可进入流程编排。';
+    $('#settingsError').hidden = ok === 4;
+    $('#settingsError').textContent = ok === 4 ? '' : '连接测试未通过；可以保存配置，但创建与构建仍被阻止。';
+    pushAudit('settings.jenkins.test', ok + '/4 通过（模拟）');
+    toast('连接测试完成：' + ok + '/4');
   }
 
   function saveSettings() {
     const d = collectSettingsDraft();
-    if (!d.baseUrl || !/^https?:\/\/.+/.test(d.baseUrl)) {
+    const invalid = validateSettings(d);
+    if (invalid) {
       $('#settingsError').hidden = false;
-      $('#settingsError').textContent = '服务器地址格式不正确';
+      $('#settingsError').textContent = invalid;
       return;
     }
-    $('#settingsError').hidden = true;
+    const hash = settingsHash(d);
+    const probeOk = S.probeHash === hash && S.probes.filter((p) => p.state === 'ok').length === 4;
     S.jenkins = {
       ...S.jenkins,
+      configured: true,
+      healthy: probeOk,
       baseUrl: d.baseUrl.replace(/\/+$/, ''),
       user: d.user,
       node: d.node,
@@ -753,41 +846,60 @@
     if (d.token) {
       S.jenkins.tokenMasked = d.token.slice(0, 4) + '****' + d.token.slice(-4);
       S.jenkins.token = '';
+      S.jenkins.tokenRevealed = false;
       $('#jk-token').value = '';
     }
-    S.jenkins.configured = true;
     renderTokenState();
     renderConn();
     renderFnGrid();
-    pushAudit('settings.jenkins.save', '保存成功');
+    renderJobs();
+    pushAudit('settings.jenkins.save', probeOk ? '保存成功 · 健康检查通过' : '保存成功 · 等待健康检查');
     $('#settingsNotice').hidden = false;
-    $('#settingsNotice').textContent = '已保存 — 建议点「连接测试」确认四项都能通过';
-    toast('Jenkins 配置已保存');
+    $('#settingsNotice').textContent = probeOk ? '已保存，Jenkins 健康检查通过。' : '已保存；还需连接测试 4/4 通过后才能创建或构建。';
+    toast(probeOk ? 'Jenkins 配置已保存并通过检测' : '配置已保存，尚未通过健康检查');
   }
 
   $('#btnTest').addEventListener('click', () => void testConnection());
   $('#btnSave').addEventListener('click', saveSettings);
   $('#btnReprobe').addEventListener('click', () => {
     S.probes = S.probes.map((p) => ({ ...p, state: 'idle', value: '未测试', hint: '' }));
-    renderProbes();
+    S.probeHash = '';
+    S.jenkins.healthy = false;
+    renderProbes(); renderConn(); renderFnGrid(); renderJobs();
     toast('已重置探针，点「连接测试」重新检测');
   });
   $('#btnOpenJenkins').addEventListener('click', () => toast('演示：将打开 ' + S.jenkins.baseUrl + '/'));
+  $('#btnOpenCurrentJenkins').addEventListener('click', () => toast('演示：将打开 ' + S.jenkins.baseUrl + '/'));
   $('#btnRevealToken').addEventListener('click', () => {
-    openModal('查看 Token 原文', '<p>查看 Token 原文会写入审计记录（谁、何时、看了哪台服务器的 Token）。</p><p class="ok-text">演示值：jenkins-api-****-9f8e</p>', '确认查看', () => {
-      pushAudit('settings.jenkins.reveal', '查看 Token 原文');
+    openModal('查看 Token 原文', '<p>查看 Token 原文会写入审计记录（谁、何时、看了哪台服务器的 Token）。</p><p class="ok-text">演示值：jenkins-demo-token-9f8e</p>', '确认查看', () => {
+      S.jenkins.tokenRevealed = true;
+      renderTokenState();
+      pushAudit('settings.jenkins.token.reveal', '查看 Token 原文');
       toast('已展开 Token 原文，并写入审计');
       closeModal();
     });
   });
+  $('#btnHideToken').addEventListener('click', () => { S.jenkins.tokenRevealed = false; renderTokenState(); });
   $('#btnClearToken').addEventListener('click', () => {
     openModal('清除 Token', '<p>清除后，所有 Job 的创建/触发都会因认证失败而不可用。</p><p class="warn">该操作不可撤销，但可用新 Token 重新配置。</p>', '确认清除', () => {
       S.jenkins.tokenMasked = '';
       S.jenkins.configured = false;
-      renderTokenState(); renderConn(); renderFnGrid();
-      pushAudit('settings.jenkins.clear', '清除 Token');
+      S.jenkins.healthy = false;
+      S.jenkins.tokenRevealed = false;
+      S.probeHash = '';
+      renderTokenState(); renderConn(); renderFnGrid(); renderJobs();
+      pushAudit('settings.jenkins.token.clear', '清除 Token');
       toast('Token 已清除');
       closeModal();
+    });
+  });
+  ['jk-url', 'jk-user', 'jk-token', 'jk-node', 'jk-prefix', 'jk-workspace', 'jk-branch', 'jk-timeout', 'jk-poll'].forEach((id) => {
+    $('#' + id).addEventListener('input', () => {
+      if (S.jenkins.configured) S.jenkins.healthy = false;
+      S.probeHash = '';
+      renderConn();
+      renderFnGrid();
+      renderJobs();
     });
   });
 
@@ -805,8 +917,6 @@
 
   const FUNCS = [
     { key: 'ai-import', name: 'AI 项目计划导入', desc: '上传 Excel/需求文档，AI 解析为项目计划草稿', icon: 'ai' },
-    { key: 'offline', name: '离线周报生成', desc: '本地聚合本周期任务，按模板合成文件', icon: 'doc' },
-    { key: 'ai-live', name: 'AI 周报生成', desc: '流式生成本周期报告正文', icon: 'ai' },
     { key: 'prd-gen', name: '原始需求生成 PRD', desc: '结合源码上下文生成 PRD 与待确认问题', icon: 'doc' },
     { key: 'prd-import', name: '从 PRD 导入项目计划', desc: '拆分需求、生成计划草稿并批量入库', icon: 'git' },
     { key: 'tc-gen', name: '从 PRD 生成测试用例', desc: '分块生成用例并做覆盖校验', icon: 'test' },
@@ -823,9 +933,9 @@
     const grid = $('#fnGrid');
     grid.innerHTML = FUNCS.map((f) => {
       const isJk = f.key === 'jenkins-pipeline';
-      const blocked = isJk && !S.jenkins.configured;
+      const blocked = isJk && !(S.jenkins.configured && S.jenkins.healthy);
       const badge = blocked ? '<span class="fn-badge blocked">环境未就绪</span>' : f.isNew ? '<span class="fn-badge new">新</span>' : '';
-      return '<button class="fn-card" type="button" role="listitem" data-key="' + f.key + '" data-new="' + (f.isNew ? 'true' : 'false') + '" aria-label="' + esc(f.name + '：' + f.desc) + '">' +
+      return '<button class="fn-card" type="button" data-key="' + f.key + '" data-new="' + (f.isNew ? 'true' : 'false') + '" aria-label="' + esc(f.name + '：' + f.desc) + '">' +
         '<span class="fn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + ICONS[f.icon] + '</svg></span>' +
         '<span class="fn-name">' + esc(f.name) + '</span>' +
         '<span class="fn-desc">' + esc(f.desc) + '</span>' +
@@ -847,39 +957,81 @@
 
   /* ---------------- 通用模态 ---------------- */
   let modalOk = null;
+  let modalReturnFocus = null;
+  let drawerReturnFocus = null;
+  function focusableWithin(root) {
+    return $$('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[href],[tabindex]:not([tabindex="-1"])', root)
+      .filter((el) => !el.closest('[inert]') && el.getClientRects().length);
+  }
+  function trapTab(e, root) {
+    if (e.key !== 'Tab') return;
+    const items = focusableWithin(root);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
   function openModal(title, bodyHtml, okText, onOk) {
+    modalReturnFocus = document.activeElement;
     $('#modalTitle').textContent = title;
     $('#modalBody').innerHTML = bodyHtml;
     $('#btnModalOk').textContent = okText || '确认';
     modalOk = onOk || null;
+    $('#modal').removeAttribute('inert');
+    $('#modal').setAttribute('aria-hidden', 'false');
     $('#modal').setAttribute('data-open', 'true');
+    setTimeout(() => { const input = $('input', $('#modalBody')) || $('#btnModalOk'); input.focus(); }, 20);
   }
-  function closeModal() { $('#modal').setAttribute('data-open', 'false'); modalOk = null; }
+  function closeModal() {
+    if ($('#modal').getAttribute('data-open') !== 'true') return;
+    $('#modal').setAttribute('data-open', 'false');
+    $('#modal').setAttribute('aria-hidden', 'true');
+    $('#modal').setAttribute('inert', '');
+    modalOk = null;
+    if (modalReturnFocus && document.contains(modalReturnFocus)) modalReturnFocus.focus();
+  }
   $('#btnModalClose').addEventListener('click', closeModal);
   $('#btnModalCancel').addEventListener('click', closeModal);
   $('#btnModalOk').addEventListener('click', () => { if (typeof modalOk === 'function') modalOk(); });
   $('#modal').addEventListener('click', (e) => { if (e.target === $('#modal')) closeModal(); });
+  $('#modal').addEventListener('keydown', (e) => trapTab(e, $('#modal')));
 
   /* ---------------- 向导 ---------------- */
+  function saveWizardDraft() {
+    try {
+      sessionStorage.setItem('jenkins.wizard', JSON.stringify({
+        step: S.wiz.step, product: S.wiz.product, env: S.wiz.env, installDir: S.wiz.installDir,
+        scriptPath: S.wiz.scriptPath, node: S.wiz.node, stages: S.wiz.stages,
+        previewConfirmed: S.wiz.previewConfirmed, draftScript: S.wiz.draftScript, jobName: S.wiz.jobName
+      }));
+    } catch { /* 演示环境禁用存储时忽略 */ }
+  }
+  function clearWizardDraft() { try { sessionStorage.removeItem('jenkins.wizard'); } catch { /* 忽略 */ } }
   function openWizard() {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem('jenkins.wizard') || 'null'); } catch { /* 忽略损坏草稿 */ }
     S.wiz = {
-      open: true, step: 1, product: 'BEMP5.0', env: 'test', template: 'served',
-      installDir: PRODUCTS['BEMP5.0'].dir, scriptPath: PRODUCTS['BEMP5.0'].script,
-      node: S.jenkins.node || 'windows-bemp',
-      stages: { sonar: true, backup: true, upload: true, config: true, redis: true, zk: true, serve: true },
-      previewConfirmed: false, editing: false, draftScript: '', jobName: '', createdJobId: ''
+      open: true, step: saved && saved.step >= 1 && saved.step <= 4 ? saved.step : 1,
+      product: saved && PRODUCTS[saved.product] ? saved.product : 'BEMP5.0', env: saved && saved.env ? saved.env : 'test', template: 'served',
+      installDir: saved && saved.installDir ? saved.installDir : PRODUCTS[saved && PRODUCTS[saved.product] ? saved.product : 'BEMP5.0'].dir,
+      scriptPath: saved && saved.scriptPath != null ? saved.scriptPath : PRODUCTS[saved && PRODUCTS[saved.product] ? saved.product : 'BEMP5.0'].script,
+      node: saved && saved.node ? saved.node : S.jenkins.node || 'windows-bemp',
+      stages: { ...defaultStages(), ...(saved && saved.stages ? saved.stages : {}) },
+      previewConfirmed: !!(saved && saved.previewConfirmed), editing: false,
+      draftScript: saved && saved.draftScript ? saved.draftScript : '', jobName: saved && saved.jobName ? saved.jobName : '', createdJobId: ''
     };
     renderWizard();
     setTimeout(() => $('#jkPanelHost').scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
 
   function closeWizard() {
+    if (S.wiz.step < 5) saveWizardDraft();
     S.wiz.open = false;
     $('#jkPanelHost').innerHTML = '';
   }
 
   function stageList() {
-    return S.wiz.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
+    return STAGES_SERVED;
   }
 
   function jobNamePreview() {
@@ -890,11 +1042,12 @@
   function renderWizard() {
     const host = $('#jkPanelHost');
     if (!S.wiz.open) { host.innerHTML = ''; return; }
-    if (!S.jenkins.configured) {
+    if (!(S.jenkins.configured && S.jenkins.healthy)) {
+      const reason = S.jenkins.configured ? '配置已保存，但四项连接测试尚未全部通过。' : '尚未保存 Jenkins 连接配置。';
       host.innerHTML =
         '<div class="jk-panel fade-up"><div class="jk-head"><span class="t">Jenkins 流程编排</span><span class="s">环境未就绪，无法开始向导</span></div>' +
-        '<div class="jk-body"><div class="blocked-card"><h3>先配置 Jenkins 连接</h3>' +
-        '<p>向导会在第 4 步真实调用 Jenkins Remote API 创建 Job，因此需要先完成「设置 → Jenkins」的连接测试与保存。</p>' +
+        '<div class="jk-body"><div class="blocked-card"><h3>先完成 Jenkins 健康检查</h3>' +
+        '<p>' + reason + '创建或覆盖 Job 前，必须完成「设置 → Jenkins」的连接测试并保存。</p>' +
         '<button class="btn primary" type="button" id="wzGoSettings">去设置</button> <button class="btn" type="button" id="wzCloseBlocked">稍后再说</button></div></div></div>';
       $('#wzGoSettings').addEventListener('click', () => { closeWizard(); switchView('settings'); });
       $('#wzCloseBlocked').addEventListener('click', closeWizard);
@@ -905,19 +1058,20 @@
     const stepper = stepNames.map((n, i) => {
       const idx = i + 1;
       const state = idx < S.wiz.step ? 'done' : idx === S.wiz.step ? 'active' : 'idle';
-      return '<div class="step" data-state="' + state + '"><span class="step-dot">' + (state === 'done' ? '✓' : idx) + '</span><span class="step-label">' + n + '</span></div>' +
+      return '<div class="step" role="listitem" data-state="' + state + '"' + (idx === S.wiz.step ? ' aria-current="step"' : '') + '><span class="step-dot">' + (state === 'done' ? '✓' : idx) + '</span><span class="step-label">' + n + '</span></div>' +
         (i < stepNames.length - 1 ? '<span class="step-line"></span>' : '');
     }).join('');
 
     host.innerHTML =
-      '<div class="jk-panel fade-up"><div class="jk-head"><span class="t">Jenkins 流程编排</span><span class="s">模板 bemp-jenkins-deploy v6.0.0 · 第 ' + S.wiz.step + '/5 步</span><span style="margin-left:auto"><button class="icon-btn" type="button" id="wzClose" aria-label="关闭">✕</button></span></div>' +
-      '<div class="jk-body"><div class="stepper">' + stepper + '</div><div class="wiz"><div class="wiz-main" id="wzMain">' + stepHtml() + '</div>' + sideHtml() + '</div></div>' +
+      '<div class="jk-panel fade-up" role="region" aria-label="Jenkins 流程编排"><div class="jk-head"><span class="t">Jenkins 流程编排</span><span class="s">模板 bemp-jenkins-deploy v6.0.0 · 第 ' + S.wiz.step + '/5 步 · ' + esc(stepNames[S.wiz.step - 1]) + '</span><span style="margin-left:auto"><button class="icon-btn" type="button" id="wzClose" aria-label="关闭">✕</button></span></div>' +
+      '<div class="jk-body"><div class="stepper" role="list" aria-label="创建步骤">' + stepper + '</div><div class="wiz"><div class="wiz-main" id="wzMain" tabindex="-1">' + stepHtml() + '</div>' + sideHtml() + '</div></div>' +
       '<div class="wiz-foot"><span class="tip" id="wzTip"></span><span class="grow"></span>' +
       (S.wiz.step < 5
         ? '<button class="btn" type="button" id="wzPrev">上一步</button><button class="btn primary" type="button" id="wzNext">' + (S.wiz.step === 4 ? '创建 Job' : '下一步') + '</button>'
         : '<button class="btn" type="button" id="wzAgain">再建一条</button><button class="btn primary" type="button" id="wzDone">完成</button>') +
       '</div></div>';
     bindWizard();
+    setTimeout(() => { const main = $('#wzMain'); if (main) main.focus({ preventScroll: true }); }, 0);
   }
 
   function sideHtml() {
@@ -927,8 +1081,8 @@
       '<div class="sum-row"><span>产品</span><span>' + esc(S.wiz.product) + '</span></div>' +
       '<div class="sum-row"><span>环境</span><span>' + esc(S.wiz.env) + '</span></div>' +
       '<div class="sum-row"><span>分支</span><span>' + esc(p.branch || '—') + '</span></div>' +
-      '<div class="sum-row"><span>模板</span><span>' + (S.wiz.template === 'served' ? '后端 bemp-served（8 阶段）' : '前端（6 阶段）') + '</span></div>' +
-      '<div class="sum-row"><span>阶段开关</span><span>' + enabled + '/7 开启</span></div>' +
+      '<div class="sum-row"><span>模板</span><span>后端 bemp-served（9 阶段）</span></div>' +
+      '<div class="sum-row"><span>阶段开关</span><span>' + enabled + '/9 开启</span></div>' +
       '<div class="sum-row"><span>Job</span><span>' + esc(S.wiz.jobName || jobNamePreview()) + '</span></div>' +
       '<div style="margin-top:9px;padding-top:8px;border-top:1px dashed var(--border);font-size:10px;line-height:1.6;">脚本只写入 Jenkinsfile，不会在本地执行；创建前可逐行预览。</div></div>';
   }
@@ -941,53 +1095,50 @@
         '</select><div class="hint">产品决定仓库地址、默认分支与安装目录候选。</div></div>' +
         '<div class="card" style="background:var(--surface);margin-bottom:12px;"><div style="font-size:11px;font-weight:700;margin-bottom:6px;">仓库采集（只读）</div>' +
         '<div style="font-family:var(--mono);font-size:10px;color:var(--muted);line-height:1.8;word-break:break-all;">' +
-        'repo: ' + esc(p.repo) + '<br>branch: ' + esc(p.branch) + ' · 最近提交 ' + esc(p.commit) + '<br>workspace: ' + esc(p.dir || '') + '</div></div>' +
+        'repo: ' + esc(p.repo || '未关联仓库') + '<br>branch: ' + esc(p.branch) + ' · 最近提交 ' + esc(p.commit) + '<br>workspace: ' + esc(p.dir || '') + '</div></div>' +
+        (!p.repo ? '<div class="impact">该产品未关联 Git 仓库，无法进入下一步。请先在产品 Git 配置中完成仓库关联。</div>' : '') +
         '<div class="field"><label>部署环境</label><div class="stage-flag">' +
         ['dev', 'test', 'staging', 'prod'].map((e) => '<label class="flag" data-on="' + (e === S.wiz.env ? 'true' : 'false') + '"><input type="radio" name="wzEnv" value="' + e + '"' + (e === S.wiz.env ? ' checked' : '') + '>' + ({ dev: '开发 dev', test: '测试 test', staging: '预发 staging', prod: '生产 prod' }[e]) + '</label>').join('') +
         '</div><div class="hint">生产环境会在创建确认页二次提示。</div></div>';
     }
     if (S.wiz.step === 2) {
-      const flags = [
-        ['sonar', 'SonarQube 扫描'], ['backup', '应用备份'], ['upload', '部署包上传'],
-        ['config', '配置文件替换'], ['redis', 'Redis 启动'], ['zk', 'Zookeeper 启动'], ['serve', 'bemp-served 启动']
-      ];
-      const shown = S.wiz.template === 'served' ? flags : flags.filter((f) => ['sonar', 'backup', 'upload'].indexOf(f[0]) >= 0);
-      return '<div class="row2"><div class="field"><label for="wzTemplate">模板类型</label><select id="wzTemplate">' +
-        '<option value="served"' + (S.wiz.template === 'served' ? ' selected' : '') + '>后端 bemp-served（8 阶段）</option>' +
-        '<option value="frontend"' + (S.wiz.template === 'frontend' ? ' selected' : '') + '>前端（6 阶段）</option></select></div>' +
+      return '<div class="row2"><div class="field"><label for="wzTemplate">模板类型</label><input id="wzTemplate" value="后端 bemp-served（9 阶段）" disabled><div class="hint">P0 仅支持 Windows Agent 后端模板；前端模板延后至 P1。</div></div>' +
         '<div class="field"><label for="wzNode">节点标签</label><input id="wzNode" value="' + esc(S.wiz.node) + '"></div></div>' +
         '<div class="field"><label for="wzDir">安装目录（绝对路径，正斜杠）</label><input id="wzDir" value="' + esc(S.wiz.installDir) + '"><div class="hint">写入 customWorkspace 与部署目标；必须以 / 开头或形如 D:/。</div></div>' +
-        '<div class="field"><label for="wzScript">打包脚本（可留空）</label><input id="wzScript" value="' + esc(S.wiz.scriptPath) + '"><div class="hint">Maven/npm 打包命令来源；留空则用模板默认命令。</div></div>' +
-        '<div class="field"><label>阶段开关（SKIP_* 参数）</label><div class="stage-flag">' +
-        shown.map((f) => '<label class="flag" data-on="' + (S.wiz.stages[f[0]] ? 'true' : 'false') + '"><input type="checkbox" data-flag="' + f[0] + '"' + (S.wiz.stages[f[0]] ? ' checked' : '') + '>' + f[1] + '</label>').join('') +
-        '</div><div class="hint">关闭的阶段会在 Jenkinsfile 中写成 SKIP_*=true，而不是删掉代码。</div></div>';
+        '<div class="field"><label for="wzScript">打包脚本（可留空）</label><input id="wzScript" value="' + esc(S.wiz.scriptPath) + '"><div class="hint">Maven 打包命令来源；留空则用模板默认命令。</div></div>' +
+        '<div class="field"><label>阶段开关（9 个，对应 SKIP_* 参数）</label><div class="stage-flag">' +
+        STAGE_FLAGS.map((f) => '<label class="flag" data-on="' + (S.wiz.stages[f[0]] ? 'true' : 'false') + '"><input type="checkbox" data-flag="' + f[0] + '"' + (S.wiz.stages[f[0]] ? ' checked' : '') + '>' + f[1] + '</label>').join('') +
+        '</div><div class="hint">关闭的阶段保留 stage 定义，并通过 when 条件跳过；参数名与技能基线一致。</div></div>';
     }
     if (S.wiz.step === 3) {
       if (!S.wiz.draftScript) S.wiz.draftScript = buildScript();
       const lines = S.wiz.draftScript.split('\n');
       const bytes = new Blob([S.wiz.draftScript]).size;
-      return '<div class="code-wrap"><div class="code-bar"><span>Jenkinsfile · ' + (S.wiz.template === 'served' ? 'bemp-served' : 'frontend') + '</span><span class="grow"></span><span id="wzMeta">' + lines.length + ' 行 · ' + (bytes / 1024).toFixed(1) + ' KB · v6.0.0</span><button class="op" type="button" id="wzEdit">' + (S.wiz.editing ? '完成编辑' : '编辑') + '</button></div>' +
+      const errs = scriptErrors(S.wiz.draftScript);
+      return '<div class="code-wrap"><div class="code-bar"><span>Jenkinsfile · bemp-served</span><span class="grow"></span><span id="wzMeta">' + lines.length + ' 行 · ' + (bytes / 1024).toFixed(1) + ' KB · v6.0.0</span><button class="op" type="button" id="wzEdit">' + (S.wiz.editing ? '完成编辑' : '编辑') + '</button></div>' +
         (S.wiz.editing
-          ? '<textarea class="code-edit" id="wzCodeEdit" spellcheck="false">' + esc(S.wiz.draftScript) + '</textarea><div class="error" id="wzCodeErr" hidden></div>'
-          : '<div class="code-scroll" id="wzCode">' + lines.map((l, i) => '<div class="code-line"><span class="no">' + (i + 1) + '</span><span class="txt">' + (esc(l) || '&nbsp;') + '</span></div>').join('') + '</div>') +
+          ? '<textarea class="code-edit" id="wzCodeEdit" spellcheck="false" aria-invalid="' + (errs.length ? 'true' : 'false') + '" aria-describedby="wzCodeErr">' + esc(S.wiz.draftScript) + '</textarea><div class="error" id="wzCodeErr" role="alert"' + (errs.length ? '' : ' hidden') + '>' + errs.map((e) => '第 ' + e.line + ' 行：' + esc(e.message)).join('<br>') + '</div>'
+          : '<div class="code-scroll" id="wzCode">' + lines.map((l, i) => '<div class="code-line' + (errs.some((e) => e.line === i + 1) ? ' err' : '') + '"><span class="no">' + (i + 1) + '</span><span class="txt">' + (esc(l) || '&nbsp;') + '</span></div>').join('') + '</div>') +
         '</div><div class="confirm-scroll"><input type="checkbox" id="wzConfirm"' + (S.wiz.previewConfirmed ? ' checked' : '') + '><label for="wzConfirm">我已确认脚本内容（路径、分支、阶段开关）</label></div>';
     }
     if (S.wiz.step === 4) {
       const name = S.wiz.jobName || jobNamePreview();
       const exists = S.jobs.some((j) => j.name === name);
       const p = PRODUCTS[S.wiz.product] || {};
-      return '<div class="field"><label for="wzJobName">Job 名称</label><div class="job-name-row"><input id="wzJobName" value="' + esc(name) + '"><button class="btn" type="button" id="wzResetName">按前缀重置</button></div><div class="hint">最终全名：' + esc(S.jenkins.prefix) + '…；同名 Job 会被更新而不是重复创建。</div></div>' +
+      return '<div class="field"><label for="wzJobName">Job 名称</label><div class="job-name-row"><input id="wzJobName" value="' + esc(name) + '"><button class="btn" type="button" id="wzResetName">按前缀重置</button></div><div class="hint">仅允许更新当前前缀「' + esc(S.jenkins.prefix) + '」下的同名 Job；非前缀同名项需额外授权。</div></div>' +
         '<div class="card" style="background:var(--surface);margin-bottom:10px;"><div style="font-size:11px;font-weight:700;margin-bottom:6px;">创建摘要</div>' +
         '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);"><span style="color:var(--faint);">服务器</span><span>' + esc(S.jenkins.baseUrl) + '</span></div>' +
         '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);"><span style="color:var(--faint);">仓库 / 分支</span><span>' + esc(p.repo) + ' @ ' + esc(p.branch) + '</span></div>' +
-        '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);"><span style="color:var(--faint);">模板 / 阶段</span><span>' + (S.wiz.template === 'served' ? 'served 8 阶段' : 'frontend 6 阶段') + '</span></div>' +
+        '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);"><span style="color:var(--faint);">模板 / 阶段</span><span>served 9 阶段 · 9 个开关</span></div>' +
         '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;"><span style="color:var(--faint);">安装目录</span><span>' + esc(S.wiz.installDir) + '</span></div></div>' +
+        (S.wiz.env === 'prod' ? '<div class="impact">生产环境：将写入 prod 参数并可能重启服务，请在创建前确认变更窗口与回滚方案。</div>' : '') +
         '<div class="impact' + (exists ? '' : ' ok') + '">' + (exists
-          ? '同名的 Job 已存在：将用 PUT /job/' + esc(name) + '/config.xml 覆盖其配置，正在运行的构建不受影响。'
-          : '将在 ' + esc(S.jenkins.baseUrl) + ' 创建新 Job：POST /createItem?name=' + esc(name) + '，随后写入 config.xml。') + '</div>';
+          ? '同名 Job 已存在且属于当前前缀：将通过 POST /job/' + esc(name) + '/config.xml 更新配置，保留构建历史。'
+          : '将在 ' + esc(S.jenkins.baseUrl) + ' 创建新 Job：POST /createItem?name=' + esc(name) + '。') + '</div>';
     }
+    const created = S.jobs.find((j) => j.id === S.wiz.createdJobId);
     return '<div class="success-box"><div class="success-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12l4 4 10-10"/></svg></div>' +
-      '<h3>Job 已创建</h3><p>' + esc(S.wiz.jobName || jobNamePreview()) + '<br>已写入 ' + esc(S.jenkins.baseUrl) + '</p>' +
+      '<h3>' + (created && created.updatedAt ? 'Job 已更新' : 'Job 已创建') + '</h3><p>' + esc(S.wiz.jobName || jobNamePreview()) + '<br>已写入 ' + esc(S.jenkins.baseUrl) + '</p>' +
       '<div class="success-actions"><button class="btn primary" type="button" id="wzBuildNow">立即构建</button><button class="btn" type="button" id="wzGoList">查看 CI/CD 列表</button></div></div>';
   }
 
@@ -1010,7 +1161,6 @@
       }));
     }
     if (S.wiz.step === 2) {
-      $('#wzTemplate').addEventListener('change', (e) => { S.wiz.template = e.target.value; S.wiz.draftScript = ''; renderWizard(); });
       $('#wzNode').addEventListener('input', (e) => { S.wiz.node = e.target.value; });
       $('#wzDir').addEventListener('input', (e) => { S.wiz.installDir = e.target.value; S.wiz.draftScript = ''; });
       $('#wzScript').addEventListener('input', (e) => { S.wiz.scriptPath = e.target.value; S.wiz.draftScript = ''; });
@@ -1025,9 +1175,12 @@
       $('#wzEdit').addEventListener('click', () => {
         if (S.wiz.editing) {
           const val = $('#wzCodeEdit').value;
-          if (!validateScript(val)) {
-            $('#wzCodeErr').hidden = false;
-            $('#wzCodeErr').textContent = '脚本校验未通过：大括号不配对或包含未替换的 {{占位符}}';
+          const errs = scriptErrors(val);
+          if (errs.length) {
+            const box = $('#wzCodeErr');
+            box.hidden = false;
+            box.innerHTML = errs.map((e) => '第 ' + e.line + ' 行：' + esc(e.message)).join('<br>');
+            $('#wzCodeEdit').setAttribute('aria-invalid', 'true');
             return;
           }
           S.wiz.draftScript = val;
@@ -1039,6 +1192,16 @@
           renderWizard();
           setTimeout(() => { const t = $('#wzCodeEdit'); if (t) t.focus(); }, 30);
         }
+      });
+      if ($('#wzCodeEdit')) $('#wzCodeEdit').addEventListener('input', (e) => {
+        S.wiz.draftScript = e.target.value;
+        S.wiz.previewConfirmed = false;
+        const confirm = $('#wzConfirm'); if (confirm) confirm.checked = false;
+        const errs = scriptErrors(S.wiz.draftScript);
+        const box = $('#wzCodeErr');
+        box.hidden = !errs.length;
+        box.innerHTML = errs.map((er) => '第 ' + er.line + ' 行：' + esc(er.message)).join('<br>');
+        e.target.setAttribute('aria-invalid', errs.length ? 'true' : 'false');
       });
     }
     if (S.wiz.step === 4) {
@@ -1056,7 +1219,7 @@
       });
       const l = $('#wzGoList');
       if (l) l.addEventListener('click', () => { closeWizard(); switchView('cicd'); });
-      const again = $('#wzAgain'); if (again) again.addEventListener('click', () => openWizard());
+      const again = $('#wzAgain'); if (again) again.addEventListener('click', () => { clearWizardDraft(); openWizard(); });
       const done = $('#wzDone'); if (done) done.addEventListener('click', closeWizard);
     }
   }
@@ -1064,17 +1227,17 @@
   function onNext() {
     if (S.wiz.step === 1) {
       if (!PRODUCTS[S.wiz.product]) { toast('请先选择产品'); return; }
+      if (!PRODUCTS[S.wiz.product].repo) { toast('该产品未关联 Git 仓库，无法继续'); return; }
       S.wiz.step = 2;
       if (!S.wiz.installDir) S.wiz.installDir = PRODUCTS[S.wiz.product].dir;
     } else if (S.wiz.step === 2) {
       if (!/^(?:[A-Za-z]:\/|\/)/.test(S.wiz.installDir)) { toast('安装目录必须是绝对路径'); return; }
-      const keys = S.wiz.template === 'served'
-        ? ['sonar', 'backup', 'upload', 'config', 'redis', 'zk', 'serve']
-        : ['sonar', 'backup', 'upload'];
-      if (!keys.some((k) => S.wiz.stages[k])) { toast('至少启用一个阶段'); return; }
+      if (!Object.keys(S.wiz.stages).some((k) => S.wiz.stages[k])) { toast('至少启用一个阶段'); return; }
       S.wiz.step = 3;
     } else if (S.wiz.step === 3) {
       if (!S.wiz.draftScript) S.wiz.draftScript = buildScript();
+      const errs = scriptErrors(S.wiz.draftScript);
+      if (errs.length) { toast('脚本校验未通过：' + errs[0].message); return; }
       if (!S.wiz.previewConfirmed) { toast('请先勾选「我已确认脚本内容」'); return; }
       S.wiz.step = 4;
     } else if (S.wiz.step === 4) {
@@ -1085,122 +1248,131 @@
   }
 
   function createJob() {
-    const name = S.wiz.jobName || jobNamePreview();
+    const name = (S.wiz.jobName || jobNamePreview()).trim();
     const p = PRODUCTS[S.wiz.product];
+    if (!(S.jenkins.configured && S.jenkins.healthy)) { toast('Jenkins 尚未通过健康检查'); return; }
+    if (!p || !p.repo) { toast('产品未关联 Git 仓库'); return; }
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) { toast('Job 名称仅允许字母、数字、-、_'); return; }
+    const prefix = S.jenkins.prefix || '';
+    if (!name.startsWith(prefix)) { toast('Job 名称必须以当前前缀 ' + prefix + ' 开头'); return; }
+    const script = S.wiz.draftScript || buildScript();
+    const errs = scriptErrors(script);
+    if (errs.length) { toast('脚本校验未通过：' + errs[0].message); return; }
     let job = S.jobs.find((j) => j.name === name);
+    const isUpdate = !!job;
     if (job) {
-      job.branch = p.branch;
-      job.template = S.wiz.template;
-      job.updatedAt = nowText();
+      if (job.product !== S.wiz.product) { toast('同名 Job 已属于其他产品，禁止覆盖'); return; }
+      Object.assign(job, {
+        env: S.wiz.env, branch: p.branch, installDir: S.wiz.installDir, node: S.wiz.node,
+        stages: { ...S.wiz.stages }, script, scriptPath: S.wiz.scriptPath,
+        template: 'served', updatedAt: nowText()
+      });
     } else {
       job = {
         id: 'j' + Date.now(), name, product: S.wiz.product, env: S.wiz.env, branch: p.branch,
+        installDir: S.wiz.installDir, node: S.wiz.node, stages: { ...S.wiz.stages },
+        script, scriptPath: S.wiz.scriptPath,
         status: 'idle', buildNo: 0, duration: 0, at: '—', stageIdx: 0, failStage: -1,
-        template: S.wiz.template, logs: [], trigger: 'admin · 手动', history: []
+        template: 'served', logs: [], trigger: 'admin · 手动', stageSource: 'log', history: []
       };
       S.jobs.unshift(job);
     }
     S.wiz.jobName = name;
     S.wiz.createdJobId = job.id;
     S.wiz.step = 5;
+    clearWizardDraft();
     renderWizard();
     renderJobs();
-    pushAudit('cicd.job.create', name);
-    toast(job.history.length || job.buildNo ? '同名 Job 已更新 config.xml' : 'Job 创建成功');
+    pushAudit(isUpdate ? 'cicd.job.update' : 'cicd.job.create', name + (isUpdate ? ' · config.xml 已更新' : ' · 已创建'));
+    toast(isUpdate ? '同名 Job 已更新 config.xml' : 'Job 创建成功');
   }
 
-  function validateScript(text) {
-    if (text.indexOf('{{') >= 0) return false;
+  function scriptErrors(text) {
+    const errors = [];
+    const lines = String(text || '').split('\n');
+    const add = (line, message) => errors.push({ line: Math.max(1, line), message });
+    if (!/\bpipeline\s*\{/.test(text)) add(1, '缺少 pipeline 顶层块');
+    if (!/\bstages\s*\{/.test(text)) add(1, '缺少 stages 块');
+    if (!/\bpost\s*\{/.test(text)) add(1, '缺少 post 结果处理块');
     let depth = 0;
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] === '{') depth++;
-      if (text[i] === '}') depth--;
-      if (depth < 0) return false;
-    }
-    return depth === 0;
+    lines.forEach((raw, i) => {
+      const line = raw.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '').replace(/\/\/.*$/, '');
+      for (const ch of line) {
+        if (ch === '{') depth += 1;
+        if (ch === '}') depth -= 1;
+        if (depth < 0) { add(i + 1, '存在多余的右花括号'); depth = 0; }
+      }
+    });
+    if (depth !== 0) add(lines.length, '花括号未闭合');
+    STAGE_FLAGS.forEach((f) => {
+      const re = new RegExp("booleanParam\\(\\s*name:\\s*'" + f[2] + "'");
+      if (!re.test(text)) add(1, '缺少参数 ' + f[2]);
+    });
+    STAGES_SERVED.forEach((s) => {
+      if (!text.includes("stage('") || !text.includes(s)) add(1, '缺少阶段定义：' + s);
+    });
+    const whenCount = (text.match(/\bwhen\s*\{\s*expression\s*\{/g) || []).length;
+    if (whenCount !== STAGE_FLAGS.length) add(1, '每个阶段必须使用 when { expression { !params.SKIP_* } }');
+    lines.forEach((line, i) => {
+      if (/^\s*sh\s+/.test(line)) add(i + 1, 'Windows Agent 模板不能使用 sh，请改用 powershell');
+      if (/\b(?:npm|nginx)\b/.test(line)) add(i + 1, 'served 模板不得包含前端或 Nginx 步骤');
+      if (/\{\{|\}\}/.test(line)) add(i + 1, '存在未替换的占位符');
+    });
+    return errors.slice(0, 12);
   }
 
   function buildScript() {
     const p = PRODUCTS[S.wiz.product] || {};
-    const stages = stageList();
-    const on = (k) => (S.wiz.stages[k] ? 'false' : 'true');
+    const gq = (value) => "'" + String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+    const on = (k) => S.wiz.stages[k] ? 'false' : 'true';
+    const commands = {
+      code: 'git fetch --prune; git checkout $env:GIT_BRANCH; git reset --hard origin/$env:GIT_BRANCH',
+      maven: S.wiz.scriptPath ? '& ' + gq(S.wiz.scriptPath) : 'mvn -B -DskipTests clean package',
+      sonar: 'sonar-scanner "-Dsonar.projectKey=' + S.wiz.product.replace(/[^A-Za-z0-9]/g, '_') + '"',
+      backup: '& ./scripts/cleanup-backups.ps1 -Keep 5',
+      upload: 'Write-Host ' + gq('upload package to ' + S.wiz.installDir + '/packages'),
+      config: 'Write-Host "replace config by $env:DEPLOY_ENVIRONMENT"',
+      redis: 'Write-Host "start redis on windows agent"',
+      zk: 'Write-Host "start zookeeper on windows agent"',
+      serve: '& ./scripts/health-check.ps1 -Port 8080'
+    };
     const L = [];
     L.push('// 由 MTask 生成 · 模板 bemp-jenkins-deploy v6.0.0 · ' + nowText());
     L.push('// 产品：' + S.wiz.product + ' · 环境：' + S.wiz.env + ' · 分支：' + (p.branch || ''));
     L.push('pipeline {');
-    L.push('    agent {');
-    L.push('        node {');
-    L.push("            label '" + (S.wiz.node || 'windows') + "'");
-    L.push("            customWorkspace '" + S.wiz.installDir + "'");
-    L.push('        }');
-    L.push('    }');
-    L.push('');
+    L.push('    agent { node {');
+    L.push("        label '" + (S.wiz.node || 'windows-bemp') + "'");
+    L.push("        customWorkspace '" + S.wiz.installDir + "'");
+    L.push('    } }');
     L.push('    options {');
     L.push('        timestamps()');
-    L.push('        buildDiscarder(logRotator(numToKeepStr: \'10\'))');
-    L.push('        timeout(time: 30, unit: \'MINUTES\')');
+    L.push("        buildDiscarder(logRotator(numToKeepStr: '10'))");
+    L.push("        timeout(time: 30, unit: 'MINUTES')");
+    L.push('        disableConcurrentBuilds()');
     L.push('    }');
-    L.push('');
     L.push('    parameters {');
     L.push("        string(name: 'GIT_BRANCH', defaultValue: '" + (p.branch || 'main') + "', description: '构建分支')");
     L.push("        booleanParam(name: 'FORCE_OVERWRITE', defaultValue: false, description: '覆盖已存在部署包')");
-    L.push("        booleanParam(name: 'SKIP_SONAR', defaultValue: " + on('sonar') + ", description: '跳过 Sonar 扫描')");
-    L.push("        booleanParam(name: 'SKIP_BACKUP', defaultValue: " + on('backup') + ", description: '跳过应用备份')");
-    L.push("        booleanParam(name: 'SKIP_UPLOAD', defaultValue: " + on('upload') + ", description: '跳过部署包上传')");
-    if (S.wiz.template === 'served') {
-      L.push("        booleanParam(name: 'SKIP_CONFIG', defaultValue: " + on('config') + ", description: '跳过配置文件替换')");
-      L.push("        booleanParam(name: 'SKIP_REDIS', defaultValue: " + on('redis') + ", description: '跳过 Redis 启动')");
-      L.push("        booleanParam(name: 'SKIP_ZK', defaultValue: " + on('zk') + ", description: '跳过 Zookeeper 启动')");
-      L.push("        booleanParam(name: 'SKIP_SERVE', defaultValue: " + on('serve') + ", description: '跳过 bemp-served 启动')");
-    }
-    L.push("        choice(name: 'DEPLOY_ENVIRONMENT', choices: ['dev','test','staging','prod'], description: '部署环境')");
+    STAGE_FLAGS.forEach((f) => L.push("        booleanParam(name: '" + f[2] + "', defaultValue: " + on(f[0]) + ", description: '跳过" + f[1] + "')"));
+    L.push("        choice(name: 'DEPLOY_ENVIRONMENT', choices: ['" + [S.wiz.env, 'dev', 'test', 'staging', 'prod'].filter((v, i, a) => a.indexOf(v) === i).join("','") + "'], description: '部署环境，默认当前环境')");
     L.push('    }');
-    L.push('');
     L.push('    environment {');
-    L.push('        JAVA_TOOL_OPTIONS = \'-Dfile.encoding=UTF-8\'');
-    L.push('        JENKINS_NODE_COOKIE = \'dontKillMe\'');
+    L.push("        JAVA_TOOL_OPTIONS = '-Dfile.encoding=UTF-8'");
+    L.push("        JENKINS_NODE_COOKIE = 'dontKillMe'");
     L.push('    }');
-    L.push('');
     L.push('    stages {');
-    stages.forEach((s, i) => {
+    STAGE_FLAGS.forEach((f, i) => {
       const idx = String(i + 1).padStart(2, '0');
-      L.push('        stage(\'' + idx + ' ' + s + '\') {');
-      L.push('            steps {');
-      L.push('                script {');
-      L.push('                    echo \'::stage ' + idx + ' ' + s + '\'');
-      if (s === '代码拉取') {
-        L.push('                    sh \'git fetch --prune && git checkout ${GIT_BRANCH} && git reset --hard origin/${GIT_BRANCH}\'');
-      } else if (s.indexOf('Maven') >= 0 || s.indexOf('npm') >= 0) {
-        L.push('                    sh \'' + (S.wiz.template === 'served' ? 'mvn -B -DskipTests clean package' : 'npm ci && npm run build') + '\'');
-      } else if (s.indexOf('Sonar') >= 0) {
-        L.push('                    sh \'sonar-scanner -Dsonar.projectKey=' + S.wiz.product.replace(/[^A-Za-z0-9]/g, '_') + '\'');
-      } else if (s.indexOf('备份') >= 0) {
-        L.push('                    powershell \'./scripts/cleanup-backups.ps1 -Keep 5\'');
-      } else if (s.indexOf('上传') >= 0) {
-        L.push('                    echo \'upload package to ' + S.wiz.installDir + '/packages\'');
-      } else if (s.indexOf('配置') >= 0) {
-        L.push('                    echo \'replace config by ${DEPLOY_ENVIRONMENT}\'');
-      } else if (s === 'Redis & Zookeeper') {
-        L.push('                    parallel(redis: { echo \'redis start\' }, zk: { echo \'zk start\' })');
-      } else if (s.indexOf('bemp-served') >= 0) {
-        L.push('                    powershell \'./scripts/health-check.ps1 -Port 8080\'');
-      } else if (s.indexOf('Nginx') >= 0) {
-        L.push('                    sh \'nginx -s reload\'');
-      }
-      L.push('                }');
-      L.push('            }');
+      L.push("        stage('" + idx + ' ' + f[1] + "') {");
+      L.push('            when { expression { !params.' + f[2] + ' } }');
+      L.push('            steps { powershell ' + gq(commands[f[0]]) + ' }');
       L.push('        }');
-      L.push('');
     });
     L.push('    }');
-    L.push('');
     L.push('    post {');
-    L.push('        success {');
-    L.push("            echo 'BUILD SUCCESS'");
-    L.push('        }');
-    L.push('        failure {');
-    L.push("            echo 'BUILD FAILURE · 已触发自动回滚（若开启）'");
-    L.push('        }');
+    L.push('        success { echo \'BUILD SUCCESS\' }');
+    L.push('        failure { echo \'BUILD FAILURE · 保留现场并记录 error_code / error_hint\' }');
+    L.push('        aborted { echo \'BUILD ABORTED · 已释放并发锁\' }');
     L.push('    }');
     L.push('}');
     return L.join('\n');
@@ -1208,47 +1380,59 @@
 
   /* ---------------- CI/CD 列表 ---------------- */
   function statusText(s) {
-    return { idle: '未构建', queue: '排队中', running: '构建中', success: '成功', failure: '失败', aborted: '已中止' }[s] || s;
+    return { idle: '未构建', queue: '排队中', running: '构建中', success: '成功', failure: '失败', aborted: '已中止', unknown: '结果未知' }[s] || s;
   }
 
   function renderJobs() {
     const fp = $('#filterProduct').value;
+    const fe = $('#filterEnv').value;
     const fs = $('#filterStatus').value;
     const q = $('#filterSearch').value.trim().toLowerCase();
-    const list = S.jobs.filter((j) => (!fp || j.product === fp) && (!fs || j.status === fs) && (!q || j.name.toLowerCase().indexOf(q) >= 0));
-
+    const ready = S.jenkins.configured && S.jenkins.healthy;
+    const list = S.jobs.filter((j) => (!fp || j.product === fp) && (!fe || j.env === fe) && (!fs || j.status === fs) && (!q || j.name.toLowerCase().indexOf(q) >= 0));
+    const timestamp = (value) => new Date(String(value || '').replace(' ', 'T')).getTime();
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const weekAgo = Date.now() - 7 * 86400000;
     const running = S.jobs.filter((j) => j.status === 'running' || j.status === 'queue').length;
-    const succ = S.jobs.filter((j) => j.status === 'success').length;
-    const fail = S.jobs.filter((j) => j.status === 'failure').length;
-    const done = S.jobs.filter((j) => j.duration > 0);
-    const avg = done.length ? Math.round(done.reduce((a, b) => a + b.duration, 0) / done.length) : 0;
+    const todayJobs = S.jobs.filter((j) => timestamp(j.at) >= today.getTime());
+    const weekJobs = S.jobs.filter((j) => timestamp(j.at) >= weekAgo && j.duration > 0);
+    const succ = todayJobs.filter((j) => j.status === 'success').length;
+    const fail = todayJobs.filter((j) => j.status === 'failure').length;
+    const avg = weekJobs.length ? Math.round(weekJobs.reduce((a, b) => a + b.duration, 0) / weekJobs.length) : 0;
     $('#kpiRunning').textContent = running;
     $('#kpiSuccess').textContent = succ;
     $('#kpiFail').textContent = fail;
     $('#kpiAvg').textContent = avg ? durText(avg) : '—';
     $('#tableHint').textContent = '共 ' + list.length + ' / ' + S.jobs.length + ' 条';
     $('#cicdBanner').hidden = S.jenkins.configured;
+    $('#cicdBanner').firstElementChild.textContent = S.jenkins.configured
+      ? 'Jenkins 配置已保存，但健康检查未通过；创建、编辑、删除与构建暂不可用。'
+      : 'Jenkins 尚未配置，创建、编辑、删除与构建不可用。';
 
     const body = $('#jobBody');
     if (!list.length) {
-      body.innerHTML = '<tr><td colspan="8"><div class="empty-row">没有匹配的流水线；可点右上角「新建流程」。</div></td></tr>';
+      body.innerHTML = '<tr><td colspan="8"><div class="empty-row">没有匹配的流水线；可调整筛选条件或点右上角「新建流程」。</div></td></tr>';
       return;
     }
-    body.innerHTML = list.map((j) => (
-      '<tr data-id="' + j.id + '">' +
-        '<td><div class="job-name">' + esc(j.name) + '</div><div class="job-sub">' + (j.template === 'served' ? 'bemp-served · 8 阶段' : 'frontend · 6 阶段') + ' · ' + esc(j.branch || '') + '</div></td>' +
+    body.innerHTML = list.map((j) => {
+      const active = j.status === 'running' || j.status === 'queue';
+      const disabled = !ready || active;
+      const enabled = Object.values(j.stages || {}).filter(Boolean).length;
+      return '<tr data-id="' + j.id + '">' +
+        '<td><div class="job-name">' + esc(j.name) + '</div><div class="job-sub">bemp-served · ' + enabled + '/9 阶段开启 · ' + esc(j.branch || '') + '</div></td>' +
         '<td>' + esc(j.product) + '</td>' +
         '<td>' + esc(j.env) + '</td>' +
         '<td>' + (j.buildNo ? '#' + j.buildNo : '—') + '</td>' +
-        '<td><span class="status" data-s="' + j.status + '"><span class="dot"></span><span>' + statusText(j.status) + '</span></span></td>' +
+        '<td><span class="status" data-s="' + j.status + '"><span class="dot"></span><span>' + statusText(j.status) + '</span></span>' + (j.errorCode ? '<div class="job-sub" title="' + esc(j.errorHint || '') + '">' + esc(j.errorCode) + '</div>' : '') + '</td>' +
         '<td>' + (j.duration ? durText(j.duration) : '—') + '</td>' +
         '<td>' + esc(j.at) + '</td>' +
-        '<td><div class="ops"><button class="op" data-op="build">构建</button><button class="op" data-op="detail">详情</button><button class="op" data-op="edit">编辑</button><button class="op danger" data-op="del">删除</button></div></td>' +
-      '</tr>'
-    )).join('');
+        '<td><div class="ops"><button class="op" type="button" data-op="build"' + (disabled ? ' disabled' : '') + '>构建</button><button class="op" type="button" data-op="detail">详情</button><button class="op" type="button" data-op="edit"' + (disabled ? ' disabled' : '') + '>编辑</button><button class="op danger" type="button" data-op="del"' + (disabled ? ' disabled' : '') + '>删除</button></div></td>' +
+      '</tr>';
+    }).join('');
   }
 
   $('#filterProduct').addEventListener('change', renderJobs);
+  $('#filterEnv').addEventListener('change', renderJobs);
   $('#filterStatus').addEventListener('change', renderJobs);
   $('#filterSearch').addEventListener('input', renderJobs);
   $('#btnNewPipeline').addEventListener('click', () => { switchView('report'); openWizard(); });
@@ -1267,56 +1451,115 @@
     if (op === 'del') deleteJob(job);
   });
 
+  function jobStageList(job) {
+    return STAGES_SERVED.filter((s, i) => !job.stages || job.stages[STAGE_FLAGS[i][0]] !== false);
+  }
+
+  function finishBuild(job, result) {
+    if (job._timer) { clearInterval(job._timer); job._timer = null; }
+    if (job._queueTimer) { clearTimeout(job._queueTimer); job._queueTimer = null; }
+    job.status = result;
+    job.duration = Math.max(30, Math.round((Date.now() - job.startedAt) / 1000) + 96);
+    if (result === 'failure') {
+      job.errorCode = 'JENKINS_AUTH';
+      job.errorHint = '认证或权限不足；请在设置 → Jenkins 重新测试，并确认 Job/Build 权限。';
+    } else if (result === 'aborted') {
+      job.errorCode = 'BUILD_ABORTED';
+      job.errorHint = '用户中止构建；已释放并发锁。';
+    } else {
+      job.errorCode = '';
+      job.errorHint = '';
+    }
+    pushLog(job, 'Finished: ' + result.toUpperCase(), result === 'success' ? 'ok' : result === 'failure' ? 'err' : 'demo');
+    if (job.errorCode) pushLog(job, 'error_code=' + job.errorCode + ' · ' + job.errorHint, result === 'failure' ? 'err' : 'demo');
+    job.history.unshift({ no: job.buildNo, result: result.toUpperCase(), duration: job.duration, at: job.at });
+    renderJobs();
+    if (S.detail.jobId === job.id) refreshDetail();
+    toast('构建' + statusText(result) + '：' + job.name + ' #' + job.buildNo);
+  }
+
+  function abortBuild(job) {
+    if (job.status !== 'running' && job.status !== 'queue') return;
+    if (job.status === 'queue') {
+      if (job._queueTimer) { clearTimeout(job._queueTimer); job._queueTimer = null; }
+      job.status = 'aborted';
+      job.buildNo += 1;
+      job.at = nowText();
+      job.duration = 0;
+      job.history.unshift({ no: job.buildNo, result: 'ABORTED', duration: 0, at: job.at });
+      pushLog(job, 'Finished: ABORTED', 'demo');
+    } else {
+      pushLog(job, 'Aborted by admin', 'demo');
+      finishBuild(job, 'aborted');
+    }
+    renderJobs();
+    if (S.detail.jobId === job.id) refreshDetail();
+    toast('已中止：' + job.name);
+  }
+
   function startBuild(job) {
+    if (!(S.jenkins.configured && S.jenkins.healthy)) { toast('Jenkins 尚未通过健康检查'); return; }
     if (job.status === 'running' || job.status === 'queue') { toast('该流水线已在构建中'); return; }
+    if (!PRODUCTS[job.product] || !PRODUCTS[job.product].repo) { toast('产品未关联 Git 仓库'); return; }
+    if (job._timer) { clearInterval(job._timer); job._timer = null; }
+    if (job._queueTimer) { clearTimeout(job._queueTimer); job._queueTimer = null; }
     job.status = 'queue';
-    job.logs = [];
+    job.logs = [{ t: '[Pipeline] 已加入 Jenkins 队列，等待可用 Agent', cls: 'demo' }];
     job.stageIdx = 0;
     job.failStage = -1;
     job.duration = 0;
+    job.errorCode = '';
+    job.errorHint = '';
     renderJobs();
     toast('已加入队列：' + job.name);
-    setTimeout(() => {
+    job._queueTimer = setTimeout(() => {
+      job._queueTimer = null;
       job.status = 'running';
       job.buildNo += 1;
       job.trigger = 'admin · 手动';
       job.at = nowText();
       job.startedAt = Date.now();
+      job._outcome = $('#demoBuildOutcome').value;
       pushLog(job, '[Pipeline] Start of Pipeline');
-      pushLog(job, '[Pipeline] Running on ' + (S.jenkins.node || 'built-in') + ' in ' + jobDir(job), 'demo');
+      pushLog(job, '[Pipeline] Running on ' + (job.node || S.jenkins.node || 'built-in') + ' in ' + jobDir(job), 'demo');
+      pushLog(job, '[Security] Using demo token=secret-value (redacted by UI)', 'demo');
       renderJobs();
       if (S.detail.jobId === job.id) refreshDetail();
+      const stages = jobStageList(job);
       job._timer = setInterval(() => {
-        const stages = job.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
         if (job.stageIdx < stages.length) {
-          pushLog(job, '[' + (job.stageIdx + 1) + '/' + stages.length + '] ' + stages[job.stageIdx] + ' ...');
+          const name = stages[job.stageIdx];
+          const no = job.stageIdx + 1;
+          pushLog(job, '[' + no + '/' + stages.length + '] ' + name + ' ...');
+          if (job._outcome === 'failure' && job.stageIdx === Math.min(2, stages.length - 1)) {
+            job.failStage = job.stageIdx;
+            pushLog(job, '[' + no + '/' + stages.length + '] ' + name + ' FAILED · HTTP 403', 'err');
+            finishBuild(job, 'failure');
+            return;
+          }
           job.stageIdx += 1;
-          pushLog(job, '[' + (job.stageIdx + 1) + '/' + stages.length + '] ' + stages[job.stageIdx - 1] + ' OK', 'ok');
+          pushLog(job, '[' + no + '/' + stages.length + '] ' + name + ' OK', 'ok');
           renderJobs();
           if (S.detail.jobId === job.id) refreshDetail();
+          if (job._outcome === 'aborted' && job.stageIdx === Math.min(4, stages.length)) {
+            pushLog(job, 'Aborted by admin', 'demo');
+            finishBuild(job, 'aborted');
+          }
         } else {
-          clearInterval(job._timer);
-          job._timer = null;
-          job.status = 'success';
-          job.duration = Math.max(30, Math.round((Date.now() - job.startedAt) / 1000) + 96);
-          pushLog(job, 'Finished: SUCCESS', 'ok');
-          job.history.unshift({ no: job.buildNo, result: 'SUCCESS', duration: job.duration, at: job.at });
-          renderJobs();
-          if (S.detail.jobId === job.id) refreshDetail();
-          toast('构建成功：' + job.name + ' #' + job.buildNo);
+          finishBuild(job, 'success');
         }
-      }, 700);
+      }, 650);
     }, 1200);
   }
 
   function jobDir(job) {
-    const p = PRODUCTS[job.product];
-    return (p && p.dir) || S.jenkins.workspace;
+    return job.installDir || (PRODUCTS[job.product] && PRODUCTS[job.product].dir) || S.jenkins.workspace;
   }
 
   function pushLog(job, text, cls) {
     if (!job.logs) job.logs = [];
-    job.logs.push({ t: text, cls: cls || '' });
+    job.logs.push({ t: redactLog(text), cls: cls || '' });
+    if (job.logs.length > 200) job.logs.shift();
     if (S.detail.jobId === job.id) renderLog(job);
   }
 
@@ -1324,30 +1567,54 @@
   function openDetail(id) {
     const job = S.jobs.find((j) => j.id === id);
     if (!job) return;
+    drawerReturnFocus = document.activeElement;
     S.detail.jobId = id;
     S.detail.tab = 'log';
     S.detail.follow = true;
     ensureLog(job);
     $('#dTitle').textContent = job.name;
+    $('#drawer').removeAttribute('inert');
+    $('#drawer').setAttribute('aria-hidden', 'false');
     $('#drawer').setAttribute('data-open', 'true');
     refreshDetail();
     $$('.dtab').forEach((t) => t.setAttribute('data-active', t.dataset.dtab === 'log' ? 'true' : 'false'));
     $('#tabLog').hidden = false; $('#tabHist').hidden = true; $('#tabArt').hidden = true;
+    $('#btnLogFollow').textContent = '暂停跟随';
+    setTimeout(() => $('#btnDrawerClose').focus(), 20);
   }
 
   function closeDetail() {
+    if ($('#drawer').getAttribute('data-open') !== 'true') return;
     S.detail.jobId = '';
     $('#drawer').setAttribute('data-open', 'false');
+    $('#drawer').setAttribute('aria-hidden', 'true');
+    $('#drawer').setAttribute('inert', '');
+    if (drawerReturnFocus && document.contains(drawerReturnFocus)) drawerReturnFocus.focus();
   }
 
   function ensureLog(job) {
     if (job.logs && job.logs.length) return;
-    const stages = job.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
-    job.logs = [{ t: '[Pipeline] Start of Pipeline', cls: '' }, { t: '[Pipeline] Running on ' + (S.jenkins.node || 'built-in') + ' in ' + jobDir(job), cls: 'demo' }];
+    if (job.status === 'idle' || !job.buildNo) { job.logs = []; return; }
+    const stages = jobStageList(job);
+    job.logs = [
+      { t: '[Pipeline] Start of Pipeline', cls: '' },
+      { t: '[Pipeline] Running on ' + (job.node || S.jenkins.node || 'built-in') + ' in ' + jobDir(job), cls: 'demo' }
+    ];
     stages.forEach((s, i) => {
       if (i < job.stageIdx) job.logs.push({ t: '[' + (i + 1) + '/' + stages.length + '] ' + s + ' OK', cls: 'ok' });
     });
-    if (job.status === 'failure') job.logs.push({ t: '[' + (job.failStage + 1) + '/' + stages.length + '] ' + stages[job.failStage] + ' FAILED', cls: 'err' });
+    if (job.status === 'failure') {
+      const failed = stages[job.failStage] || '构建阶段';
+      job.logs.push({ t: '[' + (job.failStage + 1) + '/' + stages.length + '] ' + failed + ' FAILED', cls: 'err' });
+      job.logs.push({ t: 'error_code=' + (job.errorCode || 'UNKNOWN') + ' · ' + (job.errorHint || '请检查 Jenkins 日志'), cls: 'err' });
+    } else if (job.status === 'aborted') {
+      job.logs.push({ t: 'Aborted by admin', cls: 'demo' });
+    } else if (job.status === 'success') {
+      job.logs.push({ t: 'Finished: SUCCESS', cls: 'ok' });
+    } else if (job.status === 'unknown') {
+      job.logs.push({ t: '结果未知：Jenkins 暂时不可达，请稍后重新查询', cls: 'err' });
+    }
+    job.logs.push({ t: '[StageSource] ' + (job.stageSource || 'log'), cls: 'demo' });
   }
 
   function refreshDetail() {
@@ -1368,18 +1635,19 @@
     renderLog(job);
     renderHist(job);
     renderArt(job);
-    $('#logState').textContent = job.status === 'running' ? '实时跟随（每 ' + S.jenkins.poll + 's 轮询）' : job.status === 'success' ? '构建成功' : job.status === 'failure' ? '构建失败' : job.status === 'queue' ? '排队中' : '未构建';
-    $('#logState').style.color = job.status === 'success' ? 'var(--green)' : job.status === 'failure' ? 'var(--red)' : 'var(--muted)';
+    $('#logState').textContent = job.status === 'running' ? '实时跟随（每 ' + S.jenkins.poll + 's 轮询）' : job.status === 'success' ? '构建成功' : job.status === 'failure' ? '构建失败' : job.status === 'queue' ? '排队中' : job.status === 'aborted' ? '构建已中止' : job.status === 'unknown' ? '结果未知' : '未构建';
+    $('#logState').style.color = job.status === 'success' ? 'var(--green)' : job.status === 'failure' || job.status === 'unknown' ? 'var(--red)' : 'var(--muted)';
+    $('#btnAbortBuild').disabled = job.status !== 'running' && job.status !== 'queue';
   }
 
   function renderStageBar(job) {
-    const stages = job.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
+    const stages = jobStageList(job);
     const bar = $('#stageBar');
     bar.style.gridTemplateColumns = 'repeat(' + stages.length + ',minmax(0,1fr))';
     bar.innerHTML = stages.map((s, i) => {
       let state = 'idle';
       if (job.status === 'failure' && i === job.failStage) state = 'fail';
-      else if (i < job.stageIdx) state = 'done';
+      else if (job.status === 'success' || i < job.stageIdx) state = 'done';
       else if (i === job.stageIdx && job.status === 'running') state = 'running';
       return '<div class="st-node" data-s="' + state + '"><div class="st-bar"></div><div class="st-name" title="' + esc(s) + '">' + esc(s) + '</div></div>';
     }).join('');
@@ -1399,7 +1667,7 @@
     const box = $('#tabHist');
     if (!job.history || !job.history.length) { box.innerHTML = '<div class="empty-row">暂无构建历史</div>'; return; }
     box.innerHTML = job.history.map((h) => (
-      '<div class="hist-row"><b>#' + h.no + '</b><span class="status" data-s="' + (h.result === 'SUCCESS' ? 'success' : h.result === 'FAILURE' ? 'failure' : 'running') + '"><span class="dot"></span><span>' + h.result + '</span></span><span class="grow"></span><span>' + durText(h.duration) + '</span><span style="color:var(--faint);">' + esc(h.at) + '</span></div>'
+      '<div class="hist-row"><b>#' + h.no + '</b><span class="status" data-s="' + ({ SUCCESS: 'success', FAILURE: 'failure', ABORTED: 'aborted', UNKNOWN: 'unknown' }[h.result] || 'running') + '"><span class="dot"></span><span>' + h.result + '</span></span><span class="grow"></span><span>' + durText(h.duration) + '</span><span style="color:var(--faint);">' + esc(h.at) + '</span></div>'
     )).join('');
   }
 
@@ -1414,6 +1682,16 @@
   }
 
   $('#btnDrawerClose').addEventListener('click', closeDetail);
+  $('#drawer').addEventListener('keydown', (e) => trapTab(e, $('#drawer')));
+  $('#btnAbortBuild').addEventListener('click', () => {
+    const job = S.jobs.find((j) => j.id === S.detail.jobId);
+    if (job) abortBuild(job);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if ($('#modal').getAttribute('data-open') === 'true') closeModal();
+    else if ($('#drawer').getAttribute('data-open') === 'true') closeDetail();
+  });
   $$('.dtab').forEach((t) => t.addEventListener('click', () => {
     S.detail.tab = t.dataset.dtab;
     $$('.dtab').forEach((x) => x.setAttribute('data-active', x === t ? 'true' : 'false'));
@@ -1429,13 +1707,24 @@
   $('#btnLogCopy').addEventListener('click', () => toast('演示：已复制当前日志'));
 
   function editJob(job) {
+    if (!(S.jenkins.configured && S.jenkins.healthy)) { toast('Jenkins 尚未通过健康检查'); return; }
     openModal('编辑 ' + job.name,
-      '<div class="field"><label>分支</label><input id="edBranch" value="' + esc(job.branch || '') + '"></div>' +
-      '<div class="field"><label>安装目录</label><input id="edDir" value="' + esc(jobDir(job)) + '"></div>' +
+      '<div class="field"><label for="edBranch">分支</label><input id="edBranch" value="' + esc(job.branch || '') + '"></div>' +
+      '<div class="field"><label for="edDir">安装目录</label><input id="edDir" value="' + esc(jobDir(job)) + '"></div>' +
+      '<div class="field"><label for="edNode">节点标签</label><input id="edNode" value="' + esc(job.node || S.jenkins.node || 'windows-bemp') + '"></div>' +
       '<div class="ok-text">保存后：先取 /job/' + esc(job.name) + '/config.xml，改字段再 POST 回去；不重建 Job。</div>',
       '保存并同步', () => {
-        job.branch = $('#edBranch').value.trim();
-        pushAudit('cicd.job.update', job.name);
+        const branch = $('#edBranch').value.trim();
+        const dir = $('#edDir').value.trim();
+        const node = $('#edNode').value.trim();
+        if (!branch) { toast('分支不能为空'); return; }
+        if (!/^(?:[A-Za-z]:\/|\/)/.test(dir)) { toast('安装目录必须是绝对路径'); return; }
+        if (!node) { toast('节点标签不能为空'); return; }
+        job.branch = branch;
+        job.installDir = dir;
+        job.node = node;
+        job.updatedAt = nowText();
+        pushAudit('cicd.job.update', job.name + ' · config.xml 已更新');
         closeModal();
         renderJobs();
         if (S.detail.jobId === job.id) refreshDetail();
@@ -1449,6 +1738,7 @@
       '<p class="warn">正在运行的构建会先中止；该操作不可撤销。</p>',
       '确认删除', () => {
         if (job._timer) { clearInterval(job._timer); job._timer = null; }
+        if (job._queueTimer) { clearTimeout(job._queueTimer); job._queueTimer = null; }
         S.jobs = S.jobs.filter((j) => j.id !== job.id);
         if (S.detail.jobId === job.id) closeDetail();
         closeModal();
