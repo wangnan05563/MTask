@@ -5,7 +5,7 @@ import { api, type AITool, type ReqCategory } from '../api/client';
 import { MarkdownContent } from '../ui/Markdown';
 import { useSessionState } from '../ui/session';
 import { RunStatusBadge, type RunStatus } from '../ui/runStatus'; // T01038：统一运行状态徽标（动画图标 + 实时秒数 + 最终耗时）
-import { Terminal, Sparkles, Plus, X, Loader2, CheckCircle2, AlertTriangle, RotateCw, RefreshCw, FileText, Download, Eye, ChevronDown, FolderInput, GitCompare, FileUp, FilePlus2, Maximize, PanelLeftOpen, OctagonX, ListChecks, Presentation, FileChartColumn, ScrollText } from 'lucide-react';
+import { Terminal, Sparkles, Plus, X, Loader2, CheckCircle2, AlertTriangle, RotateCw, RefreshCw, FileText, Download, Eye, ChevronDown, FolderInput, GitCompare, FileUp, FilePlus2, Maximize, PanelLeftOpen, OctagonX, ListChecks, Presentation, FileChartColumn, ScrollText, MessageSquare } from 'lucide-react';
 import { aiImportStore } from '../stores/aiImportStore';
 import { prdGenStore } from '../stores/prdGenStore'; // T00769 二轮：原始需求生成 PRD 的过程输出
 import { testCaseGenStore } from '../stores/testCaseGenStore'; // T01491：从 PRD 生成测试用例的过程输出
@@ -798,6 +798,9 @@ export function ReportConsole({
   // 分析选项与自定义问题改为会话级持久化（useSessionState）：切换页面返回保留输入选择
   const [category, setCategory] = useSessionState<AiCapabilityKey>('rptconsole.category', 'summary');
   const [custom, setCustom] = useSessionState('rptconsole.custom', '');
+  // T06583：底部输入区默认收起一行；点 custom 卡或折叠条后展开 3 行并聚焦
+  const [customOpen, setCustomOpen] = useState(false);
+  const customInputRef = useRef<HTMLTextAreaElement>(null);
   // 并行任务与聚焦 tab 为内存态：与参考实现的 in-memory 模型一致，避免大量分析结果写入 sessionStorage 触发配额告警
   const [tasks, setTasks] = useState<AnalysisTask[]>([]);
   const [activeId, setActiveId] = useState<string>(REPORT_TAB);
@@ -1006,6 +1009,17 @@ export function ReportConsole({
     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   }, []);
 
+  /** T06583：展开自定义提问输入区并聚焦；只改 UI 状态，不发请求。 */
+  function focusCustomComposer() {
+    setCategory('custom');
+    setCustomOpen(true);
+    requestAnimationFrame(() => {
+      const input = customInputRef.current;
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
+  }
+
   // 后端持久化任务快照：任务存服务器，本地 tasks 仅作为「已展示的 job 快照」。
   // 切换/刷新页面后运行中的任务后端照常继续，挂载时重新拉取即可恢复
   const refreshJobs = useCallback(async () => {
@@ -1080,6 +1094,7 @@ export function ReportConsole({
       const task: AnalysisTask = { id: r.id, title, prompt: user, category: cat, period: per, status: 'busy', answer: '', error: '', startAt: Date.now() }; // T00839：记录发起时间以展示耗时
       setTasks((prev) => [...prev, task]);
       setActiveId(r.id);
+      if (cat === 'custom') setCustom(''); // T06583/AC-12：发送成功后清空输入，卡片由快照进入 busy
       // T00443 / PRD AI-6：对比模式——为每个勾选的对比模型创建同 prompt 任务并行运行（结果 tab 并列对比）
       for (const ct of compareIds) {
         const job = compareJobFor(ct, { title, body, prompt: user, category: cat, period: per, tools, toolId });
@@ -1125,7 +1140,7 @@ export function ReportConsole({
     const key = trigger.key;
     // custom 的展开/聚焦在 T06583 接线；clean 的确认弹窗在 T06582 接线
     if (key === 'custom') {
-      setCategory('custom');
+      focusCustomComposer();
       return;
     }
     const action = resolveCapabilityClick(tasks, key);
@@ -1593,7 +1608,7 @@ export function ReportConsole({
   if (noTool) startBtnTitle = unavailableReason ? `开始分析 — 暂不可用：${unavailableReason}（去「模型管理」修复后可继续）` : '开始分析 — 请先选择 AI 工具';
   else if (customInvalid) startBtnTitle = '开始分析 — 请先输入分析问题';
 
-  /** 头部与操作栏：AI 工具 / 分析内容 / 开始分析 / 对比 / 重置；自定义提问时文本框另起一行 */
+  /** 头部与操作栏：AI 工具 / 分析内容 / 开始分析 / 对比 / 重置；自定义输入在底部常驻输入区 */
   function renderToolbar() {
     return (
       <>
@@ -1619,7 +1634,7 @@ export function ReportConsole({
           )}
         </div>
 
-        {/* 操作栏：AI 工具 / 分析内容 / 开始分析 / 重置 合并为一行；自定义提问时文本框另起一行 */}
+        {/* 操作栏：AI 工具 / 分析内容 / 开始分析 / 重置 合并为一行；自定义输入在底部常驻输入区 */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <ToolSelect tools={tools} toolId={toolId} onChange={onToolIdChange} onContextChange={onToolContextChange} unavailableReason={unavailableReason} />
           <select
@@ -1690,16 +1705,7 @@ export function ReportConsole({
             <GitCompare size={13} />
           </button>
         </div>
-        {category === 'custom' && (
-          <textarea
-            aria-label="自定义分析问题"
-            value={custom}
-            onChange={(e) => setCustom(e.target.value)}
-            rows={2}
-            placeholder="输入你的分析问题…"
-            style={{ width: '100%', padding: 6, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', boxSizing: 'border-box', background: 'var(--card-bg)', color: 'var(--text)' }}
-          />
-        )}
+        {/* T06583：自定义输入已移至控制台底部常驻输入区；操作栏不再内联 textarea */}
       </>
     );
   }
@@ -1974,6 +1980,71 @@ export function ReportConsole({
     </div>
   );
 
+  /** T06583（FR-06）：底部常驻输入区——收起一行「问点什么…」，custom 卡点击后展开 3 行并聚焦。
+   *  Esc 只收起输入区，不取消已在运行的自定义任务；空输入发送禁用。 */
+  function renderComposer() {
+    const collapsed = category !== 'custom' || !customOpen;
+    if (collapsed) {
+      return (
+        <button
+          type="button"
+          data-t06583="custom-collapsed"
+          onClick={focusCustomComposer}
+          disabled={noTool}
+          title={noTool ? (unavailableReason || 'AI 工具不可用') : '自定义提问 — 点击展开输入区'}
+          aria-label="自定义提问：问点什么…"
+          style={{ display: 'flex', alignItems: 'center', gap: 7, width: '100%', padding: '7px 10px', border: '1px dashed var(--border-strong)', borderRadius: 8, background: 'var(--surface)', color: 'var(--text-muted)', fontSize: 'var(--fs-s)', cursor: noTool ? 'not-allowed' : 'text', textAlign: 'left', opacity: noTool ? 0.55 : 1 }}
+        >
+          <MessageSquare size={13} style={{ color: 'var(--accent)' }} />
+          <span>问点什么…</span>
+          <span style={{ marginLeft: 'auto', color: 'var(--accent)', fontSize: 'var(--fs-xs)' }}>自定义提问</span>
+        </button>
+      );
+    }
+    return (
+      <div data-t06583="custom-composer" style={{ display: 'flex', flexDirection: 'column', gap: 5, padding: 7, border: '1px solid var(--accent)', borderRadius: 8, background: 'var(--surface)' }}>
+        <textarea
+          ref={customInputRef}
+          aria-label="自定义分析问题"
+          value={custom}
+          onChange={(e) => setCustom(e.target.value)}
+          rows={3}
+          placeholder="问点什么…（Enter 发送，Shift+Enter 换行）"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setCustomOpen(false);
+              return;
+            }
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              if (!noTool && custom.trim()) void newAnalysis();
+            }
+          }}
+          style={{ width: '100%', padding: 6, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', boxSizing: 'border-box', background: 'var(--card-bg)', color: 'var(--text)', resize: 'vertical' }}
+        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>Enter 发送 · Shift+Enter 换行 · Esc 收起</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" onClick={() => setCustomOpen(false)} title="收起输入区（不取消已运行任务）" aria-label="收起自定义输入区" style={{ display: 'inline-flex', alignItems: 'center', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text)' }}>
+            <ChevronDown size={12} />
+          </button>
+          <button
+            type="button"
+            data-t06583="custom-send"
+            onClick={() => { if (!noTool && custom.trim()) void newAnalysis(); }}
+            disabled={noTool || !custom.trim()}
+            title={noTool ? (unavailableReason || 'AI 工具不可用') : custom.trim() ? '发送自定义提问' : '请先输入问题'}
+            aria-label="发送自定义提问"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '4px 10px', borderRadius: 6, border: 0, background: 'var(--accent)', color: 'var(--accent-text)', cursor: noTool || !custom.trim() ? 'not-allowed' : 'pointer', opacity: noTool || !custom.trim() ? 0.5 : 1 }}
+          >
+            <Sparkles size={12} /> 发送
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const renderModals = () => (
     <>
       {/* 预览遮罩：渲染当前任务 Markdown 结论 */}
@@ -2088,6 +2159,7 @@ export function ReportConsole({
         )}
       </div>
 
+      {renderComposer()}
       {renderBottomBar()}
       {renderModals()}
     </div>
