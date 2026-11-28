@@ -30,6 +30,8 @@ export interface PerfExecProbe {
 export interface PerfJmxStage {
   name: string;
   jmx: string;
+  /** T06656（FR-8.6 / L-07）：phases[].node_code 可选；缺省 null 表示不做测试地图联动。 */
+  nodeCode: string | null;
   threads: number;
   durationSec: number;
   threadsOverride: number | null;
@@ -40,6 +42,8 @@ export interface PerfJmxStage {
 export interface PerfJmxFile {
   path: string;
   scenario: string;
+  /** 该脚本在 phases[] 中首个显式 node_code；同一脚本多阶段时取第一个非空值。 */
+  nodeCode: string | null;
   samplers: number;
   assertions: number;
   sha256: string;
@@ -162,6 +166,7 @@ export function parseJmxDefaults(content: string): { threads: number; durationSe
 interface PhaseConfigRow {
   name: string;
   jmx: string;
+  nodeCode: string | null;
   enabled: boolean;
   threadsOverride: number | null;
   durationOverride: number | null;
@@ -196,7 +201,7 @@ export function parsePhaseConfig(content: string): PhaseConfigRow[] {
     if (item) {
       push();
       const name = item[1].match(/name\s*:\s*["']?([^"'#]+)["']?/);
-      current = { name: (name?.[1] ?? '').trim(), jmx: '', enabled: true, threadsOverride: null, durationOverride: null };
+      current = { name: (name?.[1] ?? '').trim(), jmx: '', nodeCode: null, enabled: true, threadsOverride: null, durationOverride: null };
       continue;
     }
     if (!current) continue;
@@ -205,6 +210,7 @@ export function parsePhaseConfig(content: string): PhaseConfigRow[] {
     const key = field[1];
     const value = field[2].replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '');
     if (key === 'jmx') current.jmx = value;
+    else if (key === 'node_code') current.nodeCode = value || null;
     else if (key === 'enabled') current.enabled = value !== 'false';
     else if (key === 'threads_override') current.threadsOverride = parseNullableInt(value);
     else if (key === 'duration_override') current.durationOverride = parseNullableInt(value);
@@ -268,6 +274,7 @@ export function listPerfJmx(projectId: string): PerfJmxFile[] {
       const stages: PerfJmxStage[] = matched.map((p) => ({
         name: p.name,
         jmx: p.resolved,
+        nodeCode: p.nodeCode,
         threads: p.threadsOverride ?? defaults.threads,
         durationSec: p.durationOverride ?? defaults.durationSec,
         threadsOverride: p.threadsOverride,
@@ -282,6 +289,7 @@ export function listPerfJmx(projectId: string): PerfJmxFile[] {
         sha256: createHash('sha256').update(content).digest('hex'),
         size: stat.size,
         mtime: stat.mtime.toISOString(),
+        nodeCode: stages.find((s) => s.nodeCode)?.nodeCode ?? null,
         threads: stages[0]?.threads ?? defaults.threads,
         durationSec: stages[0]?.durationSec ?? defaults.durationSec,
         stages,
@@ -290,6 +298,29 @@ export function listPerfJmx(projectId: string): PerfJmxFile[] {
     } catch { /* 单个脚本读失败不影响其它脚本 */ }
   }
   return result.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * T06656（FR-8.6 / L-07）：按脚本显式映射解析测试节点 code。
+ * 只读 `phases[].node_code`，禁止用 path/title 猜测；配置缺省或脚本不在 phases[] 时返回 null。
+ */
+export function resolvePerfNodeCode(projectId: string, jmxPath: string): string | null {
+  const workspace = projectWorkspace(projectId);
+  if (!workspace || !jmxPath.trim()) return null;
+  const config = findPhaseConfig(workspace);
+  if (!config || !existsSync(config.path)) return null;
+  let phases: PhaseConfigRow[] = [];
+  try { phases = parsePhaseConfig(readFileSync(config.path, 'utf8')).filter((p) => p.nodeCode); } catch { return null; }
+  if (!phases.length) return null;
+  const absWorkspace = path.resolve(workspace);
+  let rel = jmxPath.split(path.sep).join('/');
+  if (path.isAbsolute(jmxPath)) {
+    const absJmx = path.resolve(jmxPath);
+    if (!absJmx.startsWith(absWorkspace)) return null;
+    rel = path.relative(absWorkspace, absJmx).split(path.sep).join('/');
+  }
+  const match = phases.find((p) => resolvePhaseJmx(workspace, config.dir, p.jmx) === rel);
+  return match?.nodeCode?.trim() || null;
 }
 
 function busyBy(projectId: string): 'sonar' | 'perf' | null {

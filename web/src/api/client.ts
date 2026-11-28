@@ -263,6 +263,8 @@ export interface PerfExecProbe {
 export interface PerfJmxStage {
   name: string;
   jmx: string;
+  /** T06656：phases[].node_code；null=不联动测试节点。 */
+  nodeCode: string | null;
   threads: number;
   durationSec: number;
   threadsOverride: number | null;
@@ -273,6 +275,8 @@ export interface PerfJmxStage {
 export interface PerfJmxFile {
   path: string;
   scenario: string;
+  /** 该脚本首个显式 node_code。 */
+  nodeCode: string | null;
   samplers: number;
   assertions: number;
   sha256: string;
@@ -437,7 +441,7 @@ export interface PerfAbortView {
 
 export interface PerfRunResultView {
   run: {
-    id: string; scenario: string; mode: string; targetBaseUrl: string; jmxPath: string; jmxSha256: string;
+    id: string; scenario: string; mode: string; nodeCode: string | null; targetBaseUrl: string; jmxPath: string; jmxSha256: string;
     threads: number; rampSec: number; durationSec: number; status: string;
     startedAt: string | null; finishedAt: string | null; createdAt: string;
     reportPath: string | null; samplePath: string | null; baselineRunId: string | null; comparable: boolean | null;
@@ -463,7 +467,7 @@ export interface PerfRunResultView {
     rows: Array<{ key: string; label: string; unit: '%' | 'ms' | 'req/s'; baseline: number; current: number; changePct: number | null }>;
   };
   conclusion: {
-    mode: string; modeLabel: string; jmxSha256: string; configHash: string;
+    mode: string; modeLabel: string; nodeCode: string | null; jmxSha256: string; configHash: string;
     samplePath: string | null; reportPath: string | null; reportRelativePath: string | null;
     diskWarning: string; baselineNote: string;
     downloadAllowed: boolean; downloadBlockedReason: string;

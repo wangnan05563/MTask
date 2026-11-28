@@ -233,6 +233,7 @@ export function PerfResultPanel({ runId, initialView = null }: { readonly runId:
 
       <section data-t06647="conclusion" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', borderTop: '1px dashed var(--border)', paddingTop: 6 }}>
         <div><strong>④ 结论声明</strong></div>
+        <div>测试节点：<span data-t06656="node-code">{view.conclusion.nodeCode ?? '未关联（phases[] 未配置 node_code）'}</span> · 仅作性能体检数据源，不写 test_runs</div>
         <div>模式：{view.conclusion.mode}（{view.conclusion.modeLabel}） · 脚本 sha：{view.conclusion.jmxSha256.slice(0, 12)} · 配置 hash：{view.conclusion.configHash}</div>
         <div>样本文件：<code>{view.conclusion.samplePath ?? '—'}</code></div>
         <div data-t06647="report-path">报告路径：<code>{view.conclusion.reportRelativePath ?? '尚未导出（点上方导出生成）'}</code></div>

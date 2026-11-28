@@ -314,7 +314,21 @@ export function TestDashboardPage() {
 }
 
 interface PerfMapRow { id: string; version: string; status: string; is_active: number; node_count?: number; service_count?: number; api_count?: number; transaction_count?: number; updated_at?: string }
-interface PerfNodeRow { id: string; level: string; code: string; title: string; environment?: string; method?: string; path?: string; transaction_name?: string; source_refs?: string; needs_review?: number }
+interface PerfNodeHealth {
+  runId: string;
+  status: string;
+  gateResult: string;
+  p95Ms: number;
+  errRateDefectPct: number;
+  samples: number;
+  createdAt: string;
+}
+interface PerfNodeRow {
+  id: string; level: string; code: string; title: string; environment?: string; method?: string; path?: string;
+  transaction_name?: string; source_refs?: string; needs_review?: number;
+  /** T06656：来自 perf_runs.node_code 的「性能体检」只读摘要；null=未跑过。 */
+  perf_health?: PerfNodeHealth | null;
+}
 interface PerfScenarioRow { id: string; name: string; environment: string; load_model: string; concurrency: number; duration_sec: number; status: string; version: number; fingerprint: string }
 interface PerfBaselineRow { scenarioId: string; scenarioName?: string; mapId?: string; environment: string; fingerprint: string; runId: string; metrics: Record<string, unknown>; updatedAt?: string }
 
@@ -503,16 +517,27 @@ export function TestMapPage() {
       <div style={card} data-t06493="perf-nodes">
         {!active ? <Empty text="暂无性能地图：点击「生成地图」从 OpenAPI/APM/人工证据创建。" /> : nodes.length === 0 ? <Empty text="地图暂无节点。" /> : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>环境</th><th>method / path / 事务</th><th>证据</th></tr></thead>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>环境</th><th>method / path / 事务</th><th>证据</th><th>性能体检</th></tr></thead>
             <tbody>{nodes.map((n) => (
               <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
                 <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td><td>{n.environment || '—'}</td>
                 <td>{n.level === 'api' ? `${n.method ?? ''} ${n.path ?? ''}` : n.level === 'transaction' ? n.transaction_name : '—'}</td>
                 <td style={{ color: Number(n.needs_review) === 1 ? '#d92d20' : 'var(--text-secondary)' }}>{Number(n.needs_review) === 1 ? '缺失/待审' : '已有证据'}</td>
+                <td data-t06656="perf-health" style={{ fontSize: 12 }} title={n.perf_health ? `${n.perf_health.runId} · ${n.perf_health.createdAt}` : '无可联动的 perf_runs（脚本 phases[] 未配置 node_code）'}>
+                  {n.perf_health ? (
+                    <>
+                      <span style={{ color: n.perf_health.gateResult === 'passed' ? '#12a150' : n.perf_health.gateResult === 'blocked' ? '#d92d20' : 'var(--text-secondary)' }}>
+                        {n.perf_health.gateResult === 'passed' ? '通过' : n.perf_health.gateResult === 'blocked' ? '未过门禁' : '未门禁'}
+                      </span>
+                      <span style={{ color: 'var(--text-secondary)' }}> · P95 {n.perf_health.p95Ms}ms · 缺陷 {n.perf_health.errRateDefectPct}%</span>
+                    </>
+                  ) : <span style={{ color: 'var(--text-muted)' }}>—（未跑 JMeter）</span>}
+                </td>
               </tr>
             ))}</tbody>
           </table>
         )}
+        <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-muted)' }}>性能体检只读自 JMeter 运行（perf_runs.node_code），不写 test_runs；未配置 node_code 的脚本不联动。</div>
       </div>
 
       <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-scenarios">

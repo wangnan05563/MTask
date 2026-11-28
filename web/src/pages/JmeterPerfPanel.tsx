@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Gauge, RefreshCw, Settings2, X } from 'lucide-react';
-import { api, type PerfConfigView, type PerfEnvView, type PerfJmxFile, type PerfJmxSelftestResult, type PerfRunPreview, type Project } from '../api/client';
+import { api, type PerfConfigView, type PerfEnvView, type PerfHistoryItem, type PerfHistoryView, type PerfJmxFile, type PerfJmxSelftestResult, type PerfRunPreview, type Project } from '../api/client';
 import { FIELD_QUIET, PILL } from '../ui/primitives';
 import type { GitScope } from '../ui/gitScopePicker';
 import { applyDeepLink } from '../ui/deepLink';
@@ -9,6 +9,7 @@ import { PerfLiveMetrics } from './PerfLiveMetrics';
 import { PerfResultPanel } from './PerfResultPanel';
 import { PerfHistoryList } from './PerfHistoryList';
 import { PerfRuntimeBar } from './PerfRuntimeBar';
+import { buildPerfTuningPayload, DEFAULT_RESOURCE, NO_BASELINE, type BaselineChoice, type ResourceChoice } from './perfTuning';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -48,10 +49,15 @@ export function jmxFingerprintLabel(file: PerfJmxFile): string {
   return `${name} · ${file.samplers} samplers · ${file.assertions} assertions · sha ${file.sha256.slice(0, 6)}`;
 }
 
-/** FR-2.1 选择项：阶段名 / 线程 / 时长 / 断言 / 采样器。 */
+/** T06656：脚本显式映射的测试节点；未配置时明确显示「未关联」，不按文件名猜。 */
+export function jmxNodeLabel(file: Pick<PerfJmxFile, 'nodeCode'>): string {
+  return file.nodeCode ? `节点 ${file.nodeCode}` : '未关联节点';
+}
+
+/** FR-2.1 选择项：阶段名 / 线程 / 时长 / 断言 / 采样器 / 节点。 */
 export function jmxOptionLabel(file: PerfJmxFile): string {
   const name = file.path.split('/').pop() || file.path;
-  return `${file.phaseName} · ${name} · ${file.threads}T · ${file.durationSec}s · ${file.samplers} 采样 / ${file.assertions} 断言`;
+  return `${file.phaseName} · ${name} · ${file.threads}T · ${file.durationSec}s · ${file.samplers} 采样 / ${file.assertions} 断言 · ${jmxNodeLabel(file)}`;
 }
 
 interface SelftestState {
@@ -134,6 +140,9 @@ export function JmeterPerfPanel({
   const [profileChoice, setProfileChoice] = usePersistentState<string>('perf.profile', '');
   const [sandboxChoice, setSandboxChoice] = usePersistentState<boolean | null>('perf.sandboxEnabled', null);
   const [rampOverride, setRampOverride] = usePersistentState<RampOverride>('perf.ramp', NO_RAMP_OVERRIDE);
+  const [baselineChoice, setBaselineChoice] = usePersistentState<BaselineChoice>('perf.baseline', NO_BASELINE);
+  const [resourceChoice, setResourceChoice] = usePersistentState<ResourceChoice>('perf.resource', DEFAULT_RESOURCE);
+  const [historyRuns, setHistoryRuns] = useState<PerfHistoryItem[]>([]);
   const [targetUrl, setTargetUrl] = useState('http://127.0.0.1:{port}');
   const [confirmSandboxOff, setConfirmSandboxOff] = useState(false);
   const [auditBusy, setAuditBusy] = useState(false);
@@ -169,6 +178,9 @@ export function JmeterPerfPanel({
   const rampIsOverride = rampOverride.set && optionalNumber(rampOverride.sec) !== activeProfile.rampSec;
   const rampWarn = rampWarning(rampSec, activeProfile.durationSec);
   const writeScenario = isWriteScenario(selectedFile);
+  const baselineRuns = historyRuns.filter((r) => r.status === 'passed');
+  const tuningPayload = buildPerfTuningPayload(baselineChoice, resourceChoice);
+  const baselineMissing = baselineChoice.enabled && !tuningPayload.baselineRunId;
 
   const refreshEnv = useCallback(async () => {
     if (!projectId) { setEnv(null); setEnvError(''); return; }
@@ -193,6 +205,23 @@ export function JmeterPerfPanel({
 
   useEffect(() => { void refreshEnv(); }, [refreshEnv]);
   useEffect(() => { onEnvState(envDown); }, [envDown, onEnvState]);
+
+  /** T06656：基线下拉只列已完成的 run；选中项失效时清空，避免提交悬空 runId。 */
+  useEffect(() => {
+    if (!projectId) { setHistoryRuns([]); return; }
+    let alive = true;
+    void api.get<PerfHistoryView>(`/perf/runs?projectId=${encodeURIComponent(projectId)}&limit=20`)
+      .then((view) => {
+        if (!alive) return;
+        const runs = Array.isArray(view?.runs) ? view.runs : [];
+        setHistoryRuns(runs);
+        if (baselineChoice.runId && !runs.some((r) => r.id === baselineChoice.runId)) {
+          setBaselineChoice({ enabled: baselineChoice.enabled, runId: '' });
+        }
+      })
+      .catch(() => { if (alive) setHistoryRuns([]); });
+    return () => { alive = false; };
+  }, [projectId, baselineChoice.runId, baselineChoice.enabled, setBaselineChoice]);
 
   // 脚本选择走会话级（FR-3.8）；刷新后列表变化时：已选脚本消失 → 换第一个并提示，绝不沿用悬空路径。
   useEffect(() => {
@@ -269,6 +298,7 @@ export function JmeterPerfPanel({
         threads: activeProfile.threads,
         rampSec,
         durationSec: activeProfile.durationSec,
+        ...tuningPayload,
       });
       if (!preview.auditWritten) throw new Error('审计未写入，已阻止发起');
       setAuditMessage(`已写审计（${selectedFile.path}，沙箱关闭的写场景），继续阶段②自检`);
@@ -287,10 +317,11 @@ export function JmeterPerfPanel({
   }
 
   /** 开始按钮悬浮说明：环境未就绪优先，其次说明本阶段尚未接入发起 */
-  const startDisabled = !envReady || !selectedFile || selftest.running || auditBusy;
+  const startDisabled = !envReady || !selectedFile || selftest.running || auditBusy || baselineMissing;
   const startTitle = !envReady
     ? envError ? `环境探测失败：${envError}` : !env ? '正在探测 JMeter/Java/Python 环境' : '环境不可用：请先在设置页补齐 JMeter/Java 或 Python'
     : !selectedFile ? '请先选择一份 JMX 脚本'
+      : baselineMissing ? '已勾选基线对比，但未选择已完成的基线 run'
       : writeScenario && !sandboxEnabled ? '沙箱关闭的写场景：开始前会弹「将在目标实例真实写数据」确认'
         : '开始即执行阶段②脚本自检；实际压测发起将在后续步骤接入';
 
@@ -371,6 +402,9 @@ export function JmeterPerfPanel({
         {selectedFile && (
           <div data-t06643="jmx-fingerprint" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono, ui-monospace)' }}>
             {jmxFingerprintLabel(selectedFile)} · mtime {new Date(selectedFile.mtime).toLocaleString()}
+            <span data-t06656="jmx-node" style={{ marginLeft: 8, color: selectedFile.nodeCode ? '#1d4ed8' : 'var(--text-muted)' }}>
+              {jmxNodeLabel(selectedFile)}
+            </span>
           </div>
         )}
         {shaChanged && selectedFile && (
@@ -458,9 +492,55 @@ export function JmeterPerfPanel({
         <div data-t06645="data-quality-policy" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 6 }}>
           数据有效性：min_output_lines {config?.minOutputLines ?? 10} 条；样本不足自动重跑一次；429 占比 &gt; 0 时结论首行标「限流污染」。
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)', marginTop: 6 }}>
-          <span style={PILL}>资源监控 · 基线对比 · 缺陷回写（随后接入开关）</span>
+        <div data-t06656="tuning-row" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-xs)', marginTop: 6 }}>
+          <label data-t06656="baseline-toggle" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <input type="checkbox" checked={baselineChoice.enabled}
+              onChange={(e) => setBaselineChoice({ enabled: e.target.checked, runId: e.target.checked ? baselineChoice.runId : '' })} />
+            基线对比
+          </label>
+          {baselineChoice.enabled && (
+            <select aria-label="选择基线 run" data-t06656="baseline-select" value={baselineChoice.runId}
+              onChange={(e) => setBaselineChoice({ enabled: true, runId: e.target.value })}
+              style={{ ...FIELD_QUIET, maxWidth: 260 }}>
+              <option value="">{baselineRuns.length ? '选择已完成的 run' : '暂无已完成的 run'}</option>
+              {baselineRuns.map((r) => (
+                <option key={r.id} value={r.id}>{`${r.scenario} · ${r.createdAt.slice(0, 16).replace('T', ' ')} · ${r.gateResult === 'passed' ? '门禁通过' : r.status}`}</option>
+              ))}
+            </select>
+          )}
+          {baselineChoice.enabled && !baselineRuns.length && <span data-t06656="baseline-empty" style={{ color: '#b45309' }}>先完成一轮压测，才有可对比基线</span>}
+          <label data-t06656="resource-toggle" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <input type="checkbox" checked={resourceChoice.enabled}
+              onChange={(e) => setResourceChoice({ ...resourceChoice, enabled: e.target.checked })} />
+            资源监控
+          </label>
+          {resourceChoice.enabled && (
+            <>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                间隔
+                <input aria-label="资源采样间隔秒" type="number" min={1} max={60} step={1} value={resourceChoice.interval}
+                  onChange={(e) => setResourceChoice({ ...resourceChoice, interval: e.target.value })} style={{ ...FIELD_QUIET, width: 62 }} />
+                s
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                RSS 上限
+                <input aria-label="RSS 上限 MB" type="number" min={1} max={10000} step={1} value={resourceChoice.maxRss}
+                  onChange={(e) => setResourceChoice({ ...resourceChoice, maxRss: e.target.value })} style={{ ...FIELD_QUIET, width: 76 }} />
+                MB
+              </label>
+            </>
+          )}
+          <span style={{ ...PILL, color: 'var(--text-muted)' }}>缺陷回写：结果页按 defect_rules 选择</span>
         </div>
+        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
+          基线 run 在结果页按端点集合校验可比性（不可比会显式黄条）；资源监控优先读 pid_file 的 RSS/CPU，缺失则标记 N/A。
+          {selectedFile?.nodeCode ? ` 本轮结果将作为节点 ${selectedFile.nodeCode} 的性能体检，不写 test_runs。` : ''}
+        </div>
+        {baselineMissing && (
+          <div data-t06656="baseline-missing" role="alert" style={{ marginTop: 5, fontSize: 'var(--fs-xs)', color: '#92400e' }}>
+            已勾选基线对比但未选择基线 run；请选择或取消勾选后再开始。
+          </div>
+        )}
       </section>
 
       {/* ③ 执行 */}

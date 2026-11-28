@@ -22,6 +22,8 @@ export interface PerfRunOverview {
   projectId: string;
   taskId: string | null;
   linkedTaskId: string | null;
+  /** T06656（FR-8.6）：脚本 phases[].node_code 显式关联的测试节点；null=未联动。 */
+  nodeCode: string | null;
   mode: string;
   scenario: string;
   targetBaseUrl: string;
@@ -130,6 +132,8 @@ export interface PerfAbortView {
 export interface PerfConclusionView {
   mode: string;
   modeLabel: string;
+  /** T06656：测试地图节点 code；显示为「性能体检」数据源，不写 test_runs。 */
+  nodeCode: string | null;
   jmxSha256: string;
   configHash: string;
   samplePath: string | null;
@@ -181,6 +185,8 @@ export class PerfReportError extends Error {
 
 interface RunRow {
   id: string; project_id: string; task_id: string | null; linked_task_id: string | null;
+  /** T06656：脚本显式映射的测试节点 code；旧库由 ensurePerfSchema 自动补列。 */
+  node_code: string | null;
   mode: string; scenario: string; target_base_url: string; jmx_path: string; jmx_sha256: string;
   sandbox_enabled: number; sandbox_port: number | null;
   threads: number; ramp_sec: number; duration_sec: number; status: string; stage: string; stage_idx: number;
@@ -442,6 +448,7 @@ export function buildResultView(runId: string): PerfRunResultView {
   const conclusion: PerfConclusionView = {
     mode: run.mode,
     modeLabel: run.mode === 'python_replay' ? '回放（非原生）' : '原生 JMeter',
+    nodeCode: run.node_code ?? null,
     jmxSha256: run.jmx_sha256,
     configHash,
     samplePath: run.sample_path,
@@ -456,6 +463,7 @@ export function buildResultView(runId: string): PerfRunResultView {
   return {
     run: {
       id: run.id, projectId: run.project_id, taskId: run.task_id, linkedTaskId: run.linked_task_id,
+      nodeCode: run.node_code ?? null,
       mode: run.mode, scenario: run.scenario, targetBaseUrl: run.target_base_url,
       jmxPath: run.jmx_path, jmxSha256: run.jmx_sha256,
       threads: Number(run.threads), rampSec: Number(run.ramp_sec), durationSec: Number(run.duration_sec),
@@ -522,6 +530,7 @@ export function renderMarkdownReport(view: PerfRunResultView): string {
     `- 脚本：\`${r.jmxPath}\` · sha \`${r.jmxSha256.slice(0, 12)}\``,
     `- 档位：${r.threads}T / ramp ${r.rampSec}s / ${r.durationSec}s`,
     `- 执行模式：${view.conclusion.modeLabel}`,
+    `- 测试节点：${view.conclusion.nodeCode ?? '未关联（phases[] 未配置 node_code）'}`,
     `- 开始/结束：${r.startedAt ?? '—'} → ${r.finishedAt ?? '—'}`,
     `- 门禁：${view.gate.status}（${view.gate.summary}）`,
     '',

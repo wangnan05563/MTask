@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS perf_runs (
   sandbox_enabled   INTEGER NOT NULL DEFAULT 1 CHECK (sandbox_enabled IN (0,1)),
   sandbox_port      INTEGER,
   scenario          TEXT NOT NULL,
+  /** T06656（FR-8.6 / L-07）：脚本 phases[].node_code 显式映射的测试节点；缺省 NULL 不联动。 */
+  node_code         TEXT,
   jmx_path          TEXT NOT NULL,
   jmx_sha256        TEXT NOT NULL,
   threads           INTEGER NOT NULL CHECK (threads > 0),
@@ -68,6 +70,7 @@ CREATE TABLE IF NOT EXISTS perf_runs (
 CREATE INDEX IF NOT EXISTS idx_perf_runs_proj ON perf_runs(project_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_perf_runs_status ON perf_runs(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_perf_runs_baseline ON perf_runs(baseline_run_id);
+CREATE INDEX IF NOT EXISTS idx_perf_runs_node ON perf_runs(project_id, node_code, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS perf_run_stages (
   id        TEXT PRIMARY KEY,
@@ -114,7 +117,10 @@ export function ensurePerfSchema(): void {
     ['abort_confirmed_at', 'TEXT'],
     ['abort_process_reclaimed', 'INTEGER'],
     ['abort_process_pids', 'TEXT'],
+    ['node_code', 'TEXT'],
   ] as const) {
     if (!columns.has(name)) getDb().exec(`ALTER TABLE perf_runs ADD COLUMN ${name} ${type}`);
   }
+  // 旧库补列后索引才会生效；CREATE INDEX IF NOT EXISTS 可重复执行。
+  getDb().exec('CREATE INDEX IF NOT EXISTS idx_perf_runs_node ON perf_runs(project_id, node_code, created_at DESC)');
 }

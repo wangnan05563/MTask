@@ -26,6 +26,7 @@ import {
   patchMapNode,
   type NodeEditAction,
 } from '../services/TestMapService';
+import { attachPerfHealthToNodes } from '../services/PerfNodeLinkService'; // T06656：性能地图节点「性能体检」数据源
 import {
   getJob,
   getMap,
@@ -280,7 +281,10 @@ testApi.get('/maps', (req, res) => {
 testApi.get('/maps/:id', (req, res) => {
   try {
     const { map, testType } = loadMapOfType(req, req.params.id, false);
-    res.json({ data: { ...map, nodes: getMapNodes(req.params.id, testType) } });
+    const nodes = getMapNodes(req.params.id, testType);
+    const projectId = typeof map.project_id === 'string' && map.project_id ? map.project_id : null;
+    const decorated = testType === 'performance' ? attachPerfHealthToNodes(projectId, nodes) : nodes;
+    res.json({ data: { ...map, nodes: decorated } });
   } catch (e) {
     handleError(res, e, 'TEST_500_MAP_DETAIL');
   }
@@ -291,7 +295,9 @@ testApi.get('/maps/:id/nodes', (req, res) => {
   try {
     const { map, testType } = loadMapOfType(req, req.params.id, false);
     const view = String(req.query.view ?? 'tree') === 'graph' ? 'graph' : 'tree';
-    const nodes = getMapNodes(req.params.id, testType);
+    const rawNodes = getMapNodes(req.params.id, testType);
+    const projectId = typeof map.project_id === 'string' && map.project_id ? map.project_id : null;
+    const nodes = testType === 'performance' ? attachPerfHealthToNodes(projectId, rawNodes) : rawNodes;
     if (view === 'graph') {
       const edges = getDb()
         .prepare('SELECT * FROM test_map_edges WHERE map_id = ? AND test_type = ?')

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { getDb } from '../db/connection';
 import { getSetting } from './AppSettings';
 import { engineSelectionFromEnv, PerfEngineError, type PerfEngineSelection } from './PerfEngineService';
-import { probePerfEnv, type PerfMode } from './PerfEnvService';
+import { probePerfEnv, resolvePerfNodeCode, type PerfMode } from './PerfEnvService';
 import { writeTestAudit } from './TestMapService';
 import { buildPerfConfigSnapshot, normalizePerfAuth, PerfTokenError, type PerfAuthRef } from './PerfTokenService';
 
@@ -28,6 +28,8 @@ export interface PerfRunInput {
   sandbox?: { enabled?: boolean; port?: number; cwd?: string } | null;
   scenario: string;
   jmxPath: string;
+  /** T06656：由 phases[].node_code 解析，不允许调用方直接指定；缺省 null 不联动。 */
+  nodeCode?: string | null;
   profile?: string;
   threads: number;
   rampSec: number;
@@ -208,6 +210,7 @@ export async function validatePerfRun(body: Record<string, unknown>): Promise<Pe
     sandbox,
     scenario,
     jmxPath: jmx.path,
+    nodeCode: resolvePerfNodeCode(projectId, jmx.path),
     profile: typeof body.profile === 'string' ? body.profile : undefined,
     threads,
     rampSec,
@@ -306,12 +309,12 @@ export async function createPerfRun(body: Record<string, unknown>): Promise<Perf
   db.transaction(() => {
     assertPerfConcurrencyAvailable(input.projectId);
     db.prepare(`INSERT INTO perf_runs
-      (id, project_id, task_id, auth_ref, mode, target_base_url, sandbox_enabled, sandbox_port, scenario,
+      (id, project_id, task_id, auth_ref, mode, target_base_url, sandbox_enabled, sandbox_port, scenario, node_code,
        jmx_path, jmx_sha256, threads, ramp_sec, duration_sec, gate_err_pct, gate_p95_ms, config_snapshot,
        status, stage, stage_idx, created_by, created_at, baseline_run_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', 'preflight', -1, ?, ?, ?)`)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', 'preflight', -1, ?, ?, ?)`)
       .run(id, input.projectId, input.taskId ?? null, authRef, v.engine.mode, v.targetBaseUrl,
-        v.sandbox.enabled ? 1 : 0, v.sandbox.enabled ? v.sandbox.port : null, input.scenario,
+        v.sandbox.enabled ? 1 : 0, v.sandbox.enabled ? v.sandbox.port : null, input.scenario, input.nodeCode ?? null,
         v.jmx.path, v.jmx.sha256, input.threads, input.rampSec, input.durationSec,
         input.gate?.errPct ?? null, input.gate?.p95Ms ?? null, configSnapshot,
         input.createdBy ?? 'local', now, input.baselineRunId ?? null);
