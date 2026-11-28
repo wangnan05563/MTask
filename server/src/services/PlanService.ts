@@ -3066,8 +3066,6 @@ function prdSectionOfHeading(line: string): string {
 function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
   const out: PrdSourceRequirement[] = [];
   const byKey = new Map<string, PrdSourceRequirement>();
-  let section = '';
-  let inFence = false;
   const add = (row: PrdSourceRequirement): void => {
     const key = normalizedReqNoKey(row.reqNo);
     if (!key) return;
@@ -3081,42 +3079,22 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     if ((row.content?.length ?? 0) > (prev.content?.length ?? 0)) prev.content = row.content;
     if (!prev.sourceRef && row.sourceRef) prev.sourceRef = row.sourceRef;
   };
-  for (const line of docText.split('\n')) {
-    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
-    if (inFence) continue;
-    const sec = prdSectionOfHeading(line);
-    if (sec) section = sec;
-    if (!line.trim().startsWith('|')) continue;
-    const cells = splitPrdTableRow(line);
-    const idIdx = cells.findIndex((c) => /^(?:FR|NFR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
-    if (idIdx < 0) continue;
-    const rawId = cells[idIdx].replaceAll(/\s+/g, '');
-    const title = cells[idIdx + 1] ?? '';
-    if (!title) continue;
-    const type = (/^(FR|NFR|AC|EX)/i.exec(rawId)?.[1] ?? '').toUpperCase();
-    const priorityCell = cells.find((c, i) => i !== idIdx && i !== idIdx + 1 && /^P[0-3]$/i.test(c));
-    const priority = (priorityCell?.toLowerCase() ?? (type === 'AC' ? 'p1' : 'p1'));
-    const contentParts = cells.filter((_, i) => i !== idIdx && i !== idIdx + 1 && !/^P[0-3]$/i.test(cells[i] ?? ''));
-    const content = [title, ...contentParts].filter(Boolean).join('；');
-    add({
-      reqNo: rawId,
-      title,
-      content,
-      sourceRef: section || '§4',
-      priority,
-      type,
-    });
-  }
-  // 兼容 `#### FR-1.1 标题` / `### NFR-2 标题` 的旧式 PRD：表格没有覆盖时按标题正文补行。
+  // 2026-11-28 P0：标题定义优先于表格引用。原实现先扫表格，导致 §18.1「RN → FR」
+  // 路线图里的 `| FR-17 | v2.1 基础 |` 被当成 FR-17 的标题；且 Windows CRLF 下
+  // `(.*)$` 无法越过行尾 `\r`，`### FR-01` 整段标题全部漏读（AirMirror v1.2 实测 20 FR 只剩 7 条）。
+  // 现在先按标题建行（权威标题/正文），再用表格补 AC 与缺失编号；表格引用不得改标题。
+  let section = '';
+  let inFence = false;
   let pending: PrdSourceRequirement | null = null;
   const flush = (): void => {
     if (pending) add(pending);
     pending = null;
   };
-  for (const line of docText.split('\n')) {
+  for (const line of docText.split(/\r?\n/)) {
     if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
     if (inFence) continue;
     const sec = prdSectionOfHeading(line);
+    if (sec) section = sec;
     const head = /^\s*#{3,4}\s+((?:FR|NFR|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*)$/i.exec(line);
     if (head) {
       flush();
@@ -3138,6 +3116,37 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     }
   }
   flush();
+  // 表格补齐：AC 主要只在验收表里；FR 标题已在上一轮建立，同名表格只做正文增益。
+  section = '';
+  inFence = false;
+  for (const line of docText.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const sec = prdSectionOfHeading(line);
+    if (sec) section = sec;
+    if (!line.trim().startsWith('|')) continue;
+    const cells = splitPrdTableRow(line);
+    const idIdx = cells.findIndex((c) => /^(?:FR|NFR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
+    if (idIdx < 0) continue;
+    const rawId = cells[idIdx].replaceAll(/\s+/g, '');
+    const title = cells[idIdx + 1] ?? '';
+    if (!title) continue;
+    // 跳过路线图/引用表：首列 RN-* 或标题是版本号（v2.1 / v2.2 全量）时，不是需求定义行。
+    if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v[0-9]+(?:\.[0-9]+)*/i.test(title))) continue;
+    const type = (/^(FR|NFR|AC|EX)/i.exec(rawId)?.[1] ?? '').toUpperCase();
+    const priorityCell = cells.find((c, i) => i !== idIdx && i !== idIdx + 1 && /^P[0-3]$/i.test(c));
+    const priority = (priorityCell?.toLowerCase() ?? (type === 'AC' ? 'p1' : 'p1'));
+    const contentParts = cells.filter((_, i) => i !== idIdx && i !== idIdx + 1 && !/^P[0-3]$/i.test(cells[i] ?? ''));
+    const content = [title, ...contentParts].filter(Boolean).join('；');
+    add({
+      reqNo: rawId,
+      title,
+      content,
+      sourceRef: section || '§4',
+      priority,
+      type,
+    });
+  }
   return out;
 }
 

@@ -550,6 +550,9 @@ export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): Sou
         const cells = splitQualityTableRow(raw);
         const idIdx = cells.findIndex((c) => /^(?:FR|NFR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
         if (idIdx >= 0 && cells[idIdx + 1]) {
+          // 2026-11-28：路线图/引用表不是需求定义——`| RN-16/20/21 | FR-11 | v2.1 |`
+          // 不能把 FR-11 的标题改成 v2.1；首列 RN-* 或标题是版本号时跳过。
+          if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v[0-9]+(?:\.[0-9]+)*/i.test(cells[idIdx + 1]))) continue;
           add(cells[idIdx], cells[idIdx + 1], (/^(FR|NFR|AC|EX)/i.exec(cells[idIdx])?.[1] ?? '').toUpperCase());
           continue;
         }
