@@ -1631,8 +1631,10 @@ export function ReportConsole({
           {onCollapse && (
             <button
               onClick={onCollapse}
-              title={collapsed ? '还原 — 退出全屏，并排展示 AI 工作台与控制台' : '全屏 — 隐藏左侧 AI 工作台，让 AI 控制台占满整行'}
-              aria-label={collapsed ? '还原：退出全屏' : '全屏：隐藏 AI 工作台'}
+              title={collapsed ? '还原 — 退出全屏（Esc），并排展示 AI 工作台与控制台' : '全屏 — 隐藏左侧 AI 工作台，让 AI 控制台占满整行（Esc 还原）'}
+              aria-label={collapsed ? '还原：退出全屏（Esc）' : '全屏：隐藏 AI 工作台（Esc 还原）'}
+              aria-keyshortcuts={collapsed ? 'Escape' : undefined}
+              data-t06595="console-fullscreen-toggle"
               className={`tbtn-anim${collapsed ? ' task-breathe' : ''}`}
               style={{ display: 'inline-flex', alignItems: 'center', padding: 4, borderRadius: 6, cursor: 'pointer', background: 'var(--card-bg)', color: 'var(--text)' }}
             >

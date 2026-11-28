@@ -1822,6 +1822,19 @@ export function ReportPage() {
     window.scrollTo({ top: Math.min(maxTop, viewportTop + desired), behavior: 'auto' });
   }, [workbenchSheet]);
 
+  // T06595（FR-04/AC-24）：控制台全屏时 Esc 还原为并排；弹窗内 Esc 留给弹窗，不误退全屏
+  useEffect(() => {
+    if (!splitCollapsed) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]')) return;
+      event.preventDefault();
+      setSplitCollapsed(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [splitCollapsed]);
+
   return (
     <section>
       {/* T06015：卡片操作按钮默认隐藏，hover/focus 时显现；触屏设备常显，避免无法操作。 */}
