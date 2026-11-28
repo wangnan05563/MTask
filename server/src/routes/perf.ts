@@ -6,6 +6,7 @@ import { readPerfConfig } from '../services/PerfConfigService';
 import { PerfWritebackError, writebackPerfRun } from '../services/PerfWritebackService';
 import { perfRunHeader, perfRunReplay, subscribePerfRun } from '../services/PerfRunStreamService';
 import { startSseKeepalive } from './sseKeepalive';
+import { buildResultView, exportPerfReport, PerfReportError, type PerfReportFormat } from '../services/PerfReportService';
 
 /**
  * T06630（PRD-JMeter性能测试卡片 §7.2）：/perf/env 环境探测。
@@ -80,6 +81,41 @@ perfApi.get('/perf/run/stream', (req, res) => {
   const unsubscribe = subscribePerfRun(runId, send);
   req.on('close', unsubscribe);
   res.on('close', unsubscribe);
+});
+
+/** T06647（PRD §6.6 / AC-23）：结果四块视图，只读同一份 run + endpoint 聚合。 */
+perfApi.get('/perf/run/:id', (req, res) => {
+  try {
+    res.json(buildResultView(String(req.params.id ?? '')));
+  } catch (e) {
+    if (e instanceof PerfReportError) {
+      res.status(e.status).json({ error: e.message, code: e.code, ...(e.hint ? { hint: e.hint } : {}) });
+      return;
+    }
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_REPORT_FAILED' });
+  }
+});
+
+/** T06647 / FR-6.5：导出 md/csv/json，落 output/results 并回填 report_path。 */
+perfApi.get('/perf/run/:id/report', (req, res) => {
+  const format = String(req.query.format ?? 'md').toLowerCase() as PerfReportFormat;
+  if (!['md', 'csv', 'json'].includes(format)) {
+    return res.status(400).json({ error: 'format 仅支持 md/csv/json', code: 'PERF_400_FORMAT' });
+  }
+  try {
+    const file = exportPerfReport(String(req.params.id ?? ''), format);
+    const mime = format === 'md' ? 'text/markdown; charset=utf-8' : format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
+    res.setHeader('X-Perf-Report-Path', encodeURIComponent(file.absolutePath));
+    res.send(file.content);
+  } catch (e) {
+    if (e instanceof PerfReportError) {
+      res.status(e.status).json({ error: e.message, code: e.code, ...(e.hint ? { hint: e.hint } : {}) });
+      return;
+    }
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_REPORT_FAILED' });
+  }
 });
 
 /** T06640：回写真实缺陷为待办；超上限合并 1 条，7 天内同指纹去重。 */

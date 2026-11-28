@@ -372,6 +372,58 @@ export interface PerfRunPreview {
   mode: 'jmeter' | 'python_replay';
 }
 
+/** T06647（PRD §6.6 / AC-23）：`GET /perf/run/:id` 的结果四块视图。 */
+export interface PerfReportEndpoint {
+  label: string;
+  method: string;
+  path: string;
+  group: string;
+  samples: number;
+  errHttp: number;
+  errAssert: number;
+  errDefect: number;
+  errRateHttp: number;
+  errRateAssert: number;
+  errRateDefect: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  avgMs: number;
+  codes: Record<string, number>;
+}
+
+export interface PerfRunResultView {
+  run: {
+    id: string; scenario: string; mode: string; targetBaseUrl: string; jmxPath: string; jmxSha256: string;
+    threads: number; rampSec: number; durationSec: number; status: string;
+    startedAt: string | null; finishedAt: string | null; createdAt: string;
+    reportPath: string | null; samplePath: string | null; baselineRunId: string | null; comparable: boolean | null;
+    gateResult: string;
+  };
+  gate: PerfGateResult;
+  overview: {
+    samples: number; errRateAssertPct: number; errRateHttpPct: number; errRateDefectPct: number; rateLimitPct: number;
+    p50Ms: number; p95Ms: number; p99Ms: number; avgMs: number; tpsAvg: number;
+  };
+  groups: Array<{ name: string; endpoints: PerfReportEndpoint[]; defaultOpen: boolean }>;
+  endpoints: PerfReportEndpoint[];
+  keyEndpoints: PerfReportEndpoint[];
+  keyEndpointsSource: 'config' | 'fallback';
+  resource: {
+    available: boolean; rssMb: number | null; privateMb: number | null; cpuPct: number | null;
+    samples: number; maxRssMb: number | null; warn: boolean; message: string;
+  };
+  baseline: null | {
+    runId: string; comparable: boolean; missingInCurrent: string[]; missingInBaseline: string[]; note: string;
+    rows: Array<{ key: string; label: string; unit: '%' | 'ms' | 'req/s'; baseline: number; current: number; changePct: number | null }>;
+  };
+  conclusion: {
+    mode: string; modeLabel: string; jmxSha256: string; configHash: string;
+    samplePath: string | null; reportPath: string | null; reportRelativePath: string | null;
+    diskWarning: string; baselineNote: string;
+  };
+}
+
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）

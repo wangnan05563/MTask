@@ -6,6 +6,7 @@ import type { GitScope } from '../ui/gitScopePicker';
 import { applyDeepLink } from '../ui/deepLink';
 import { usePersistentState, useSessionState } from '../ui/session';
 import { PerfLiveMetrics } from './PerfLiveMetrics';
+import { PerfResultPanel } from './PerfResultPanel';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -489,8 +490,9 @@ export function JmeterPerfPanel({
           })}
         </div>
         <PerfLiveMetrics runId={runId} />
+        <PerfResultPanel runId={runId} />
         <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-          实时指标已接入（5s 滑窗 / 1s 帧 / 120 点环形缓冲）；控制台与结果四块将在后续任务接入。
+          实时指标已接入（5s 滑窗 / 1s 帧 / 120 点环形缓冲）；结果四块与报告导出于本任务接入，控制台随后。
         </div>
       </section>
 
