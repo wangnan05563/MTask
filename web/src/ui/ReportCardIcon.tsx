@@ -9,6 +9,7 @@ import summaryPpt from '../assets/report-icons/summary-ppt.png';
 import reviewLecture from '../assets/report-icons/review-lecture.png';
 import gitExtract from '../assets/report-icons/git-extract.png';
 import sonarScan from '../assets/report-icons/sonar-scan.png';
+import jmeterPerf from '../assets/report-icons/jmeter-perf.png';
 
 /** T06016：AI 工作台 11 张能力卡片图标（512 缩放版接入）。 */
 const ICON_SRC = {
@@ -23,6 +24,7 @@ const ICON_SRC = {
   'review-lecture': reviewLecture,
   'git-extract': gitExtract,
   'sonar-scan': sonarScan,
+  'jmeter-perf': jmeterPerf,
 } as const;
 
 export type ReportCardIconKey = keyof typeof ICON_SRC;

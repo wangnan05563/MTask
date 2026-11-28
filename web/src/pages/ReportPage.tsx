@@ -24,6 +24,7 @@ import { SummaryPptPanel } from './SummaryPptPanel'; // T02857：阶段性项目
 import { CodeReviewLecturePanel } from './CodeReviewLecturePanel'; // T02872：代码评审会议讲稿工作面板（三区布局）
 import { GitExtractPanel } from './GitExtractPanel'; // T03366（八期 §3.3.1）：Git 增量资产提取工作面板（范围/方式/执行三段式）
 import { SonarScanPanel } from './SonarScanPanel'; // T03377（八期 §3.4.2）：Sonar 质量扫描工作面板（范围/回写方式/执行三段式）
+import { JmeterPerfPanel, JMETER_CARD_META } from './JmeterPerfPanel'; // T06641（十一期）：JMeter 性能测试卡（三段式，不消耗 AI 额度）
 import { scopeWorkspace, useGitScope, type GitScope } from '../ui/gitScopePicker'; // T03366：范围与 Sonar 卡共享同一份会话级 state
 import { useSessionState, usePersistentState } from '../ui/session';
 import { usePrdGen } from '../stores/prdGenStore'; // T01038：PRD 生成卡片统一运行状态
@@ -361,7 +362,7 @@ function legacyProjectScope(): string[] {
 }
 
 /** 三块 AI 工作面板的条件渲染（S3776：条件块下沉为独立组件） */
-function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange, projects, scopeNote, showKickoffPpt, closeKickoffPpt, showSummaryPpt, closeSummaryPpt, showReviewLecture, closeReviewLecture, showGitExtract, closeGitExtract, gitScope, onGitScopeChange, onGitEnvDown, showSonarScan, closeSonarScan, onSonarEnvDown, onFlash, openCard, showPrdGen, closePrdGen, prdGenSaved, showTcGen, closeTcGen, tcImported, showPrdImport, closePrdImport, prdImportSaved, showAiImport, closeAiImport, aiImportSaved, prdImportKey }: {
+function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange, projects, scopeNote, showKickoffPpt, closeKickoffPpt, showSummaryPpt, closeSummaryPpt, showReviewLecture, closeReviewLecture, showGitExtract, closeGitExtract, gitScope, onGitScopeChange, onGitEnvDown, showSonarScan, closeSonarScan, onSonarEnvDown, showJmeterPerf, closeJmeterPerf, onJmeterEnvDown, onFlash, openCard, showPrdGen, closePrdGen, prdGenSaved, showTcGen, closeTcGen, tcImported, showPrdImport, closePrdImport, prdImportSaved, showAiImport, closeAiImport, aiImportSaved, prdImportKey }: {
   readonly aiToolId: string;
   readonly projectId: string;
   /** T02857：总结汇表面板默认消费顶部多选范围（空=全部项目），与 kickoff 的单项目口径不同 */
@@ -383,6 +384,9 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
   /** T03377（八期 §3.4.2）：第 11 张卡——Sonar 质量扫描；范围与 Git 卡共享同一份 `git.scope` */
   readonly showSonarScan: boolean; readonly closeSonarScan: () => void;
   readonly onSonarEnvDown: (down: boolean) => void;
+  /** T06641：第 12 张卡——JMeter 性能测试；范围与 Sonar/Git 卡共享同一份 `git.scope` */
+  readonly showJmeterPerf: boolean; readonly closeJmeterPerf: () => void;
+  readonly onJmeterEnvDown: (down: boolean) => void;
   /** T03366：面板内的短提示（绑定成功/下载失败等）沿用本页统一的 flash */
   readonly onFlash: (m: string) => void;
   /** T02108：启动会校验清单的「去补充」深链落到本页对应能力卡片（report?card=prd-import / tc-gen） */
@@ -416,6 +420,10 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
           环境未就绪时面板给指引与去设置页入口，不弹错误框（AC-16） */}
       {showSonarScan && (
         <SonarScanPanel projects={projects} scope={gitScope} onScopeChange={onGitScopeChange} onClose={closeSonarScan} onEnvState={onSonarEnvDown} flash={onFlash} />
+      )}
+      {/* T06641（十一期 §5.1）：第 12 张卡——JMeter 性能测试；三段式骨架，环境/执行能力由后续任务接入 */}
+      {showJmeterPerf && (
+        <JmeterPerfPanel projects={projects} scope={gitScope} onScopeChange={onGitScopeChange} onClose={closeJmeterPerf} onEnvState={onJmeterEnvDown} />
       )}
       {/* T01492：从 PRD 生成测试用例面板（日志/正文同走右侧控制台；停止已接进控制台 stopAll） */}
       {showTcGen && (
@@ -1283,8 +1291,12 @@ export function ReportPage() {
   // T03377（八期 §3.4.2）：Sonar 质量扫描面板展开态（第 11 张卡，插在提取卡之后，互斥）。
   // 范围不另存一份——PRD 要求与提取卡互相沿用，故复用上面那份 git.scope。
   const [showSonarScan, setShowSonarScan] = useSessionState('report.showSonarScan', false);
+  /** T06641（十一期）：JMeter 性能测试面板展开态（第 12 张卡，紧随 Sonar 之后，互斥） */
+  const [showJmeterPerf, setShowJmeterPerf] = useSessionState('report.showJmeterPerf', false);
   /** T03377：缺 scanner / Java / 服务器地址 / projectKey 由面板探测后上抛（页面层不重复探测，两处探测会打两次子进程） */
   const [sonarEnvDown, setSonarEnvDown] = useState(false);
+  /** T06641：JMeter 卡环境缺失由面板探测后上抛（页面层不重复探测） */
+  const [jmeterEnvDown, setJmeterEnvDown] = useState(false);
   // T00908：「已上传 PRD 文档」弹层展开态 + 导入面板强制重挂载计数（选择文档后递增 key 触发面板重挂，
   //          使 useSessionState 重新读取 sessionStorage 中的目标项目与 docId，保证自动带入生效）
   // T06008：能力卡片视图偏好——全量/常用双视图、收藏集合、卡片顺序全部走 localStorage，刷新/重开保持。
@@ -1393,6 +1405,7 @@ export function ReportPage() {
     reviewLecture: setShowReviewLecture,
     gitExtract: setShowGitExtract,
     sonarScan: setShowSonarScan,
+    jmeterPerf: setShowJmeterPerf,
   } as const;
   type PanelKey = keyof typeof panelSetters;
   const panelOpen: Record<PanelKey, boolean> = {
@@ -1402,6 +1415,7 @@ export function ReportPage() {
     reviewLecture: showReviewLecture,
     gitExtract: showGitExtract,
     sonarScan: showSonarScan,
+    jmeterPerf: showJmeterPerf,
   };
   /** T03366：卡片 blocked 视觉的判据——勾了项目但没有共同工作空间（未绑定 / 跨空间）。
    *  注意与 needsAi 的 AI 不可用是两套语义：这里点击**仍展开**面板（要的就是面板里的绑定入口）。 */
@@ -1531,6 +1545,16 @@ export function ReportPage() {
       blockedVisual: sonarEnvUnready,
       toneText: gitEnvBlocked ? SONAR_TONE_NO_WORKSPACE : SONAR_TONE_OTHER,
       onToggle: () => togglePanel('sonarScan') },
+    // T06641（十一期 PRD §5.1 / AC-01）：第 12 张卡，紧随 Sonar 之后；needsAi=false，压测是确定性执行。
+    // 标题/描述/hint 逐字取 §5.1（JMETER_CARD_META 单一来源，设置页与门禁共用）。
+    { key: 'jmeter-perf', needsAi: false, icon: <ReportCardIcon name="jmeter-perf" />, title: JMETER_CARD_META.title,
+      desc: withScopeNote(JMETER_CARD_META.desc,
+        jmeterEnvDown ? '环境不可用：未找到 JMeter/Java 或 Python，展开面板查看回退指引' : ''),
+      hint: JMETER_CARD_META.hint, aria: JMETER_CARD_META.title,
+      open: showJmeterPerf,
+      blockedVisual: jmeterEnvDown,
+      toneText: jmeterEnvDown ? '未找到 JMeter，将回退 Python 回放模式' : '',
+      onToggle: () => togglePanel('jmeterPerf') },
   ];
 
   // T06008：顺序还原——localStorage 里的旧顺序优先，已下线的新卡片自动追加到末尾，避免历史配置把新能力吞掉。
@@ -2005,6 +2029,7 @@ export function ReportPage() {
           showGitExtract={showGitExtract} closeGitExtract={() => setShowGitExtract(false)}
           gitScope={gitScope} onGitScopeChange={setGitScope} onGitEnvDown={setGitEnvDown} onFlash={flash}
           showSonarScan={showSonarScan} closeSonarScan={() => setShowSonarScan(false)} onSonarEnvDown={setSonarEnvDown}
+          showJmeterPerf={showJmeterPerf} closeJmeterPerf={() => setShowJmeterPerf(false)} onJmeterEnvDown={setJmeterEnvDown}
           showPrdGen={showPrdGen} closePrdGen={closePrdGen} prdGenSaved={prdGenSaved}
           showTcGen={showTcGen} closeTcGen={closeTcGen} tcImported={tcImported}
           showPrdImport={showPrdImport} closePrdImport={closePrdImport} prdImportSaved={prdImportSaved}

@@ -39,6 +39,7 @@ KEYS = [
     "review-lecture",
     "git-extract",
     "sonar-scan",
+    "jmeter-perf",
 ]
 
 CANVAS = 512
