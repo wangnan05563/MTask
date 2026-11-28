@@ -274,6 +274,19 @@ export interface PerfEnvView {
   reasons: string[];
 }
 
+/** T06643：POST /perf/jmx/selftest 的阶段②自检结果（失败码用于展示）。 */
+export interface PerfJmxSelftestResult {
+  ok: boolean;
+  mode: 'jmeter' | 'python_replay' | null;
+  jmxPath: string;
+  sha256: string;
+  samplers: number;
+  assertions: number;
+  unsupported: Array<{ kind: string; name: string }>;
+  code: string;
+  message: string;
+}
+
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）

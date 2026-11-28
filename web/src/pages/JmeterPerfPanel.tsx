@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Gauge, RefreshCw, Settings2, X } from 'lucide-react';
-import { api, type PerfEnvView, type Project } from '../api/client';
+import { api, type PerfEnvView, type PerfJmxFile, type PerfJmxSelftestResult, type Project } from '../api/client';
 import { FIELD_QUIET, PILL } from '../ui/primitives';
 import type { GitScope } from '../ui/gitScopePicker';
 import { applyDeepLink } from '../ui/deepLink';
+import { useSessionState } from '../ui/session';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -37,6 +38,24 @@ export function envDownOf(env: PerfEnvView | null, envError: string): boolean {
   return Boolean(env && (!env.ok || !env.mode));
 }
 
+/** FR-2.2 指纹行：`reads.jmx · 4 samplers · 3 assertions · sha a1b2c3`。 */
+export function jmxFingerprintLabel(file: PerfJmxFile): string {
+  const name = file.path.split('/').pop() || file.path;
+  return `${name} · ${file.samplers} samplers · ${file.assertions} assertions · sha ${file.sha256.slice(0, 6)}`;
+}
+
+/** FR-2.1 选择项：阶段名 / 线程 / 时长 / 断言 / 采样器。 */
+export function jmxOptionLabel(file: PerfJmxFile): string {
+  const name = file.path.split('/').pop() || file.path;
+  return `${file.phaseName} · ${name} · ${file.threads}T · ${file.durationSec}s · ${file.samplers} 采样 / ${file.assertions} 断言`;
+}
+
+interface SelftestState {
+  running: boolean;
+  result: PerfJmxSelftestResult | null;
+  error: string;
+}
+
 export function JmeterPerfPanel({
   projects, scope, onScopeChange, onClose, onEnvState,
 }: {
@@ -53,9 +72,15 @@ export function JmeterPerfPanel({
   const [envBusy, setEnvBusy] = useState(false);
   const [envError, setEnvError] = useState('');
   const [runHint, setRunHint] = useState('');
+  const [selectedPath, setSelectedPath] = useSessionState<string>('perf.jmx.selected', '');
+  const [shaAtSelection, setShaAtSelection] = useSessionState<string>('perf.jmx.sha', '');
+  const [selftest, setSelftest] = useState<SelftestState>({ running: false, result: null, error: '' });
   const envDown = envDownOf(env, envError);
   const envReady = Boolean(env?.ok && env.mode && !envError);
   const jmxCount = env?.jmxCount ?? 0;
+  const files = env?.jmx ?? [];
+  const selectedFile = files.find((f) => f.path === selectedPath) ?? null;
+  const shaChanged = Boolean(selectedFile && shaAtSelection && selectedFile.sha256 !== shaAtSelection);
 
   const refreshEnv = useCallback(async () => {
     if (!projectId) { setEnv(null); setEnvError(''); return; }
@@ -75,10 +100,50 @@ export function JmeterPerfPanel({
   useEffect(() => { void refreshEnv(); }, [refreshEnv]);
   useEffect(() => { onEnvState(envDown); }, [envDown, onEnvState]);
 
+  // 脚本选择走会话级（FR-3.8）；刷新后列表变化时：已选脚本消失 → 换第一个并提示，绝不沿用悬空路径。
+  useEffect(() => {
+    if (!env) return;
+    const current = env.jmx.find((f) => f.path === selectedPath);
+    if (current) return;
+    const first = env.jmx[0] ?? null;
+    setSelectedPath(first?.path ?? '');
+    setShaAtSelection(first?.sha256 ?? '');
+    setSelftest({ running: false, result: null, error: '' });
+    if (selectedPath && !first) setRunHint('脚本已不在当前范围，已清空选择');
+  }, [env, selectedPath, setSelectedPath, setShaAtSelection]);
+
+  function selectScript(pathValue: string) {
+    const file = files.find((f) => f.path === pathValue) ?? null;
+    setSelectedPath(pathValue);
+    // 选中即记下当前指纹：之后刷新若 sha 变了，就能提示「基线不可直接对比」
+    setShaAtSelection(file?.sha256 ?? '');
+    setSelftest({ running: false, result: null, error: '' });
+    setRunHint('');
+  }
+
+  async function runSelftest() {
+    if (!selectedFile) { setSelftest({ running: false, result: null, error: '请先选择一份 JMX 脚本' }); return; }
+    setSelftest({ running: true, result: null, error: '' });
+    setRunHint('');
+    try {
+      const result = await api.post<PerfJmxSelftestResult>('/perf/jmx/selftest', { projectId, jmxPath: selectedFile.path });
+      setSelftest({ running: false, result, error: '' });
+      if (result.ok) setRunHint('脚本自检通过；实际发起运行将在后续步骤接入');
+    } catch (e) {
+      const body = (e as { body?: { code?: string; error?: string } }).body;
+      setSelftest({
+        running: false, result: null,
+        error: `${body?.code ? `[${body.code}] ` : ''}${body?.error ?? (e instanceof Error ? e.message : String(e))}`,
+      });
+    }
+  }
+
   /** 开始按钮悬浮说明：环境未就绪优先，其次说明本阶段尚未接入发起 */
+  const startDisabled = !envReady || !selectedFile || selftest.running;
   const startTitle = !envReady
     ? envError ? `环境探测失败：${envError}` : !env ? '正在探测 JMeter/Java/Python 环境' : '环境不可用：请先在设置页补齐 JMeter/Java 或 Python'
-    : '环境已就绪；脚本选择与发起将在后续步骤接入';
+    : !selectedFile ? '请先选择一份 JMX 脚本'
+      : '开始即执行阶段②脚本自检；实际压测发起将在后续步骤接入';
 
   return (
     <div data-t06641="jmeter-perf-panel" style={{ marginTop: 12, border: '1px solid var(--accent)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
@@ -128,17 +193,38 @@ export function JmeterPerfPanel({
               style={{ ...FIELD_QUIET, flex: 1, minWidth: 200 }} />
           </label>
         </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontSize: 'var(--fs-xs)' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 360 }}>
+            脚本
+            <select aria-label="选择 JMX 脚本" data-t06643="jmx-select"
+              value={selectedFile?.path ?? ''}
+              onChange={(e) => selectScript(e.target.value)}
+              disabled={!envReady || files.length === 0}
+              style={{ ...FIELD_QUIET, flex: 1, minWidth: 300 }}>
+              {files.length === 0 && <option value="">{envBusy ? '探测中…' : '未发现 perf/*.jmx'}</option>}
+              {files.map((f) => <option key={f.path} value={f.path}>{jmxOptionLabel(f)}</option>)}
+            </select>
+          </label>
+          <span style={{ ...PILL, color: selectedFile ? 'var(--text-muted)' : 'var(--warning, #b45309)' }}>
+            {selectedFile ? '选择即计算 sha256 / mtime' : '需先在项目 perf/ 下落 JMX 脚本'}
+          </span>
+        </div>
+        {selectedFile && (
+          <div data-t06643="jmx-fingerprint" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono, ui-monospace)' }}>
+            {jmxFingerprintLabel(selectedFile)} · mtime {new Date(selectedFile.mtime).toLocaleString()}
+          </div>
+        )}
+        {shaChanged && selectedFile && (
+          <div data-t06643="jmx-sha-changed" role="alert" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: '#92400e', background: 'var(--warning-bg, #fffbeb)', border: '1px solid var(--warning-border, #f59e0b)', borderRadius: 6, padding: '4px 7px' }}>
+            脚本已变更（sha {shaAtSelection.slice(0, 6)} → {selectedFile.sha256.slice(0, 6)}），基线不可直接对比
+          </div>
+        )}
         <div style={{ ...PILL, display: 'inline-flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
           <span>{project ? `范围 ${project.name}` : '尚未选择项目'}</span>
           <span>· 脚本 {jmxCount} 个</span>
           <span>· 沙箱端口 {env?.sandbox.port ?? '—'}{env?.sandbox.enabled === false ? '（已关闭）' : ''}</span>
           {env?.busyBy && <span style={{ color: '#b45309' }}>· 当前 {env.busyBy === 'perf' ? '压测' : 'Sonar 扫描'} 占用中</span>}
         </div>
-        {env && env.jmx.length > 0 && (
-          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 6 }}>
-            已发现脚本：{env.jmx.slice(0, 4).map((f) => f.path).join('、')}{env.jmx.length > 4 ? ` 等 ${env.jmx.length} 个` : ''}（脚本选择与指纹校验随后接入）
-          </div>
-        )}
         <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 6 }}>
           环境配置（JMeter 路径 / JAVA_HOME / 默认模式 / 沙箱默认值）只在「设置 → JMeter」维护；本面板只罗列本轮会话配置。
         </div>
@@ -157,23 +243,41 @@ export function JmeterPerfPanel({
       {/* ③ 执行 */}
       <section aria-label="执行" data-t06641="section-run">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" disabled={!envReady} title={startTitle}
-            onClick={() => setRunHint('环境已就绪；脚本选择与发起将在下一步接入，本阶段不发压测请求。')}
-            style={{ ...PILL, padding: '6px 12px', cursor: envReady ? 'pointer' : 'not-allowed', color: envReady ? 'var(--text)' : 'var(--text-muted)', border: '1px solid var(--border)' }}>
-            开始压测
+          <button type="button" disabled={startDisabled} title={startTitle}
+            onClick={() => void runSelftest()}
+            style={{ ...PILL, padding: '6px 12px', cursor: startDisabled ? 'not-allowed' : 'pointer', color: startDisabled ? 'var(--text-muted)' : 'var(--text)', border: '1px solid var(--border)' }}>
+            {selftest.running ? '自检中…' : '开始压测'}
           </button>
           {envReady && env && <span data-t06642="mode" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>生效模式：{env.mode === 'jmeter' ? '原生 JMeter' : 'Python 回放'}</span>}
           {runHint && <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{runHint}</span>}
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>执行链：7 阶段进度 / 实时指标 / 控制台 / 结果与报告</span>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>开始即执行阶段②自检；通过后才允许进入冒烟</span>
         </div>
+        {(selftest.error || selftest.result) && (
+          <div data-t06643="selftest-result" role="alert"
+            style={{ marginTop: 8, fontSize: 'var(--fs-xs)', borderRadius: 8, padding: '6px 8px', border: '1px solid', borderColor: selftest.result?.ok ? 'var(--success-border, #86efac)' : 'var(--danger-border, #fca5a5)', background: selftest.result?.ok ? 'var(--success-bg, #f0fdf4)' : 'var(--danger-bg, #fef2f2)', color: selftest.result?.ok ? '#166534' : '#991b1b' }}>
+            {selftest.result?.ok
+              ? `阶段②脚本自检通过：${selftest.result.samplers} 采样 / ${selftest.result.assertions} 断言 · sha ${selftest.result.sha256.slice(0, 6)}`
+              : <>
+                  阶段②脚本自检失败{selftest.result?.code || selftest.error ? `（${selftest.result?.code || selftest.error}）` : ''}：{selftest.result?.message ?? selftest.error}
+                  {selftest.result?.unsupported?.length ? `；点名：${selftest.result.unsupported.map((x) => `${x.kind}「${x.name}」`).join('、')}` : ''}
+                  <span style={{ display: 'block', marginTop: 2 }}>未进入冒烟阶段。</span>
+                </>}
+          </div>
+        )}
         <div style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6 }} aria-label="压测阶段">
-          {['预检', '自检', '沙箱', '冒烟', '全量', '聚合', '报告'].map((label, i) => (
-            <span key={label} data-t06641="stage-placeholder" data-stage-index={i}
-              style={{ ...PILL, textAlign: 'center', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{i + 1} {label}</span>
-          ))}
+          {['预检', '自检', '沙箱', '冒烟', '全量', '聚合', '报告'].map((label, i) => {
+            const stageFailed = !selftest.result?.ok && !!selftest.result && i === 1;
+            const stageDone = selftest.result?.ok && i <= 1;
+            return (
+              <span key={label} data-t06641="stage-placeholder" data-stage-index={i}
+                style={{ ...PILL, textAlign: 'center', fontSize: 'var(--fs-xs)', color: stageFailed ? '#991b1b' : stageDone ? '#166534' : 'var(--text-muted)', borderColor: stageFailed ? '#fca5a5' : stageDone ? '#86efac' : undefined }}>
+                {stageFailed ? '✕' : stageDone ? '✓' : i + 1} {label}
+              </span>
+            );
+          })}
         </div>
         <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-          实时曲线、控制台与结果四块将在后续任务接入；本轮先完成卡片入口与三段式骨架。
+          实时曲线、控制台与结果四块将在后续任务接入；本阶段完成脚本列表、指纹与阶段②自检。
         </div>
       </section>
 

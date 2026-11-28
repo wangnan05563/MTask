@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { listPerfJmx, probePerfEnv } from '../services/PerfEnvService';
-import { createPerfRun, PerfRunError } from '../services/PerfRunService';
+import { PerfRunError, createPerfRun } from '../services/PerfRunService';
+import { PerfJmxSelftestError, selftestPerfJmx } from '../services/PerfJmxSelftest';
 import { PerfWritebackError, writebackPerfRun } from '../services/PerfWritebackService';
 import { perfRunHeader, perfRunReplay, subscribePerfRun } from '../services/PerfRunStreamService';
 import { startSseKeepalive } from './sseKeepalive';
@@ -30,6 +31,18 @@ perfApi.get('/perf/jmx', (req, res) => {
     res.json({ ok: true, projectId, jmx, count: jmx.length });
   } catch (e) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_JMX_LIST_FAILED' });
+  }
+});
+
+/** T06643：POST /perf/jmx/selftest —— 阶段②自检；失败码与提示直接可展示，不发压测请求。 */
+perfApi.post('/perf/jmx/selftest', async (req, res) => {
+  const projectId = String((req.body as { projectId?: unknown })?.projectId ?? '').trim();
+  const jmxPath = String((req.body as { jmxPath?: unknown })?.jmxPath ?? '').trim();
+  try {
+    res.json(await selftestPerfJmx(projectId, jmxPath));
+  } catch (e) {
+    const err = e as PerfJmxSelftestError;
+    res.status(err.status ?? 500).json({ error: err.message, code: err.code ?? 'PERF_JMX_SELFTEST_FAILED' });
   }
 });
 
