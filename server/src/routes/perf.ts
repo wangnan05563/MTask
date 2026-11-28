@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { probePerfEnv } from '../services/PerfEnvService';
+import { listPerfJmx, probePerfEnv } from '../services/PerfEnvService';
 import { createPerfRun, PerfRunError } from '../services/PerfRunService';
 import { perfRunHeader, perfRunReplay, subscribePerfRun } from '../services/PerfRunStreamService';
 import { startSseKeepalive } from './sseKeepalive';
@@ -17,6 +17,18 @@ perfApi.get('/perf/env', async (req, res) => {
     res.json(env);
   } catch (e) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_ENV_FAILED' });
+  }
+});
+
+/** T06633：GET /perf/jmx?projectId= —— 项目 JMX 清单 + phases 阶段映射。 */
+perfApi.get('/perf/jmx', (req, res) => {
+  const projectId = String(req.query.projectId ?? '').trim();
+  if (!projectId) return res.status(400).json({ error: 'projectId 不能为空', code: 'PERF_400_PROJECT_ID' });
+  try {
+    const jmx = listPerfJmx(projectId);
+    res.json({ ok: true, projectId, jmx, count: jmx.length });
+  } catch (e) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_JMX_LIST_FAILED' });
   }
 });
 

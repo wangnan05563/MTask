@@ -27,6 +27,16 @@ export interface PerfExecProbe {
   hint: string;
 }
 
+export interface PerfJmxStage {
+  name: string;
+  jmx: string;
+  threads: number;
+  durationSec: number;
+  threadsOverride: number | null;
+  durationOverride: number | null;
+  enabled: boolean;
+}
+
 export interface PerfJmxFile {
   path: string;
   scenario: string;
@@ -34,6 +44,14 @@ export interface PerfJmxFile {
   assertions: number;
   sha256: string;
   size: number;
+  mtime: string;
+  /** T06633：JMX ThreadGroup 默认值（配置 phases 未覆盖时使用）。 */
+  threads: number;
+  durationSec: number;
+  /** 配置 phases[] 中引用本脚本的阶段；同脚本可被多个阶段复用。 */
+  stages: PerfJmxStage[];
+  /** 阶段名汇总（无配置映射时回退 scenario），便于前端一行展示。 */
+  phaseName: string;
 }
 
 export interface PerfEnvView {
@@ -124,6 +142,91 @@ function countJmx(content: string, tagPattern: RegExp): number {
   return content.match(tagPattern)?.length ?? 0;
 }
 
+function scalarValue(content: string, name: string): string {
+  const m = content.match(new RegExp(`<(?:stringProp|intProp|longProp|booleanProp) name="${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">([^<]*)<`));
+  return (m?.[1] ?? '').trim();
+}
+
+/** T06633：JMX ThreadGroup 默认线程/时长，作为 phases 未覆盖时的回填值。 */
+export function parseJmxDefaults(content: string): { threads: number; durationSec: number } {
+  const threads = Number(scalarValue(content, 'ThreadGroup.num_threads'));
+  const duration = Number(scalarValue(content, 'ThreadGroup.duration'));
+  return {
+    threads: Number.isFinite(threads) && threads > 0 ? threads : 1,
+    durationSec: Number.isFinite(duration) && duration > 0 ? duration : 0,
+  };
+}
+
+interface PhaseConfigRow {
+  name: string;
+  jmx: string;
+  enabled: boolean;
+  threadsOverride: number | null;
+  durationOverride: number | null;
+}
+
+function parseNullableInt(raw: string): number | null {
+  const value = raw.trim();
+  if (!value || value === 'null' || value === '~') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * T06633：轻量解析 jmeter-config.yml 的 `phases[]`（只取脚本选择需要的五个字段）。
+ * 不引入 yaml 依赖：配置由本项目维护，字段固定；逐行解析可保留注释与引号，失败只返回空阶段。
+ */
+export function parsePhaseConfig(content: string): PhaseConfigRow[] {
+  const lines = content.split(/\r?\n/);
+  const rows: PhaseConfigRow[] = [];
+  let inPhases = false;
+  let current: PhaseConfigRow | null = null;
+  const push = () => {
+    if (current?.name && current.jmx) rows.push(current);
+    current = null;
+  };
+  for (const raw of lines) {
+    const line = raw.replace(/\t/g, ' ');
+    if (/^phases\s*:/.test(line)) { inPhases = true; continue; }
+    if (inPhases && /^\S/.test(line) && !/^phases\s*:/.test(line)) { push(); break; }
+    if (!inPhases) continue;
+    const item = line.match(/^\s*-\s+(.*)$/);
+    if (item) {
+      push();
+      const name = item[1].match(/name\s*:\s*["']?([^"'#]+)["']?/);
+      current = { name: (name?.[1] ?? '').trim(), jmx: '', enabled: true, threadsOverride: null, durationOverride: null };
+      continue;
+    }
+    if (!current) continue;
+    const field = line.match(/^\s+([a-zA-Z_]+)\s*:\s*(.*)$/);
+    if (!field) continue;
+    const key = field[1];
+    const value = field[2].replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '');
+    if (key === 'jmx') current.jmx = value;
+    else if (key === 'enabled') current.enabled = value !== 'false';
+    else if (key === 'threads_override') current.threadsOverride = parseNullableInt(value);
+    else if (key === 'duration_override') current.durationOverride = parseNullableInt(value);
+  }
+  push();
+  return rows;
+}
+
+function findPhaseConfig(workspace: string): { path: string; dir: string } | null {
+  for (const rel of ['perf/config/jmeter-config.yml', 'perf/jmeter-config.yml', 'jmeter-config.yml']) {
+    const full = path.join(workspace, rel);
+    if (existsSync(full)) return { path: full, dir: path.dirname(full) };
+  }
+  return null;
+}
+
+function resolvePhaseJmx(workspace: string, configDir: string, jmx: string): string {
+  const candidates = [path.resolve(configDir, jmx), path.resolve(workspace, jmx)];
+  for (const full of candidates) {
+    if (existsSync(full)) return path.relative(workspace, full).split(path.sep).join('/');
+  }
+  return jmx.split(path.sep).join('/');
+}
+
 function walkJmx(dir: string, depth: number, out: string[]): void {
   if (depth > JMX_MAX_DEPTH || out.length >= JMX_MAX_FILES || !existsSync(dir)) return;
   let entries: string[] = [];
@@ -144,6 +247,8 @@ export function listPerfJmx(projectId: string): PerfJmxFile[] {
   const roots = JMX_DIR_NAMES.map((n) => path.join(workspace, n)).filter((p) => existsSync(p));
   const files: string[] = [];
   for (const root of roots) walkJmx(root, 0, files);
+  const phaseConfig = findPhaseConfig(workspace);
+  const phases = phaseConfig ? parsePhaseConfig(readFileSync(phaseConfig.path, 'utf8')) : [];
   const seen = new Set<string>();
   const result: PerfJmxFile[] = [];
   for (const full of files) {
@@ -153,6 +258,20 @@ export function listPerfJmx(projectId: string): PerfJmxFile[] {
     try {
       const content = readFileSync(full, 'utf8');
       const stat = statSync(full);
+      const defaults = parseJmxDefaults(content);
+      const matched = phaseConfig
+        ? phases.map((p) => ({ ...p, resolved: resolvePhaseJmx(workspace, phaseConfig.dir, p.jmx) }))
+          .filter((p) => p.resolved === rel)
+        : [];
+      const stages: PerfJmxStage[] = matched.map((p) => ({
+        name: p.name,
+        jmx: p.resolved,
+        threads: p.threadsOverride ?? defaults.threads,
+        durationSec: p.durationOverride ?? defaults.durationSec,
+        threadsOverride: p.threadsOverride,
+        durationOverride: p.durationOverride,
+        enabled: p.enabled,
+      }));
       result.push({
         path: rel,
         scenario: sceneOf(full),
@@ -160,6 +279,11 @@ export function listPerfJmx(projectId: string): PerfJmxFile[] {
         assertions: countJmx(content, /<ResponseAssertion\b/g),
         sha256: createHash('sha256').update(content).digest('hex'),
         size: stat.size,
+        mtime: stat.mtime.toISOString(),
+        threads: stages[0]?.threads ?? defaults.threads,
+        durationSec: stages[0]?.durationSec ?? defaults.durationSec,
+        stages,
+        phaseName: stages.length ? stages.map((s) => s.name).join(' / ') : sceneOf(full),
       });
     } catch { /* 单个脚本读失败不影响其它脚本 */ }
   }
