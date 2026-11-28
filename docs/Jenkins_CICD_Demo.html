@@ -1,0 +1,1469 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CI/CD（Jenkins 集成）· DEMO（T06419）</title>
+<style>
+  :root{
+    --bg:#fff; --surface:#f8fafc; --surface-2:#f1f5f9;
+    --border:#e5e7eb; --border-strong:#cbd5e1;
+    --text:#0f172a; --muted:#64748b; --faint:#94a3b8;
+    --accent:#2563eb; --accent-soft:#eff6ff; --accent-text:#fff;
+    --green:#16a34a; --red:#dc2626; --amber:#d97706; --violet:#7c3aed;
+    --shadow:0 8px 24px rgba(15,23,42,.10);
+    --fs-xs:11px; --fs-s:12px; --fs-m:13px;
+    --mono:"Cascadia Code","JetBrains Mono",Consolas,"Courier New",monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;}
+  button,input,select,textarea{font-family:inherit;font-size:inherit;}
+
+  /* ---------- 顶栏 ---------- */
+  .topbar{height:54px;flex:0 0 54px;display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--border);background:#fff;}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;}
+  .brand-mark{width:22px;height:22px;border-radius:7px;background:var(--accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;}
+  .crumb{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;}
+  .crumb b{color:var(--text);font-weight:600;}
+  .grow{flex:1;}
+  .nav{display:inline-flex;padding:2px;border:1px solid var(--border);border-radius:9px;background:var(--surface);gap:2px;}
+  .nav button{border:none;background:transparent;padding:5px 12px;border-radius:7px;font-size:12px;color:var(--muted);cursor:pointer;transition:all .15s;}
+  .nav button[data-active="true"]{background:#fff;color:var(--text);font-weight:650;box-shadow:0 1px 2px rgba(15,23,42,.08);}
+  .conn-badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;border:1px solid var(--border);border-radius:999px;padding:3px 9px;background:var(--surface);color:var(--muted);}
+  .conn-badge .dot{width:6px;height:6px;border-radius:50%;background:var(--faint);}
+  .conn-badge[data-ok="true"]{color:#15803d;border-color:#bbf7d0;background:#f0fdf4;}
+  .conn-badge[data-ok="true"] .dot{background:var(--green);}
+  .icon-btn{border:none;background:#fff;border-radius:7px;padding:4px;display:inline-flex;cursor:pointer;color:var(--text);}
+  .icon-btn:hover{background:var(--surface-2);}
+
+  /* ---------- 视图容器 ---------- */
+  .view{flex:1;min-height:0;display:none;}
+  .view[data-active="true"]{display:flex;}
+  .page{padding:16px 18px 28px;width:100%;overflow:auto;}
+
+  /* ---------- 设置 ---------- */
+  .settings-layout{display:grid;grid-template-columns:190px minmax(0,1fr);height:100%;min-height:0;}
+  .settings-nav{border-right:1px solid var(--border);background:var(--surface);padding:14px 10px;overflow:auto;}
+  .nav-group{margin-bottom:14px;}
+  .nav-group-title{font-size:10px;color:var(--faint);letter-spacing:.4px;padding:0 8px;margin-bottom:5px;}
+  .nav-item{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:7px;font-size:12px;color:var(--muted);cursor:default;}
+  .nav-item[data-active="true"]{background:#fff;color:var(--text);font-weight:650;box-shadow:0 1px 2px rgba(15,23,42,.06);}
+  .nav-item .ni-dot{width:5px;height:5px;border-radius:50%;background:var(--border-strong);}
+  .nav-item[data-active="true"] .ni-dot{background:var(--accent);}
+  .settings-main{overflow:auto;padding:16px 18px 26px;min-width:0;}
+  .page-title{display:flex;align-items:center;gap:8px;margin:0 0 2px;font-size:17px;font-weight:750;}
+  .page-sub{margin:0 0 14px;font-size:12px;color:var(--muted);line-height:1.6;}
+  .settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;}
+  .card{border:1px solid var(--border);border-radius:10px;background:#fff;padding:14px;}
+  .card-head{display:flex;align-items:center;gap:8px;margin:0 0 10px;}
+  .card-title{font-size:13px;font-weight:700;}
+  .card-extra{margin-left:auto;}
+  .field{margin-bottom:13px;}
+  .field label{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);margin-bottom:5px;}
+  .field input,.field select{width:100%;height:30px;border:1px solid var(--border-strong);border-radius:7px;padding:0 9px;font-size:12px;color:var(--text);background:#fff;outline:none;transition:border-color .15s, box-shadow .15s;}
+  .field input:focus,.field select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.10);}
+  .field .hint{font-size:10px;color:var(--faint);margin-top:4px;line-height:1.5;}
+  .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+  .token-row{display:flex;gap:6px;align-items:center;}
+  .token-row input{flex:1;}
+  .btn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border-strong);background:#fff;border-radius:7px;padding:6px 10px;font-size:12px;color:var(--text);cursor:pointer;transition:all .15s;white-space:nowrap;}
+  .btn:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+  .btn.primary:hover{background:#1d4ed8;color:#fff;}
+  .btn.danger{border-color:#fecaca;color:var(--red);background:#fef2f2;}
+  .btn.danger:hover{background:#fee2e2;border-color:#fca5a5;color:var(--red);}
+  .btn:disabled{opacity:.5;cursor:not-allowed;}
+  .btn svg{width:13px;height:13px;}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px;}
+  .notice{font-size:12px;color:var(--accent);margin-top:8px;line-height:1.5;}
+  .error{font-size:12px;color:var(--red);margin-top:8px;line-height:1.5;}
+
+  .probe{display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px dashed var(--border);}
+  .probe:last-child{border-bottom:none;}
+  .probe-dot{width:14px;height:14px;flex:0 0 14px;margin-top:1px;border-radius:50%;border:1px solid var(--border-strong);background:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:9px;color:var(--muted);}
+  .probe[data-state="loading"] .probe-dot{border-color:var(--accent);animation:spin 1s linear infinite;}
+  .probe[data-state="ok"] .probe-dot{border-color:#bbf7d0;background:#f0fdf4;color:var(--green);}
+  .probe[data-state="fail"] .probe-dot{border-color:#fecaca;background:#fef2f2;color:var(--red);}
+  .probe-main{flex:1;min-width:0;}
+  .probe-label{font-size:11px;font-weight:600;line-height:1.35;}
+  .probe-value{font-size:10px;color:var(--muted);line-height:1.45;word-break:break-all;}
+  .probe-hint{font-size:10px;color:var(--amber);line-height:1.45;margin-top:2px;}
+  .audit-row{display:flex;gap:8px;font-size:10px;padding:5px 0;border-bottom:1px dashed var(--border);color:var(--muted);}
+  .audit-row:last-child{border-bottom:none;}
+  .audit-row b{color:var(--text);font-weight:600;flex:0 0 auto;}
+  .audit-row span{flex:1;text-align:right;color:var(--faint);}
+
+  /* ---------- 能力中心 ---------- */
+  .center-head{display:flex;align-items:baseline;gap:8px;margin:2px 0 12px;}
+  .center-title{font-size:16px;font-weight:750;}
+  .center-count{font-size:11px;color:var(--muted);}
+  .center-hint{margin-left:auto;font-size:11px;color:var(--muted);}
+  .fn-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
+  .fn-card{position:relative;text-align:left;border:1px solid var(--border);border-radius:11px;background:#fff;padding:11px 12px 12px;cursor:pointer;transition:transform .12s ease-out, box-shadow .12s, border-color .12s;display:flex;flex-direction:column;gap:7px;min-height:104px;}
+  .fn-card:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:var(--border-strong);}
+  .fn-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+  .fn-card[data-new="true"]{border-color:#bfdbfe;background:linear-gradient(180deg,#f8fbff,#fff 55%);}
+  .fn-icon{width:30px;height:30px;border-radius:9px;background:var(--accent-soft);display:inline-flex;align-items:center;justify-content:center;color:var(--accent);}
+  .fn-icon svg{width:16px;height:16px;}
+  .fn-name{font-size:12px;font-weight:700;line-height:1.25;display:flex;align-items:center;gap:5px;}
+  .fn-desc{font-size:10px;color:var(--muted);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+  .fn-badge{position:absolute;top:9px;right:9px;font-size:10px;border-radius:5px;padding:2px 6px;line-height:1.35;}
+  .fn-badge.new{color:#fff;background:var(--accent);}
+  .fn-badge.blocked{color:#b45309;background:#fffbeb;border:1px solid #fde68a;}
+  .fn-badge.ok{color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;}
+
+  /* Jenkins 展开面板 */
+  .jk-panel{margin-top:14px;border:1px solid var(--border);border-radius:13px;background:#fff;box-shadow:0 10px 30px rgba(15,23,42,.07);overflow:hidden;animation:panelIn .2s ease-out both;}
+  .jk-head{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--border);background:var(--surface);}
+  .jk-head .t{font-size:13px;font-weight:750;}
+  .jk-head .s{font-size:10px;color:var(--muted);}
+  .jk-body{padding:14px;}
+  .blocked-card{border:1px dashed var(--border-strong);border-radius:10px;background:var(--surface);padding:18px;text-align:center;}
+  .blocked-card h3{margin:0 0 6px;font-size:13px;}
+  .blocked-card p{margin:0 0 12px;font-size:11px;color:var(--muted);line-height:1.6;}
+
+  .stepper{display:flex;align-items:center;gap:0;margin:2px 0 14px;}
+  .step{display:flex;align-items:center;gap:6px;flex:0 0 auto;}
+  .step-dot{width:20px;height:20px;border-radius:50%;border:1px solid var(--border-strong);background:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--muted);}
+  .step[data-state="active"] .step-dot{background:var(--accent);border-color:var(--accent);color:#fff;}
+  .step[data-state="done"] .step-dot{background:#f0fdf4;border-color:#bbf7d0;color:var(--green);}
+  .step-label{font-size:11px;color:var(--muted);white-space:nowrap;}
+  .step[data-state="active"] .step-label{color:var(--text);font-weight:650;}
+  .step-line{width:26px;height:1px;background:var(--border);margin:0 6px;}
+
+  .wiz{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.9fr);gap:14px;}
+  .wiz-main{min-width:0;}
+  .wiz-side{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:11px 12px;font-size:11px;line-height:1.7;color:var(--muted);height:fit-content;}
+  .wiz-side b{color:var(--text);}
+  .wiz-side .sum-row{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed var(--border);}
+  .wiz-side .sum-row:last-child{border-bottom:none;}
+  .wiz-side .sum-row span:first-child{color:var(--faint);}
+  .wiz-side .sum-row span:last-child{color:var(--text);text-align:right;word-break:break-all;}
+
+  .stage-flag{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+  .flag{display:flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:11px;cursor:pointer;background:#fff;}
+  .flag input{accent-color:var(--accent);}
+  .flag[data-on="true"]{border-color:#bfdbfe;background:var(--accent-soft);}
+
+  .code-wrap{border:1px solid var(--border);border-radius:9px;overflow:hidden;background:#fbfdff;}
+  .code-bar{display:flex;align-items:center;gap:8px;padding:6px 9px;border-bottom:1px solid var(--border);background:var(--surface);font-size:10px;color:var(--muted);}
+  .code-bar .grow{flex:1;}
+  .code-scroll{max-height:340px;overflow:auto;padding:8px 0;}
+  .code-line{display:flex;gap:10px;padding:0 10px;font-family:var(--mono);font-size:11px;line-height:1.65;white-space:pre;}
+  .code-line .no{width:26px;flex:0 0 26px;color:var(--faint);text-align:right;user-select:none;}
+  .code-line .txt{color:#0f172a;}
+  .code-line.err{background:#fef2f2;}
+  .code-line.err .txt{color:#b91c1c;}
+  .code-edit{width:100%;border:none;outline:none;resize:vertical;min-height:340px;padding:8px 10px;font-family:var(--mono);font-size:11px;line-height:1.65;color:#0f172a;background:#fbfdff;}
+  .confirm-scroll{display:flex;align-items:center;gap:7px;font-size:10px;color:var(--muted);margin-top:7px;}
+  .confirm-scroll input{accent-color:var(--accent);}
+
+  .job-name-row{display:flex;gap:8px;align-items:center;}
+  .job-name-row input{flex:1;}
+  .impact{font-size:11px;color:var(--amber);background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;line-height:1.6;margin-top:10px;}
+  .impact.ok{color:#15803d;background:#f0fdf4;border-color:#bbf7d0;}
+
+  .success-box{text-align:center;padding:18px 10px 6px;}
+  .success-ico{width:46px;height:46px;border-radius:50%;background:#f0fdf4;border:1px solid #bbf7d0;color:var(--green);display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;}
+  .success-ico svg{width:22px;height:22px;}
+  .success-box h3{margin:0 0 4px;font-size:14px;}
+  .success-box p{margin:0;font-size:11px;color:var(--muted);line-height:1.6;word-break:break-all;}
+  .success-actions{display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap;}
+
+  .wiz-foot{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:11px;border-top:1px solid var(--border);}
+  .wiz-foot .tip{font-size:10px;color:var(--faint);}
+  .wiz-foot .grow{flex:1;}
+
+  /* ---------- CI/CD ---------- */
+  .cicd-head{display:flex;align-items:center;gap:10px;margin:0 0 12px;flex-wrap:wrap;}
+  .cicd-title{font-size:16px;font-weight:750;}
+  .cicd-sub{font-size:11px;color:var(--muted);}
+  .banner{display:flex;align-items:center;gap:8px;border:1px solid #fde68a;background:#fffbeb;color:#92400e;border-radius:9px;padding:8px 11px;font-size:11px;margin-bottom:10px;line-height:1.5;}
+  .banner[hidden]{display:none;}
+  .banner .grow{flex:1;}
+  .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px;}
+  .kpi{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px 12px;}
+  .kpi .k{font-size:10px;color:var(--muted);}
+  .kpi .v{font-size:20px;font-weight:750;line-height:1.25;margin-top:2px;}
+  .kpi .v small{font-size:10px;color:var(--muted);font-weight:400;}
+  .filters{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;}
+  .filters select,.filters input{height:28px;border:1px solid var(--border);border-radius:7px;padding:0 8px;font-size:11px;background:#fff;color:var(--text);outline:none;}
+  .filters input{width:200px;}
+  .filters .grow{flex:1;}
+  .table-wrap{border:1px solid var(--border);border-radius:11px;overflow:hidden;background:#fff;}
+  table{width:100%;border-collapse:collapse;}
+  th,td{text-align:left;font-size:11px;padding:9px 10px;border-bottom:1px solid var(--border);}
+  th{background:var(--surface);color:var(--muted);font-weight:600;font-size:10px;letter-spacing:.2px;}
+  tr:last-child td{border-bottom:none;}
+  tbody tr:hover{background:#f8fbff;}
+  .status{display:inline-flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap;}
+  .status .dot{width:6px;height:6px;border-radius:50%;background:var(--faint);}
+  .status[data-s="success"] .dot{background:var(--green);}
+  .status[data-s="running"] .dot{background:var(--accent);animation:pulse 1.6s infinite;}
+  .status[data-s="failure"] .dot{background:var(--red);}
+  .status[data-s="queue"] .dot{background:var(--faint);}
+  .status[data-s="aborted"] .dot{background:var(--amber);}
+  .status[data-s="success"]{color:#15803d;}
+  .status[data-s="running"]{color:var(--accent);}
+  .status[data-s="failure"]{color:var(--red);}
+  .status[data-s="aborted"]{color:var(--amber);}
+  .job-name{font-weight:650;}
+  .job-sub{font-size:9px;color:var(--faint);margin-top:1px;}
+  .ops{display:flex;gap:4px;flex-wrap:wrap;}
+  .op{border:1px solid var(--border);background:#fff;border-radius:6px;padding:3px 7px;font-size:10px;color:var(--muted);cursor:pointer;transition:all .15s;}
+  .op:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
+  .op.danger:hover{border-color:#fca5a5;color:var(--red);background:#fef2f2;}
+  .empty-row{text-align:center;color:var(--muted);padding:34px 10px;font-size:11px;}
+
+  /* 抽屉 */
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(660px,96vw);background:#fff;border-left:1px solid var(--border);box-shadow:-18px 0 44px rgba(15,23,42,.16);z-index:70;transform:translateX(102%);transition:transform .26s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;}
+  .drawer[data-open="true"]{transform:translateX(0);}
+  .drawer-head{padding:12px 14px;border-bottom:1px solid var(--border);}
+  .drawer-title{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:750;}
+  .drawer-meta{font-size:10px;color:var(--muted);margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums;}
+  .drawer-close{margin-left:auto;}
+  .stage-bar{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;padding:12px 14px;border-bottom:1px solid var(--border);}
+  .st-node{min-width:0;}
+  .st-bar{height:5px;border-radius:3px;background:var(--surface-2);}
+  .st-node[data-s="done"] .st-bar{background:var(--green);}
+  .st-node[data-s="running"] .st-bar{background:var(--accent);animation:pulse 1.4s infinite;}
+  .st-node[data-s="fail"] .st-bar{background:var(--red);}
+  .st-node .st-name{font-size:9px;color:var(--faint);margin-top:4px;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
+  .st-node[data-s="running"] .st-name,.st-node[data-s="fail"] .st-name{color:var(--text);font-weight:600;}
+  .drawer-tabs{display:flex;gap:4px;padding:8px 12px 0;border-bottom:1px solid var(--border);}
+  .dtab{border:1px solid var(--border);border-bottom:none;background:var(--surface);border-radius:7px 7px 0 0;padding:5px 11px;font-size:11px;color:var(--muted);cursor:pointer;}
+  .dtab[data-active="true"]{background:#fff;color:var(--accent);font-weight:650;border-color:#bfdbfe;}
+  .drawer-body{flex:1;min-height:0;overflow:auto;padding:10px 14px 16px;}
+  .log-bar{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted);margin-bottom:6px;}
+  .log-bar .grow{flex:1;}
+  .log-box{background:#0f172a;color:#e2e8f0;border-radius:9px;padding:8px 0;font-family:var(--mono);font-size:10.5px;line-height:1.7;min-height:320px;max-height:460px;overflow:auto;}
+  .log-line{display:flex;gap:10px;padding:0 10px;white-space:pre-wrap;word-break:break-all;}
+  .log-line .ln{width:30px;flex:0 0 30px;color:#64748b;text-align:right;user-select:none;}
+  .log-line .lt{flex:1;color:#e2e8f0;}
+  .log-line.err .lt{color:#fca5a5;}
+  .log-line.ok .lt{color:#86efac;}
+  .log-line .lt .dim{color:#94a3b8;}
+
+  .hist-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px dashed var(--border);font-size:11px;}
+  .hist-row b{font-weight:650;}
+  .hist-row .grow{flex:1;}
+  .art-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed var(--border);font-size:11px;color:var(--muted);}
+  .art-row b{color:var(--text);font-weight:600;}
+  .art-row .grow{flex:1;}
+
+  /* 模态 */
+  .modal{position:fixed;inset:0;background:rgba(15,23,42,.36);z-index:80;display:none;align-items:center;justify-content:center;padding:18px;}
+  .modal[data-open="true"]{display:flex;}
+  .modal-card{width:min(520px,94vw);background:#fff;border-radius:13px;box-shadow:0 22px 60px rgba(15,23,42,.25);overflow:hidden;animation:pop .22s cubic-bezier(.2,.8,.2,1) both;}
+  .modal-head{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--border);}
+  .modal-head h3{margin:0;font-size:13px;font-weight:750;}
+  .modal-head .grow{flex:1;}
+  .modal-body{padding:13px 14px;font-size:12px;line-height:1.65;}
+  .modal-body .warn{color:var(--red);font-size:11px;margin-top:8px;}
+  .modal-body .ok-text{color:var(--muted);font-size:11px;}
+  .modal-foot{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--border);}
+  .modal-foot .grow{flex:1;}
+
+  .toast-wrap{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:95;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none;}
+  .toast{background:#0f172a;color:#fff;font-size:11px;padding:7px 12px;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.25);opacity:0;transform:translateY(6px);animation:toastIn .2s ease-out forwards;}
+  .toast.leaving{animation:toastOut .2s ease-in forwards;}
+
+  @keyframes pulse{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(37,99,235,.3);}50%{opacity:.7;box-shadow:0 0 0 4px rgba(37,99,235,0);}}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  @keyframes panelIn{from{opacity:0;transform:translateY(-6px);}to{opacity:1;transform:none;}}
+  @keyframes pop{from{opacity:0;transform:scale(.96);}to{opacity:1;transform:scale(1);}}
+  @keyframes toastIn{to{opacity:1;transform:translateY(0);}}
+  @keyframes toastOut{to{opacity:0;transform:translateY(6px);}}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
+  .fade-up{animation:fadeUp .2s ease-out both;}
+
+  @media (prefers-reduced-motion: reduce){
+    *{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important;}
+  }
+
+  @media (max-width: 1180px){
+    .fn-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+    .settings-grid{grid-template-columns:1fr;}
+  }
+  @media (max-width: 980px){
+    .settings-layout{grid-template-columns:1fr;}
+    .settings-nav{display:none;}
+    .wiz{grid-template-columns:1fr;}
+    .kpis{grid-template-columns:repeat(2,minmax(0,1fr));}
+  }
+  @media (max-width: 760px){
+    .topbar{padding:0 10px;gap:8px;height:auto;flex-wrap:wrap;padding-top:8px;padding-bottom:8px;}
+    .crumb{display:none;}
+    .fn-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+    .row2{grid-template-columns:1fr;}
+    .stage-flag{grid-template-columns:1fr;}
+    .page{padding:12px;}
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="brand-mark">M</span>MTask</div>
+  <div class="crumb"><span>项目</span><span>/</span><b id="crumbText">能力中心</b></div>
+  <div class="grow"></div>
+  <nav class="nav" aria-label="主导航">
+    <button type="button" data-go="report" data-active="true">能力中心</button>
+    <button type="button" data-go="cicd">CI/CD</button>
+    <button type="button" data-go="settings">设置</button>
+  </nav>
+  <span class="conn-badge" id="connBadge" data-ok="false" title="Jenkins 连接状态"><span class="dot"></span><span id="connText">Jenkins 未连接</span></span>
+</header>
+
+<!-- ================= 设置 ================= -->
+<section class="view" data-view="settings">
+  <div class="settings-layout">
+    <aside class="settings-nav">
+      <div class="nav-group">
+        <div class="nav-group-title">偏好</div>
+        <div class="nav-item"><span class="ni-dot"></span>通用</div>
+        <div class="nav-item"><span class="ni-dot"></span>帮助文档</div>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">数据</div>
+        <div class="nav-item"><span class="ni-dot"></span>仪表盘</div>
+        <div class="nav-item"><span class="ni-dot"></span>任务分类</div>
+        <div class="nav-item"><span class="ni-dot"></span>API 令牌</div>
+        <div class="nav-item"><span class="ni-dot"></span>SonarQube</div>
+        <div class="nav-item"><span class="ni-dot"></span>JMeter</div>
+        <div class="nav-item" data-active="true"><span class="ni-dot"></span>Jenkins</div>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">运维与诊断</div>
+        <div class="nav-item"><span class="ni-dot"></span>监督与审计</div>
+        <div class="nav-item"><span class="ni-dot"></span>日志</div>
+      </div>
+    </aside>
+
+    <div class="settings-main">
+      <h1 class="page-title">Jenkins</h1>
+      <p class="page-sub">CI/CD 控制器连接与凭据。保存前可用草稿值做四项连接测试；Token 以密文落库，查看原文会写审计。</p>
+
+      <div class="settings-grid">
+        <div class="card">
+          <div class="card-head"><span class="card-title">连接参数</span></div>
+
+          <div class="field">
+            <label for="jk-url">服务器地址</label>
+            <input id="jk-url" placeholder="http://127.0.0.1:8080" value="http://127.0.0.1:8080" />
+            <div class="hint">仅允许 http/https；保存时去掉结尾斜杠；地址里不能带账号口令。</div>
+          </div>
+
+          <div class="field">
+            <label for="jk-user">用户名</label>
+            <input id="jk-user" placeholder="admin" value="admin" />
+          </div>
+
+          <div class="field">
+            <label for="jk-token">API Token（密文存储，默认脱敏）</label>
+            <div class="token-row">
+              <input id="jk-token" type="password" placeholder="Jenkins → 用户 → 配置 → API Token" />
+              <button class="btn" type="button" id="btnRevealToken" disabled>查看原文</button>
+              <button class="btn" type="button" id="btnClearToken" disabled>清除</button>
+            </div>
+            <div class="hint" id="tokenState">未配置 Token；填写后可点「连接测试」验证认证。</div>
+          </div>
+
+          <div class="row2">
+            <div class="field">
+              <label for="jk-node">节点标签</label>
+              <input id="jk-node" placeholder="留空使用控制器默认节点" value="windows-bemp" />
+            </div>
+            <div class="field">
+              <label for="jk-prefix">Job 名称前缀</label>
+              <input id="jk-prefix" placeholder="MTask-" value="MTask-" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="jk-workspace">默认工作目录根</label>
+            <input id="jk-workspace" placeholder="D:/deploy/BEMP5.0DEV" value="D:/deploy/BEMP5.0DEV" />
+            <div class="hint">用于安装目录候选与 Jenkins customWorkspace 默认值。</div>
+          </div>
+
+          <div class="row2">
+            <div class="field">
+              <label for="jk-branch">默认分支</label>
+              <input id="jk-branch" value="main" />
+            </div>
+            <div class="field">
+              <label for="jk-timeout">请求超时（秒）</label>
+              <input id="jk-timeout" type="number" value="600" min="30" max="3600" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="jk-poll">构建轮询间隔（秒）</label>
+            <input id="jk-poll" type="number" value="5" min="3" max="30" style="max-width:160px" />
+          </div>
+
+          <div class="actions">
+            <button class="btn primary" type="button" id="btnSave">保存配置</button>
+            <button class="btn" type="button" id="btnTest">连接测试（四项）</button>
+            <button class="btn" type="button" id="btnReprobe">重新探测</button>
+            <button class="btn" type="button" id="btnOpenJenkins">打开 Jenkins</button>
+          </div>
+          <div class="notice" id="settingsNotice" hidden></div>
+          <div class="error" id="settingsError" hidden></div>
+        </div>
+
+        <aside>
+          <div class="card" style="margin-bottom:12px;">
+            <div class="card-head">
+              <span class="card-title">自动检测</span>
+              <span class="card-extra"><span id="probeSummary" style="font-size:10px;color:var(--faint);">未测试</span></span>
+            </div>
+            <div id="probes"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><span class="card-title">审计</span><span class="card-extra" style="font-size:10px;color:var(--faint);">最近 5 条</span></div>
+            <div id="auditList"><div style="font-size:10px;color:var(--faint);padding:4px 0;">暂无记录</div></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 能力中心 ================= -->
+<section class="view" data-view="report" data-active="true">
+  <div class="page">
+    <div class="center-head">
+      <span class="center-title">功能卡片</span>
+      <span class="center-count" id="cardCount">13 项能力</span>
+      <span class="center-hint">点击卡片展开对应面板；Jenkins 卡为本次新增</span>
+    </div>
+    <div class="fn-grid" id="fnGrid" role="list"></div>
+    <div id="jkPanelHost"></div>
+  </div>
+</section>
+
+<!-- ================= CI/CD ================= -->
+<section class="view" data-view="cicd">
+  <div class="page">
+    <div class="cicd-head">
+      <span class="cicd-title">CI/CD 流水线</span>
+      <span class="cicd-sub">Jenkins 任务、构建状态与日志</span>
+      <span class="grow"></span>
+      <button class="btn" type="button" id="btnNewPipeline">+ 新建流程</button>
+    </div>
+
+    <div class="banner" id="cicdBanner" hidden>
+      <span>Jenkins 尚未配置，构建与创建不可用。</span><span class="grow"></span>
+      <button class="btn" type="button" id="btnBannerSettings">去设置</button>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="k">运行中</div><div class="v" id="kpiRunning">0</div></div>
+      <div class="kpi"><div class="k">今日成功</div><div class="v" id="kpiSuccess">0</div></div>
+      <div class="kpi"><div class="k">今日失败</div><div class="v" id="kpiFail">0</div></div>
+      <div class="kpi"><div class="k">平均耗时 <small>近 7 天</small></div><div class="v" id="kpiAvg">—</div></div>
+    </div>
+
+    <div class="filters">
+      <select id="filterProduct"><option value="">全部产品</option><option>BEMP5.0</option><option>MTask</option><option>AirMirror三期</option><option>QuietSentry</option></select>
+      <select id="filterStatus"><option value="">全部状态</option><option value="running">构建中</option><option value="success">成功</option><option value="failure">失败</option><option value="queue">排队</option></select>
+      <input id="filterSearch" placeholder="搜索 Job 名…" />
+      <span class="grow"></span>
+      <span style="font-size:10px;color:var(--faint);" id="tableHint"></span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Job</th><th>产品</th><th>环境</th><th>最近构建</th><th>状态</th><th>耗时</th><th>时间</th><th>操作</th></tr></thead>
+        <tbody id="jobBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- 详情抽屉 -->
+<div class="drawer" id="drawer" data-open="false" role="dialog" aria-modal="true" aria-label="构建详情">
+  <div class="drawer-head">
+    <div class="drawer-title"><span id="dTitle">—</span><span class="status" id="dStatus" data-s="queue" style="font-size:10px;"><span class="dot"></span><span>—</span></span><button class="icon-btn drawer-close" type="button" id="btnDrawerClose" aria-label="关闭">✕</button></div>
+    <div class="drawer-meta" id="dMeta"></div>
+  </div>
+  <div class="stage-bar" id="stageBar"></div>
+  <div class="drawer-tabs">
+    <button class="dtab" type="button" data-dtab="log" data-active="true">日志</button>
+    <button class="dtab" type="button" data-dtab="hist">历史</button>
+    <button class="dtab" type="button" data-dtab="art">产物</button>
+  </div>
+  <div class="drawer-body">
+    <div id="tabLog">
+      <div class="log-bar"><span id="logState">等待构建</span><span class="grow"></span><button class="op" type="button" id="btnLogFollow">暂停跟随</button><button class="op" type="button" id="btnLogCopy">复制日志</button></div>
+      <div class="log-box" id="logBox"></div>
+    </div>
+    <div id="tabHist" hidden></div>
+    <div id="tabArt" hidden></div>
+  </div>
+</div>
+
+<!-- 通用模态 -->
+<div class="modal" id="modal" data-open="false" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head"><h3 id="modalTitle">确认</h3><span class="grow"></span><button class="icon-btn" type="button" id="btnModalClose" aria-label="关闭">✕</button></div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot"><span class="grow"></span><button class="btn" type="button" id="btnModalCancel">取消</button><button class="btn primary" type="button" id="btnModalOk">确认</button></div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nowText = () => {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  };
+  const durText = (sec) => (sec >= 60 ? Math.floor(sec / 60) + 'm ' + (sec % 60) + 's' : sec + 's');
+
+  const PRODUCTS = {
+    'BEMP5.0': {
+      code: 'BEMP5',
+      repo: 'https://gitlab.hundsun.com/bemp/banks.git',
+      branch: 'feature/hnnxbank/dev',
+      commit: 'a1b2c3d',
+      dir: 'D:/deploy/BEMP5.0DEV',
+      script: 'D:/deploy/BEMP5.0DEV/scripts/package.ps1'
+    },
+    'MTask': { code: 'MTask', repo: 'https://github.com/hspcadmin/MTask.git', branch: 'main', commit: 'f6e5d4c', dir: 'D:/deploy/MTask', script: '' },
+    'AirMirror三期': { code: 'AirMirror', repo: 'https://github.com/hspcadmin/AirMirror.git', branch: 'release/3.0', commit: '9c8b7a6', dir: 'D:/deploy/AirMirror', script: '' },
+    'QuietSentry': { code: 'QuietSentry', repo: 'https://github.com/hspcadmin/QuietSentry.git', branch: 'main', commit: 'd4e5f60', dir: 'D:/deploy/QuietSentry', script: '' }
+  };
+
+  const STAGES_SERVED = ['代码拉取', 'Maven 编译打包', 'SonarQube 扫描', '应用备份', '部署包上传', '配置文件替换', 'Redis & Zookeeper', 'bemp-served 启动'];
+  const STAGES_FRONTEND = ['代码拉取', 'npm 编译打包', 'SonarQube 扫描', '应用备份', '部署包上传', 'Nginx 启动'];
+
+  const S = {
+    view: 'report',
+    jenkins: {
+      configured: false,
+      baseUrl: 'http://127.0.0.1:8080',
+      user: 'admin',
+      token: '',
+      tokenMasked: '',
+      node: 'windows-bemp',
+      prefix: 'MTask-',
+      workspace: 'D:/deploy/BEMP5.0DEV',
+      branch: 'main',
+      timeout: 600,
+      poll: 5
+    },
+    probes: [
+      { key: 'version', label: '服务器版本', state: 'idle', value: '未测试', hint: '' },
+      { key: 'auth', label: '认证与权限', state: 'idle', value: '未测试', hint: '' },
+      { key: 'nodes', label: '节点可用', state: 'idle', value: '未测试', hint: '' },
+      { key: 'csrf', label: 'CSRF 保护', state: 'idle', value: '未测试', hint: '' }
+    ],
+    audit: [],
+    wiz: {
+      open: false, step: 1, product: 'BEMP5.0', env: 'test', template: 'served',
+      installDir: '', scriptPath: '', node: 'windows-bemp',
+      stages: { sonar: true, backup: true, upload: true, config: true, redis: true, zk: true, serve: true },
+      previewConfirmed: false, editing: false, draftScript: '', jobName: '',
+      createdJobId: ''
+    },
+    jobs: [
+      {
+        id: 'j1', name: 'MTask-BEMP5-dev', product: 'BEMP5.0', env: 'dev', branch: 'feature/hnnxbank/dev',
+        status: 'success', buildNo: 23, duration: 142, at: '2026-11-28 10:12', stageIdx: 8, failStage: -1,
+        template: 'served', logs: [], trigger: 'admin · 手动', history: [{ no: 23, result: 'SUCCESS', duration: 142, at: '2026-11-28 10:12' }, { no: 22, result: 'SUCCESS', duration: 138, at: '2026-11-27 16:40' }]
+      },
+      {
+        id: 'j2', name: 'MTask-AirMirror-test', product: 'AirMirror三期', env: 'test', branch: 'release/3.0',
+        status: 'running', buildNo: 8, duration: 0, at: '2026-11-28 19:48', stageIdx: 4, failStage: -1,
+        template: 'frontend', logs: [], trigger: 'GitLab Webhook', history: [{ no: 8, result: 'RUNNING', duration: 0, at: '2026-11-28 19:48' }]
+      },
+      {
+        id: 'j3', name: 'MTask-QuietSentry-prod', product: 'QuietSentry', env: 'prod', branch: 'main',
+        status: 'failure', buildNo: 3, duration: 61, at: '2026-11-27 21:05', stageIdx: 3, failStage: 3,
+        template: 'served', logs: [], trigger: 'admin · 手动', history: [{ no: 3, result: 'FAILURE', duration: 61, at: '2026-11-27 21:05' }, { no: 2, result: 'SUCCESS', duration: 155, at: '2026-11-26 09:31' }]
+      }
+    ],
+    detail: { jobId: '', tab: 'log', follow: true },
+    timer: null
+  };
+
+  /* ---------------- 视图 ---------------- */
+  function switchView(name) {
+    S.view = name;
+    $$('.view').forEach((v) => v.setAttribute('data-active', v.dataset.view === name ? 'true' : 'false'));
+    $$('.nav button').forEach((b) => b.setAttribute('data-active', b.dataset.go === name ? 'true' : 'false'));
+    $('#crumbText').textContent = name === 'settings' ? '设置 · Jenkins' : name === 'cicd' ? 'CI/CD' : '能力中心';
+    if (name === 'cicd') renderJobs();
+    if (name === 'settings') renderSettings();
+  }
+  $$('.nav button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.go)));
+
+  function toast(msg) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    $('#toastWrap').appendChild(el);
+    setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 220); }, 2300);
+  }
+
+  /* ---------------- 设置页 ---------------- */
+  function renderSettings() {
+    $('#jk-url').value = S.jenkins.baseUrl;
+    $('#jk-user').value = S.jenkins.user;
+    $('#jk-node').value = S.jenkins.node;
+    $('#jk-prefix').value = S.jenkins.prefix;
+    $('#jk-workspace').value = S.jenkins.workspace;
+    $('#jk-branch').value = S.jenkins.branch;
+    $('#jk-timeout').value = S.jenkins.timeout;
+    $('#jk-poll').value = S.jenkins.poll;
+    renderTokenState();
+    renderProbes();
+    renderAudit();
+    renderConn();
+  }
+
+  function renderConn() {
+    const badge = $('#connBadge');
+    badge.setAttribute('data-ok', S.jenkins.configured ? 'true' : 'false');
+    $('#connText').textContent = S.jenkins.configured ? 'Jenkins 已连接' : 'Jenkins 未连接';
+  }
+
+  function renderTokenState() {
+    const el = $('#tokenState');
+    const has = !!S.jenkins.tokenMasked;
+    $('#btnRevealToken').disabled = !has;
+    $('#btnClearToken').disabled = !has;
+    el.textContent = has
+      ? '当前：' + S.jenkins.tokenMasked + '（AES-256-GCM 密文落库；查看原文需二次确认并写审计）'
+      : '未配置 Token；填写后可点「连接测试」验证认证。';
+  }
+
+  function renderProbes() {
+    const box = $('#probes');
+    box.innerHTML = S.probes.map((p) => (
+      '<div class="probe" data-state="' + p.state + '">' +
+        '<span class="probe-dot">' + (p.state === 'ok' ? '✓' : p.state === 'fail' ? '!' : p.state === 'loading' ? '' : '·') + '</span>' +
+        '<div class="probe-main"><div class="probe-label">' + esc(p.label) + '</div>' +
+        '<div class="probe-value">' + esc(p.value) + '</div>' +
+        (p.hint ? '<div class="probe-hint">' + esc(p.hint) + '</div>' : '') +
+      '</div></div>'
+    )).join('');
+    const ok = S.probes.filter((p) => p.state === 'ok').length;
+    const fail = S.probes.filter((p) => p.state === 'fail').length;
+    const loading = S.probes.some((p) => p.state === 'loading');
+    $('#probeSummary').textContent = loading ? '测试中…' : (ok === 0 && fail === 0 ? '未测试' : ok + '/4 通过' + (fail ? ' · ' + fail + ' 项失败' : ''));
+    $('#probeSummary').style.color = ok === 4 ? 'var(--green)' : fail ? 'var(--red)' : 'var(--faint)';
+  }
+
+  function renderAudit() {
+    const box = $('#auditList');
+    if (!S.audit.length) {
+      box.innerHTML = '<div style="font-size:10px;color:var(--faint);padding:4px 0;">暂无记录</div>';
+      return;
+    }
+    box.innerHTML = S.audit.slice(0, 5).map((a) => (
+      '<div class="audit-row"><b>' + esc(a.action) + '</b><span>' + esc(a.detail) + '</span><em style="font-style:normal;color:var(--faint);">' + esc(a.t) + '</em></div>'
+    )).join('');
+  }
+
+  function pushAudit(action, detail) {
+    S.audit.unshift({ action, detail, t: nowText() });
+    renderAudit();
+  }
+
+  function collectSettingsDraft() {
+    return {
+      baseUrl: $('#jk-url').value.trim(),
+      user: $('#jk-user').value.trim(),
+      token: $('#jk-token').value.trim(),
+      node: $('#jk-node').value.trim(),
+      prefix: $('#jk-prefix').value.trim(),
+      workspace: $('#jk-workspace').value.trim(),
+      branch: $('#jk-branch').value.trim(),
+      timeout: Number($('#jk-timeout').value) || 600,
+      poll: Number($('#jk-poll').value) || 5
+    };
+  }
+
+  async function testConnection() {
+    const d = collectSettingsDraft();
+    if (!/^https?:\/\/.+/.test(d.baseUrl)) {
+      $('#settingsError').hidden = false;
+      $('#settingsError').textContent = '服务器地址必须以 http:// 或 https:// 开头';
+      return;
+    }
+    $('#settingsError').hidden = true;
+    $('#settingsNotice').hidden = true;
+    S.probes = S.probes.map((p) => ({ ...p, state: 'loading', value: '检测中…', hint: '' }));
+    renderProbes();
+    $('#btnTest').disabled = true;
+
+    const results = [
+      { key: 'version', value: 'Jenkins 2.462.1 · LTS', ok: true },
+      { key: 'auth', value: '已认证：' + (d.user || 'anonymous') + ' · 权限 Job/Build', ok: true },
+      { key: 'nodes', value: d.node ? '命中标签 ' + d.node + '（1 台在线）' : '控制器内置节点可用（2 executors）', ok: true },
+      { key: 'csrf', value: '已开启 CSRF，已获取 Jenkins-Crumb', ok: true }
+    ];
+    for (let i = 0; i < results.length; i++) {
+      await new Promise((r) => setTimeout(r, 280));
+      const target = S.probes.find((p) => p.key === results[i].key);
+      target.state = 'ok';
+      target.value = results[i].value;
+      target.hint = '';
+      renderProbes();
+      if (i === 0) $('#probeSummary').textContent = '测试中…';
+    }
+    $('#btnTest').disabled = false;
+    $('#settingsNotice').hidden = false;
+    $('#settingsNotice').textContent = '连接测试完成：4/4 通过。可以保存配置。';
+    pushAudit('settings.jenkins.test', '4/4 通过');
+    toast('连接测试通过：4/4');
+  }
+
+  function saveSettings() {
+    const d = collectSettingsDraft();
+    if (!d.baseUrl || !/^https?:\/\/.+/.test(d.baseUrl)) {
+      $('#settingsError').hidden = false;
+      $('#settingsError').textContent = '服务器地址格式不正确';
+      return;
+    }
+    $('#settingsError').hidden = true;
+    S.jenkins = {
+      ...S.jenkins,
+      baseUrl: d.baseUrl.replace(/\/+$/, ''),
+      user: d.user,
+      node: d.node,
+      prefix: d.prefix,
+      workspace: d.workspace,
+      branch: d.branch,
+      timeout: d.timeout,
+      poll: d.poll
+    };
+    if (d.token) {
+      S.jenkins.tokenMasked = d.token.slice(0, 4) + '****' + d.token.slice(-4);
+      S.jenkins.token = '';
+      $('#jk-token').value = '';
+    }
+    S.jenkins.configured = true;
+    renderTokenState();
+    renderConn();
+    renderFnGrid();
+    pushAudit('settings.jenkins.save', '保存成功');
+    $('#settingsNotice').hidden = false;
+    $('#settingsNotice').textContent = '已保存 — 建议点「连接测试」确认四项都能通过';
+    toast('Jenkins 配置已保存');
+  }
+
+  $('#btnTest').addEventListener('click', () => void testConnection());
+  $('#btnSave').addEventListener('click', saveSettings);
+  $('#btnReprobe').addEventListener('click', () => {
+    S.probes = S.probes.map((p) => ({ ...p, state: 'idle', value: '未测试', hint: '' }));
+    renderProbes();
+    toast('已重置探针，点「连接测试」重新检测');
+  });
+  $('#btnOpenJenkins').addEventListener('click', () => toast('演示：将打开 ' + S.jenkins.baseUrl + '/'));
+  $('#btnRevealToken').addEventListener('click', () => {
+    openModal('查看 Token 原文', '<p>查看 Token 原文会写入审计记录（谁、何时、看了哪台服务器的 Token）。</p><p class="ok-text">演示值：jenkins-api-****-9f8e</p>', '确认查看', () => {
+      pushAudit('settings.jenkins.reveal', '查看 Token 原文');
+      toast('已展开 Token 原文，并写入审计');
+      closeModal();
+    });
+  });
+  $('#btnClearToken').addEventListener('click', () => {
+    openModal('清除 Token', '<p>清除后，所有 Job 的创建/触发都会因认证失败而不可用。</p><p class="warn">该操作不可撤销，但可用新 Token 重新配置。</p>', '确认清除', () => {
+      S.jenkins.tokenMasked = '';
+      S.jenkins.configured = false;
+      renderTokenState(); renderConn(); renderFnGrid();
+      pushAudit('settings.jenkins.clear', '清除 Token');
+      toast('Token 已清除');
+      closeModal();
+    });
+  });
+
+  /* ---------------- 能力中心卡片 ---------------- */
+  const ICONS = {
+    ai: '<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
+    doc: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>',
+    test: '<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7 16h10"/>',
+    ppt: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M7 9h4v3H7z"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+    gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 14l4-4"/><circle cx="12" cy="18" r="1"/>',
+    git: '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 8v8M8 6h6a4 4 0 0 1 4 4v0"/>',
+    jk: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/><path d="M9 12h6"/>'
+  };
+
+  const FUNCS = [
+    { key: 'ai-import', name: 'AI 项目计划导入', desc: '上传 Excel/需求文档，AI 解析为项目计划草稿', icon: 'ai' },
+    { key: 'offline', name: '离线周报生成', desc: '本地聚合本周期任务，按模板合成文件', icon: 'doc' },
+    { key: 'ai-live', name: 'AI 周报生成', desc: '流式生成本周期报告正文', icon: 'ai' },
+    { key: 'prd-gen', name: '原始需求生成 PRD', desc: '结合源码上下文生成 PRD 与待确认问题', icon: 'doc' },
+    { key: 'prd-import', name: '从 PRD 导入项目计划', desc: '拆分需求、生成计划草稿并批量入库', icon: 'git' },
+    { key: 'tc-gen', name: '从 PRD 生成测试用例', desc: '分块生成用例并做覆盖校验', icon: 'test' },
+    { key: 'kickoff', name: '启动会 PPT 生成', desc: '按项目资料生成启动会演示文稿', icon: 'ppt' },
+    { key: 'summary', name: '阶段总结 PPT 生成', desc: '汇总阶段进展与风险，输出总结 PPT', icon: 'ppt' },
+    { key: 'review', name: '代码评审讲稿生成', desc: '按变更集生成评审要点与讲稿', icon: 'doc' },
+    { key: 'git-extract', name: 'Git 增量资产提取', desc: '提取提交快照，沉淀可复用资产', icon: 'git' },
+    { key: 'sonar-scan', name: 'Sonar 质量扫描', desc: '七阶段扫描 + 按严重度分组结果', icon: 'shield' },
+    { key: 'jmeter-perf', name: 'JMeter 性能测试', desc: '按剧本压测，产出 KPI 与门禁结论', icon: 'gauge' },
+    { key: 'jenkins-pipeline', name: 'Jenkins 流程编排', desc: '选产品 → 采集仓库 → 生成 Jenkinsfile → 预览 → 创建 Job', icon: 'jk', isNew: true }
+  ];
+
+  function renderFnGrid() {
+    const grid = $('#fnGrid');
+    grid.innerHTML = FUNCS.map((f) => {
+      const isJk = f.key === 'jenkins-pipeline';
+      const blocked = isJk && !S.jenkins.configured;
+      const badge = blocked ? '<span class="fn-badge blocked">环境未就绪</span>' : f.isNew ? '<span class="fn-badge new">新</span>' : '';
+      return '<button class="fn-card" type="button" role="listitem" data-key="' + f.key + '" data-new="' + (f.isNew ? 'true' : 'false') + '" aria-label="' + esc(f.name + '：' + f.desc) + '">' +
+        '<span class="fn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + ICONS[f.icon] + '</svg></span>' +
+        '<span class="fn-name">' + esc(f.name) + '</span>' +
+        '<span class="fn-desc">' + esc(f.desc) + '</span>' +
+        badge +
+      '</button>';
+    }).join('');
+    $('#cardCount').textContent = FUNCS.length + ' 项能力';
+  }
+
+  $('#fnGrid').addEventListener('click', (e) => {
+    const card = e.target.closest('.fn-card');
+    if (!card) return;
+    if (card.dataset.key !== 'jenkins-pipeline') {
+      toast('演示：' + card.querySelector('.fn-name').textContent + ' 面板保持现状');
+      return;
+    }
+    openWizard();
+  });
+
+  /* ---------------- 通用模态 ---------------- */
+  let modalOk = null;
+  function openModal(title, bodyHtml, okText, onOk) {
+    $('#modalTitle').textContent = title;
+    $('#modalBody').innerHTML = bodyHtml;
+    $('#btnModalOk').textContent = okText || '确认';
+    modalOk = onOk || null;
+    $('#modal').setAttribute('data-open', 'true');
+  }
+  function closeModal() { $('#modal').setAttribute('data-open', 'false'); modalOk = null; }
+  $('#btnModalClose').addEventListener('click', closeModal);
+  $('#btnModalCancel').addEventListener('click', closeModal);
+  $('#btnModalOk').addEventListener('click', () => { if (typeof modalOk === 'function') modalOk(); });
+  $('#modal').addEventListener('click', (e) => { if (e.target === $('#modal')) closeModal(); });
+
+  /* ---------------- 向导 ---------------- */
+  function openWizard() {
+    S.wiz = {
+      open: true, step: 1, product: 'BEMP5.0', env: 'test', template: 'served',
+      installDir: PRODUCTS['BEMP5.0'].dir, scriptPath: PRODUCTS['BEMP5.0'].script,
+      node: S.jenkins.node || 'windows-bemp',
+      stages: { sonar: true, backup: true, upload: true, config: true, redis: true, zk: true, serve: true },
+      previewConfirmed: false, editing: false, draftScript: '', jobName: '', createdJobId: ''
+    };
+    renderWizard();
+    setTimeout(() => $('#jkPanelHost').scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }
+
+  function closeWizard() {
+    S.wiz.open = false;
+    $('#jkPanelHost').innerHTML = '';
+  }
+
+  function stageList() {
+    return S.wiz.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
+  }
+
+  function jobNamePreview() {
+    const p = PRODUCTS[S.wiz.product] || {};
+    return (S.jenkins.prefix || '') + (p.code || 'job') + '-' + S.wiz.env;
+  }
+
+  function renderWizard() {
+    const host = $('#jkPanelHost');
+    if (!S.wiz.open) { host.innerHTML = ''; return; }
+    if (!S.jenkins.configured) {
+      host.innerHTML =
+        '<div class="jk-panel fade-up"><div class="jk-head"><span class="t">Jenkins 流程编排</span><span class="s">环境未就绪，无法开始向导</span></div>' +
+        '<div class="jk-body"><div class="blocked-card"><h3>先配置 Jenkins 连接</h3>' +
+        '<p>向导会在第 4 步真实调用 Jenkins Remote API 创建 Job，因此需要先完成「设置 → Jenkins」的连接测试与保存。</p>' +
+        '<button class="btn primary" type="button" id="wzGoSettings">去设置</button> <button class="btn" type="button" id="wzCloseBlocked">稍后再说</button></div></div></div>';
+      $('#wzGoSettings').addEventListener('click', () => { closeWizard(); switchView('settings'); });
+      $('#wzCloseBlocked').addEventListener('click', closeWizard);
+      return;
+    }
+
+    const stepNames = ['目标产品', '构建参数', '脚本预览', '创建确认', '完成'];
+    const stepper = stepNames.map((n, i) => {
+      const idx = i + 1;
+      const state = idx < S.wiz.step ? 'done' : idx === S.wiz.step ? 'active' : 'idle';
+      return '<div class="step" data-state="' + state + '"><span class="step-dot">' + (state === 'done' ? '✓' : idx) + '</span><span class="step-label">' + n + '</span></div>' +
+        (i < stepNames.length - 1 ? '<span class="step-line"></span>' : '');
+    }).join('');
+
+    host.innerHTML =
+      '<div class="jk-panel fade-up"><div class="jk-head"><span class="t">Jenkins 流程编排</span><span class="s">模板 bemp-jenkins-deploy v6.0.0 · 第 ' + S.wiz.step + '/5 步</span><span style="margin-left:auto"><button class="icon-btn" type="button" id="wzClose" aria-label="关闭">✕</button></span></div>' +
+      '<div class="jk-body"><div class="stepper">' + stepper + '</div><div class="wiz"><div class="wiz-main" id="wzMain">' + stepHtml() + '</div>' + sideHtml() + '</div></div>' +
+      '<div class="wiz-foot"><span class="tip" id="wzTip"></span><span class="grow"></span>' +
+      (S.wiz.step < 5
+        ? '<button class="btn" type="button" id="wzPrev">上一步</button><button class="btn primary" type="button" id="wzNext">' + (S.wiz.step === 4 ? '创建 Job' : '下一步') + '</button>'
+        : '<button class="btn" type="button" id="wzAgain">再建一条</button><button class="btn primary" type="button" id="wzDone">完成</button>') +
+      '</div></div>';
+    bindWizard();
+  }
+
+  function sideHtml() {
+    const p = PRODUCTS[S.wiz.product] || {};
+    const enabled = Object.keys(S.wiz.stages).filter((k) => S.wiz.stages[k]).length;
+    return '<div class="wiz-side"><b>本次配置</b>' +
+      '<div class="sum-row"><span>产品</span><span>' + esc(S.wiz.product) + '</span></div>' +
+      '<div class="sum-row"><span>环境</span><span>' + esc(S.wiz.env) + '</span></div>' +
+      '<div class="sum-row"><span>分支</span><span>' + esc(p.branch || '—') + '</span></div>' +
+      '<div class="sum-row"><span>模板</span><span>' + (S.wiz.template === 'served' ? '后端 bemp-served（8 阶段）' : '前端（6 阶段）') + '</span></div>' +
+      '<div class="sum-row"><span>阶段开关</span><span>' + enabled + '/7 开启</span></div>' +
+      '<div class="sum-row"><span>Job</span><span>' + esc(S.wiz.jobName || jobNamePreview()) + '</span></div>' +
+      '<div style="margin-top:9px;padding-top:8px;border-top:1px dashed var(--border);font-size:10px;line-height:1.6;">脚本只写入 Jenkinsfile，不会在本地执行；创建前可逐行预览。</div></div>';
+  }
+
+  function stepHtml() {
+    if (S.wiz.step === 1) {
+      const p = PRODUCTS[S.wiz.product] || {};
+      return '<div class="field"><label for="wzProduct">目标产品</label><select id="wzProduct">' +
+        Object.keys(PRODUCTS).map((k) => '<option' + (k === S.wiz.product ? ' selected' : '') + '>' + esc(k) + '</option>').join('') +
+        '</select><div class="hint">产品决定仓库地址、默认分支与安装目录候选。</div></div>' +
+        '<div class="card" style="background:var(--surface);margin-bottom:12px;"><div style="font-size:11px;font-weight:700;margin-bottom:6px;">仓库采集（只读）</div>' +
+        '<div style="font-family:var(--mono);font-size:10px;color:var(--muted);line-height:1.8;word-break:break-all;">' +
+        'repo: ' + esc(p.repo) + '<br>branch: ' + esc(p.branch) + ' · 最近提交 ' + esc(p.commit) + '<br>workspace: ' + esc(p.dir || '') + '</div></div>' +
+        '<div class="field"><label>部署环境</label><div class="stage-flag">' +
+        ['dev', 'test', 'staging', 'prod'].map((e) => '<label class="flag" data-on="' + (e === S.wiz.env ? 'true' : 'false') + '"><input type="radio" name="wzEnv" value="' + e + '"' + (e === S.wiz.env ? ' checked' : '') + '>' + ({ dev: '开发 dev', test: '测试 test', staging: '预发 staging', prod: '生产 prod' }[e]) + '</label>').join('') +
+        '</div><div class="hint">生产环境会在创建确认页二次提示。</div></div>';
+    }
+    if (S.wiz.step === 2) {
+      const flags = [
+        ['sonar', 'SonarQube 扫描'], ['backup', '应用备份'], ['upload', '部署包上传'],
+        ['config', '配置文件替换'], ['redis', 'Redis 启动'], ['zk', 'Zookeeper 启动'], ['serve', 'bemp-served 启动']
+      ];
+      const shown = S.wiz.template === 'served' ? flags : flags.filter((f) => ['sonar', 'backup', 'upload'].indexOf(f[0]) >= 0);
+      return '<div class="row2"><div class="field"><label for="wzTemplate">模板类型</label><select id="wzTemplate">' +
+        '<option value="served"' + (S.wiz.template === 'served' ? ' selected' : '') + '>后端 bemp-served（8 阶段）</option>' +
+        '<option value="frontend"' + (S.wiz.template === 'frontend' ? ' selected' : '') + '>前端（6 阶段）</option></select></div>' +
+        '<div class="field"><label for="wzNode">节点标签</label><input id="wzNode" value="' + esc(S.wiz.node) + '"></div></div>' +
+        '<div class="field"><label for="wzDir">安装目录（绝对路径，正斜杠）</label><input id="wzDir" value="' + esc(S.wiz.installDir) + '"><div class="hint">写入 customWorkspace 与部署目标；必须以 / 开头或形如 D:/。</div></div>' +
+        '<div class="field"><label for="wzScript">打包脚本（可留空）</label><input id="wzScript" value="' + esc(S.wiz.scriptPath) + '"><div class="hint">Maven/npm 打包命令来源；留空则用模板默认命令。</div></div>' +
+        '<div class="field"><label>阶段开关（SKIP_* 参数）</label><div class="stage-flag">' +
+        shown.map((f) => '<label class="flag" data-on="' + (S.wiz.stages[f[0]] ? 'true' : 'false') + '"><input type="checkbox" data-flag="' + f[0] + '"' + (S.wiz.stages[f[0]] ? ' checked' : '') + '>' + f[1] + '</label>').join('') +
+        '</div><div class="hint">关闭的阶段会在 Jenkinsfile 中写成 SKIP_*=true，而不是删掉代码。</div></div>';
+    }
+    if (S.wiz.step === 3) {
+      if (!S.wiz.draftScript) S.wiz.draftScript = buildScript();
+      const lines = S.wiz.draftScript.split('\n');
+      const bytes = new Blob([S.wiz.draftScript]).size;
+      return '<div class="code-wrap"><div class="code-bar"><span>Jenkinsfile · ' + (S.wiz.template === 'served' ? 'bemp-served' : 'frontend') + '</span><span class="grow"></span><span id="wzMeta">' + lines.length + ' 行 · ' + (bytes / 1024).toFixed(1) + ' KB · v6.0.0</span><button class="op" type="button" id="wzEdit">' + (S.wiz.editing ? '完成编辑' : '编辑') + '</button></div>' +
+        (S.wiz.editing
+          ? '<textarea class="code-edit" id="wzCodeEdit" spellcheck="false">' + esc(S.wiz.draftScript) + '</textarea><div class="error" id="wzCodeErr" hidden></div>'
+          : '<div class="code-scroll" id="wzCode">' + lines.map((l, i) => '<div class="code-line"><span class="no">' + (i + 1) + '</span><span class="txt">' + (esc(l) || '&nbsp;') + '</span></div>').join('') + '</div>') +
+        '</div><div class="confirm-scroll"><input type="checkbox" id="wzConfirm"' + (S.wiz.previewConfirmed ? ' checked' : '') + '><label for="wzConfirm">我已确认脚本内容（路径、分支、阶段开关）</label></div>';
+    }
+    if (S.wiz.step === 4) {
+      const name = S.wiz.jobName || jobNamePreview();
+      const exists = S.jobs.some((j) => j.name === name);
+      const p = PRODUCTS[S.wiz.product] || {};
+      return '<div class="field"><label for="wzJobName">Job 名称</label><div class="job-name-row"><input id="wzJobName" value="' + esc(name) + '"><button class="btn" type="button" id="wzResetName">按前缀重置</button></div><div class="hint">最终全名：' + esc(S.jenkins.prefix) + '…；同名 Job 会被更新而不是重复创建。</div></div>' +
+        '<div class="card" style="background:var(--surface);margin-bottom:10px;"><div style="font-size:11px;font-weight:700;margin-bottom:6px;">创建摘要</div>' +
+        '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);"><span style="color:var(--faint);">服务器</span><span>' + esc(S.jenkins.baseUrl) + '</span></div>' +
+        '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);"><span style="color:var(--faint);">仓库 / 分支</span><span>' + esc(p.repo) + ' @ ' + esc(p.branch) + '</span></div>' +
+        '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border);"><span style="color:var(--faint);">模板 / 阶段</span><span>' + (S.wiz.template === 'served' ? 'served 8 阶段' : 'frontend 6 阶段') + '</span></div>' +
+        '<div class="sum-row" style="display:flex;justify-content:space-between;font-size:11px;padding:3px 0;"><span style="color:var(--faint);">安装目录</span><span>' + esc(S.wiz.installDir) + '</span></div></div>' +
+        '<div class="impact' + (exists ? '' : ' ok') + '">' + (exists
+          ? '同名的 Job 已存在：将用 PUT /job/' + esc(name) + '/config.xml 覆盖其配置，正在运行的构建不受影响。'
+          : '将在 ' + esc(S.jenkins.baseUrl) + ' 创建新 Job：POST /createItem?name=' + esc(name) + '，随后写入 config.xml。') + '</div>';
+    }
+    return '<div class="success-box"><div class="success-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12l4 4 10-10"/></svg></div>' +
+      '<h3>Job 已创建</h3><p>' + esc(S.wiz.jobName || jobNamePreview()) + '<br>已写入 ' + esc(S.jenkins.baseUrl) + '</p>' +
+      '<div class="success-actions"><button class="btn primary" type="button" id="wzBuildNow">立即构建</button><button class="btn" type="button" id="wzGoList">查看 CI/CD 列表</button></div></div>';
+  }
+
+  function bindWizard() {
+    const close = $('#wzClose'); if (close) close.addEventListener('click', closeWizard);
+    const prev = $('#wzPrev'); if (prev) prev.addEventListener('click', () => { S.wiz.step = Math.max(1, S.wiz.step - 1); S.wiz.draftScript = ''; renderWizard(); });
+    const next = $('#wzNext'); if (next) next.addEventListener('click', onNext);
+
+    if (S.wiz.step === 1) {
+      $('#wzProduct').addEventListener('change', (e) => {
+        S.wiz.product = e.target.value;
+        S.wiz.installDir = PRODUCTS[S.wiz.product].dir;
+        S.wiz.scriptPath = PRODUCTS[S.wiz.product].script;
+        renderWizard();
+      });
+      $$('input[name="wzEnv"]').forEach((r) => r.addEventListener('change', () => {
+        S.wiz.env = r.value;
+        S.wiz.jobName = '';
+        renderWizard();
+      }));
+    }
+    if (S.wiz.step === 2) {
+      $('#wzTemplate').addEventListener('change', (e) => { S.wiz.template = e.target.value; S.wiz.draftScript = ''; renderWizard(); });
+      $('#wzNode').addEventListener('input', (e) => { S.wiz.node = e.target.value; });
+      $('#wzDir').addEventListener('input', (e) => { S.wiz.installDir = e.target.value; S.wiz.draftScript = ''; });
+      $('#wzScript').addEventListener('input', (e) => { S.wiz.scriptPath = e.target.value; S.wiz.draftScript = ''; });
+      $$('input[data-flag]').forEach((c) => c.addEventListener('change', () => {
+        S.wiz.stages[c.dataset.flag] = c.checked;
+        c.closest('.flag').setAttribute('data-on', c.checked ? 'true' : 'false');
+        S.wiz.draftScript = '';
+      }));
+    }
+    if (S.wiz.step === 3) {
+      $('#wzConfirm').addEventListener('change', (e) => { S.wiz.previewConfirmed = e.target.checked; });
+      $('#wzEdit').addEventListener('click', () => {
+        if (S.wiz.editing) {
+          const val = $('#wzCodeEdit').value;
+          if (!validateScript(val)) {
+            $('#wzCodeErr').hidden = false;
+            $('#wzCodeErr').textContent = '脚本校验未通过：大括号不配对或包含未替换的 {{占位符}}';
+            return;
+          }
+          S.wiz.draftScript = val;
+          S.wiz.previewConfirmed = false;
+          S.wiz.editing = false;
+          renderWizard();
+        } else {
+          S.wiz.editing = true;
+          renderWizard();
+          setTimeout(() => { const t = $('#wzCodeEdit'); if (t) t.focus(); }, 30);
+        }
+      });
+    }
+    if (S.wiz.step === 4) {
+      $('#wzJobName').addEventListener('input', (e) => { S.wiz.jobName = e.target.value.trim(); });
+      $('#wzResetName').addEventListener('click', () => { S.wiz.jobName = jobNamePreview(); $('#wzJobName').value = S.wiz.jobName; });
+    }
+    if (S.wiz.step === 5) {
+      const b = $('#wzBuildNow');
+      if (b) b.addEventListener('click', () => {
+        const job = S.jobs.find((j) => j.id === S.wiz.createdJobId);
+        S.wiz.step = 5;
+        closeWizard();
+        switchView('cicd');
+        if (job) startBuild(job);
+      });
+      const l = $('#wzGoList');
+      if (l) l.addEventListener('click', () => { closeWizard(); switchView('cicd'); });
+      const again = $('#wzAgain'); if (again) again.addEventListener('click', () => openWizard());
+      const done = $('#wzDone'); if (done) done.addEventListener('click', closeWizard);
+    }
+  }
+
+  function onNext() {
+    if (S.wiz.step === 1) {
+      if (!PRODUCTS[S.wiz.product]) { toast('请先选择产品'); return; }
+      S.wiz.step = 2;
+      if (!S.wiz.installDir) S.wiz.installDir = PRODUCTS[S.wiz.product].dir;
+    } else if (S.wiz.step === 2) {
+      if (!/^(?:[A-Za-z]:\/|\/)/.test(S.wiz.installDir)) { toast('安装目录必须是绝对路径'); return; }
+      const keys = S.wiz.template === 'served'
+        ? ['sonar', 'backup', 'upload', 'config', 'redis', 'zk', 'serve']
+        : ['sonar', 'backup', 'upload'];
+      if (!keys.some((k) => S.wiz.stages[k])) { toast('至少启用一个阶段'); return; }
+      S.wiz.step = 3;
+    } else if (S.wiz.step === 3) {
+      if (!S.wiz.draftScript) S.wiz.draftScript = buildScript();
+      if (!S.wiz.previewConfirmed) { toast('请先勾选「我已确认脚本内容」'); return; }
+      S.wiz.step = 4;
+    } else if (S.wiz.step === 4) {
+      createJob();
+      return;
+    }
+    renderWizard();
+  }
+
+  function createJob() {
+    const name = S.wiz.jobName || jobNamePreview();
+    const p = PRODUCTS[S.wiz.product];
+    let job = S.jobs.find((j) => j.name === name);
+    if (job) {
+      job.branch = p.branch;
+      job.template = S.wiz.template;
+      job.updatedAt = nowText();
+    } else {
+      job = {
+        id: 'j' + Date.now(), name, product: S.wiz.product, env: S.wiz.env, branch: p.branch,
+        status: 'idle', buildNo: 0, duration: 0, at: '—', stageIdx: 0, failStage: -1,
+        template: S.wiz.template, logs: [], trigger: 'admin · 手动', history: []
+      };
+      S.jobs.unshift(job);
+    }
+    S.wiz.jobName = name;
+    S.wiz.createdJobId = job.id;
+    S.wiz.step = 5;
+    renderWizard();
+    renderJobs();
+    pushAudit('cicd.job.create', name);
+    toast(job.history.length || job.buildNo ? '同名 Job 已更新 config.xml' : 'Job 创建成功');
+  }
+
+  function validateScript(text) {
+    if (text.indexOf('{{') >= 0) return false;
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '{') depth++;
+      if (text[i] === '}') depth--;
+      if (depth < 0) return false;
+    }
+    return depth === 0;
+  }
+
+  function buildScript() {
+    const p = PRODUCTS[S.wiz.product] || {};
+    const stages = stageList();
+    const on = (k) => (S.wiz.stages[k] ? 'false' : 'true');
+    const L = [];
+    L.push('// 由 MTask 生成 · 模板 bemp-jenkins-deploy v6.0.0 · ' + nowText());
+    L.push('// 产品：' + S.wiz.product + ' · 环境：' + S.wiz.env + ' · 分支：' + (p.branch || ''));
+    L.push('pipeline {');
+    L.push('    agent {');
+    L.push('        node {');
+    L.push("            label '" + (S.wiz.node || 'windows') + "'");
+    L.push("            customWorkspace '" + S.wiz.installDir + "'");
+    L.push('        }');
+    L.push('    }');
+    L.push('');
+    L.push('    options {');
+    L.push('        timestamps()');
+    L.push('        buildDiscarder(logRotator(numToKeepStr: \'10\'))');
+    L.push('        timeout(time: 30, unit: \'MINUTES\')');
+    L.push('    }');
+    L.push('');
+    L.push('    parameters {');
+    L.push("        string(name: 'GIT_BRANCH', defaultValue: '" + (p.branch || 'main') + "', description: '构建分支')");
+    L.push("        booleanParam(name: 'FORCE_OVERWRITE', defaultValue: false, description: '覆盖已存在部署包')");
+    L.push("        booleanParam(name: 'SKIP_SONAR', defaultValue: " + on('sonar') + ", description: '跳过 Sonar 扫描')");
+    L.push("        booleanParam(name: 'SKIP_BACKUP', defaultValue: " + on('backup') + ", description: '跳过应用备份')");
+    L.push("        booleanParam(name: 'SKIP_UPLOAD', defaultValue: " + on('upload') + ", description: '跳过部署包上传')");
+    if (S.wiz.template === 'served') {
+      L.push("        booleanParam(name: 'SKIP_CONFIG', defaultValue: " + on('config') + ", description: '跳过配置文件替换')");
+      L.push("        booleanParam(name: 'SKIP_REDIS', defaultValue: " + on('redis') + ", description: '跳过 Redis 启动')");
+      L.push("        booleanParam(name: 'SKIP_ZK', defaultValue: " + on('zk') + ", description: '跳过 Zookeeper 启动')");
+      L.push("        booleanParam(name: 'SKIP_SERVE', defaultValue: " + on('serve') + ", description: '跳过 bemp-served 启动')");
+    }
+    L.push("        choice(name: 'DEPLOY_ENVIRONMENT', choices: ['dev','test','staging','prod'], description: '部署环境')");
+    L.push('    }');
+    L.push('');
+    L.push('    environment {');
+    L.push('        JAVA_TOOL_OPTIONS = \'-Dfile.encoding=UTF-8\'');
+    L.push('        JENKINS_NODE_COOKIE = \'dontKillMe\'');
+    L.push('    }');
+    L.push('');
+    L.push('    stages {');
+    stages.forEach((s, i) => {
+      const idx = String(i + 1).padStart(2, '0');
+      L.push('        stage(\'' + idx + ' ' + s + '\') {');
+      L.push('            steps {');
+      L.push('                script {');
+      L.push('                    echo \'::stage ' + idx + ' ' + s + '\'');
+      if (s === '代码拉取') {
+        L.push('                    sh \'git fetch --prune && git checkout ${GIT_BRANCH} && git reset --hard origin/${GIT_BRANCH}\'');
+      } else if (s.indexOf('Maven') >= 0 || s.indexOf('npm') >= 0) {
+        L.push('                    sh \'' + (S.wiz.template === 'served' ? 'mvn -B -DskipTests clean package' : 'npm ci && npm run build') + '\'');
+      } else if (s.indexOf('Sonar') >= 0) {
+        L.push('                    sh \'sonar-scanner -Dsonar.projectKey=' + S.wiz.product.replace(/[^A-Za-z0-9]/g, '_') + '\'');
+      } else if (s.indexOf('备份') >= 0) {
+        L.push('                    powershell \'./scripts/cleanup-backups.ps1 -Keep 5\'');
+      } else if (s.indexOf('上传') >= 0) {
+        L.push('                    echo \'upload package to ' + S.wiz.installDir + '/packages\'');
+      } else if (s.indexOf('配置') >= 0) {
+        L.push('                    echo \'replace config by ${DEPLOY_ENVIRONMENT}\'');
+      } else if (s === 'Redis & Zookeeper') {
+        L.push('                    parallel(redis: { echo \'redis start\' }, zk: { echo \'zk start\' })');
+      } else if (s.indexOf('bemp-served') >= 0) {
+        L.push('                    powershell \'./scripts/health-check.ps1 -Port 8080\'');
+      } else if (s.indexOf('Nginx') >= 0) {
+        L.push('                    sh \'nginx -s reload\'');
+      }
+      L.push('                }');
+      L.push('            }');
+      L.push('        }');
+      L.push('');
+    });
+    L.push('    }');
+    L.push('');
+    L.push('    post {');
+    L.push('        success {');
+    L.push("            echo 'BUILD SUCCESS'");
+    L.push('        }');
+    L.push('        failure {');
+    L.push("            echo 'BUILD FAILURE · 已触发自动回滚（若开启）'");
+    L.push('        }');
+    L.push('    }');
+    L.push('}');
+    return L.join('\n');
+  }
+
+  /* ---------------- CI/CD 列表 ---------------- */
+  function statusText(s) {
+    return { idle: '未构建', queue: '排队中', running: '构建中', success: '成功', failure: '失败', aborted: '已中止' }[s] || s;
+  }
+
+  function renderJobs() {
+    const fp = $('#filterProduct').value;
+    const fs = $('#filterStatus').value;
+    const q = $('#filterSearch').value.trim().toLowerCase();
+    const list = S.jobs.filter((j) => (!fp || j.product === fp) && (!fs || j.status === fs) && (!q || j.name.toLowerCase().indexOf(q) >= 0));
+
+    const running = S.jobs.filter((j) => j.status === 'running' || j.status === 'queue').length;
+    const succ = S.jobs.filter((j) => j.status === 'success').length;
+    const fail = S.jobs.filter((j) => j.status === 'failure').length;
+    const done = S.jobs.filter((j) => j.duration > 0);
+    const avg = done.length ? Math.round(done.reduce((a, b) => a + b.duration, 0) / done.length) : 0;
+    $('#kpiRunning').textContent = running;
+    $('#kpiSuccess').textContent = succ;
+    $('#kpiFail').textContent = fail;
+    $('#kpiAvg').textContent = avg ? durText(avg) : '—';
+    $('#tableHint').textContent = '共 ' + list.length + ' / ' + S.jobs.length + ' 条';
+    $('#cicdBanner').hidden = S.jenkins.configured;
+
+    const body = $('#jobBody');
+    if (!list.length) {
+      body.innerHTML = '<tr><td colspan="8"><div class="empty-row">没有匹配的流水线；可点右上角「新建流程」。</div></td></tr>';
+      return;
+    }
+    body.innerHTML = list.map((j) => (
+      '<tr data-id="' + j.id + '">' +
+        '<td><div class="job-name">' + esc(j.name) + '</div><div class="job-sub">' + (j.template === 'served' ? 'bemp-served · 8 阶段' : 'frontend · 6 阶段') + ' · ' + esc(j.branch || '') + '</div></td>' +
+        '<td>' + esc(j.product) + '</td>' +
+        '<td>' + esc(j.env) + '</td>' +
+        '<td>' + (j.buildNo ? '#' + j.buildNo : '—') + '</td>' +
+        '<td><span class="status" data-s="' + j.status + '"><span class="dot"></span><span>' + statusText(j.status) + '</span></span></td>' +
+        '<td>' + (j.duration ? durText(j.duration) : '—') + '</td>' +
+        '<td>' + esc(j.at) + '</td>' +
+        '<td><div class="ops"><button class="op" data-op="build">构建</button><button class="op" data-op="detail">详情</button><button class="op" data-op="edit">编辑</button><button class="op danger" data-op="del">删除</button></div></td>' +
+      '</tr>'
+    )).join('');
+  }
+
+  $('#filterProduct').addEventListener('change', renderJobs);
+  $('#filterStatus').addEventListener('change', renderJobs);
+  $('#filterSearch').addEventListener('input', renderJobs);
+  $('#btnNewPipeline').addEventListener('click', () => { switchView('report'); openWizard(); });
+  $('#btnBannerSettings').addEventListener('click', () => switchView('settings'));
+
+  $('#jobBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-op]');
+    if (!btn) return;
+    const id = btn.closest('tr').dataset.id;
+    const job = S.jobs.find((j) => j.id === id);
+    if (!job) return;
+    const op = btn.dataset.op;
+    if (op === 'build') startBuild(job);
+    if (op === 'detail') openDetail(job.id);
+    if (op === 'edit') editJob(job);
+    if (op === 'del') deleteJob(job);
+  });
+
+  function startBuild(job) {
+    if (job.status === 'running' || job.status === 'queue') { toast('该流水线已在构建中'); return; }
+    job.status = 'queue';
+    job.logs = [];
+    job.stageIdx = 0;
+    job.failStage = -1;
+    job.duration = 0;
+    renderJobs();
+    toast('已加入队列：' + job.name);
+    setTimeout(() => {
+      job.status = 'running';
+      job.buildNo += 1;
+      job.trigger = 'admin · 手动';
+      job.at = nowText();
+      job.startedAt = Date.now();
+      pushLog(job, '[Pipeline] Start of Pipeline');
+      pushLog(job, '[Pipeline] Running on ' + (S.jenkins.node || 'built-in') + ' in ' + jobDir(job), 'demo');
+      renderJobs();
+      if (S.detail.jobId === job.id) refreshDetail();
+      job._timer = setInterval(() => {
+        const stages = job.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
+        if (job.stageIdx < stages.length) {
+          pushLog(job, '[' + (job.stageIdx + 1) + '/' + stages.length + '] ' + stages[job.stageIdx] + ' ...');
+          job.stageIdx += 1;
+          pushLog(job, '[' + (job.stageIdx + 1) + '/' + stages.length + '] ' + stages[job.stageIdx - 1] + ' OK', 'ok');
+          renderJobs();
+          if (S.detail.jobId === job.id) refreshDetail();
+        } else {
+          clearInterval(job._timer);
+          job._timer = null;
+          job.status = 'success';
+          job.duration = Math.max(30, Math.round((Date.now() - job.startedAt) / 1000) + 96);
+          pushLog(job, 'Finished: SUCCESS', 'ok');
+          job.history.unshift({ no: job.buildNo, result: 'SUCCESS', duration: job.duration, at: job.at });
+          renderJobs();
+          if (S.detail.jobId === job.id) refreshDetail();
+          toast('构建成功：' + job.name + ' #' + job.buildNo);
+        }
+      }, 700);
+    }, 1200);
+  }
+
+  function jobDir(job) {
+    const p = PRODUCTS[job.product];
+    return (p && p.dir) || S.jenkins.workspace;
+  }
+
+  function pushLog(job, text, cls) {
+    if (!job.logs) job.logs = [];
+    job.logs.push({ t: text, cls: cls || '' });
+    if (S.detail.jobId === job.id) renderLog(job);
+  }
+
+  /* ---------------- 详情抽屉 ---------------- */
+  function openDetail(id) {
+    const job = S.jobs.find((j) => j.id === id);
+    if (!job) return;
+    S.detail.jobId = id;
+    S.detail.tab = 'log';
+    S.detail.follow = true;
+    ensureLog(job);
+    $('#dTitle').textContent = job.name;
+    $('#drawer').setAttribute('data-open', 'true');
+    refreshDetail();
+    $$('.dtab').forEach((t) => t.setAttribute('data-active', t.dataset.dtab === 'log' ? 'true' : 'false'));
+    $('#tabLog').hidden = false; $('#tabHist').hidden = true; $('#tabArt').hidden = true;
+  }
+
+  function closeDetail() {
+    S.detail.jobId = '';
+    $('#drawer').setAttribute('data-open', 'false');
+  }
+
+  function ensureLog(job) {
+    if (job.logs && job.logs.length) return;
+    const stages = job.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
+    job.logs = [{ t: '[Pipeline] Start of Pipeline', cls: '' }, { t: '[Pipeline] Running on ' + (S.jenkins.node || 'built-in') + ' in ' + jobDir(job), cls: 'demo' }];
+    stages.forEach((s, i) => {
+      if (i < job.stageIdx) job.logs.push({ t: '[' + (i + 1) + '/' + stages.length + '] ' + s + ' OK', cls: 'ok' });
+    });
+    if (job.status === 'failure') job.logs.push({ t: '[' + (job.failStage + 1) + '/' + stages.length + '] ' + stages[job.failStage] + ' FAILED', cls: 'err' });
+  }
+
+  function refreshDetail() {
+    const job = S.jobs.find((j) => j.id === S.detail.jobId);
+    if (!job) return;
+    $('#dTitle').textContent = job.name;
+    const st = $('#dStatus');
+    st.setAttribute('data-s', job.status);
+    st.lastElementChild.textContent = statusText(job.status);
+    $('#dMeta').innerHTML =
+      '<span>Job：' + esc(job.name) + '</span>' +
+      '<span>' + (job.buildNo ? '构建 #' + job.buildNo : '尚无构建') + '</span>' +
+      '<span>' + esc(job.product) + ' / ' + esc(job.env) + '</span>' +
+      '<span>' + esc(job.branch || '') + '</span>' +
+      '<span>触发：' + esc(job.trigger || 'admin · 手动') + '</span>' +
+      '<span>' + (job.duration ? durText(job.duration) : '—') + '</span>';
+    renderStageBar(job);
+    renderLog(job);
+    renderHist(job);
+    renderArt(job);
+    $('#logState').textContent = job.status === 'running' ? '实时跟随（每 ' + S.jenkins.poll + 's 轮询）' : job.status === 'success' ? '构建成功' : job.status === 'failure' ? '构建失败' : job.status === 'queue' ? '排队中' : '未构建';
+    $('#logState').style.color = job.status === 'success' ? 'var(--green)' : job.status === 'failure' ? 'var(--red)' : 'var(--muted)';
+  }
+
+  function renderStageBar(job) {
+    const stages = job.template === 'served' ? STAGES_SERVED : STAGES_FRONTEND;
+    const bar = $('#stageBar');
+    bar.style.gridTemplateColumns = 'repeat(' + stages.length + ',minmax(0,1fr))';
+    bar.innerHTML = stages.map((s, i) => {
+      let state = 'idle';
+      if (job.status === 'failure' && i === job.failStage) state = 'fail';
+      else if (i < job.stageIdx) state = 'done';
+      else if (i === job.stageIdx && job.status === 'running') state = 'running';
+      return '<div class="st-node" data-s="' + state + '"><div class="st-bar"></div><div class="st-name" title="' + esc(s) + '">' + esc(s) + '</div></div>';
+    }).join('');
+  }
+
+  function renderLog(job) {
+    const box = $('#logBox');
+    if (!job.logs || !job.logs.length) {
+      box.innerHTML = '<div style="padding:10px 12px;color:#94a3b8;">尚未构建 — 点右上角「构建」触发一次</div>';
+      return;
+    }
+    box.innerHTML = job.logs.map((l, i) => '<div class="log-line ' + (l.cls === 'demo' ? '' : l.cls) + '"><span class="ln">' + (i + 1) + '</span><span class="lt' + (l.cls === 'demo' ? ' dim' : '') + '">' + esc(l.t) + '</span></div>').join('');
+    if (S.detail.follow) box.scrollTop = box.scrollHeight;
+  }
+
+  function renderHist(job) {
+    const box = $('#tabHist');
+    if (!job.history || !job.history.length) { box.innerHTML = '<div class="empty-row">暂无构建历史</div>'; return; }
+    box.innerHTML = job.history.map((h) => (
+      '<div class="hist-row"><b>#' + h.no + '</b><span class="status" data-s="' + (h.result === 'SUCCESS' ? 'success' : h.result === 'FAILURE' ? 'failure' : 'running') + '"><span class="dot"></span><span>' + h.result + '</span></span><span class="grow"></span><span>' + durText(h.duration) + '</span><span style="color:var(--faint);">' + esc(h.at) + '</span></div>'
+    )).join('');
+  }
+
+  function renderArt(job) {
+    const box = $('#tabArt');
+    if (!job.buildNo) { box.innerHTML = '<div class="empty-row">首次构建后产出</div>'; return; }
+    box.innerHTML =
+      '<div class="art-row"><b>deploy-package.tar.gz</b><span class="grow"></span><span>32.4 MB</span><button class="op" data-demo="1">下载</button></div>' +
+      '<div class="art-row"><b>build.log</b><span class="grow"></span><span>184 KB</span><button class="op" data-demo="1">下载</button></div>' +
+      '<div class="art-row"><b>sonar-report.json</b><span class="grow"></span><span>12 KB</span><button class="op" data-demo="1">下载</button></div>';
+    $$('[data-demo]', box).forEach((b) => b.addEventListener('click', () => toast('演示：产物下载')));
+  }
+
+  $('#btnDrawerClose').addEventListener('click', closeDetail);
+  $$('.dtab').forEach((t) => t.addEventListener('click', () => {
+    S.detail.tab = t.dataset.dtab;
+    $$('.dtab').forEach((x) => x.setAttribute('data-active', x === t ? 'true' : 'false'));
+    $('#tabLog').hidden = S.detail.tab !== 'log';
+    $('#tabHist').hidden = S.detail.tab !== 'hist';
+    $('#tabArt').hidden = S.detail.tab !== 'art';
+  }));
+  $('#btnLogFollow').addEventListener('click', () => {
+    S.detail.follow = !S.detail.follow;
+    $('#btnLogFollow').textContent = S.detail.follow ? '暂停跟随' : '继续跟随';
+    if (S.detail.follow) { const box = $('#logBox'); box.scrollTop = box.scrollHeight; }
+  });
+  $('#btnLogCopy').addEventListener('click', () => toast('演示：已复制当前日志'));
+
+  function editJob(job) {
+    openModal('编辑 ' + job.name,
+      '<div class="field"><label>分支</label><input id="edBranch" value="' + esc(job.branch || '') + '"></div>' +
+      '<div class="field"><label>安装目录</label><input id="edDir" value="' + esc(jobDir(job)) + '"></div>' +
+      '<div class="ok-text">保存后：先取 /job/' + esc(job.name) + '/config.xml，改字段再 POST 回去；不重建 Job。</div>',
+      '保存并同步', () => {
+        job.branch = $('#edBranch').value.trim();
+        pushAudit('cicd.job.update', job.name);
+        closeModal();
+        renderJobs();
+        if (S.detail.jobId === job.id) refreshDetail();
+        toast('config.xml 已更新');
+      });
+  }
+
+  function deleteJob(job) {
+    openModal('删除 ' + job.name,
+      '<p>将从 Jenkins 删除该 Job（POST /job/' + esc(job.name) + '/doDelete），并移除其构建历史。</p>' +
+      '<p class="warn">正在运行的构建会先中止；该操作不可撤销。</p>',
+      '确认删除', () => {
+        if (job._timer) { clearInterval(job._timer); job._timer = null; }
+        S.jobs = S.jobs.filter((j) => j.id !== job.id);
+        if (S.detail.jobId === job.id) closeDetail();
+        closeModal();
+        renderJobs();
+        pushAudit('cicd.job.delete', job.name);
+        toast('已删除 ' + job.name);
+      });
+  }
+
+  /* ---------------- 初始化 ---------------- */
+  renderFnGrid();
+  renderSettings();
+  renderJobs();
+  switchView('report');
+})();
+</script>
+</body>
+</html>
