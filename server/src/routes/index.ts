@@ -56,6 +56,7 @@ import { dbAdminApi } from './dbadmin';
 import { mergeApi } from './merge'; // T01115：任务/通用需求/提示词 AI 合并
 import { memoriesApi } from './memories'; // T04151（PRD MEM-402）：长期记忆 REST 出口
 import { testApi } from './test'; // T06470（十一期 M1.1）：测试菜单模块 REST（地图/草稿/运行/报告）
+import { perfApi } from './perf'; // T06630（十一期 JMeter 性能卡）：/perf/env 环境探测（后续 run/SSE 同路由）
 import { planApi } from './plans';
 import { modelRoutingApi } from './modelRouting'; // T06311（REQ-038 / PRD §B9）：模型路由与成本预算
 import { savedViewsApi } from './savedViews'; // T06303（REQ-009 / PRD §B1）：保存视图 REST
@@ -4208,3 +4209,6 @@ api.use('/memories', memoriesApi);
 
 // ---------- T06470（十一期 M1.1）：测试菜单模块（地图/草稿/运行/报告，按 testType 隔离） ----------
 api.use('/test', testApi);
+
+// ---------- T06630（十一期 JMeter 性能卡）：/perf/* 环境探测与压测运行 ----------
+api.use(perfApi);
