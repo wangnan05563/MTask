@@ -42,6 +42,16 @@ export class JenkinsConfigError extends Error {
   }
 }
 
+/** 写操作门禁：configured && healthy 任一不满足时返回 409，禁止进入 Jenkins 调用（PRD §7.4/AC-04）。 */
+export class JenkinsNotReadyError extends Error {
+  readonly code = 'JENKINS_NOT_READY';
+  readonly hint = '配置未保存或健康检查未通过，请先在设置 → Jenkins 完成四项检测';
+  constructor() {
+    super('Jenkins 环境未就绪：请先在 设置 → Jenkins 保存配置并通过四项探针');
+    this.name = 'JenkinsNotReadyError';
+  }
+}
+
 export interface JenkinsSettingsRow {
   id: string;
   url: string;
@@ -279,6 +289,13 @@ export function getJenkinsConfigView(): JenkinsConfigView {
     healthCheckedAt: row.health_checked_at ?? '',
     updatedAt: row.updated_at,
   };
+}
+
+/** 写操作统一门禁：仅在 configured && healthy 时返回连接；否则抛 409 语义错误。 */
+export function assertJenkinsReady(): JenkinsConnection {
+  const view = getJenkinsConfigView();
+  if (!view.configured || !view.healthy) throw new JenkinsNotReadyError();
+  return getJenkinsConnection();
 }
 
 /** JenkinsClient 读取连接参数：Token 明文只在这里出现，任何日志都不得打印整个返回值。 */

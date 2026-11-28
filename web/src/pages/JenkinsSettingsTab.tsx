@@ -146,6 +146,8 @@ export function JenkinsSettingsTab() {
     setTesting(true);
     setError('');
     setNotice('');
+    // AC-05：点「重新探测」即视为旧健康结果作废；真实结果由本次探针返回覆盖。
+    setView((prev) => ({ ...prev, healthy: false }));
     setProbeNote('四项探针并行请求中…');
     // 四项探针在服务端并行执行；前端先把四行都置为 loading，再一次性回填真实结果。
     setProbes([
@@ -197,7 +199,13 @@ export function JenkinsSettingsTab() {
     }
   }
 
-  const status = statusOf(view);
+  // AC-05：任一连接字段出现未保存草稿时，健康状态立即失效；不用等用户点保存。
+  const formDirty = url !== view.url || username !== view.username || nodeLabel !== view.nodeLabel
+    || jobPrefix !== view.jobPrefix || workspaceRoot !== view.workspaceRoot
+    || defaultBranch !== view.defaultBranch || Number(timeoutSec) !== view.timeoutSec
+    || Number(pollSec) !== view.pollSec || Boolean(tokenDraft.trim());
+  const effectiveView = formDirty ? { ...view, healthy: false } : view;
+  const status = statusOf(effectiveView);
 
   return (
     <div data-t06676="jenkins-tab" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, alignItems: 'start' }}>
@@ -222,6 +230,11 @@ export function JenkinsSettingsTab() {
               <span aria-hidden="true">{view.healthy ? '●' : view.configured ? '◐' : '○'}</span>
               {status.label}
             </span>
+            {formDirty && (
+              <span data-t06678="dirty" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warn, #b45309)' }}>
+                字段已修改，健康状态已失效；保存后需重新探测
+              </span>
+            )}
           </div>
 
           <div>
