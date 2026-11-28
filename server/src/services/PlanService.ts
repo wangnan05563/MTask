@@ -1359,6 +1359,8 @@ export function finalizePrdParseResult(
   const reconciled = reconcilePrdRequirements(requirements, docText);
   requirements = reconciled.requirements;
   remapPrdPlanRefs(drafts, reconciled.remap);
+  // 2026-11-29：模型生成但未进入矩阵的 AC/REQ 引用必须同步剪掉，否则质量门阻断。
+  pruneUnmappedPrdPlanRefs(requirements, drafts);
   // 2026-11-19：模型自造的「需求追溯与覆盖核对」卡先移除，避免把 normal 总数撑过质量门；
   // 真正的未覆盖需求由 ensurePrdAcceptanceCoverage / ensurePrdRequirementCoverage 统一兜底。
   dropPrdCoveragePlans(drafts);
@@ -3261,6 +3263,50 @@ function remapPrdPlanRefs(drafts: PrdPlanDraft[], remap: Map<string, string>): v
     if (p.acceptanceRefs?.length) p.acceptanceRefs = [...new Set(p.acceptanceRefs.map((x) => remap.get(normalizedReqNoKey(x)) || x).filter(Boolean))];
     if (p.description) p.description = rewriteText(p.description);
   }
+}
+
+/**
+ * 2026-11-29 P0：计划引用必须落在最终需求矩阵。
+ *
+ * 模型可能先生成 AC-01…AC-06，但原文只有 NFR 表、没有 AC 编号；reconcilePrdRequirements
+ * 会把这类「原文没有的 AC」从矩阵中丢弃，却不会同步清理计划里的 acceptanceRefs/reqNos，
+ * 于是前端质量门和服务端导入门都报「计划引用了矩阵中不存在的需求编号」并阻断。
+ * 解析收口时按最终 reqKeys 清理；只处理真正丢失引用的计划，合法 AC 保持原样。
+ */
+function pruneUnmappedPrdPlanRefs(
+  requirements: PrdParsePart['requirements'],
+  drafts: PrdPlanDraft[],
+): number {
+  const reqKeys = new Set(
+    requirements.map((r) => normalizedReqNoKey(r.reqNo ?? '')).filter(Boolean),
+  );
+  if (reqKeys.size === 0) return 0;
+  let removed = 0;
+  for (const p of drafts) {
+    const before = prdPlanReqKeys(p);
+    const keep = (refs: string[] | undefined): string[] => {
+      if (!refs?.length) return [];
+      const kept: string[] = [];
+      for (const raw of refs) {
+        const key = normalizedReqNoKey(raw);
+        if (key && reqKeys.has(key)) kept.push(key);
+        else removed += 1;
+      }
+      return [...new Set(kept)];
+    };
+    p.reqNos = keep(p.reqNos);
+    const keptAc = keep(p.acceptanceRefs);
+    p.acceptanceRefs = keptAc.length > 0 ? keptAc : undefined;
+    const after = new Set(prdPlanReqKeys(p));
+    if (!before.some((key) => !after.has(key))) continue;
+    if (p.description) {
+      p.description = prunePrdPlanDescriptionRefs(p.description, reqKeys)
+        .replace(/\s*验收项[:：]\s*[。；;]\s*/g, '')
+        .trim();
+    }
+    if (p.deliverable) p.deliverable = prunePrdPlanDescriptionRefs(p.deliverable, reqKeys);
+  }
+  return removed;
 }
 
 /** 兼容旧调用：只保留 AC 子集，供验收覆盖兜底使用。 */
