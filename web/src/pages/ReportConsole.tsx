@@ -18,16 +18,9 @@ import { askConfirm } from '../ui/dialogs'; // T01042 建议：重置二次确�
 import { LOCAL_PROVIDER_LOGOS, inferProviderId } from '../ui/providerLogos';
 import { ContextCapacitySelect } from '../ui/ContextCapacitySelect';
 import { contextBadgeFor, contextProfileFor, selectedContextCapacity } from '../utils/modelContext';
+import { AI_CATEGORY_OPTIONS, type AiCapabilityKey } from './aiCapabilities'; // T06576：能力元数据单一来源
 
-const CATEGORIES = [
-  { key: 'summary', label: '周期要点汇总' },
-  { key: 'risk', label: '风险与阻塞分析' },
-  { key: 'suggestion', label: '改进建议与优先级' },
-  { key: 'lessons', label: '经验教训提炼' },
-  { key: 'generalize', label: '提炼通用需求' },
-  { key: 'clean', label: '数据清洗（去重合并）' },
-  { key: 'custom', label: '自定义提问…' },
-] as const;
+const CATEGORIES = AI_CATEGORY_OPTIONS;
 
 /** 周期 key → 中文名：与左侧报表周期（日报/周报/月报）一一对应，供预设提示词与选项文案引用 */
 const PERIOD_LABEL: Record<string, string> = { day: '日报', week: '周报', month: '月报' };
@@ -39,7 +32,7 @@ type ReportPeriod = 'day' | 'week' | 'month';
  * 分析类别预设提示词（改为按所选报表周期动态拼装，使分析内容与周期强关联）：
  * 结论以 {pl}(日报/周报/月报) 为落点，小结在提示词中标注所依据周期，避免「周报」「月报」互串。
  */
-function presetPrompt(key: (typeof CATEGORIES)[number]['key'], periodLabel = '周期'): string {
+function presetPrompt(key: AiCapabilityKey, periodLabel = '周期'): string {
   switch (key) {
     case 'summary': return `请根据当前任务信息，汇总本周期各项目的进展概况、完成情况与重点待办，输出为一则清晰的${periodLabel}要点（Markdown）。`;
     case 'risk': return `请基于当前任务信息（${periodLabel}），分析可能存在的风险、阻塞与积压问题，并按严重程度排序，给出简短说明（Markdown）。`;
@@ -61,7 +54,7 @@ interface AnalysisTask {
   readonly id: string;
   readonly title: string;
   readonly prompt: string;
-  readonly category: (typeof CATEGORIES)[number]['key'];
+  readonly category: AiCapabilityKey;
   /** 发起时捕获的周期：周期类预设据此让后端注入该周期的真实数据（自定义问答不附加以保持纯对话） */
   readonly period?: ReportPeriod;
   status: 'busy' | 'done' | 'error';
@@ -782,7 +775,7 @@ export function ReportConsole({
   readonly collapsed?: boolean;
 }) {
   // 分析选项与自定义问题改为会话级持久化（useSessionState）：切换页面返回保留输入选择
-  const [category, setCategory] = useSessionState<(typeof CATEGORIES)[number]['key']>('rptconsole.category', 'summary');
+  const [category, setCategory] = useSessionState<AiCapabilityKey>('rptconsole.category', 'summary');
   const [custom, setCustom] = useSessionState('rptconsole.custom', '');
   // 并行任务与聚焦 tab 为内存态：与参考实现的 in-memory 模型一致，避免大量分析结果写入 sessionStorage 触发配额告警
   const [tasks, setTasks] = useState<AnalysisTask[]>([]);
