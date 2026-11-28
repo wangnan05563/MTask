@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { getDb } from '../db/connection';
 import { probePerfEnv } from './PerfEnvService';
+import { perfErrorHint } from './PerfErrors';
 
 /**
  * T06643（PRD-JMeter性能测试卡片 §6.2 / §6.4 stage ②）：脚本自检。
@@ -31,11 +32,14 @@ export interface PerfJmxSelftestResult {
   unsupported: PerfJmxUnsupported[];
   code: string;
   message: string;
+  /** T06650：与错误码同源的可执行提示；通过时为空。 */
+  hint: string;
 }
 
 export interface PerfJmxSelftestError extends Error {
   code: string;
   status: number;
+  hint?: string;
 }
 
 function selftestError(status: number, code: string, message: string): PerfJmxSelftestError {
@@ -43,6 +47,7 @@ function selftestError(status: number, code: string, message: string): PerfJmxSe
   err.name = 'PerfJmxSelftestError';
   err.code = code;
   err.status = status;
+  err.hint = perfErrorHint(code);
   return err;
 }
 
@@ -142,11 +147,11 @@ export async function selftestPerfJmx(projectId: string, jmxPath: string): Promi
 
   const structureError = checkJmxStructure(content);
   if (structureError) {
-    return { ...base, ok: false, unsupported: [], code: 'PERF_JMX_INVALID', message: `JMX 结构预检失败：${structureError}` };
+    return { ...base, ok: false, unsupported: [], code: 'PERF_JMX_INVALID', message: `JMX 结构预检失败：${structureError}`, hint: perfErrorHint('PERF_JMX_INVALID') };
   }
   const unsupported = scanUnsupportedSamplers(content);
   if (unsupported.length) {
-    return { ...base, ok: false, unsupported, code: 'PERF_JMX_UNSUPPORTED', message: unsupportedMessage(unsupported) };
+    return { ...base, ok: false, unsupported, code: 'PERF_JMX_UNSUPPORTED', message: unsupportedMessage(unsupported), hint: perfErrorHint('PERF_JMX_UNSUPPORTED') };
   }
-  return { ...base, ok: true, unsupported: [], code: '', message: '脚本自检通过，可进入冒烟阶段' };
+  return { ...base, ok: true, unsupported: [], code: '', message: '脚本自检通过，可进入冒烟阶段', hint: '' };
 }

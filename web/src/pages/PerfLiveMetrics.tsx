@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity } from 'lucide-react';
 import { api, type PerfMetricFrame } from '../api/client';
+import { PerfErrorNotice, type PerfErrorLike } from './PerfErrorNotice';
 import { PILL } from '../ui/primitives';
 
 /**
@@ -144,6 +145,7 @@ export function PerfLiveMetrics({
 }) {
   const [streaming, setStreaming] = useState(false);
   const [disconnected, setDisconnected] = useState(false);
+  const [failure, setFailure] = useState<PerfErrorLike | null>(null);
   const [ownFrames, setOwnFrames] = useState<PerfLivePoint[]>([]);
   const frames = injectedFrames ?? ownFrames;
 
@@ -151,12 +153,23 @@ export function PerfLiveMetrics({
     if (injectedFrames || !runId) return;
     setOwnFrames([]);
     setDisconnected(false);
+    setFailure(null);
     setStreaming(true);
     const off = api.openPerfStream(runId, {
       onMetric: (frame) => setOwnFrames((prev) => appendLiveFrame(prev, frame)),
       onDone: () => setStreaming(false),
       onAborted: () => setStreaming(false),
-      onError: () => setStreaming(false),
+      onError: (payload) => {
+        setStreaming(false);
+        const p = (payload ?? {}) as { code?: unknown; message?: unknown; hint?: unknown; stage?: unknown };
+        setFailure({
+          code: String(p.code ?? 'PERF_RUN_FAILED'),
+          message: String(p.message ?? '压测失败'),
+          hint: typeof p.hint === 'string' ? p.hint : '',
+          stage: typeof p.stage === 'string' ? p.stage : '',
+          severity: 'error',
+        });
+      },
       onDisconnect: () => { setDisconnected(true); setStreaming(false); },
     });
     return off;
@@ -176,6 +189,8 @@ export function PerfLiveMetrics({
         </span>
         <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>5s 滑窗 · 前端保留最近 {LIVE_MAX_POINTS} 点（2 分钟）</span>
       </div>
+
+      {failure && <PerfErrorNotice error={failure} compact />}
 
       {!last ? (
         <div data-t06646="live-empty" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>

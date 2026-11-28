@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS perf_runs (
   avg_ms            REAL CHECK (avg_ms IS NULL OR avg_ms >= 0),
   tps_avg           REAL CHECK (tps_avg IS NULL OR tps_avg >= 0),
   gate_result       TEXT,
+  /** T06650：失败轮次的错误码/提示/阶段，供结果页与 SSE 同源展示；非失败轮次为 NULL。 */
+  error_code        TEXT,
+  error_message     TEXT,
+  error_hint        TEXT,
+  error_stage       TEXT,
   baseline_run_id   TEXT,
   comparable        INTEGER,
   report_path       TEXT,
@@ -93,4 +98,14 @@ CREATE INDEX IF NOT EXISTS idx_perf_ep_run ON perf_endpoints(run_id);
 
 export function ensurePerfSchema(): void {
   getDb().exec(PERF_SCHEMA_SQL);
+  // T06650：旧库 perf_runs 已存在时 CREATE IF NOT EXISTS 不会补列，按需 ALTER。
+  const columns = new Set((getDb().prepare(`PRAGMA table_info(perf_runs)`).all() as Array<{ name: string }>).map((c) => c.name));
+  for (const [name, type] of [
+    ['error_code', 'TEXT'],
+    ['error_message', 'TEXT'],
+    ['error_hint', 'TEXT'],
+    ['error_stage', 'TEXT'],
+  ] as const) {
+    if (!columns.has(name)) getDb().exec(`ALTER TABLE perf_runs ADD COLUMN ${name} ${type}`);
+  }
 }

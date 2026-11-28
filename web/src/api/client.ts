@@ -335,6 +335,7 @@ export interface PerfJmxSelftestResult {
   unsupported: Array<{ kind: string; name: string }>;
   code: string;
   message: string;
+  hint: string;
 }
 
 /** T06644：GET /perf/config 的只读默认值（卡片只展示，不提供编辑）。 */
@@ -392,6 +393,16 @@ export interface PerfReportEndpoint {
   codes: Record<string, number>;
 }
 
+export interface PerfFailureView {
+  code: string;
+  title: string;
+  message: string;
+  hint: string;
+  action: string;
+  stage: string;
+  severity: 'error' | 'warn';
+}
+
 export interface PerfRunResultView {
   run: {
     id: string; scenario: string; mode: string; targetBaseUrl: string; jmxPath: string; jmxSha256: string;
@@ -400,6 +411,7 @@ export interface PerfRunResultView {
     reportPath: string | null; samplePath: string | null; baselineRunId: string | null; comparable: boolean | null;
     gateResult: string;
   };
+  failure: PerfFailureView | null;
   gate: PerfGateResult;
   overview: {
     samples: number; errRateAssertPct: number; errRateHttpPct: number; errRateDefectPct: number; rateLimitPct: number;
@@ -421,6 +433,7 @@ export interface PerfRunResultView {
     mode: string; modeLabel: string; jmxSha256: string; configHash: string;
     samplePath: string | null; reportPath: string | null; reportRelativePath: string | null;
     diskWarning: string; baselineNote: string;
+    downloadAllowed: boolean; downloadBlockedReason: string;
   };
 }
 

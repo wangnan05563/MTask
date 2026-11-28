@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/connection';
 import { emitPerfEvent } from './PerfRunStreamService';
 import { startPerfMetricStream, stopPerfMetricStream } from './PerfMetricStreamService';
+import { perfErrorHint } from './PerfErrors';
 import type { PerfRunStatus } from './PerfRunService';
 
 /**
@@ -54,9 +55,11 @@ export interface PerfStageContext {
 export type PerfStageExecutor = (ctx: PerfStageContext) => Promise<PerfStageOutcome | void> | PerfStageOutcome | void;
 
 export class PerfStageFailure extends Error {
-  constructor(readonly code: string, message: string, readonly detail = '') {
+  readonly hint: string;
+  constructor(readonly code: string, message: string, readonly detail = '', hint = '') {
     super(message);
     this.name = 'PerfStageFailure';
+    this.hint = hint || perfErrorHint(code);
   }
 }
 
@@ -118,6 +121,8 @@ export interface PerfFinalizeInput {
   gateResult?: 'pass' | 'fail' | 'skip' | null;
   errorCode?: string;
   errorMessage?: string;
+  errorHint?: string;
+  errorStage?: string;
   detail?: string;
 }
 
@@ -125,12 +130,25 @@ export function finalizePerfRun(runId: string, input: PerfFinalizeInput): PerfRu
   const run = getPerfStageRun(runId);
   if (!run) throw new PerfStageFailure('PERF_404_RUN', '压测运行不存在');
   const now = new Date().toISOString();
-  getDb().prepare(`UPDATE perf_runs SET status = ?, gate_result = ?, finished_at = ? WHERE id = ?`)
-    .run(input.status, input.gateResult ?? run.gate_result, now, runId);
+  const failed = input.status === 'failed';
+  getDb().prepare(`UPDATE perf_runs SET status = ?, gate_result = ?, finished_at = ?,
+    error_code = ?, error_message = ?, error_hint = ?, error_stage = ? WHERE id = ?`)
+    .run(input.status, input.gateResult ?? run.gate_result, now,
+      failed ? (input.errorCode ?? 'PERF_RUN_FAILED') : null,
+      failed ? (input.errorMessage ?? input.detail ?? '压测失败') : null,
+      failed ? (input.errorHint ?? perfErrorHint(input.errorCode)) : null,
+      failed ? (input.errorStage ?? run.stage) : null,
+      runId);
   stopPerfMetricStream(runId);
   const base = { feature: 'perf', runId, status: input.status, gateResult: input.gateResult ?? null, finishedAt: now, detail: input.detail ?? '' };
   if (input.status === 'aborted') emitPerfEvent(runId, 'perf.aborted', base);
-  else if (input.status === 'failed') emitPerfEvent(runId, 'perf.error', { ...base, code: input.errorCode ?? 'PERF_RUN_FAILED', message: input.errorMessage ?? input.detail ?? '压测失败' });
+  else if (failed) emitPerfEvent(runId, 'perf.error', {
+    ...base,
+    code: input.errorCode ?? 'PERF_RUN_FAILED',
+    message: input.errorMessage ?? input.detail ?? '压测失败',
+    hint: input.errorHint ?? perfErrorHint(input.errorCode),
+    stage: input.errorStage ?? run.stage,
+  });
   else emitPerfEvent(runId, 'perf.done', base);
   return input.status;
 }
@@ -162,7 +180,10 @@ export async function runPerfStageMachine(runId: string, executor: PerfStageExec
       }
       const failure = e instanceof PerfStageFailure ? e : new PerfStageFailure('PERF_STAGE_FAILED', e instanceof Error ? e.message : String(e), '');
       leavePerfStage(runId, stage.key, 'failed', failure.detail || failure.message, Date.now() - started);
-      return finalizePerfRun(runId, { status: 'failed', errorCode: failure.code, errorMessage: failure.message, detail: failure.detail });
+      return finalizePerfRun(runId, {
+        status: 'failed', errorCode: failure.code, errorMessage: failure.message,
+        errorHint: failure.hint, errorStage: stage.key, detail: failure.detail,
+      });
     }
   }
   return finalizePerfRun(runId, { status: gateResult === 'fail' ? 'blocked' : 'passed', gateResult });

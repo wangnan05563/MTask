@@ -8,6 +8,7 @@ import { perfRunHeader, perfRunReplay, subscribePerfRun } from '../services/Perf
 import { startSseKeepalive } from './sseKeepalive';
 import { buildResultView, exportPerfReport, PerfReportError, type PerfReportFormat } from '../services/PerfReportService';
 import { listPerfRuns, PerfHistoryError } from '../services/PerfHistoryService';
+import { perfErrorHint } from '../services/PerfErrors';
 
 /**
  * T06630（PRD-JMeter性能测试卡片 §7.2）：/perf/env 环境探测。
@@ -56,7 +57,8 @@ perfApi.post('/perf/jmx/selftest', async (req, res) => {
     res.json(await selftestPerfJmx(projectId, jmxPath));
   } catch (e) {
     const err = e as PerfJmxSelftestError;
-    res.status(err.status ?? 500).json({ error: err.message, code: err.code ?? 'PERF_JMX_SELFTEST_FAILED' });
+    const code = err.code ?? 'PERF_JMX_SELFTEST_FAILED';
+    res.status(err.status ?? 500).json({ error: err.message, code, hint: err.hint ?? perfErrorHint(code) });
   }
 });
 
@@ -160,7 +162,7 @@ perfApi.post('/perf/run', async (req, res) => {
     res.status(201).json({ runId: row.id, run: row });
   } catch (e) {
     if (e instanceof PerfRunError) {
-      res.status(e.status).json({ error: e.message, code: e.code, ...(e.hint ? { hint: e.hint } : {}) });
+      res.status(e.status).json({ error: e.message, code: e.code, hint: e.hint ?? perfErrorHint(e.code) });
       return;
     }
     res.status(500).json({ error: e instanceof Error ? e.message : String(e), code: 'PERF_RUN_FAILED' });

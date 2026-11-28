@@ -217,10 +217,10 @@ export function JmeterPerfPanel({
       setSelftest({ running: false, result, error: '' });
       if (result.ok) setRunHint('脚本自检通过；实际发起运行将在后续步骤接入');
     } catch (e) {
-      const body = (e as { body?: { code?: string; error?: string } }).body;
+      const body = (e as { body?: { code?: string; error?: string; hint?: string } }).body;
       setSelftest({
         running: false, result: null,
-        error: `${body?.code ? `[${body.code}] ` : ''}${body?.error ?? (e instanceof Error ? e.message : String(e))}`,
+        error: `${body?.code ? `[${body.code}] ` : ''}${body?.error ?? (e instanceof Error ? e.message : String(e))}${body?.hint ? ` · 可执行提示：${body.hint}` : ''}`,
       });
     }
   }
@@ -267,8 +267,8 @@ export function JmeterPerfPanel({
       setAuditMessage(`已写审计（${selectedFile.path}，沙箱关闭的写场景），继续阶段②自检`);
       await runSelftest();
     } catch (e) {
-      const body = (e as { body?: { code?: string; error?: string } }).body;
-      setAuditMessage(`审计/校验失败，未发起：${body?.code ? `[${body.code}] ` : ''}${body?.error ?? (e instanceof Error ? e.message : String(e))}`);
+      const body = (e as { body?: { code?: string; error?: string; hint?: string } }).body;
+      setAuditMessage(`审计/校验失败，未发起：${body?.code ? `[${body.code}] ` : ''}${body?.error ?? (e instanceof Error ? e.message : String(e))}${body?.hint ? ` · 可执行提示：${body.hint}` : ''}`);
     } finally {
       setAuditBusy(false);
     }
@@ -477,6 +477,7 @@ export function JmeterPerfPanel({
               : <>
                   阶段②脚本自检失败{selftest.result?.code || selftest.error ? `（${selftest.result?.code || selftest.error}）` : ''}：{selftest.result?.message ?? selftest.error}
                   {selftest.result?.unsupported?.length ? `；点名：${selftest.result.unsupported.map((x) => `${x.kind}「${x.name}」`).join('、')}` : ''}
+                  {selftest.result?.hint ? <span data-t06650="selftest-hint" style={{ display: 'block', marginTop: 2 }}>可执行提示：{selftest.result.hint}</span> : null}
                   <span style={{ display: 'block', marginTop: 2 }}>未进入冒烟阶段。</span>
                 </>}
           </div>

@@ -5,6 +5,7 @@ import { desktopApi } from '../ui/desktop';
 import { saveBlob } from '../utils/download';
 import { PILL } from '../ui/primitives';
 import { PerfGateBanner } from './PerfGateBanner';
+import { PerfErrorNotice } from './PerfErrorNotice';
 
 /**
  * T06647（PRD §6.6 FR-6.1~6.6 / AC-23）：结果四块 + 门禁 + 分组折叠 + 资源峰值 + 基线 + 报告导出。
@@ -135,16 +136,25 @@ export function PerfResultPanel({ runId, initialView = null }: { readonly runId:
         <span style={{ ...PILL, fontSize: 'var(--fs-xs)' }}>{view.run.status} · {view.run.threads}T · {view.run.durationSec}s</span>
         <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{view.run.scenario} · {view.conclusion.modeLabel}</span>
         <span style={{ flex: 1 }} />
-        <button type="button" onClick={() => void exportReport('md')} disabled={busy}
-          style={{ ...PILL, cursor: busy ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <Download size={12} /> 导出 MD
-        </button>
-        <button type="button" onClick={() => void exportReport('csv')} disabled={busy} style={{ ...PILL, cursor: busy ? 'wait' : 'pointer' }}>导出 CSV</button>
-        <button type="button" onClick={() => void exportReport('json')} disabled={busy} style={{ ...PILL, cursor: busy ? 'wait' : 'pointer' }}>导出 JSON</button>
+        {view.conclusion.downloadAllowed ? (
+          <>
+            <button type="button" onClick={() => void exportReport('md')} disabled={busy}
+              style={{ ...PILL, cursor: busy ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <Download size={12} /> 导出 MD
+            </button>
+            <button type="button" onClick={() => void exportReport('csv')} disabled={busy} style={{ ...PILL, cursor: busy ? 'wait' : 'pointer' }}>导出 CSV</button>
+            <button type="button" onClick={() => void exportReport('json')} disabled={busy} style={{ ...PILL, cursor: busy ? 'wait' : 'pointer' }}>导出 JSON</button>
+          </>
+        ) : (
+          <span data-t06650="download-blocked" style={{ fontSize: 'var(--fs-xs)', color: '#991b1b', border: '1px solid #fca5a5', borderRadius: 5, padding: '1px 5px' }}>
+            本轮失败/中止，不提供报告下载
+          </span>
+        )}
         <button type="button" onClick={load} title="重新读取结果" style={{ ...PILL, cursor: 'pointer' }}><RefreshCw size={12} /></button>
       </div>
       {flash && <div data-t06647="export-flash" role="status" style={{ marginTop: 5, fontSize: 'var(--fs-xs)', color: flash.includes('失败') ? '#991b1b' : '#166534' }}>{flash}</div>}
 
+      {view.failure && <PerfErrorNotice error={view.failure} />}
       <PerfGateBanner result={view.gate} />
       <OverviewGrid view={view} />
 
@@ -226,6 +236,7 @@ export function PerfResultPanel({ runId, initialView = null }: { readonly runId:
         <div>模式：{view.conclusion.mode}（{view.conclusion.modeLabel}） · 脚本 sha：{view.conclusion.jmxSha256.slice(0, 12)} · 配置 hash：{view.conclusion.configHash}</div>
         <div>样本文件：<code>{view.conclusion.samplePath ?? '—'}</code></div>
         <div data-t06647="report-path">报告路径：<code>{view.conclusion.reportRelativePath ?? '尚未导出（点上方导出生成）'}</code></div>
+        {!view.conclusion.downloadAllowed && <div data-t06650="download-blocked-reason" style={{ color: '#991b1b' }}>不下载报告：{view.conclusion.downloadBlockedReason}</div>}
         <div>基线可比性：{view.conclusion.baselineNote}</div>
         {view.conclusion.diskWarning && <div style={{ color: '#92400e' }}>{view.conclusion.diskWarning}</div>}
         <button type="button" aria-label="打开目录" disabled={!revealPath || !view.conclusion.reportPath}

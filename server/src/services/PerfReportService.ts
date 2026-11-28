@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { getDb } from '../db/connection';
 import { evaluatePerfGate, type PerfGateResult } from './PerfGateService';
+import { perfErrorHint, perfErrorSpec } from './PerfErrors';
 import { readPerfConfig } from './PerfConfigService';
 
 /**
@@ -107,6 +108,16 @@ export interface PerfBaselineView {
   rows: PerfBaselineRow[];
 }
 
+export interface PerfFailureView {
+  code: string;
+  title: string;
+  message: string;
+  hint: string;
+  action: string;
+  stage: string;
+  severity: 'error' | 'warn';
+}
+
 export interface PerfConclusionView {
   mode: string;
   modeLabel: string;
@@ -118,10 +129,15 @@ export interface PerfConclusionView {
   reportRelativePath: string | null;
   diskWarning: string;
   baselineNote: string;
+  /** T06650 / AC-06：失败/中止轮次不提供下载，避免把污染数据当结论。 */
+  downloadAllowed: boolean;
+  downloadBlockedReason: string;
 }
 
 export interface PerfRunResultView {
   run: PerfRunOverview;
+  /** T06650：失败轮次的错误码 + 可执行提示；非失败轮次为 null。 */
+  failure: PerfFailureView | null;
   gate: PerfGateResult;
   overview: {
     samples: number;
@@ -160,6 +176,8 @@ interface RunRow {
   err_rate_assert: number | null; err_rate_http: number | null; err_rate_defect: number | null;
   rate_limit_hits: number | null; p50_ms: number | null; p95_ms: number | null; p99_ms: number | null;
   avg_ms: number | null; tps_avg: number | null; gate_result: string | null; baseline_run_id: string | null;
+  /** T06650：失败信息列（旧库由 ensurePerfSchema 自动补）。 */
+  error_code: string | null; error_message: string | null; error_hint: string | null; error_stage: string | null;
   gate_err_pct: number | null; gate_p95_ms: number | null;
   comparable: number | null; report_path: string | null; sample_path: string | null; resource_csv: string | null;
   config_snapshot: string; created_at: string;
@@ -315,6 +333,21 @@ function displayReportPath(projectId: string, stored: string | null): { absolute
   return { absolute: stored, relativePath: stored.replace(/\\/g, '/') };
 }
 
+function failureOf(run: RunRow): PerfFailureView | null {
+  if (run.status !== 'failed') return null;
+  const code = String(run.error_code ?? '').trim() || 'PERF_RUN_FAILED';
+  const spec = perfErrorSpec(code);
+  return {
+    code,
+    title: spec.title,
+    message: String(run.error_message ?? '').trim() || '压测失败',
+    hint: String(run.error_hint ?? '').trim() || perfErrorHint(code),
+    action: spec.action ?? '查看阶段日志',
+    stage: String(run.error_stage ?? run.stage ?? '').trim(),
+    severity: spec.severity,
+  };
+}
+
 export function buildResultView(runId: string): PerfRunResultView {
   const db = getDb();
   const run = db.prepare(`SELECT * FROM perf_runs WHERE id = ? AND deleted_at IS NULL`).get(runId) as RunRow | undefined;
@@ -368,6 +401,13 @@ export function buildResultView(runId: string): PerfRunResultView {
 
   const configHash = createHash('sha256').update(run.config_snapshot ?? '{}').digest('hex').slice(0, 12);
   const reportLocation = displayReportPath(run.project_id, run.report_path ?? null);
+  const failure = failureOf(run);
+  const downloadAllowed = !['failed', 'aborted'].includes(run.status);
+  const downloadBlockedReason = downloadAllowed
+    ? ''
+    : failure
+      ? `${failure.code}：${failure.message}`
+      : '本轮已中止，未产出可复核的完整结论；不提供报告下载。';
   const conclusion: PerfConclusionView = {
     mode: run.mode,
     modeLabel: run.mode === 'python_replay' ? '回放（非原生）' : '原生 JMeter',
@@ -378,6 +418,8 @@ export function buildResultView(runId: string): PerfRunResultView {
     reportRelativePath: reportLocation.relativePath,
     diskWarning: run.sample_path && !existsSync(run.sample_path) ? '样本文件已不在（可能被清理），报告为落库聚合结果' : '',
     baselineNote: baseline?.note ?? '未启用基线对比',
+    downloadAllowed,
+    downloadBlockedReason,
   };
 
   return {
@@ -396,6 +438,7 @@ export function buildResultView(runId: string): PerfRunResultView {
       baselineRunId: run.baseline_run_id, comparable: run.comparable === null ? null : Boolean(run.comparable),
       reportPath: reportLocation.absolute, samplePath: run.sample_path, resourceCsv: run.resource_csv, createdAt: run.created_at,
     },
+    failure,
     gate,
     overview: {
       samples: Number(run.samples ?? 0),
@@ -533,6 +576,9 @@ export interface PerfReportExport {
  /** FR-6.6：落项目 workspace/output/results；未绑定 workspace 落数据目录，避免写穿到用户目录。 */
 export function exportPerfReport(runId: string, format: PerfReportFormat): PerfReportExport {
   const view = buildResultView(runId);
+  if (!view.conclusion.downloadAllowed) {
+    throw new PerfReportError(409, 'PERF_409_NO_REPORT', view.conclusion.downloadBlockedReason || '本轮失败，不提供报告下载', perfErrorHint('PERF_409_NO_REPORT'));
+  }
   const workspace = projectWorkspace(view.run.projectId);
   const base = workspace || process.env.MTask_DATA_DIR || process.cwd();
   const outputDir = join(base, 'output', 'results');
