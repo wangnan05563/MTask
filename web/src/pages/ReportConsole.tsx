@@ -546,6 +546,7 @@ function ConsoleTabButton({ onClick, title, ariaLabel, active, maxWidth, icon, l
 }) {
   return (
     <button
+      className="console-tab-btn"
       onClick={onClick}
       title={title}
       aria-label={ariaLabel}
@@ -1890,6 +1891,7 @@ export function ReportConsole({
           {/* 切换 tab 与关闭拆成两个并列原生 button：避免 button 嵌套 button 的非法 DOM，也满足可访问性要求 */}
           <button
             type="button"
+            className="console-tab-btn"
             onClick={() => setActiveId(t.id)}
             aria-label={`${t.title} tab`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'transparent', border: 'none', color: 'inherit', fontSize: 'var(--fs-xs)', cursor: 'pointer', padding: 0, maxWidth: 110 }}

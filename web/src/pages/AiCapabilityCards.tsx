@@ -78,7 +78,7 @@ function CapabilityCard({
       data-active={active ? 'true' : 'false'}
       disabled={disabled}
       title={`${capability.label} — ${capability.subtitle}${scopeHint}`}
-      aria-label={`${capability.label}：${capability.subtitle}；${stateText}`}
+      aria-label={`${capability.label}：${capability.subtitle}`}
       onClick={() => onRun(capability.key)}
     >
       <span className="ai-cap-icon" data-group={capability.group} aria-hidden="true">
