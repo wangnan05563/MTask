@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Eye, Save, Workflow } from 'lucide-react';
+import { Eye, RefreshCw, Save, Workflow } from 'lucide-react';
 import { api } from '../api/client';
 import { SettingsHelpIcon } from '../ui/settingsHelp';
 
@@ -66,6 +66,37 @@ function statusOf(view: JenkinsConfigView): { label: string; color: string; bg: 
   return { label: '未配置', color: 'var(--text-muted)', bg: 'var(--surface-2, rgba(100,116,139,.08))' };
 }
 
+interface ProbeRow {
+  key: string;
+  label: string;
+  ok: boolean;
+  value: string;
+  hint: string;
+}
+
+interface ProbeResponse {
+  probes: ProbeRow[];
+  allOk: boolean;
+  passed: number;
+  probeHash: string;
+  configured: boolean;
+  healthy: boolean;
+}
+
+function ProbeLine({ probe }: { readonly probe: ProbeRow }) {
+  return (
+    <div style={{ display: 'flex', gap: 7, alignItems: 'flex-start', fontSize: 'var(--fs-xs)', lineHeight: 1.55 }}>
+      <span aria-hidden="true" style={{ color: probe.ok ? 'var(--success, #15803d)' : 'var(--danger, #b91c1c)', flex: '0 0 auto' }}>
+        {probe.ok ? '●' : '×'}
+      </span>
+      <div style={{ minWidth: 0 }}>
+        <div><span style={{ fontWeight: 600 }}>{probe.label}</span> — {probe.value}</div>
+        {probe.hint && <div style={{ color: 'var(--text-muted)' }}>{probe.hint}</div>}
+      </div>
+    </div>
+  );
+}
+
 export function JenkinsSettingsTab() {
   const [view, setView] = useState<JenkinsConfigView>(EMPTY_VIEW);
   const [url, setUrl] = useState('');
@@ -77,6 +108,9 @@ export function JenkinsSettingsTab() {
   const [defaultBranch, setDefaultBranch] = useState('main');
   const [timeoutSec, setTimeoutSec] = useState(600);
   const [pollSec, setPollSec] = useState(5);
+  const [probes, setProbes] = useState<ProbeRow[]>([]);
+  const [testing, setTesting] = useState(false);
+  const [probeNote, setProbeNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -107,6 +141,37 @@ export function JenkinsSettingsTab() {
   }
 
   useEffect(() => { void load(); }, []);
+
+  async function test() {
+    setTesting(true);
+    setError('');
+    setNotice('');
+    setProbeNote('四项探针并行请求中…');
+    // 四项探针在服务端并行执行；前端先把四行都置为 loading，再一次性回填真实结果。
+    setProbes([
+      { key: 'version', label: '服务器版本', ok: false, value: '检测中…', hint: '' },
+      { key: 'auth', label: '认证与权限', ok: false, value: '检测中…', hint: '' },
+      { key: 'node', label: '节点可用', ok: false, value: '检测中…', hint: '' },
+      { key: 'csrf', label: 'CSRF', ok: false, value: '检测中…', hint: '' },
+    ]);
+    try {
+      const body: Record<string, unknown> = {
+        url, username, nodeLabel, jobPrefix, workspaceRoot, defaultBranch,
+        timeoutSec: Number(timeoutSec), pollSec: Number(pollSec),
+      };
+      if (tokenDraft.trim()) body.token = tokenDraft.trim();
+      const r = await api.post<ProbeResponse>('/settings/jenkins/test', body);
+      setProbes(r.probes);
+      setProbeNote(r.allOk ? `4/4 通过；保存后即为「Jenkins 已连接」` : `${r.passed}/4 通过；可保存，但创建/构建仍被禁用`);
+      setView((prev) => ({ ...prev, configured: r.configured, healthy: r.healthy, probeHash: r.probeHash }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setProbeNote('检测失败');
+      setProbes([]);
+    } finally {
+      setTesting(false);
+    }
+  }
 
   async function save() {
     setBusy(true);
@@ -239,12 +304,34 @@ export function JenkinsSettingsTab() {
               <Save size={14} aria-hidden="true" />
               {busy ? '保存中…' : '保存配置'}
             </button>
+            <button type="button" data-t06677="test" style={BTN} onClick={() => void test()} disabled={testing}>
+              <RefreshCw size={14} aria-hidden="true" style={{ animation: testing ? 'spin 1s linear infinite' : undefined }} />
+              {testing ? '检测中…' : probes.length ? '重新探测' : '连接测试（四项）'}
+            </button>
             {notice && <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--success, #15803d)' }}>{notice}</span>}
             {error && <span role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger, #b91c1c)' }}>{error}</span>}
           </div>
         </section>
 
         <aside style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+          <section data-t06677="probes" aria-live="polite" aria-busy={testing}
+            style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <span style={{ fontSize: 'var(--fs-s)', fontWeight: 600 }}>自动检测</span>
+              <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: probeNote.startsWith('4/4') ? 'var(--success, #15803d)' : 'var(--text-muted)' }}>
+                {probeNote}
+              </span>
+            </div>
+            {probes.length === 0 ? (
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.7 }}>
+                点「连接测试（四项）」用当前草稿值检测；未保存也能测。四项并行，单项超时 5 秒。
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {probes.map((p) => <ProbeLine key={p.key} probe={p} />)}
+              </div>
+            )}
+          </section>
           <section style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
             <div style={{ fontSize: 'var(--fs-s)', fontWeight: 600, marginBottom: 8 }}>配置口径</div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-xs)', lineHeight: 1.7, color: 'var(--text-muted)' }}>

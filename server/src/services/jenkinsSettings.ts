@@ -18,6 +18,9 @@ const DEFAULT_JOB_PREFIX = 'MTask-';
 const DEFAULT_BRANCH = 'main';
 const DEFAULT_TIMEOUT_SEC = 600;
 const DEFAULT_POLL_SEC = 5;
+/** 探针通过缓存：保存时同指纹可复用通过结果（AC-03）；10 分钟内有效，字段变化指纹即失效。 */
+const PROBE_PASS_TTL_MS = 10 * 60_000;
+const probePassCache = new Map<string, number>();
 
 export type JenkinsConfigErrorKind =
   | 'bad-url'
@@ -219,6 +222,35 @@ export function computeProbeHash(input: {
   return createHash('sha256').update(JSON.stringify({ ...input, token: tokenDigest })).digest('hex');
 }
 
+/** 当前已保存配置的指纹；Token 解密失败时用空串参与，绝不把密文当明文。 */
+function currentProbeHash(row: JenkinsSettingsRow): string {
+  const token = tokenPlain(row);
+  return computeProbeHash({
+    url: row.url, username: row.username, token: token.plain, nodeLabel: row.node_label,
+    jobPrefix: row.job_prefix, workspaceRoot: row.workspace_root,
+    defaultBranch: row.default_branch, timeoutSec: row.timeout_sec, pollSec: row.poll_sec,
+  });
+}
+
+function markProbePass(hash: string): void {
+  probePassCache.set(hash, Date.now());
+  // 只保留最近 100 个指纹，避免长进程无限增长。
+  if (probePassCache.size > 100) {
+    const oldest = [...probePassCache.entries()].sort((a, b) => a[1] - b[1])[0];
+    if (oldest) probePassCache.delete(oldest[0]);
+  }
+}
+
+function hasFreshProbePass(hash: string): boolean {
+  const at = probePassCache.get(hash);
+  if (!at) return false;
+  if (Date.now() - at > PROBE_PASS_TTL_MS) {
+    probePassCache.delete(hash);
+    return false;
+  }
+  return true;
+}
+
 function requiredConfigured(row: JenkinsSettingsRow): boolean {
   const token = tokenPlain(row);
   return Boolean(row.url && row.username && token.plain && row.workspace_root && row.node_label);
@@ -227,6 +259,7 @@ function requiredConfigured(row: JenkinsSettingsRow): boolean {
 export function getJenkinsConfigView(): JenkinsConfigView {
   const row = readRow();
   const token = tokenPlain(row);
+  const currentHash = currentProbeHash(row);
   return {
     url: row.url,
     username: row.username,
@@ -240,7 +273,8 @@ export function getJenkinsConfigView(): JenkinsConfigView {
     timeoutSec: row.timeout_sec,
     pollSec: row.poll_sec,
     configured: row.configured === 1,
-    healthy: row.healthy === 1,
+    // 健康必须同时满足「已探测通过」与「当前指纹仍是那次通过的指纹」；任何字段变化都会失配。
+    healthy: row.healthy === 1 && row.probe_hash === currentHash && token.decryptable,
     probeHash: row.probe_hash,
     healthCheckedAt: row.health_checked_at ?? '',
     updatedAt: row.updated_at,
@@ -368,17 +402,19 @@ export function saveJenkinsConfig(input: SaveJenkinsConfigInput): JenkinsConfigV
     default_branch: nextBranch, timeout_sec: nextTimeout, poll_sec: nextPoll,
   };
   nextRow.configured = requiredConfigured(nextRow) ? 1 : 0;
-  if (changed.length > 0) {
-    // AC-04/AC-05：已保存未检测不能冒充已连接；探针通过前 healthy 一律 false。
-    nextRow.healthy = 0;
-    nextRow.probe_hash = '';
-    nextRow.health_checked_at = null;
-  } else if (row.configured === 1 && nextRow.configured === 0) {
-    // 清空任一必填字段后也不应继续宣称健康。
-    nextRow.healthy = 0;
-    nextRow.probe_hash = '';
-    nextRow.health_checked_at = null;
-  }
+  const tokenForHash = tokenPlain(nextRow).plain;
+  const nextHash = computeProbeHash({
+    url: nextRow.url, username: nextRow.username, token: tokenForHash, nodeLabel: nextRow.node_label,
+    jobPrefix: nextRow.job_prefix, workspaceRoot: nextRow.workspace_root,
+    defaultBranch: nextRow.default_branch, timeoutSec: nextRow.timeout_sec, pollSec: nextRow.poll_sec,
+  });
+  // AC-03：探针 4/4 通过后保存同一份草稿，healthy 立即为 true；AC-05：字段变化后新指纹不在
+  // 通过缓存，healthy 立即为 false。已在库中且指纹一致的旧健康状态也保留，避免「再点保存」误降级。
+  const probePassed = nextRow.configured === 1
+    && (hasFreshProbePass(nextHash) || (row.healthy === 1 && row.probe_hash === nextHash && tokenPlain(nextRow).decryptable));
+  nextRow.healthy = probePassed ? 1 : 0;
+  nextRow.probe_hash = probePassed ? nextHash : '';
+  nextRow.health_checked_at = probePassed ? (row.health_checked_at ?? nowIso()) : null;
 
   const saved = writeRow(nextRow);
   recordJenkinsAudit('settings.jenkins.save', 'jenkins', {
@@ -393,11 +429,12 @@ export function saveJenkinsConfig(input: SaveJenkinsConfigInput): JenkinsConfigV
 /** 探针通过后把 four-probe 结果落到 settings；probeHash 由调用方按当前草稿/已存配置计算传入。 */
 export function markJenkinsProbeResult(probeHash: string, healthy: boolean): JenkinsConfigView {
   const row = readRow();
+  if (healthy) markProbePass(probeHash);
   const next = writeRow({
     ...row,
     configured: requiredConfigured(row) ? 1 : 0,
     healthy: healthy && requiredConfigured(row) ? 1 : 0,
-    probe_hash: probeHash,
+    probe_hash: healthy && requiredConfigured(row) ? probeHash : '',
     health_checked_at: nowIso(),
   });
   recordJenkinsAudit(healthy ? 'settings.jenkins.probe.ok' : 'settings.jenkins.probe.failed', 'jenkins', {
@@ -477,6 +514,169 @@ export function listJenkinsAudit(limit = 20): JenkinsAuditRow[] {
 /** 探针单请求超时统一 5 秒（PRD FR-2）；供后续 JenkinsClient/探针复用。 */
 export const JENKINS_PROBE_TIMEOUT_MS = HTTP_TIMEOUT_MS;
 
+export type JenkinsProbeKey = 'version' | 'auth' | 'node' | 'csrf';
+
+export interface JenkinsProbe {
+  key: JenkinsProbeKey;
+  label: string;
+  ok: boolean;
+  value: string;
+  hint: string;
+}
+
+export interface JenkinsProbeResult {
+  probes: JenkinsProbe[];
+  allOk: boolean;
+  passed: number;
+  probeHash: string;
+  configured: boolean;
+  healthy: boolean;
+}
+
+interface ProbeHttpResult {
+  status: number;
+  json: unknown;
+  timedOut: boolean;
+  error: string;
+}
+
+async function probeJson(url: string, conn: JenkinsConnection): Promise<ProbeHttpResult> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (conn.username || conn.token) {
+    headers.Authorization = `Basic ${Buffer.from(`${conn.username}:${conn.token}`, 'utf8').toString('base64')}`;
+  }
+  try {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    const text = await res.text();
+    let json: unknown = null;
+    try { json = text ? JSON.parse(text) as unknown : null; } catch { json = null; }
+    return { status: res.status, json, timedOut: false, error: '' };
+  } catch (e) {
+    const name = (e as Error)?.name;
+    return {
+      status: 0, json: null,
+      timedOut: name === 'TimeoutError' || name === 'AbortError',
+      error: (e as Error)?.message ?? String(e),
+    };
+  }
+}
+
+function probeValueError(r: ProbeHttpResult): string {
+  if (r.timedOut) return `超时（${Math.round(HTTP_TIMEOUT_MS / 1000)}s）`;
+  if (r.status) return `HTTP ${r.status}`;
+  return `无法连接：${r.error}`;
+}
+
+function versionProbe(r: ProbeHttpResult): JenkinsProbe {
+  const body = r.json as { version?: unknown } | null;
+  const version = typeof body?.version === 'string' ? body.version.trim() : '';
+  if (r.status === 200 && version) {
+    return { key: 'version', label: '服务器版本', ok: true, value: `Jenkins ${version}`, hint: '' };
+  }
+  return {
+    key: 'version', label: '服务器版本', ok: false,
+    value: r.status === 200 ? '响应缺少 version' : probeValueError(r),
+    hint: '确认地址与端口；HTTPS 证书是否受信',
+  };
+}
+
+function authProbe(r: ProbeHttpResult): JenkinsProbe {
+  const body = r.json as { id?: unknown } | null;
+  const id = typeof body?.id === 'string' ? body.id.trim() : '';
+  if (r.status === 200 && id) {
+    return { key: 'auth', label: '认证与权限', ok: true, value: `用户 ${id}`, hint: '' };
+  }
+  return {
+    key: 'auth', label: '认证与权限', ok: false,
+    value: r.status === 200 ? '响应缺少用户 id' : probeValueError(r),
+    hint: '检查用户名/API Token；Token 是否过期',
+  };
+}
+
+function nodeProbe(r: ProbeHttpResult, label: string): JenkinsProbe {
+  const body = r.json as { computer?: unknown } | null;
+  const nodes = Array.isArray(body?.computer) ? body.computer as Array<Record<string, unknown>> : [];
+  const online = nodes.filter((n) => n?.offline !== true);
+  const labelHit = label
+    ? nodes.some((n) => Array.isArray(n?.assignedLabels)
+      && (n.assignedLabels as Array<Record<string, unknown>>).some((l) => l?.name === label))
+    : false;
+  if (r.status === 200 && nodes.length > 0 && (online.length > 0 || labelHit)) {
+    return {
+      key: 'node', label: '节点可用', ok: true,
+      value: `在线 ${online.length}/${nodes.length}${labelHit && label ? ` · 命中标签 ${label}` : ''}`,
+      hint: '',
+    };
+  }
+  return {
+    key: 'node', label: '节点可用', ok: false,
+    value: r.status === 200 ? `无在线节点${label ? `或未命中标签 ${label}` : ''}` : probeValueError(r),
+    hint: '在 Jenkins → 节点管理 启动 Agent；或改节点标签',
+  };
+}
+
+function csrfProbe(r: ProbeHttpResult): JenkinsProbe {
+  const body = r.json as { crumbRequestField?: unknown } | null;
+  if (r.status === 404) {
+    return { key: 'csrf', label: 'CSRF', ok: true, value: '未开启（API Token 模式可放行）', hint: '' };
+  }
+  if (r.status === 200 && typeof body?.crumbRequestField === 'string' && body.crumbRequestField.trim()) {
+    return { key: 'csrf', label: 'CSRF', ok: true, value: `已开启 · ${body.crumbRequestField}`, hint: '' };
+  }
+  return {
+    key: 'csrf', label: 'CSRF', ok: false, value: probeValueError(r),
+    hint: '已开启 CSRF：需允许 API Token 访问；确认反向代理未剥离 Header',
+  };
+}
+
+/**
+ * 四项探针：用草稿连接参数并行请求，不落库；全部完成后汇总 4/4。
+ * 若草稿与已保存配置指纹一致，顺带把健康状态落库（成功→healthy=true，失败→false）。
+ */
+export async function testJenkinsProbes(input: {
+  url?: string; username?: string; token?: string; nodeLabel?: string; jobPrefix?: string;
+  workspaceRoot?: string; defaultBranch?: string; timeoutSec?: number; pollSec?: number;
+}): Promise<JenkinsProbeResult> {
+  const conn = draftJenkinsConnection(input ?? {});
+  const hash = computeProbeHash({
+    url: conn.url, username: conn.username, token: conn.token, nodeLabel: conn.nodeLabel,
+    jobPrefix: conn.jobPrefix, workspaceRoot: conn.workspaceRoot,
+    defaultBranch: conn.defaultBranch, timeoutSec: conn.timeoutSec, pollSec: conn.pollSec,
+  });
+
+  if (!conn.url) {
+    const missing = '未填写 Jenkins 地址';
+    const probes: JenkinsProbe[] = [
+      { key: 'version', label: '服务器版本', ok: false, value: missing, hint: '请先填写 Jenkins 地址' },
+      { key: 'auth', label: '认证与权限', ok: false, value: missing, hint: '请先填写 Jenkins 地址' },
+      { key: 'node', label: '节点可用', ok: false, value: missing, hint: '请先填写 Jenkins 地址' },
+      { key: 'csrf', label: 'CSRF', ok: false, value: missing, hint: '请先填写 Jenkins 地址' },
+    ];
+    return { probes, allOk: false, passed: 0, probeHash: hash, configured: getJenkinsConfigView().configured, healthy: false };
+  }
+
+  const [version, auth, node, csrf] = await Promise.all([
+    probeJson(`${conn.url}/api/json`, conn).then(versionProbe),
+    probeJson(`${conn.url}/me/api/json`, conn).then(authProbe),
+    probeJson(`${conn.url}/computer/api/json`, conn).then((r) => nodeProbe(r, conn.nodeLabel)),
+    probeJson(`${conn.url}/crumbIssuer/api/json`, conn).then(csrfProbe),
+  ]);
+  const probes = [version, auth, node, csrf];
+  const passed = probes.filter((p) => p.ok).length;
+  const allOk = passed === probes.length;
+
+  const savedHash = currentProbeHash(readRow());
+  if (hash === savedHash) {
+    markJenkinsProbeResult(hash, allOk);
+  } else if (allOk) {
+    // 草稿测试通过：记住指纹，用户随后保存同一份配置时直接得到 healthy=true。
+    markProbePass(hash);
+  }
+
+  const view = getJenkinsConfigView();
+  return { probes, allOk, passed, probeHash: hash, configured: view.configured, healthy: view.healthy };
+}
+
 /** 供 T06677 草稿探针：未保存的地址/用户名/Token 也能构造连接参数。 */
 export function draftJenkinsConnection(input: {
   url?: string; username?: string; token?: string; nodeLabel?: string; jobPrefix?: string;
@@ -489,5 +689,11 @@ export function draftJenkinsConnection(input: {
     url: typeof input.url === 'string' ? normalizeJenkinsUrl(input.url) : saved.url,
     username: typeof input.username === 'string' ? input.username.trim() : saved.username,
     token,
+    nodeLabel: typeof input.nodeLabel === 'string' ? input.nodeLabel.trim() : saved.nodeLabel,
+    jobPrefix: typeof input.jobPrefix === 'string' ? normalizeJobPrefix(input.jobPrefix) : saved.jobPrefix,
+    workspaceRoot: typeof input.workspaceRoot === 'string' ? normalizeWorkspaceRoot(input.workspaceRoot) : saved.workspaceRoot,
+    defaultBranch: typeof input.defaultBranch === 'string' ? normalizeBranch(input.defaultBranch) : saved.defaultBranch,
+    timeoutSec: input.timeoutSec !== undefined ? normalizeTimeoutSec(input.timeoutSec) : saved.timeoutSec,
+    pollSec: input.pollSec !== undefined ? normalizePollSec(input.pollSec) : saved.pollSec,
   };
 }

@@ -6,6 +6,7 @@ import {
   listJenkinsAudit,
   revealJenkinsToken,
   saveJenkinsConfig,
+  testJenkinsProbes,
   type SaveJenkinsConfigInput,
 } from '../services/jenkinsSettings';
 
@@ -41,6 +42,14 @@ jenkinsSettingsApi.get('/settings/jenkins', (_req, res) => {
 jenkinsSettingsApi.put('/settings/jenkins', (req, res) => {
   try {
     res.json(saveJenkinsConfig((req.body ?? {}) as SaveJenkinsConfigInput));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+jenkinsSettingsApi.post('/settings/jenkins/test', async (req, res) => {
+  try {
+    res.json(await testJenkinsProbes((req.body ?? {}) as Parameters<typeof testJenkinsProbes>[0]));
   } catch (e) {
     fail(res, e);
   }
