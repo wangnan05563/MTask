@@ -1637,20 +1637,7 @@ export function ReportConsole({
         {/* 操作栏：AI 工具 / 分析内容 / 开始分析 / 重置 合并为一行；自定义输入在底部常驻输入区 */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <ToolSelect tools={tools} toolId={toolId} onChange={onToolIdChange} onContextChange={onToolContextChange} unavailableReason={unavailableReason} />
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value as typeof category)}
-            title="分析内容 — 选择本次分析的问题类型"
-            aria-label="分析内容：选择本次分析的问题类型"
-            style={{ flex: '0 1 auto', padding: '5px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', background: 'var(--card-bg)', color: 'var(--text)', maxWidth: 150 }}
-          >
-            {CATEGORIES.map((c) => (
-              <option key={c.key} value={c.key}>
-                {/* 汇总类选项文案随所选报表周期联动：日报→「日报要点汇总」、周报→「周报要点汇总」、月报→「月报要点汇总」 */}
-                {c.key === 'summary' && periodLabel ? `${periodLabel}要点汇总` : c.label}
-              </option>
-            ))}
-          </select>
+          {/* T06584（FR-04）：旧「分析内容」下拉已删除；能力只由左侧卡区选择，T06585 在原位置显示只读 chip */}
           {/* T02165：回显本次分析的项目范围——分析结论出来后最容易忘记的就是「这是哪几个项目的」 */}
           {projectIds.length > 0 && (
             <span
