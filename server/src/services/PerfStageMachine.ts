@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/connection';
 import { emitPerfEvent } from './PerfRunStreamService';
+import { startPerfMetricStream, stopPerfMetricStream } from './PerfMetricStreamService';
 import type { PerfRunStatus } from './PerfRunService';
 
 /**
@@ -126,6 +127,7 @@ export function finalizePerfRun(runId: string, input: PerfFinalizeInput): PerfRu
   const now = new Date().toISOString();
   getDb().prepare(`UPDATE perf_runs SET status = ?, gate_result = ?, finished_at = ? WHERE id = ?`)
     .run(input.status, input.gateResult ?? run.gate_result, now, runId);
+  stopPerfMetricStream(runId);
   const base = { feature: 'perf', runId, status: input.status, gateResult: input.gateResult ?? null, finishedAt: now, detail: input.detail ?? '' };
   if (input.status === 'aborted') emitPerfEvent(runId, 'perf.aborted', base);
   else if (input.status === 'failed') emitPerfEvent(runId, 'perf.error', { ...base, code: input.errorCode ?? 'PERF_RUN_FAILED', message: input.errorMessage ?? input.detail ?? '压测失败' });
@@ -145,6 +147,7 @@ export async function runPerfStageMachine(runId: string, executor: PerfStageExec
   for (const stage of PERF_STAGES) {
     const started = Date.now();
     const enter = enterPerfStage(runId, stage.key);
+    if (stage.key === 'smoke') startPerfMetricStream(runId);
     try {
       const outcome = (await executor({ runId, run, stage: stage.key, idx: enter.idx, stageName: stage.name })) ?? {};
       if (outcome.gateResult) gateResult = outcome.gateResult;
