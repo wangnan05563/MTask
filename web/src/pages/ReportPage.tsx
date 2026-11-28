@@ -1402,19 +1402,8 @@ export function ReportPage() {
       open: showAiImport,
       onReset: resetArtifacts,
       onToggle: () => togglePanel('aiImport') },
-    { key: 'offline', icon: <ReportCardIcon name="offline" />, title: offlineReportLabel,
-      desc: '本地聚合本周期任务数据，按模板或标准版式直接合成文件（无需联网）；含模板管理与导入',
-      hint: `${offlineReportLabel} — 本地聚合数据按模板合成报表（工作面板内含模板管理）`, aria: offlineReportLabel,
-      open: showOffline,
-      onOpen: openOfflineTiming,
-      onToggle: () => togglePanel('offline') },
-    { key: 'ai-live', needsAi: true, icon: <ReportCardIcon name="ai-live" />, title: aiReportLabel,
-      desc: <>结合真实任务数据调用 AI 生成洞察，按内置 skill「{SKILL_BY_FORMAT[format]}」版式智能合成</>,
-      hint: `${aiReportLabel} — 结合真实数据由 AI 撰写洞察并按内置 skill 版式合成`, aria: aiReportLabel,
-      open: showAiLive,
-      onOpen: openAiReportTiming,
-      onReset: resetArtifacts,
-      onToggle: () => togglePanel('aiLive') },
+    // T06579（FR-01A）：离线周报生成 / AI 周报生成已迁至 AI 分析能力 Sheet 的「周报生成」组，
+    // 功能卡片 Sheet 只保留其余 9 张；原 work 面板与生成逻辑不变。
     { key: 'prd-gen', needsAi: true, icon: <ReportCardIcon name="prd-gen" />, title: '原始需求生成 PRD',
       desc: '上传原始需求（Word/Excel/Markdown/文本），内置技能结合源码上下文生成 PRD + 待确认问题，确认后录入 PRD 管理视图',
       hint: '原始需求生成 PRD — 上传原始需求文件，内置技能结合项目源码上下文生成标准化 PRD 与待确认问题，确认后录入 PRD 管理视图', aria: '原始需求生成 PRD',
@@ -1795,6 +1784,21 @@ export function ReportPage() {
         period={period}
         scopeLabel={scopeLabel}
         disabled={aiDown}
+        reportCards={{
+          offline: {
+            label: offlineReportLabel,
+            subtitle: `基于本周期任务数据生成${periodLabel}`,
+            active: showOffline,
+            onClick: () => { openOfflineTiming(); togglePanel('offline'); },
+          },
+          aiLive: {
+            label: aiReportLabel,
+            subtitle: `调用 AI 生成完整${periodLabel}正文`,
+            active: showAiLive,
+            disabled: aiDown,
+            onClick: () => { openAiReportTiming(); togglePanel('aiLive'); },
+          },
+        }}
         onRun={(key) => setCapabilityTrigger({ key, nonce: Date.now() })}
       />
 

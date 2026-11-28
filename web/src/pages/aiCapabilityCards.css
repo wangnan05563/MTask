@@ -222,6 +222,15 @@
   border-color: #ddd6fe;
 }
 
+.ai-report-card[data-active="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ai-report-card .ai-cap-foot {
+  color: var(--success, #16a34a);
+}
+
 .ai-cap-icon {
   display: inline-flex;
   align-items: center;

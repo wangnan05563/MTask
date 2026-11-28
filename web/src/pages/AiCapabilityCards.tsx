@@ -1,4 +1,5 @@
-import { AlertTriangle, BarChart3, BookOpen, Filter, Info, Layers, Lightbulb, MessageSquare, Sparkles } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { AlertTriangle, BarChart3, BookOpen, FileSpreadsheet, Filter, Info, Layers, Lightbulb, MessageSquare, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
   AI_CAPABILITIES,
@@ -27,6 +28,8 @@ export interface AiCapabilityCardsProps {
   readonly scopeLabel?: string;
   /** 无可用 AI 工具时 7 张卡整体禁用 */
   readonly disabled?: boolean;
+  /** 周报生成 2 卡：由页面注入动态标题/展开状态/原行为 */
+  readonly reportCards?: AiReportCardSet;
   /** 卡片点击：由页面把 category 交给控制台（不在卡区直接造 job） */
   readonly onRun: (key: AiCapabilityKey) => void;
 }
@@ -78,12 +81,70 @@ function CapabilityCard({
   );
 }
 
+export interface AiReportShortcut {
+  /** 动态标题：离线周报生成 / AI 月报生成 */
+  readonly label: string;
+  readonly subtitle: string;
+  readonly active: boolean;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+}
+
+export interface AiReportCardSet {
+  readonly offline: AiReportShortcut;
+  readonly aiLive: AiReportShortcut;
+}
+
+function ReportShortcutCard({ shortcut, icon }: {
+  readonly shortcut: AiReportShortcut;
+  readonly icon: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="ai-cap-card ai-report-card"
+      data-report-card
+      data-active={shortcut.active ? 'true' : 'false'}
+      disabled={shortcut.disabled}
+      title={`${shortcut.label} — ${shortcut.subtitle}`}
+      aria-label={`${shortcut.label}：${shortcut.subtitle}`}
+      onClick={shortcut.onClick}
+    >
+      <span className="ai-cap-icon" data-group="governance" aria-hidden="true">{icon}</span>
+      <span className="ai-cap-body">
+        <span className="ai-cap-name"><span className="ai-cap-name-text">{shortcut.label}</span></span>
+        <span className="ai-cap-sub">{shortcut.subtitle}</span>
+      </span>
+      <span className="ai-cap-foot" data-state="done">
+        <span className="ai-cap-state-text">功能入口已保留</span>
+      </span>
+    </button>
+  );
+}
+
+/** 周报生成组（2 卡，T06579 从功能卡迁入）：沿用原展开行为，不参与 7 张分析卡状态派生。 */
+function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
+  return (
+    <div className="ai-cap-group" data-group="reports">
+      <div className="ai-cap-group-head">
+        <span className="ai-cap-group-name">周报生成</span>
+        <span className="ai-cap-group-count">2</span>
+        <span className="ai-cap-group-line" aria-hidden="true" />
+      </div>
+      <div className="ai-cap-grid" role="group" aria-label="周报生成">
+        <ReportShortcutCard shortcut={cards.offline} icon={<FileSpreadsheet size={16} />} />
+        <ReportShortcutCard shortcut={cards.aiLive} icon={<Sparkles size={16} />} />
+      </div>
+    </div>
+  );
+}
+
 /**
  * T06577：AI 分析能力卡区（FR-01）。
  * 7 张能力卡按「报告洞察 5 / 数据治理 1 / 自由提问 1」固定顺序渲染；
  * 布局由 CSS 断点控制（≥1281 三列、801-1280 两列、≤800 单列，最小宽 220px）。
  */
-export function AiCapabilityCards({ period, scopeLabel, disabled = false, onRun }: AiCapabilityCardsProps) {
+export function AiCapabilityCards({ period, scopeLabel, disabled = false, reportCards, onRun }: AiCapabilityCardsProps) {
   return (
     <section className="ai-capabilities" aria-label="AI 分析能力">
       <div className="ai-cap-head">
@@ -98,6 +159,7 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, onRun 
           <Info size={13} className="ai-cap-help" aria-hidden="true" />
         </span>
       </div>
+      {reportCards && <ReportShortcutGroup cards={reportCards} />}
       {AI_CAPABILITY_GROUPS.map((group) => {
         const items = AI_CAPABILITIES.filter((capability) => capability.group === group.key);
         return (
