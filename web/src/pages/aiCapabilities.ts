@@ -239,6 +239,12 @@ export function resolveCapabilityClick(
   return { kind: 'create' };
 }
 
+/** T06587（FR-03）：结果 tab 当前激活任务对应的能力；无任务或停在非能力 tab 时为 null。 */
+export function activeCapabilityCategory(snapshot: AiConsoleSnapshot | null | undefined): string | null {
+  if (!snapshot) return null;
+  return snapshot.tasks.find((task) => task.id === snapshot.activeTaskId)?.category ?? null;
+}
+
 /** 相对完成时间：刚刚 / N 分钟前 / N 小时前 / N 天前；无终态时间时退回“已完成” */
 export function formatCompletedAgo(endAt: number | undefined, now = Date.now()): string {
   if (!endAt || endAt <= 0) return '已完成';

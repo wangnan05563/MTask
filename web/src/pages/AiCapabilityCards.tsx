@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, BarChart3, BookOpen, FileSpreadsheet, Filter, Info, Layers, Lightbulb, MessageSquare, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
   AI_CAPABILITIES,
   AI_CAPABILITY_GROUPS,
+  activeCapabilityCategory,
   capabilityStateText,
   deriveCapabilityState,
   type AiCapability,
@@ -49,6 +50,7 @@ function CapabilityCard({
   onRun,
   state,
   now,
+  active,
 }: {
   readonly capability: AiCapability;
   readonly period?: 'day' | 'week' | 'month';
@@ -57,6 +59,8 @@ function CapabilityCard({
   readonly onRun: (key: AiCapabilityKey) => void;
   readonly state: AiCapabilityState;
   readonly now: number;
+  /** T06587（FR-03）：当前激活结果 tab 对应的能力卡高亮 */
+  readonly active?: boolean;
 }) {
   const Icon = ICONS[capability.icon] ?? BarChart3;
   const periodLabel = capability.usesPeriod && period ? PERIOD_LABEL[period] : '';
@@ -69,6 +73,7 @@ function CapabilityCard({
       data-cap-key={capability.key}
       data-group={capability.group}
       data-state={state.status}
+      data-active={active ? 'true' : 'false'}
       disabled={disabled}
       title={`${capability.label} — ${capability.subtitle}${scopeHint}`}
       aria-label={`${capability.label}：${capability.subtitle}；${stateText}`}
@@ -170,8 +175,19 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, report
     return () => clearInterval(timer);
   }, [hasBusy]);
 
+  // T06587（FR-03）：结果 tab 激活时，把对应能力卡滚动到可见；后台任务完成不会改 activeTaskId，不会抢滚动。
+  const activeCategory = activeCapabilityCategory(snapshot);
+  const sectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!activeCategory) return;
+    const card = sectionRef.current?.querySelector<HTMLElement>(`[data-cap-key="${activeCategory}"]`);
+    if (!card) return;
+    const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    card.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+  }, [activeCategory]);
+
   return (
-    <section className="ai-capabilities" aria-label="AI 分析能力">
+    <section className="ai-capabilities" aria-label="AI 分析能力" ref={sectionRef}>
       <div className="ai-cap-head">
         <Sparkles size={14} className="ai-cap-head-icon" aria-hidden="true" />
         <h3 className="ai-cap-head-title">AI 分析能力</h3>
@@ -205,6 +221,7 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, report
                   onRun={onRun}
                   state={deriveCapabilityState(snapshot?.tasks ?? [], capability.key, snapshot?.cleanConfirmTaskId)}
                   now={now}
+                  active={capability.key === activeCategory}
                 />
               ))}
             </div>
