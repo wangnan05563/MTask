@@ -11,6 +11,8 @@ import { streamEvents, GATE_BUSY_MSG } from '../api/sse';
 import { describeStreamFailure } from '../api/streamError'; // T03999：传输层断连不再只透出裸文案
 import { reportStream, useReportStream, type ReportProvenanceView, type ReportArtifactView, type AiRunUsageView, type AiRunDeviationView } from '../reportStream';
 import { ReportConsole } from './ReportConsole';
+import { AiCapabilityCards } from './AiCapabilityCards'; // T06577：AI 分析能力卡区（FR-01）
+import type { AiCapabilityKey } from './aiCapabilities';
 import { withContextCapacity } from '../utils/modelContext';
 import { AiPlanImportPanel } from './AiPlanImportPanel';
 import { PrdImportPanel } from './PrdImportPanel'; // T00662：从 PRD 导入项目计划
@@ -1253,6 +1255,8 @@ export function ReportPage() {
   const [cardView, setCardView] = usePersistentState<'all' | 'favorite'>('mtask.report.cards.view', 'all');
   const [cardFavorites, setCardFavorites] = usePersistentState<string[]>('mtask.report.cards.favorites', []);
   const [cardOrder, setCardOrder] = usePersistentState<string[]>('mtask.report.cards.order', []);
+  // T06577/T06581：能力卡只向控制台递「点击意图」，job 的构造/防重留在 ReportConsole
+  const [capabilityTrigger, setCapabilityTrigger] = useState<{ key: AiCapabilityKey; nonce: number } | null>(null);
   const [draggingCardKey, setDraggingCardKey] = useState<string | null>(null);
   const [dragOverCardKey, setDragOverCardKey] = useState<string | null>(null);
   const [prdDocsOpen, setPrdDocsOpen] = useState(false);
@@ -1777,6 +1781,13 @@ export function ReportPage() {
         favoriteCount={favoriteCount}
         cardView={effectiveCardView}
         onCardView={setCardView}
+      />
+
+      {/* T06577（FR-01）：AI 分析能力卡区——7 张卡按固定分组与断点布局展示 */}
+      <AiCapabilityCards
+        period={period}
+        disabled={aiDown}
+        onRun={(key) => setCapabilityTrigger({ key, nonce: Date.now() })}
       />
 
       {/* T01058-FR1.3：「现在做这个」就绪任务推荐条——deps 前置均完成的执行行（有就绪项时置顶展示，点击定位任务） */}

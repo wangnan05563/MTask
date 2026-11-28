@@ -1,0 +1,334 @@
+/* T06577：AI 分析能力卡区（FR-01 / FR-10）——结构走 DOM，断点与焦点态集中在此 */
+.ai-capabilities {
+  margin-top: 14px;
+}
+
+.ai-cap-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px 9px;
+  color: var(--text);
+}
+
+.ai-cap-head-icon {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.ai-cap-head-title {
+  margin: 0;
+  font-size: var(--fs-l);
+  line-height: 1.2;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ai-cap-count {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.ai-cap-help-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  cursor: help;
+}
+
+.ai-cap-help {
+  color: var(--text-muted);
+}
+
+.ai-cap-group {
+  margin-bottom: 14px;
+}
+
+.ai-cap-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.ai-cap-group-name {
+  color: var(--text);
+  font-size: var(--fs-s);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ai-cap-group-count {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.ai-cap-group-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--border), transparent);
+}
+
+.ai-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.ai-cap-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 96px;
+  padding: 12px 12px 26px;
+  overflow: hidden;
+  text-align: left;
+  color: var(--text);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: transform .12s ease-out, box-shadow .12s ease-out, border-color .12s ease-out;
+}
+
+.ai-cap-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .08);
+}
+
+.ai-cap-card:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.ai-cap-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ai-cap-card:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.ai-cap-card:disabled .ai-cap-run {
+  display: none;
+}
+
+.ai-cap-card[data-active="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ai-cap-card[data-state="busy"] {
+  border-color: #bfdbfe;
+  background: linear-gradient(135deg, var(--card-bg) 0%, #f8fbff 100%);
+}
+
+.ai-cap-card[data-state="error"] {
+  border-color: #fde68a;
+}
+
+.ai-cap-card[data-state="confirm"] {
+  border-color: #ddd6fe;
+}
+
+.ai-cap-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 9px;
+  color: var(--accent);
+  background: var(--accent-soft, rgba(9, 105, 218, .10));
+}
+
+.ai-cap-icon[data-group="governance"] {
+  color: #7c3aed;
+  background: #f5f3ff;
+}
+
+.ai-cap-icon[data-group="free"] {
+  color: #0891b2;
+  background: #ecfeff;
+}
+
+.ai-cap-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ai-cap-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ai-cap-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-period-badge {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border: 1px solid #dbeafe;
+  border-radius: 5px;
+  color: var(--accent);
+  background: var(--accent-soft, rgba(9, 105, 218, .10));
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.ai-cap-sub {
+  display: -webkit-box;
+  min-height: 30px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.ai-cap-foot {
+  position: absolute;
+  right: 12px;
+  bottom: 7px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-state-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.ai-cap-foot[data-state="busy"] .ai-state-dot {
+  background: var(--accent);
+  animation: ai-cap-pulse 1.6s infinite;
+}
+
+.ai-cap-foot[data-state="done"] .ai-state-dot {
+  background: var(--success, #16a34a);
+}
+
+.ai-cap-foot[data-state="error"] .ai-state-dot {
+  background: #d97706;
+}
+
+.ai-cap-foot[data-state="confirm"] .ai-state-dot {
+  background: #7c3aed;
+}
+
+.ai-cap-state-text {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-cap-run {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  font-weight: 600;
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: opacity .14s ease-out, transform .14s ease-out;
+}
+
+.ai-cap-card:hover:not(:disabled) .ai-cap-run {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.ai-cap-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  height: 2px;
+  opacity: 0;
+  background: var(--accent);
+}
+
+.ai-cap-card[data-state="busy"] .ai-cap-progress {
+  opacity: 1;
+  animation: ai-cap-bar 1.6s ease-in-out infinite;
+}
+
+@keyframes ai-cap-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .55; transform: scale(.82); }
+}
+
+@keyframes ai-cap-bar {
+  0% { width: 0; }
+  50% { width: 65%; }
+  100% { width: 100%; opacity: .35; }
+}
+
+@media (max-width: 1280px) {
+  .ai-cap-grid {
+    grid-template-columns: repeat(2, minmax(220px, 1fr));
+  }
+}
+
+@media (max-width: 800px) {
+  .ai-cap-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-cap-card,
+  .ai-cap-run {
+    transition: none;
+  }
+  .ai-cap-foot[data-state="busy"] .ai-state-dot,
+  .ai-cap-card[data-state="busy"] .ai-cap-progress {
+    animation: none;
+  }
+  .ai-cap-card:hover:not(:disabled) {
+    transform: none;
+  }
+}
