@@ -52,6 +52,7 @@ import {
   queryForContext, queryMemories, saveMemory, updateMemory,
 } from '../services/MemoryService'; // T04151（PRD MEM-401/402/403）：记忆七件工具复用服务层
 import { resolveMemoryScope } from '../util/memoryScope'; // T04151：作用域解析与 REST 同源（C4 / MEM-302）
+import { registerPerfTools } from './perfTools'; // T06654：6 个 mtask_perf_* Agent 工具
 
 /** MCP 工具统一返回结构：文本供 LLM 阅读，structuredContent 供程序消费 */
 function ok(text: string, data?: Record<string, unknown>): CallToolResult {
@@ -316,6 +317,7 @@ function findDuplicateTask(pid: string, title: string): Record<string, unknown> 
 /** 创建 MCP server 并注册全部工具 */
 export async function createMCPServer(accessToken?: string): Promise<McpServer> {
   const server = new McpServer({ name: 'mtask', version: '1.0.0' });
+  registerPerfTools(server, accessToken ?? ''); // T06654：压测 6 工具集中注册于 perfTools.ts
 
   // ---------------- 任务管理 ----------------
   server.registerTool('mtask_list_projects', {
