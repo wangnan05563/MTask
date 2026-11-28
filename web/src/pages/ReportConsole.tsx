@@ -330,7 +330,7 @@ function CleanModal({
   const picked = rows.filter((r) => r.include);
   const archiveCount = picked.reduce((n, r) => n + r.merge.length, 0);
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div data-t06582="clean-modal" role="dialog" aria-modal="true" aria-label="数据清洗 — 合并重复任务" style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {/* 遮罩层由原生 button 承担「点空白关闭」（清洗中禁用），弹窗内的关闭按钮仍是主要入口；
           面板是它的后续兄弟且 relative 定位，天然叠在遮罩之上，无需再阻断事件冒泡 */}
       <button type="button" aria-label="关闭清洗弹窗" disabled={cleaning} onClick={onClose}
@@ -1154,8 +1154,9 @@ export function ReportConsole({
       })),
       activeTaskId: activeId,
       chipCategory: activeTask?.category ?? null,
+      cleanConfirmTaskId: cleanOpen && activeTask?.category === 'clean' ? activeTask.id : '',
     });
-  }, [tasks, activeId, activeTask, onSnapshot]);
+  }, [tasks, activeId, activeTask, onSnapshot, cleanOpen]);
 
 
   const [resetting, setResetting] = useState(false);
@@ -1921,15 +1922,16 @@ export function ReportConsole({
         </button>
         {!onReportTab && activeTask?.status === 'done' && (
           <>
-            {/* T00652：仅「数据清洗」分析完成后提供执行入口——按 AI 分组合并重复任务 */}
+            {/* T00652/T06582：数据清洗分析完成后提供「生成清洗方案」入口——按 AI 分组合并重复任务 */}
             {activeTask.category === 'clean' && (
               <button
+                data-t06582="generate-clean-plan"
                 onClick={() => openClean()}
-                title="执行清洗 — 按 AI 判定的重复分组合并，归档重复任务（可在归档菜单还原）"
-                aria-label="执行清洗"
+                title="生成清洗方案 — 按 AI 判定的重复分组生成待确认方案；确认前不改动任何数据"
+                aria-label="生成清洗方案"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '3px 7px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--accent)' }}
               >
-                <Sparkles size={12} /> 执行清洗
+                <ListChecks size={12} /> 生成清洗方案
               </button>
             )}
             <button

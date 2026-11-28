@@ -151,6 +151,8 @@ export interface AiConsoleSnapshot {
   readonly activeTaskId: string;
   /** 当前聚焦任务的 category；无任务时为 null（chip 显示「待命」） */
   readonly chipCategory: AiCapabilityKey | null;
+  /** T06582：清洗确认弹窗打开时指向最近完成 clean 任务，卡片派生「待确认」 */
+  readonly cleanConfirmTaskId?: string;
 }
 
 /** 左侧卡区 → 控制台的一次点击意图；nonce 保证同一 key 重复点击也会触发新 effect */
