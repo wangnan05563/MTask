@@ -13,7 +13,7 @@ import { reportStream, useReportStream, type ReportProvenanceView, type ReportAr
 import { ReportConsole } from './ReportConsole';
 import { AiCapabilityCards } from './AiCapabilityCards'; // T06577：AI 分析能力卡区（FR-01）
 import { AiAnalysisToolbar } from './AiAnalysisToolbar'; // T06578：AI Sheet 周期/范围工具条（FR-05）
-import { AI_CAPABILITIES, type AiCapabilityKey } from './aiCapabilities';
+import { AI_CAPABILITIES, type AiCapabilityKey, type AiConsoleSnapshot } from './aiCapabilities';
 import { withContextCapacity } from '../utils/modelContext';
 import { AiPlanImportPanel } from './AiPlanImportPanel';
 import { PrdImportPanel } from './PrdImportPanel'; // T00662：从 PRD 导入项目计划
@@ -1297,6 +1297,10 @@ export function ReportPage() {
   const sheetScrollRef = useRef<Record<WorkbenchSheet, number>>({ capabilities: 0, functions: 0 });
   // T06577/T06581：能力卡只向控制台递「点击意图」，job 的构造/防重留在 ReportConsole
   const [capabilityTrigger, setCapabilityTrigger] = useState<{ key: AiCapabilityKey; nonce: number } | null>(null);
+  // T06581/T06586：控制台任务快照回传；卡区只读该快照派生状态，不另发轮询
+  const [consoleSnapshot, setConsoleSnapshot] = useState<AiConsoleSnapshot>({
+    tasks: [], activeTaskId: '__report__', chipCategory: null,
+  });
   const [draggingCardKey, setDraggingCardKey] = useState<string | null>(null);
   const [dragOverCardKey, setDragOverCardKey] = useState<string | null>(null);
   const [prdDocsOpen, setPrdDocsOpen] = useState(false);
@@ -1988,6 +1992,8 @@ export function ReportPage() {
         </div>
         <aside style={consoleAsideStyle(consoleCollapsed, splitCollapsed)}>
           <ReportConsole tools={aiTools} toolId={aiToolId} onToolIdChange={setAiToolId} onToolContextChange={(id, capacity) => void changeAiToolContext(id, capacity)} period={period} projectIds={projectIds} scopeLabel={scopeLabel} streaming={aiStreaming} logs={aiLogs} streamText={aiStreamText}
+            trigger={capabilityTrigger}
+            onSnapshot={setConsoleSnapshot}
             unavailableReason={aiDown ? (readiness?.reason ?? '') : ''}
             onCollapse={() => setSplitCollapsed((v) => !v)} collapsed={splitCollapsed} />
         </aside>

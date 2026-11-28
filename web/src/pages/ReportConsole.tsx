@@ -18,7 +18,7 @@ import { askConfirm } from '../ui/dialogs'; // T01042 建议：重置二次确�
 import { LOCAL_PROVIDER_LOGOS, inferProviderId } from '../ui/providerLogos';
 import { ContextCapacitySelect } from '../ui/ContextCapacitySelect';
 import { contextBadgeFor, contextProfileFor, selectedContextCapacity } from '../utils/modelContext';
-import { AI_CATEGORY_OPTIONS, type AiCapabilityKey } from './aiCapabilities'; // T06576：能力元数据单一来源
+import { AI_CATEGORY_OPTIONS, resolveCapabilityClick, type AiCapabilityKey, type AiCapabilityTrigger, type AiConsoleSnapshot } from './aiCapabilities'; // T06576/T06581：能力元数据与卡区快照
 
 const CATEGORIES = AI_CATEGORY_OPTIONS;
 
@@ -62,6 +62,8 @@ interface AnalysisTask {
   error: string;
   /** T00839：本次发起的本地时间戳（ms），供 busy tab 展示实时耗时；轮询刷新不覆盖 */
   readonly startAt?: number;
+  /** T06586：任务收敛为终态的本地/后端更新时间，供能力卡派生「N 分钟前完成」 */
+  readonly endAt?: number;
 }
 
 /** T02213：一次对比任务的创建入参（失败时连同它一起登记，供「重试」原样复跑） */
@@ -455,7 +457,11 @@ function rowToTask(r: {
   status: 'busy' | 'done' | 'error';
   answer: string | null;
   error: string | null;
+  created_at?: string;
+  updated_at?: string;
 }): AnalysisTask {
+  const created = r.created_at ? Date.parse(r.created_at) : Number.NaN;
+  const updated = r.updated_at ? Date.parse(r.updated_at) : Number.NaN;
   return {
     id: r.id,
     title: r.title,
@@ -465,6 +471,8 @@ function rowToTask(r: {
     status: r.status,
     answer: r.answer ?? '',
     error: r.error ?? '',
+    startAt: Number.isFinite(created) ? created : undefined,
+    endAt: r.status !== 'busy' && Number.isFinite(updated) ? updated : undefined,
   };
 }
 
@@ -559,7 +567,14 @@ function mergeJobSnapshots(prev: AnalysisTask[], jobs: Parameters<typeof rowToTa
   return jobs.map((rj) => {
     const old = prev.find((p) => p.id === rj.id);
     const t = rowToTask(rj);
-    return old?.startAt ? { ...t, startAt: old.startAt } : t;
+    return {
+      ...t,
+      startAt: old?.startAt ?? t.startAt,
+      // 终态时间优先沿用首次观测值；从 busy 首次收敛时用当前时间兜底，避免后端无 updated_at
+      endAt: t.status === 'busy'
+        ? undefined
+        : (old?.endAt ?? t.endAt ?? (old?.status === 'busy' ? Date.now() : undefined)),
+    };
   });
 }
 
@@ -752,10 +767,16 @@ export function ReportConsole({
   onCollapse,
   collapsed = false,
   unavailableReason = '',
+  trigger = null,
+  onSnapshot,
 }: {
   readonly tools: AITool[];
   readonly toolId: string;
   readonly onToolIdChange: (id: string) => void;
+  /** T06581：左侧能力卡点击意图；控制台负责查 busy/已完成、复用 tab 或新建 job */
+  readonly trigger?: AiCapabilityTrigger | null;
+  /** T06581/T06586：任务快照回传卡区，卡区只用元数据派生五态，不自行轮询 */
+  readonly onSnapshot?: (snapshot: AiConsoleSnapshot) => void;
   /** T06088：在模型选择旁切换上下文容量并立即持久化 */
   readonly onToolContextChange?: (toolId: string, capacity: string) => void;
   /** 当前分析周期；周期类预设（汇总/风险/建议）据此附带周期让后端注入真实数据 */
@@ -780,6 +801,9 @@ export function ReportConsole({
   // 并行任务与聚焦 tab 为内存态：与参考实现的 in-memory 模型一致，避免大量分析结果写入 sessionStorage 触发配额告警
   const [tasks, setTasks] = useState<AnalysisTask[]>([]);
   const [activeId, setActiveId] = useState<string>(REPORT_TAB);
+  // T06581/T06592：能力卡点击的防重窗口 + 已消费 nonce（StrictMode 双跑 effect 也只会入队一次）
+  const pendingCapabilityRef = useRef<Set<AiCapabilityKey>>(new Set());
+  const lastCapabilityNonceRef = useRef(0);
   // 「打开预览」临时正文与开关：全屏遮罩，仅承载当前聚焦任务的 Markdown 结论
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewMd, setPreviewMd] = useState('');
@@ -1025,10 +1049,27 @@ export function ReportConsole({
     for (const job of pending) void createCompareJob(job);
   }
 
-  /** 新建一个并行分析任务：创建持久化 job 并聚焦它。发起时固化 prompt 与周期，供「重新分析」复用 */
-  async function newAnalysis() {
-    const user = category === 'custom' ? custom.trim() : presetPrompt(category, periodLabel);
-    const cat = category;
+  /** 新建一个并行分析任务：创建持久化 job 并聚焦它。发起时固化 prompt 与周期，供「重新分析」复用。
+   *  T06581：支持卡区覆盖 category；非 custom 同类 busy 时只聚焦已有 tab，不重复建 job。 */
+  async function newAnalysis(override?: { key: AiCapabilityKey; text?: string }) {
+    const cat = override?.key ?? category;
+    const customText = cat === 'custom' ? (override?.text ?? custom).trim() : '';
+    if (cat === 'custom' && !customText) {
+      flash('请先输入自定义问题');
+      return;
+    }
+    if (cat !== 'custom') {
+      const busy = tasks.filter((t) => t.category === cat && t.status === 'busy').at(-1);
+      if (busy) {
+        setActiveId(busy.id);
+        flash(`「${CATEGORIES.find((c) => c.key === cat)?.label ?? cat}」正在分析中`);
+        return;
+      }
+      if (pendingCapabilityRef.current.has(cat)) return;
+    }
+    setCategory(cat);
+    pendingCapabilityRef.current.add(cat);
+    const user = cat === 'custom' ? customText : presetPrompt(cat, periodLabel);
     // T00652：数据清洗不依赖报表周期，后端改按「全量已完成任务」注入数据，故不附带 period
     const per = periodForCategory(cat, period);
     const title = analysisTitle(cat, user);
@@ -1048,13 +1089,15 @@ export function ReportConsole({
       // 创建失败（如后端未就绪）：不写入本地视图，避免出现无后端实体的假任务，等待用户重试
       // T02213：同函数的主任务失败此前也是全静默——补一句可读原因（重试入口就是再次点「分析」）
       flash(`分析任务创建失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      pendingCapabilityRef.current.delete(cat);
     }
   }
 
   /** 重新分析某任务：后端将该 job 复位并异步重跑（复用其固化 prompt 与周期） */
   async function restart(id: string) {
     // 先把本地重置为 busy 即时反馈，最终结果由轮询收敛
-    updateTask(id, { status: 'busy', answer: '', error: '', startAt: Date.now() }); // T00839：重跑视为新一次运行，重置耗时起点
+    updateTask(id, { status: 'busy', answer: '', error: '', startAt: Date.now(), endAt: undefined }); // T00839/T06586：重跑视为新一次运行，重置耗时与终态时间
     setActiveId(id);
     try {
       await api.post(`/console-jobs/${id}/restart`, { toolId });
@@ -1074,8 +1117,47 @@ export function ReportConsole({
     void api.del(`/console-jobs/${id}`).catch(() => { /* 删除失败：本地先移除，残留由下次轮询/重置兜底 */ });
   }
 
-  /** 重置控制台（T01042 增强）：二次确认 → 共享清理核心（后端任务/三能力 store/草稿产物，DRY 复用）
-   *  → 本地 state 由 CONSOLE_RESET_EVENT 监听器统一重置；异步期间按钮呈加载态防重复触发 */
+  /** T06581（FR-02）：消费左侧能力卡点击——busy 复用并提示，已完成打开最近结果，失败重试，否则新建。
+   *  nonce 单调消费，保证同一 key 连点与 StrictMode effect 双跑都只处理一次。 */
+  useEffect(() => {
+    if (!trigger || trigger.nonce <= lastCapabilityNonceRef.current) return;
+    lastCapabilityNonceRef.current = trigger.nonce;
+    const key = trigger.key;
+    // custom 的展开/聚焦在 T06583 接线；clean 的确认弹窗在 T06582 接线
+    if (key === 'custom') {
+      setCategory('custom');
+      return;
+    }
+    const action = resolveCapabilityClick(tasks, key);
+    if (action.kind === 'focus') {
+      setActiveId(action.taskId);
+      if (action.busy) flash(`「${CATEGORIES.find((c) => c.key === key)?.label ?? key}」正在分析中`);
+      return;
+    }
+    if (action.kind === 'retry') {
+      void restart(action.taskId);
+      return;
+    }
+    void newAnalysis({ key });
+  }, [trigger, tasks, newAnalysis, restart]);
+
+  /** T06581：把控制台任务快照回传卡区；只传元数据字段，不复制 answer/prompt 大文本 */
+  useEffect(() => {
+    onSnapshot?.({
+      tasks: tasks.map((t) => ({
+        id: t.id,
+        title: t.title,
+        category: t.category,
+        status: t.status,
+        startAt: t.startAt,
+        endAt: t.endAt,
+      })),
+      activeTaskId: activeId,
+      chipCategory: activeTask?.category ?? null,
+    });
+  }, [tasks, activeId, activeTask, onSnapshot]);
+
+
   const [resetting, setResetting] = useState(false);
   async function resetConsole() {
     if (resetting) return;

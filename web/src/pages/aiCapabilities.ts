@@ -141,6 +141,25 @@ export interface AiCapabilityTaskSnapshot {
 
 export type AiCapabilityRunStatus = 'idle' | 'busy' | 'done' | 'error' | 'confirm';
 
+/** 右侧控制台向上层卡区回传的最小视图快照（不包含回答正文，避免复制大文本） */
+export interface AiConsoleTaskSnapshot extends AiCapabilityTaskSnapshot {
+  readonly title: string;
+}
+
+export interface AiConsoleSnapshot {
+  readonly tasks: readonly AiConsoleTaskSnapshot[];
+  readonly activeTaskId: string;
+  /** 当前聚焦任务的 category；无任务时为 null（chip 显示「待命」） */
+  readonly chipCategory: AiCapabilityKey | null;
+}
+
+/** 左侧卡区 → 控制台的一次点击意图；nonce 保证同一 key 重复点击也会触发新 effect */
+export interface AiCapabilityTrigger {
+  readonly key: AiCapabilityKey;
+  readonly nonce: number;
+  readonly text?: string;
+}
+
 export interface AiCapabilityState {
   readonly status: AiCapabilityRunStatus;
   readonly taskId?: string;
@@ -197,6 +216,25 @@ export function deriveCapabilityState(
     return { status: 'error', taskId: latest.id, finishedAt: latest.endAt ?? latest.startAt };
   }
   return EMPTY_STATE;
+}
+
+/** T06581：点击能力卡后的纯决策（不触碰网络/React），便于门禁直接断言 */
+export type AiCapabilityClickAction =
+  | { readonly kind: 'create' }
+  | { readonly kind: 'focus'; readonly taskId: string; readonly busy: boolean }
+  | { readonly kind: 'retry'; readonly taskId: string };
+
+export function resolveCapabilityClick(
+  tasks: readonly AiCapabilityTaskSnapshot[],
+  category: AiCapabilityKey,
+): AiCapabilityClickAction {
+  const matching = tasks.filter((task) => task.category === category);
+  const busy = matching.filter((task) => task.status === 'busy').at(-1);
+  if (busy) return { kind: 'focus', taskId: busy.id, busy: true };
+  const latest = matching.at(-1);
+  if (latest?.status === 'done') return { kind: 'focus', taskId: latest.id, busy: false };
+  if (latest?.status === 'error') return { kind: 'retry', taskId: latest.id };
+  return { kind: 'create' };
 }
 
 /** 相对完成时间：刚刚 / N 分钟前 / N 小时前 / N 天前；无终态时间时退回“已完成” */
