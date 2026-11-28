@@ -1,0 +1,293 @@
+import { randomUUID } from 'node:crypto';
+import { getDb } from '../../db/connection.js';
+import { JenkinsClient, JenkinsApiError } from './client.js';
+import { assertJenkinsReady, recordJenkinsAudit } from '../jenkinsSettings.js';
+import {
+  SERVED_STAGES, SUPPORTED_ENVIRONMENTS, TEMPLATE_NAME, renderServedTemplate, validateJenkinsfile,
+  type JenkinsEnvironment, type ServedTemplateInput,
+} from './templates/served.js';
+
+/**
+ * T06682（十一期 FR-7 / AC-16 / AC-17）：Job 创建与更新。
+ * - 创建：先 GET 探测目标，不存在才 createItem；已存在且同产品同本地记录 → 更新。
+ * - 更新：POST /job/<name>/config.xml，保留 Jenkins 侧构建历史。
+ * - 冲突：Jenkins 已有同名 Job 但本地无记录，或本地记录属于其他产品 → 禁止覆盖。
+ */
+
+export interface CreateJobInput extends Omit<ServedTemplateInput, 'environment' | 'stageEnabled'> {
+  productId: string;
+  productName: string;
+  environment: JenkinsEnvironment;
+  stageEnabled: Partial<Record<(typeof SERVED_STAGES)[number]['key'], boolean>>;
+  jobName?: string;
+  previewHash?: string;
+}
+
+export interface JobRow {
+  id: string;
+  product_id: string;
+  product_name: string;
+  environment: string;
+  job_name: string;
+  job_full_name: string;
+  repo_url: string;
+  branch: string;
+  install_dir: string;
+  script_path: string;
+  node_label: string;
+  template: string;
+  stages_json: string;
+  config_xml: string;
+  status: string;
+  last_build_id: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  archived: number;
+}
+
+export interface JobDto {
+  id: string;
+  productId: string;
+  productName: string;
+  environment: string;
+  jobName: string;
+  jobFullName: string;
+  repoUrl: string;
+  branch: string;
+  installDir: string;
+  scriptPath: string;
+  nodeLabel: string;
+  template: string;
+  stages: Record<string, boolean>;
+  status: string;
+  lastBuildId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export class JenkinsJobValidationError extends Error {
+  readonly code: string;
+  readonly hint: string;
+  constructor(code: string, message: string, hint = '') {
+    super(message);
+    this.name = 'JenkinsJobValidationError';
+    this.code = code;
+    this.hint = hint;
+  }
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function sanitizeJobSegment(value: string): string {
+  return value.trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
+}
+
+export function makeJobFullName(prefix: string, productName: string, environment: string, productId: string): string {
+  const slug = sanitizeJobSegment(productName || productId);
+  const base = `${prefix}${slug}-${environment}`;
+  return base.length > 120 ? base.slice(0, 120) : base;
+}
+
+export function assertJobNameAllowed(prefix: string, jobName: string): void {
+  if (!jobName.startsWith(prefix)) {
+    throw new JenkinsJobValidationError('JOB_PREFIX_INVALID', `Job 名必须以配置前缀「${prefix}」开头`, '非当前前缀的 Job 不允许由 MTask 创建或覆盖');
+  }
+  const rest = jobName.slice(prefix.length);
+  if (!rest || !/^[A-Za-z0-9_-]+$/.test(rest)) {
+    throw new JenkinsJobValidationError('JOB_NAME_INVALID', 'Job 名仅允许字母、数字、下划线与短横线', '请使用「前缀 + 产品 + 环境」格式');
+  }
+}
+
+/** 把 Jenkinsfile 包装成 Pipeline Job 的 config.xml；CDATA 必须防止提前闭合。 */
+export function buildPipelineConfigXml(jenkinsfile: string, description: string): string {
+  const safeCdata = jenkinsfile.replace(/]]>/g, ']]]]><![CDATA[>');
+  const safeDesc = description.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] ?? c));
+  return `<?xml version='1.1' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job">
+  <description>${safeDesc}</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <definition class="org.jenkinsci.plugins.workflow.cx.CpsFlowDefinition" plugin="workflow-cps">
+    <script><![CDATA[${safeCdata}]]></script>
+    <sandbox>true</sandbox>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>
+`;
+}
+
+function rowToDto(row: JobRow): JobDto {
+  let stages: Record<string, boolean> = {};
+  try { stages = JSON.parse(row.stages_json) as Record<string, boolean>; } catch { stages = {}; }
+  return {
+    id: row.id, productId: row.product_id, productName: row.product_name,
+    environment: row.environment, jobName: row.job_name, jobFullName: row.job_full_name,
+    repoUrl: row.repo_url, branch: row.branch, installDir: row.install_dir,
+    scriptPath: row.script_path, nodeLabel: row.node_label, template: row.template,
+    stages, status: row.status, lastBuildId: row.last_build_id,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+export function jobDto(row: JobRow): JobDto {
+  return rowToDto(row);
+}
+
+function readActiveJob(fullName: string): JobRow | undefined {
+  return getDb().prepare(`SELECT * FROM jenkins_jobs WHERE job_full_name = ? AND deleted_at IS NULL`).get(fullName) as JobRow | undefined;
+}
+
+function validateInput(input: CreateJobInput): void {
+  if (!input?.productId?.trim()) throw new JenkinsJobValidationError('JOB_PRODUCT_REQUIRED', '产品不能为空');
+  if (!input.productName?.trim()) throw new JenkinsJobValidationError('JOB_PRODUCT_REQUIRED', '产品名不能为空');
+  if (!SUPPORTED_ENVIRONMENTS.includes(input.environment)) {
+    throw new JenkinsJobValidationError('JOB_ENV_INVALID', `环境非法：${String(input.environment)}`);
+  }
+  if (!input.stageEnabled || typeof input.stageEnabled !== 'object') {
+    throw new JenkinsJobValidationError('JOB_STAGE_REQUIRED', '缺少阶段开关');
+  }
+  for (const s of SERVED_STAGES) {
+    if (typeof input.stageEnabled[s.key] !== 'boolean') {
+      throw new JenkinsJobValidationError('JOB_STAGE_REQUIRED', `阶段 ${s.title} 缺少开关`);
+    }
+  }
+}
+
+/**
+ * 创建或更新 Job。成功返回 action 与脚本，不把 Token 或 config.xml 原文回给前端。
+ */
+export async function createOrUpdateJob(input: CreateJobInput): Promise<{
+  jobId: string; jobName: string; jobFullName: string; jobUrl: string;
+  action: 'created' | 'updated'; templateVersion: string; configHash: string;
+  script: string; validation: ReturnType<typeof validateJenkinsfile>;
+}> {
+  validateInput(input);
+  const conn = assertJenkinsReady();
+  const jobFullName = input.jobName?.trim() || makeJobFullName(conn.jobPrefix, input.productName, input.environment, input.productId);
+  assertJobNameAllowed(conn.jobPrefix, jobFullName);
+
+  const stageEnabled = Object.fromEntries(SERVED_STAGES.map((s) => [s.key, input.stageEnabled[s.key] === true])) as Record<string, boolean>;
+  const render = renderServedTemplate({
+    productName: input.productName, repoUrl: input.repoUrl, branch: input.branch,
+    installDir: input.installDir, scriptPath: input.scriptPath, nodeLabel: input.nodeLabel || conn.nodeLabel,
+    environment: input.environment, stageEnabled: stageEnabled as ServedTemplateInput['stageEnabled'],
+  });
+  if (!render.validation.ok) {
+    throw new JenkinsJobValidationError(
+      'JOB_SCRIPT_INVALID',
+      `脚本校验失败：${render.validation.errors.map((e) => `第 ${e.line} 行 ${e.message}`).join('；')}`,
+      '请回到脚本预览修正错误后再创建',
+    );
+  }
+  if (input.previewHash && input.previewHash !== render.configHash) {
+    throw new JenkinsJobValidationError(
+      'JOB_PREVIEW_MISMATCH', '当前参数与预览脚本不一致', '请重新预览脚本后再创建',
+    );
+  }
+
+  const local = readActiveJob(jobFullName);
+  if (local && local.product_id !== input.productId) {
+    throw new JenkinsApiError('JENKINS_JOB_EXISTS', `Job「${jobFullName}」已属于产品 ${local.product_name}`, 409, '');
+  }
+
+  const client = new JenkinsClient(conn);
+  const existsOnJenkins = await client.jobExists(jobFullName);
+  if (existsOnJenkins && !local) {
+    throw new JenkinsApiError(
+      'JENKINS_JOB_EXISTS', `Jenkins 已存在 Job「${jobFullName}」，但本地没有同产品记录`, 409, '',
+    );
+  }
+
+  const configXml = buildPipelineConfigXml(render.content, `由 MTask 生成 · ${TEMPLATE_NAME} · 产品 ${input.productName} · 环境 ${input.environment}`);
+  const action: 'created' | 'updated' = existsOnJenkins ? 'updated' : 'created';
+  if (existsOnJenkins) await client.updateJobConfig(jobFullName, configXml);
+  else await client.createItem(jobFullName, configXml);
+
+  const jobUrl = `${conn.url}${jobFullName.split('/').filter(Boolean).map((s) => `/job/${encodeURIComponent(s)}`).join('')}/`;
+  const timestamp = nowIso();
+  const id = local?.id ?? randomUUID();
+  const stagesJson = JSON.stringify(stageEnabled);
+  const db = getDb();
+  if (local) {
+    db.prepare(`UPDATE jenkins_jobs SET
+      product_id=?, product_name=?, environment=?, job_name=?, job_full_name=?, repo_url=?, branch=?, install_dir=?,
+      script_path=?, node_label=?, template=?, stages_json=?, config_xml=?, status=CASE WHEN status='deleted' THEN 'idle' ELSE status END,
+      updated_at=?, deleted_at=NULL, archived=0
+      WHERE id=?`).run(
+      input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
+      input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
+      'served', stagesJson, configXml, timestamp, id,
+    );
+  } else {
+    db.prepare(`INSERT INTO jenkins_jobs (id, product_id, product_name, environment, job_name, job_full_name, repo_url, branch,
+      install_dir, script_path, node_label, template, stages_json, config_xml, status, last_build_id, created_at, updated_at, archived)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'served', ?, ?, 'idle', NULL, ?, ?, 0)`).run(
+      id, input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
+      input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
+      stagesJson, configXml, timestamp, timestamp,
+    );
+  }
+  recordJenkinsAudit(action === 'created' ? 'job.create' : 'job.update', jobFullName, {
+    productId: input.productId, environment: input.environment, jobUrl, template: TEMPLATE_NAME,
+  });
+  return {
+    jobId: id, jobName: jobFullName.split('/').pop() ?? jobFullName, jobFullName, jobUrl,
+    action, templateVersion: TEMPLATE_NAME, configHash: render.configHash,
+    script: render.content, validation: render.validation,
+  };
+}
+
+export function getJobById(id: string): JobDto | null {
+  const row = getDb().prepare(`SELECT * FROM jenkins_jobs WHERE id = ? AND deleted_at IS NULL`).get(id) as JobRow | undefined;
+  return row ? rowToDto(row) : null;
+}
+
+export function getJobRowById(id: string): JobRow | null {
+  return (getDb().prepare(`SELECT * FROM jenkins_jobs WHERE id = ? AND deleted_at IS NULL`).get(id) as JobRow | undefined) ?? null;
+}
+
+/**
+ * T06683（FR-7 / AC-18）：删除 Jenkins Job 并软删本地记录。
+ * - 必须 confirm:true（前端二次确认）；
+ * - 排队或构建中的 Job 不允许删除；
+ * - Jenkins 侧 404 视为已被他人删除，本地仍做软删并留审计，不阻断收口。
+ */
+export async function deleteJob(id: string, confirm: unknown): Promise<{ jobId: string; action: 'deleted'; jenkinsDeleted: boolean }> {
+  if (confirm !== true) {
+    throw new JenkinsJobValidationError('JOB_DELETE_CONFIRM', '删除 Job 需要二次确认', '请勾选「构建历史将一并删除」后再提交');
+  }
+  const row = getJobRowById(id);
+  if (!row) throw new JenkinsJobValidationError('JOB_NOT_FOUND', 'Job 不存在或已删除');
+  if (row.status === 'queue' || row.status === 'running') {
+    throw new JenkinsJobValidationError('JOB_BUSY', 'Job 正在排队或构建中，不能删除', '请先中止构建，等状态结束后再删除');
+  }
+  const conn = assertJenkinsReady();
+  const client = new JenkinsClient(conn);
+  let jenkinsDeleted = false;
+  try {
+    await client.deleteJob(row.job_full_name);
+    jenkinsDeleted = true;
+  } catch (e) {
+    if (!(e instanceof JenkinsApiError && e.code === 'JENKINS_JOB_NOT_FOUND')) throw e;
+  }
+  const timestamp = nowIso();
+  getDb().prepare(`UPDATE jenkins_jobs SET status='deleted', deleted_at=?, updated_at=? WHERE id=?`).run(timestamp, timestamp, id);
+  recordJenkinsAudit('job.delete', row.job_full_name, {
+    productId: row.product_id, environment: row.environment, jenkinsDeleted, historyDeleted: true,
+  });
+  return { jobId: id, action: 'deleted', jenkinsDeleted };
+}
+
+export function listJobs(filter: { product?: string; env?: string; status?: string } = {}): JobDto[] {
+  const clauses = ['deleted_at IS NULL'];
+  const params: string[] = [];
+  if (filter.product) { clauses.push('product_id = ?'); params.push(filter.product); }
+  if (filter.env) { clauses.push('environment = ?'); params.push(filter.env); }
+  if (filter.status) { clauses.push('status = ?'); params.push(filter.status); }
+  const rows = getDb().prepare(`SELECT * FROM jenkins_jobs WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC`).all(...params) as JobRow[];
+  return rows.map(rowToDto);
+}
