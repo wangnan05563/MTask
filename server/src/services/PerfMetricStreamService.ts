@@ -25,6 +25,8 @@ interface StreamState {
   intervalMs: number;
   retentionMs: number;
   frames: number;
+  /** FR-5.6：本轮累计完成请求数，不随 5s 窗口淘汰而减少。 */
+  totalSamples: number;
 }
 
 const streams = new Map<string, StreamState>();
@@ -49,6 +51,7 @@ export function startPerfMetricStream(runId: string, opts: PerfMetricStreamOptio
     intervalMs: Math.max(250, opts.intervalMs ?? 1000),
     retentionMs: Math.max(5000, opts.retentionMs ?? 30_000),
     frames: 0,
+    totalSamples: 0,
   };
   state.timer = setInterval(() => {
     try {
@@ -78,7 +81,7 @@ export function tickPerfMetric(runId: string, nowMs = Date.now()): PerfLiveMetri
   }
   state.samples = state.samples.filter((s) => s.ts >= nowMs - state.retentionMs);
   if (state.samples.length > MAX_SAMPLES) state.samples.splice(0, state.samples.length - MAX_SAMPLES);
-  const frame = liveWindowMetrics(state.samples, nowMs, state.activeThreads, 5000, state.rules);
+  const frame = liveWindowMetrics(state.samples, nowMs, state.activeThreads, 5000, state.rules, state.totalSamples);
   state.frames += 1;
   emitPerfEvent(runId, 'perf.metric', { feature: 'perf', runId, ...frame });
   return frame;
@@ -89,6 +92,7 @@ export function appendPerfSample(runId: string, sample: PerfRawSample): void {
   if (!state) return;
   if (!Number.isFinite(sample.ts) || sample.ts <= 0) sample.ts = Date.now();
   state.samples.push(sample);
+  state.totalSamples += 1;
   if (state.samples.length > MAX_SAMPLES) state.samples.splice(0, state.samples.length - MAX_SAMPLES);
 }
 
@@ -104,7 +108,7 @@ export function setPerfMetricActiveThreads(runId: string, active: number): void 
 export function perfMetricSnapshot(runId: string, nowMs = Date.now()): PerfLiveMetrics | null {
   const state = streams.get(runId);
   if (!state) return null;
-  return liveWindowMetrics(state.samples, nowMs, state.activeThreads, 5000, state.rules);
+  return liveWindowMetrics(state.samples, nowMs, state.activeThreads, 5000, state.rules, state.totalSamples);
 }
 
 export function resetPerfMetricStreamsForTests(): void {

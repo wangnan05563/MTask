@@ -174,6 +174,31 @@ export const api = {
     };
     return () => es.close();
   },
+  /**
+   * T06646（PRD §7.4 / FR-5）：订阅某 run 的 `/perf/run/stream` SSE。
+   * SSE 事件是命名事件（perf.metric / perf.stage / ...），不能只靠 onmessage。
+   * token 经 query 传递（EventSource 无法自定义请求头）；返回取消订阅函数。
+   */
+  openPerfStream(runId: string, handlers: PerfStreamHandlers): () => void {
+    const tokenQuery = accessToken ? `&token=${encodeURIComponent(accessToken)}` : '';
+    const url = `${apiBase}/perf/run/stream?runId=${encodeURIComponent(runId)}${tokenQuery}`;
+    const es = new EventSource(url);
+    const bind = (event: string, fn?: (payload: unknown) => void) => {
+      if (!fn) return;
+      es.addEventListener(event, (ev) => {
+        try { fn(JSON.parse((ev as MessageEvent).data)); } catch { /* 坏帧忽略，不让整条流断掉 */ }
+      });
+    };
+    bind('perf.metric', handlers.onMetric as ((payload: unknown) => void) | undefined);
+    bind('perf.stage', handlers.onStage);
+    bind('perf.log', handlers.onLog);
+    bind('perf.done', handlers.onDone);
+    bind('perf.aborted', handlers.onAborted);
+    bind('perf.error', handlers.onError);
+    bind('perf.report', handlers.onReport);
+    es.onerror = () => handlers.onDisconnect?.();
+    return () => es.close();
+  },
   /** 生成类接口的二进制下载：POST 返回文件流，附带 Content-Disposition 文件名 */
   async download(path: string, data: unknown): Promise<{ blob: Blob; filename: string }> {
     const res = await fetch(`${apiBase}${path}`, {
@@ -272,6 +297,31 @@ export interface PerfEnvView {
   limits: { maxThreads: number; maxDurationSec: number; keepCount: number };
   busyBy: 'sonar' | 'perf' | null;
   reasons: string[];
+}
+
+/** T06646（PRD §6.5 FR-5）：`perf.metric` 聚合帧；服务端每 1s 推一次，5s 滑窗。 */
+export interface PerfMetricFrame {
+  t: number;
+  tps: number;
+  avgMs: number;
+  p95Ms: number;
+  httpErrPct: number;
+  active: number;
+  samples: number;
+  totalSamples: number;
+  runId?: string;
+  feature?: string;
+}
+
+export interface PerfStreamHandlers {
+  onMetric?: (frame: PerfMetricFrame) => void;
+  onStage?: (payload: unknown) => void;
+  onLog?: (payload: unknown) => void;
+  onDone?: (payload: unknown) => void;
+  onAborted?: (payload: unknown) => void;
+  onError?: (payload: unknown) => void;
+  onReport?: (payload: unknown) => void;
+  onDisconnect?: () => void;
 }
 
 /** T06643：POST /perf/jmx/selftest 的阶段②自检结果（失败码用于展示）。 */

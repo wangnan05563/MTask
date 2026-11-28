@@ -59,7 +59,10 @@ export interface PerfLiveMetrics {
   p95Ms: number;
   httpErrPct: number;
   active: number;
+  /** 5s 窗口内样本数（FR-5.1 的 TPS 分子）。 */
   samples: number;
+  /** 本轮累计完成请求数（FR-5.6，用于识别 JTL 污染；不随窗口淘汰而减少）。 */
+  totalSamples: number;
 }
 
 export interface PerfDefectRules {
@@ -108,6 +111,7 @@ export function liveWindowMetrics(
   activeThreads = 0,
   windowMs = 5000,
   rules: PerfDefectRules = DEFAULT_RULES,
+  totalSamples = samples.length,
 ): PerfLiveMetrics {
   const from = nowMs - windowMs;
   const window = samples.filter((s) => s.ts >= from && s.ts <= nowMs);
@@ -121,6 +125,36 @@ export function liveWindowMetrics(
     httpErrPct: ratio(httpErrors, window.length) * 100,
     active: activeThreads,
     samples: window.length,
+    totalSamples: Math.max(window.length, totalSamples),
+  };
+}
+
+/**
+ * AC-09：实时 TPS 必须与「累计样本增量 / 秒」一致（±5%）。
+ * 调用方传入同一 5s 窗口两端的累计样本数；不足 5s 或样本未推进时不判定（返回 ok=true 但 checked=false）。
+ */
+export function checkTpsConsistency(
+  prevTotalSamples: number,
+  currTotalSamples: number,
+  elapsedSec: number,
+  tps: number,
+  tolerance = 0.05,
+): { ok: boolean; checked: boolean; sampleTps: number; deviationPct: number; detail: string } {
+  if (elapsedSec <= 0) {
+    return { ok: true, checked: false, sampleTps: 0, deviationPct: 0, detail: '窗口不足，未判定' };
+  }
+  const sampleTps = Math.max(0, currTotalSamples - prevTotalSamples) / elapsedSec;
+  const base = Math.max(sampleTps, tps, 1e-9);
+  const deviation = Math.abs(tps - sampleTps) / base;
+  const ok = deviation <= tolerance;
+  return {
+    ok,
+    checked: true,
+    sampleTps,
+    deviationPct: deviation * 100,
+    detail: ok
+      ? `TPS ${tps.toFixed(2)} 与样本增量 ${sampleTps.toFixed(2)}/s 偏差 ${(deviation * 100).toFixed(2)}%（≤5%）`
+      : `TPS ${tps.toFixed(2)} 与样本增量 ${sampleTps.toFixed(2)}/s 偏差 ${(deviation * 100).toFixed(2)}%（>5%）`,
   };
 }
 

@@ -5,6 +5,7 @@ import { FIELD_QUIET, PILL } from '../ui/primitives';
 import type { GitScope } from '../ui/gitScopePicker';
 import { applyDeepLink } from '../ui/deepLink';
 import { usePersistentState, useSessionState } from '../ui/session';
+import { PerfLiveMetrics } from './PerfLiveMetrics';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -106,7 +107,7 @@ export function gateOverridden(override: GateOverride, defaults: { defectPct: nu
 }
 
 export function JmeterPerfPanel({
-  projects, scope, onScopeChange, onClose, onEnvState,
+  projects, scope, onScopeChange, onClose, onEnvState, runId = null,
 }: {
   readonly projects: Project[];
   readonly scope: GitScope;
@@ -114,6 +115,8 @@ export function JmeterPerfPanel({
   readonly onClose: () => void;
   /** 环境不可用状态上抛：卡片 blocked 视觉由真实探测结果驱动（AC-03）。 */
   readonly onEnvState: (down: boolean) => void;
+  /** T06646：当前运行 runId；传入后面板订阅 `/perf/run/stream` 实时指标。 */
+  readonly runId?: string | null;
 }) {
   const projectId = scope.projectIds[0] ?? projects[0]?.id ?? '';
   const project = projects.find((p) => p.id === projectId);
@@ -485,8 +488,9 @@ export function JmeterPerfPanel({
             );
           })}
         </div>
+        <PerfLiveMetrics runId={runId} />
         <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-          实时曲线、控制台与结果四块将在后续任务接入；本阶段完成脚本列表、指纹与阶段②自检。
+          实时指标已接入（5s 滑窗 / 1s 帧 / 120 点环形缓冲）；控制台与结果四块将在后续任务接入。
         </div>
       </section>
 
