@@ -1,0 +1,487 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { api, type Project } from '../api/client';
+import './jenkinsPipeline.css';
+
+/**
+ * T06685~T06689（十一期 PRD-Jenkins CI/CD 集成 §5.1 / FR-4 / FR-5 / FR-6）：
+ * 能力中心「Jenkins 流程编排」五步向导。
+ *
+ * 步骤：产品 → 仓库与目录 → 参数与阶段开关 → 脚本预览/编辑 → 创建确认 → 结果。
+ * 门禁：settings !configured || !healthy 时只显示引导卡，不展示向导。
+ */
+
+const STAGES = [
+  { key: 'code', title: '代码拉取', skip: 'SKIP_CODE_PULL' },
+  { key: 'maven', title: 'Maven 打包', skip: 'SKIP_MAVEN_BUILD' },
+  { key: 'sonar', title: 'Sonar 扫描', skip: 'SKIP_SONAR' },
+  { key: 'backup', title: '备份', skip: 'SKIP_BACKUP' },
+  { key: 'upload', title: '上传', skip: 'SKIP_UPLOAD' },
+  { key: 'config', title: '配置替换', skip: 'SKIP_CONFIG_REPLACE' },
+  { key: 'redis', title: 'Redis 启动', skip: 'SKIP_REDIS' },
+  { key: 'zk', title: 'Zookeeper 启动', skip: 'SKIP_ZOOKEEPER' },
+  { key: 'serve', title: 'bemp-served 启动', skip: 'SKIP_BEMP_SERVED' },
+] as const;
+type StageKey = (typeof STAGES)[number]['key'];
+type StageFlags = Record<StageKey, boolean>;
+const ENVS = ['dev', 'test', 'staging', 'prod'] as const;
+type Env = (typeof ENVS)[number];
+
+const CARD: React.CSSProperties = { border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg)', padding: 14 };
+const LABEL: React.CSSProperties = { display: 'block', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 };
+const FIELD: React.CSSProperties = { width: '100%', height: 32, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg)', color: 'var(--text)', padding: '0 8px', boxSizing: 'border-box' };
+const BTN: React.CSSProperties = { height: 32, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)', padding: '0 12px', cursor: 'pointer' };
+const PRIMARY: React.CSSProperties = { ...BTN, background: '#2563eb', borderColor: '#2563eb', color: '#fff' };
+const MONO: React.CSSProperties = { margin: 0, padding: 10, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)', color: 'var(--text)', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12, lineHeight: 1.55, overflow: 'auto', boxSizing: 'border-box' };
+
+interface SettingsView {
+  url: string; username: string; configured: boolean; healthy: boolean;
+  nodeLabel: string; jobPrefix: string; workspaceRoot: string; defaultBranch: string;
+  tokenConfigured: boolean; healthCheckedAt: string;
+}
+interface RepoRow { repoUrl: string; branch: string; credentialId: string; lastCommit: string; workspacePath: string }
+interface RepoResponse { repos: RepoRow[]; reason: string; hint?: string }
+interface DirResponse { candidates: string[]; root?: string; hint?: string }
+interface ValidationError { line: number; code: string; message: string }
+interface Validation { ok: boolean; errors: ValidationError[] }
+interface PreviewResponse {
+  script: string; lineCount: number; byteLength: number; stageCount: number; skipParamCount: number;
+  configHash: string; templateVersion: string; validation: Validation;
+}
+interface CreateResponse {
+  jobId: string; jobName: string; jobFullName: string; jobUrl: string;
+  action: 'created' | 'updated'; templateVersion: string; configHash: string;
+}
+
+type WizardState = {
+  step: number;
+  projectId: string;
+  repoIndex: number;
+  branch: string;
+  installDir: string;
+  scriptPath: string;
+  nodeLabel: string;
+  environment: Env;
+  stageEnabled: StageFlags;
+  jobName: string;
+  script: string;
+  confirmed: boolean;
+};
+
+const ALL_ON: StageFlags = Object.fromEntries(STAGES.map((s) => [s.key, true])) as StageFlags;
+const SESSION_KEY = 'jenkins.wizard';
+
+function readDraft(): Partial<WizardState> {
+  try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? '{}') as Partial<WizardState>; } catch { return {}; }
+}
+
+function saveDraft(state: WizardState): void {
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(state)); } catch { /* 草稿持久化失败不阻断 */ }
+}
+
+function stepName(n: number): string {
+  return ['选择产品', '构建参数', '脚本预览', '创建确认', '创建结果'][n - 1] ?? '';
+}
+
+function productSlug(name: string): string {
+  return name.trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
+}
+
+export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFlash }: {
+  readonly projects: Project[];
+  readonly initialProjectId?: string;
+  readonly onClose: () => void;
+  readonly onFlash?: (message: string) => void;
+}) {
+  const draft = useRef(readDraft()).current;
+  const [settings, setSettings] = useState<SettingsView | null>(null);
+  const [step, setStep] = useState<number>(Math.min(Math.max(draft.step ?? 1, 1), 4));
+  const [projectId, setProjectId] = useState(draft.projectId || initialProjectId || '');
+  const [repos, setRepos] = useState<RepoResponse | null>(null);
+  const [reposLoading, setReposLoading] = useState(false);
+  const [repoIndex, setRepoIndex] = useState(draft.repoIndex ?? 0);
+  const [dirs, setDirs] = useState<DirResponse | null>(null);
+  const [branch, setBranch] = useState(draft.branch ?? '');
+  const [installDir, setInstallDir] = useState(draft.installDir ?? '');
+  const [scriptPath, setScriptPath] = useState(draft.scriptPath ?? '');
+  const [nodeLabel, setNodeLabel] = useState(draft.nodeLabel ?? '');
+  const [environment, setEnvironment] = useState<Env>(draft.environment ?? 'dev');
+  const [stageEnabled, setStageEnabled] = useState<StageFlags>(draft.stageEnabled ?? ALL_ON);
+  const [jobName, setJobName] = useState(draft.jobName ?? '');
+  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+  const [script, setScript] = useState(draft.script ?? '');
+  const [validation, setValidation] = useState<Validation | null>(null);
+  const [confirmed, setConfirmed] = useState(Boolean(draft.confirmed));
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [createResult, setCreateResult] = useState<CreateResponse | null>(null);
+  const [existingJobs, setExistingJobs] = useState<Array<{ id: string; productId: string; jobFullName: string }>>([]);
+  const [checkOutput, setCheckOutput] = useState('');
+
+  const project = projects.find((p) => p.id === projectId) ?? null;
+  const selectedRepo = repos?.repos[repoIndex] ?? null;
+
+  const defaultJobName = useMemo(
+    () => `${settings?.jobPrefix || 'MTask-'}${productSlug(project?.name || '')}-${environment}`,
+    [settings?.jobPrefix, project?.name, environment],
+  );
+  const jobPrefix = settings?.jobPrefix || 'MTask-';
+  const resolvedJobFullName = useMemo(() => {
+    const raw = (jobName || defaultJobName).trim();
+    return raw.startsWith(jobPrefix) ? raw : `${jobPrefix}${productSlug(raw)}`;
+  }, [jobName, defaultJobName, jobPrefix]);
+
+  useEffect(() => {
+    void api.get<SettingsView>('/settings/jenkins')
+      .then((v) => {
+        setSettings(v);
+        if (!draft.nodeLabel) setNodeLabel(v.nodeLabel);
+        if (!draft.branch) setBranch(v.defaultBranch);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [draft.branch, draft.nodeLabel]);
+
+  useEffect(() => {
+    if (!projectId || repos) return;
+    void loadRepos(projectId);
+    // 草稿恢复/初始产品：只按 projectId 触发一次；repos 已加载后不重复采集
+  }, [projectId]);
+
+  useEffect(() => {
+    if (step !== 4) return;
+    void api.get<{ jobs: Array<{ id: string; productId: string; jobFullName: string }> }>('/jenkins/jobs')
+      .then((r) => setExistingJobs(r.jobs))
+      .catch(() => setExistingJobs([]));
+  }, [step]);
+
+  useEffect(() => {
+    saveDraft({ step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, stageEnabled, jobName, script, confirmed });
+  }, [step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, stageEnabled, jobName, script, confirmed]);
+
+  async function loadRepos(id: string): Promise<void> {
+    setReposLoading(true);
+    setRepos(null);
+    setDirs(null);
+    setError('');
+    try {
+      const r = await api.get<RepoResponse>(`/jenkins/products/${encodeURIComponent(id)}/repos`);
+      setRepos(r);
+      if (r.repos[0]) {
+        setBranch(r.repos[0].branch);
+        if (!installDir) setInstallDir(r.repos[0].workspacePath);
+      }
+      const d = await api.get<DirResponse>(`/jenkins/suggest-dirs?product=${encodeURIComponent(project?.name || id)}`);
+      setDirs(d);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReposLoading(false);
+    }
+  }
+
+  function selectProject(id: string): void {
+    setProjectId(id);
+    setRepoIndex(0);
+    setRepos(null);
+    setPreview(null);
+    setScript('');
+    setConfirmed(false);
+  }
+
+  async function testAgain(): Promise<void> {
+    setBusy('test');
+    setError('');
+    setCheckOutput('');
+    try {
+      const r = await api.post<{ allOk: boolean; passed: number; probes: Array<{ label: string; ok: boolean; value: string; hint: string }> }>('/settings/jenkins/test', {});
+      setCheckOutput(`${r.passed}/4 通过`);
+      if (r.allOk) {
+        const v = await api.get<SettingsView>('/settings/jenkins');
+        setSettings(v);
+      }
+      if (!r.allOk) setError(r.probes.filter((p) => !p.ok).map((p) => `${p.label}: ${p.hint || p.value}`).join('；'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(''); }
+  }
+
+  async function generatePreview(): Promise<void> {
+    setBusy('preview');
+    setError('');
+    setPreview(null);
+    setValidation(null);
+    setConfirmed(false);
+    try {
+      const r = await api.post<PreviewResponse>('/jenkins/preview', {
+        productName: project?.name ?? '',
+        repoUrl: selectedRepo?.repoUrl ?? '',
+        branch, installDir, scriptPath, nodeLabel, environment, stageEnabled,
+      });
+      setPreview(r);
+      setScript(r.script);
+      setValidation(r.validation);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      // 服务端 400 带 validation 时尽量展示行级错误
+      const maybe = (e as { body?: { validation?: Validation } })?.body;
+      if (maybe?.validation) setValidation(maybe.validation);
+    } finally { setBusy(''); }
+  }
+
+  async function validateEdited(): Promise<void> {
+    setBusy('validate');
+    setError('');
+    try {
+      const r = await api.post<Validation>('/jenkins/validate', { script });
+      setValidation(r);
+      if (!r.ok) setConfirmed(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(''); }
+  }
+
+  async function create(): Promise<void> {
+    if (!preview || !validation?.ok) return;
+    if (crossProductConflict) { setError('该 Job 全名已被其他产品占用，禁止跨产品覆盖'); return; }
+    if (environment === 'prod' && !globalThis.confirm('当前环境为 prod。请确认分支、安装目录与 Job 全名无误，继续创建/更新？')) return;
+    setBusy('create');
+    setError('');
+    try {
+      const r = await api.post<CreateResponse>('/jenkins/jobs', {
+        productId: projectId, productName: project?.name ?? '',
+        environment, jobName: resolvedJobFullName,
+        repoUrl: selectedRepo?.repoUrl ?? '', branch, installDir, scriptPath, nodeLabel,
+        stageEnabled, script, previewHash: script === preview.script ? preview.configHash : undefined, confirmedPreview: true,
+      });
+      setCreateResult(r);
+      setStep(5);
+      onFlash?.(r.action === 'created' ? `已创建 ${r.jobFullName}` : `已更新 ${r.jobFullName}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(''); }
+  }
+
+  async function buildNow(): Promise<void> {
+    if (!createResult) return;
+    setBusy('build');
+    setError('');
+    try {
+      await api.post(`/jenkins/jobs/${createResult.jobId}/builds`, {});
+      onFlash?.('已触发构建');
+      window.location.href = '/cicd';
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(''); }
+  }
+
+  function resetWizard(): void {
+    setStep(1);
+    setJobName('');
+    setPreview(null);
+    setScript('');
+    setValidation(null);
+    setConfirmed(false);
+    setCreateResult(null);
+    setError('');
+    try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+  }
+
+  const gate = !settings || !settings.configured || !settings.healthy;
+  const existingMatch = existingJobs.find((j) => j.jobFullName === resolvedJobFullName) ?? null;
+  const crossProductConflict = Boolean(existingMatch && existingMatch.productId !== projectId);
+
+  if (gate) {
+    return (
+      <div style={{ ...CARD, margin: '10px 0' }} data-t06685="jenkins-gate">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <div style={{ fontSize: 'var(--fs-m)', fontWeight: 700 }}>Jenkins 流程编排</div>
+          <span style={{ fontSize: 'var(--fs-xs)', padding: '2px 8px', borderRadius: 999, background: 'rgba(245,158,11,.14)', color: '#b45309' }}>环境未就绪</span>
+          <button type="button" style={{ ...BTN, marginLeft: 'auto' }} onClick={onClose}>关闭</button>
+        </div>
+        <div style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)', lineHeight: 1.7 }}>
+          {settings
+            ? (settings.configured ? '配置已保存，但四项连接测试尚未全部通过。' : '尚未保存 Jenkins 配置。')
+            : '正在读取 Jenkins 配置…'}
+          <br />请先到「设置 → Jenkins」填写地址、用户名、API Token 并完成四项检测；通过后才能创建 Job。
+        </div>
+        {checkOutput && <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>本次检测：{checkOutput}</div>}
+        {error && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</div>}
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          <a href="/settings" style={{ ...PRIMARY, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>去设置</a>
+          <button type="button" style={BTN} onClick={() => void testAgain()} disabled={busy === 'test'}>{busy === 'test' ? '检测中…' : '重新检测'}</button>
+          <button type="button" style={BTN} onClick={onClose}>稍后</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ ...CARD, margin: '10px 0' }} data-t06685="jenkins-panel">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 'var(--fs-m)', fontWeight: 700 }}>Jenkins 流程编排</div>
+        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>固定 served 模板 · 9 阶段 · Windows Agent</span>
+        <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{settings?.url}</span>
+        <button type="button" style={BTN} onClick={onClose}>关闭</button>
+      </div>
+      <div className="jenkins-wizard-steps" aria-label="向导步骤">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <span key={n} data-t06685="step" className="jenkins-step" style={{
+            background: step === n ? '#2563eb' : (step > n ? 'rgba(37,99,235,.12)' : 'var(--bg)'),
+            color: step === n ? '#fff' : (step > n ? '#2563eb' : 'var(--text-muted)'),
+          }}><b>{n}</b><span className="jenkins-step-label">{stepName(n)}</span></span>
+        ))}
+      </div>
+
+      {step === 1 && (
+        <section data-t06686="step1">
+          <label style={LABEL} htmlFor="jenkins-project">目标产品</label>
+          <select id="jenkins-project" style={FIELD} value={projectId} onChange={(e) => selectProject(e.target.value)}>
+            <option value="">请选择产品</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          {reposLoading && <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>正在采集仓库…</div>}
+          {repos && repos.repos.length === 0 && (
+            <div style={{ marginTop: 8, padding: 10, border: '1px dashed var(--border-strong)', borderRadius: 8, fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>
+              未关联仓库：{repos.hint || repos.reason}
+              <div style={{ marginTop: 6 }}><a href="/settings" style={{ color: 'var(--accent)' }}>去 Git 配置</a></div>
+            </div>
+          )}
+          {repos && repos.repos.length > 0 && (
+            <>
+              <div style={{ marginTop: 10, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>仓库与分支（只读采集，不改 Git 配置）</div>
+              {repos.repos.map((r, i) => (
+                <label key={r.repoUrl} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 6, fontSize: 'var(--fs-xs)', padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
+                  <input type="radio" name="jenkins-repo" checked={repoIndex === i} onChange={() => { setRepoIndex(i); setBranch(r.branch); }} />
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: 'block', wordBreak: 'break-all' }}>{r.repoUrl}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>{r.branch} · {r.lastCommit || '无提交信息'}</span>
+                  </span>
+                </label>
+              ))}
+              {dirs && dirs.candidates.length > 0 && (
+                <div style={{ marginTop: 10 }}>
+                  <label style={LABEL}>安装目录候选（可手填）</label>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {dirs.candidates.map((d) => <button key={d} type="button" style={BTN} onClick={() => setInstallDir(d)}>{d}</button>)}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button type="button" style={PRIMARY} disabled={!projectId || !selectedRepo} onClick={() => setStep(2)}>下一步</button>
+          </div>
+        </section>
+      )}
+
+      {step === 2 && (
+        <section data-t06686="step2">
+          <div className="jenkins-panel-grid">
+            <div><label style={LABEL} htmlFor="jenkins-branch">分支</label><input id="jenkins-branch" style={FIELD} value={branch} onChange={(e) => setBranch(e.target.value)} /></div>
+            <div><label style={LABEL} htmlFor="jenkins-env">部署环境</label>
+              <select id="jenkins-env" style={FIELD} value={environment} onChange={(e) => setEnvironment(e.target.value as Env)}>
+                {ENVS.map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </div>
+            <div><label style={LABEL} htmlFor="jenkins-install">安装目录（Windows 绝对路径）</label><input id="jenkins-install" style={FIELD} value={installDir} onChange={(e) => setInstallDir(e.target.value)} placeholder="C:/deploy/product" /></div>
+            <div><label style={LABEL} htmlFor="jenkins-script">产物路径（可选）</label><input id="jenkins-script" style={FIELD} value={scriptPath} onChange={(e) => setScriptPath(e.target.value)} placeholder="留空用安装目录/target/..." /></div>
+            <div><label style={LABEL} htmlFor="jenkins-node">节点标签</label><input id="jenkins-node" style={FIELD} value={nodeLabel} onChange={(e) => setNodeLabel(e.target.value)} /></div>
+            <div><label style={LABEL} htmlFor="jenkins-jobname">Job 名（可留空自动生成）</label><input id="jenkins-jobname" style={FIELD} value={jobName} onChange={(e) => setJobName(e.target.value)} placeholder={defaultJobName} /></div>
+          </div>
+          <div style={{ marginTop: 12, fontSize: 'var(--fs-xs)', fontWeight: 600 }}>阶段开关（关闭只跳过执行，保留 stage 定义）</div>
+          <div className="jenkins-stage-grid">
+            {STAGES.map((s) => (
+              <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)' }}>
+                <input type="checkbox" checked={stageEnabled[s.key]} onChange={(e) => setStageEnabled((prev) => ({ ...prev, [s.key]: e.target.checked }))} />
+                {s.title}
+              </label>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button type="button" style={BTN} onClick={() => setStep(1)}>上一步</button>
+            <button type="button" style={PRIMARY} onClick={() => { setStep(3); void generatePreview(); }}>生成并预览脚本</button>
+          </div>
+        </section>
+      )}
+
+      {step === 3 && (
+        <section data-t06688="step3">
+          {busy === 'preview' && <div style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>正在生成 Jenkinsfile…</div>}
+          {preview && (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                <span>{preview.templateVersion}</span><span>{preview.lineCount} 行</span><span>{preview.byteLength} 字节</span>
+                <span>9 stage / 9 SKIP</span>
+                <span style={{ color: validation?.ok ? '#15803d' : 'var(--danger)' }}>{validation?.ok ? '校验通过' : '校验未通过'}</span>
+                <button type="button" style={{ ...BTN, height: 26, marginLeft: 'auto' }} onClick={() => void generatePreview()} disabled={busy !== ''}>重新生成</button>
+              </div>
+              {validation && !validation.ok && (
+                <ul style={{ margin: '8px 0', paddingLeft: 18, color: 'var(--danger)', fontSize: 'var(--fs-xs)' }}>
+                  {validation.errors.map((e) => <li key={`${e.line}-${e.code}`}>第 {e.line} 行：{e.message}</li>)}
+                </ul>
+              )}
+              <div style={{ position: 'relative', marginTop: 8 }}>
+                <textarea aria-label="脚本编辑" aria-invalid={validation ? !validation.ok : false} style={{ ...MONO, width: '100%', minHeight: 260, resize: 'vertical' }}
+                  value={script} onChange={(e) => { setScript(e.target.value); setValidation(null); setConfirmed(false); }} spellCheck={false} />
+                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                  <button type="button" style={BTN} onClick={() => void validateEdited()} disabled={busy === 'validate'}>{busy === 'validate' ? '校验中…' : '重新校验'}</button>
+                  <button type="button" style={BTN} onClick={() => { setScript(preview.script); setValidation(preview.validation); setConfirmed(false); }}>恢复生成脚本</button>
+                </div>
+              </div>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 'var(--fs-s)' }}>
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                我已确认脚本内容（9 个阶段、9 个 SKIP 参数、Windows PowerShell 约束）
+              </label>
+            </>
+          )}
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button type="button" style={BTN} onClick={() => setStep(2)}>上一步</button>
+            <button type="button" style={PRIMARY} disabled={!preview || !validation?.ok || !confirmed} onClick={() => setStep(4)}>下一步</button>
+          </div>
+        </section>
+      )}
+
+      {step === 4 && (
+        <section data-t06689="step4">
+          <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', fontSize: 'var(--fs-s)' }}>
+            <span style={{ color: 'var(--text-muted)' }}>产品</span><span>{project?.name}</span>
+            <span style={{ color: 'var(--text-muted)' }}>Job 全名</span><span><b>{resolvedJobFullName}</b> <span style={{ color: existingMatch ? '#15803d' : 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{existingMatch ? '（将更新，保留构建历史）' : '（将创建）'}</span></span>
+            <span style={{ color: 'var(--text-muted)' }}>环境</span><span>{environment}</span>
+            <span style={{ color: 'var(--text-muted)' }}>分支</span><span>{branch}</span>
+            <span style={{ color: 'var(--text-muted)' }}>安装目录</span><span style={{ wordBreak: 'break-all' }}>{installDir}</span>
+            <span style={{ color: 'var(--text-muted)' }}>目标 Jenkins</span><span style={{ wordBreak: 'break-all' }}>{settings?.url}</span>
+            <span style={{ color: 'var(--text-muted)' }}>脚本</span><span>{preview?.lineCount} 行 · {preview?.byteLength} 字节 · 版本 {preview?.templateVersion}</span>
+          </div>
+          <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'rgba(37,99,235,.06)', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.7 }}>
+            同名且同产品的 Job 将走更新并保留构建历史；当前前缀下跨产品同名、或非当前前缀的 Job 会被拒绝。{environment === 'prod' ? '这是生产环境，请再次确认目录与分支。' : ''}
+          </div>
+          {error && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</div>}
+          {crossProductConflict && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>该 Job 全名已被其他产品占用，禁止跨产品覆盖。请修改 Job 名或返回上一步更换产品。</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button type="button" style={BTN} onClick={() => setStep(3)}>上一步</button>
+            <button type="button" style={PRIMARY} data-t06689="create" disabled={busy === 'create' || crossProductConflict} onClick={() => void create()}>{busy === 'create' ? '创建中…' : '确认创建 / 更新'}</button>
+          </div>
+        </section>
+      )}
+
+      {step === 5 && createResult && (
+        <section data-t06689="step5">
+          <div style={{ fontSize: 'var(--fs-m)', fontWeight: 700 }}>{createResult.action === 'created' ? 'Job 已创建' : 'Job 已更新'}</div>
+          <div style={{ marginTop: 8, fontSize: 'var(--fs-s)', lineHeight: 1.8 }}>
+            <div><b>{createResult.jobFullName}</b></div>
+            <div style={{ wordBreak: 'break-all' }}><a href={createResult.jobUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>{createResult.jobUrl}</a></div>
+            <div style={{ color: 'var(--text-muted)' }}>模板 {createResult.templateVersion} · {new Date().toLocaleString('zh-CN')}</div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+            <button type="button" style={PRIMARY} data-t06689="build-now" disabled={busy === 'build'} onClick={() => void buildNow()}>{busy === 'build' ? '触发中…' : '立即构建'}</button>
+            <a href="/cicd" style={{ ...BTN, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>查看 CI/CD 列表</a>
+            <button type="button" style={BTN} onClick={resetWizard}>再建一条</button>
+            <button type="button" style={BTN} onClick={onClose}>关闭</button>
+          </div>
+        </section>
+      )}
+
+      {error && step !== 4 && <div role="alert" style={{ marginTop: 10, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</div>}
+    </div>
+  );
+}

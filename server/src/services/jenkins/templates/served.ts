@@ -225,6 +225,11 @@ ${stages}
   };
 }
 
+/** T06682/T06688：Jenkinsfile 指纹（预览脚本与提交脚本同一算法，换行归一） */
+export function jenkinsfileHash(content: string): string {
+  return `sha256:${createHash('sha256').update((content ?? '').replace(/\r\n/g, '\n')).digest('hex')}`;
+}
+
 /** 输入层校验：必填值、Windows 路径、节点标签、环境与 9 个开关完整性。 */
 export function validateTemplateInput(input: ServedTemplateInput): JenkinsfileValidationError[] {
   const errors: JenkinsfileValidationError[] = [];

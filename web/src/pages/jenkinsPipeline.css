@@ -1,0 +1,19 @@
+/* T06698：Jenkins 向导响应式（1680/1024/768/390 无页面级横向溢出） */
+.jenkins-wizard-steps { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; }
+.jenkins-step { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); padding: 4px 10px; border-radius: 999px; }
+.jenkins-step b { font-weight: 700; }
+.jenkins-panel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.jenkins-stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.jenkins-panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.jenkins-panel-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .jenkins-panel-grid { grid-template-columns: 1fr; }
+  .jenkins-stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .jenkins-step { padding: 4px 7px; }
+  .jenkins-step-label { display: none; }
+  .jenkins-stage-grid { grid-template-columns: 1fr 1fr; }
+  .jenkins-panel-head { align-items: flex-start; }
+  .jenkins-panel-head > :last-child { margin-left: 0 !important; }
+}

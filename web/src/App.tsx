@@ -10,6 +10,7 @@ import { PromptsPage } from './pages/PromptsPage';
 import { ReqPage } from './pages/ReqPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ReportPage } from './pages/ReportPage';
+import { CicdPage } from './pages/CicdPage'; // T06690（十一期）：CI/CD 列表与构建详情
 import { PlanPage } from './pages/PlanPage';
 import { NotifyBell } from './ui/NotifyBell'; // T01064-FR1.4：全局通知中心
 import { InboxBell } from './ui/InboxBell'; // T06295（REQ-032）：收件箱顶栏入口（角标=open）
@@ -688,6 +689,7 @@ function Shell() {
             {tab === 'exec-sessions' && <ExecSessionsPage />}
             {tab === 'plan' && <PlanPage />}
             {tab === 'report' && <ReportPage />}
+            {tab === 'cicd' && <CicdPage />}
             {/* T00441：日志/归档入口移至「设置」页（内网穿透下方） */}
             {tab === 'settings' && <SettingsPage />}
           </div>

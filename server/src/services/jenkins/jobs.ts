@@ -3,7 +3,7 @@ import { getDb } from '../../db/connection.js';
 import { JenkinsClient, JenkinsApiError } from './client.js';
 import { assertJenkinsReady, recordJenkinsAudit } from '../jenkinsSettings.js';
 import {
-  SERVED_STAGES, SUPPORTED_ENVIRONMENTS, TEMPLATE_NAME, renderServedTemplate, validateJenkinsfile,
+  SERVED_STAGES, SUPPORTED_ENVIRONMENTS, TEMPLATE_NAME, renderServedTemplate, validateJenkinsfile, jenkinsfileHash,
   type JenkinsEnvironment, type ServedTemplateInput,
 } from './templates/served.js';
 
@@ -21,6 +21,8 @@ export interface CreateJobInput extends Omit<ServedTemplateInput, 'environment' 
   stageEnabled: Partial<Record<(typeof SERVED_STAGES)[number]['key'], boolean>>;
   jobName?: string;
   previewHash?: string;
+  /** T06688：脚本预览中被用户显式编辑后的全文；缺省用模板渲染结果 */
+  script?: string;
 }
 
 export interface JobRow {
@@ -176,14 +178,26 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
     installDir: input.installDir, scriptPath: input.scriptPath, nodeLabel: input.nodeLabel || conn.nodeLabel,
     environment: input.environment, stageEnabled: stageEnabled as ServedTemplateInput['stageEnabled'],
   });
-  if (!render.validation.ok) {
+  const finalScript = (input.script ?? '').replace(/\r\n/g, '\n').trim() === ''
+    ? render.content
+    : (input.script ?? '').replace(/\r\n/g, '\n');
+  if ((input.script ?? '').trim() === '' && !render.validation.ok) {
     throw new JenkinsJobValidationError(
       'JOB_SCRIPT_INVALID',
-      `脚本校验失败：${render.validation.errors.map((e) => `第 ${e.line} 行 ${e.message}`).join('；')}`,
+      `模板参数校验失败：${render.validation.errors.map((e) => e.message).join('；')}`,
+      '请返回构建参数修正后再预览',
+    );
+  }
+  const finalValidation = validateJenkinsfile(finalScript);
+  if (!finalValidation.ok) {
+    throw new JenkinsJobValidationError(
+      'JOB_SCRIPT_INVALID',
+      `脚本校验失败：${finalValidation.errors.map((e) => `第 ${e.line} 行 ${e.message}`).join('；')}`,
       '请回到脚本预览修正错误后再创建',
     );
   }
-  if (input.previewHash && input.previewHash !== render.configHash) {
+  const configHash = jenkinsfileHash(finalScript);
+  if (input.previewHash && input.previewHash !== configHash) {
     throw new JenkinsJobValidationError(
       'JOB_PREVIEW_MISMATCH', '当前参数与预览脚本不一致', '请重新预览脚本后再创建',
     );
@@ -202,7 +216,7 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
     );
   }
 
-  const configXml = buildPipelineConfigXml(render.content, `由 MTask 生成 · ${TEMPLATE_NAME} · 产品 ${input.productName} · 环境 ${input.environment}`);
+  const configXml = buildPipelineConfigXml(finalScript, `由 MTask 生成 · ${TEMPLATE_NAME} · 产品 ${input.productName} · 环境 ${input.environment}`);
   const action: 'created' | 'updated' = existsOnJenkins ? 'updated' : 'created';
   if (existsOnJenkins) await client.updateJobConfig(jobFullName, configXml);
   else await client.createItem(jobFullName, configXml);
@@ -236,8 +250,8 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
   });
   return {
     jobId: id, jobName: jobFullName.split('/').pop() ?? jobFullName, jobFullName, jobUrl,
-    action, templateVersion: TEMPLATE_NAME, configHash: render.configHash,
-    script: render.content, validation: render.validation,
+    action, templateVersion: TEMPLATE_NAME, configHash,
+    script: finalScript, validation: finalValidation,
   };
 }
 

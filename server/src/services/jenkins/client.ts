@@ -167,7 +167,7 @@ export class JenkinsClient {
       Accept: opts.accept ?? 'application/json',
     };
     if (opts.body) headers['Content-Type'] = opts.contentType ?? 'application/x-www-form-urlencoded';
-    if (method !== 'GET' && method !== 'HEAD') {
+    if (method !== 'GET') {
       const crumb = await this.getCrumb();
       if (crumb) headers[crumb.field] = crumb.crumb;
     }
@@ -280,5 +280,14 @@ export class JenkinsClient {
 
   async getWorkflowStages(jobName: string, buildNumber: number): Promise<unknown> {
     return await this.getJson(`${jobPath(jobName)}/${buildNumber}/wfapi/describe`);
+  }
+
+  /** T06692：wfapi 不可用时的第二来源（Blue Ocean nodes；无插件/未安装时由上层降级到日志）。 */
+  async getBlueOceanStages(jobName: string, buildNumber: number): Promise<unknown[]> {
+    const pipeline = jobName.split('/').filter(Boolean).map((s) => encodeURIComponent(s)).join('/');
+    const raw = await this.getJson<{ nodes?: unknown[] }>(
+      `/blue/rest/organizations/jenkins/pipelines/${pipeline}/runs/${buildNumber}/nodes/?limit=100`,
+    );
+    return Array.isArray(raw?.nodes) ? raw.nodes : [];
   }
 }

@@ -25,6 +25,7 @@ import { CodeReviewLecturePanel } from './CodeReviewLecturePanel'; // T02872：�
 import { GitExtractPanel } from './GitExtractPanel'; // T03366（八期 §3.3.1）：Git 增量资产提取工作面板（范围/方式/执行三段式）
 import { SonarScanPanel } from './SonarScanPanel'; // T03377（八期 §3.4.2）：Sonar 质量扫描工作面板（范围/回写方式/执行三段式）
 import { JmeterPerfPanel, JMETER_CARD_META } from './JmeterPerfPanel'; // T06641（十一期）：JMeter 性能测试卡（三段式，不消耗 AI 额度）
+import { JenkinsPipelinePanel } from './JenkinsPipelinePanel'; // T06685~T06689（十一期）：Jenkins 流程编排五步向导
 import { scopeWorkspace, useGitScope, type GitScope } from '../ui/gitScopePicker'; // T03366：范围与 Sonar 卡共享同一份会话级 state
 import { useSessionState, usePersistentState } from '../ui/session';
 import { usePrdGen } from '../stores/prdGenStore'; // T01038：PRD 生成卡片统一运行状态
@@ -362,7 +363,7 @@ function legacyProjectScope(): string[] {
 }
 
 /** 三块 AI 工作面板的条件渲染（S3776：条件块下沉为独立组件） */
-function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange, projects, scopeNote, showKickoffPpt, closeKickoffPpt, showSummaryPpt, closeSummaryPpt, showReviewLecture, closeReviewLecture, showGitExtract, closeGitExtract, gitScope, onGitScopeChange, onGitEnvDown, showSonarScan, closeSonarScan, onSonarEnvDown, showJmeterPerf, closeJmeterPerf, onJmeterEnvDown, onFlash, openCard, showPrdGen, closePrdGen, prdGenSaved, showTcGen, closeTcGen, tcImported, showPrdImport, closePrdImport, prdImportSaved, showAiImport, closeAiImport, aiImportSaved, prdImportKey }: {
+function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange, projects, scopeNote, showKickoffPpt, closeKickoffPpt, showSummaryPpt, closeSummaryPpt, showReviewLecture, closeReviewLecture, showGitExtract, closeGitExtract, gitScope, onGitScopeChange, onGitEnvDown, showSonarScan, closeSonarScan, onSonarEnvDown, showJmeterPerf, closeJmeterPerf, onJmeterEnvDown, showJenkinsPipeline, closeJenkinsPipeline, onFlash, openCard, showPrdGen, closePrdGen, prdGenSaved, showTcGen, closeTcGen, tcImported, showPrdImport, closePrdImport, prdImportSaved, showAiImport, closeAiImport, aiImportSaved, prdImportKey }: {
   readonly aiToolId: string;
   readonly projectId: string;
   /** T02857：总结汇表面板默认消费顶部多选范围（空=全部项目），与 kickoff 的单项目口径不同 */
@@ -387,6 +388,8 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
   /** T06641：第 12 张卡——JMeter 性能测试；范围与 Sonar/Git 卡共享同一份 `git.scope` */
   readonly showJmeterPerf: boolean; readonly closeJmeterPerf: () => void;
   readonly onJmeterEnvDown: (down: boolean) => void;
+  /** T06685（十一期 §5.1）：第 13 张卡——Jenkins 流程编排；门禁状态由页面读取 settings 后传入 */
+  readonly showJenkinsPipeline: boolean; readonly closeJenkinsPipeline: () => void;
   /** T03366：面板内的短提示（绑定成功/下载失败等）沿用本页统一的 flash */
   readonly onFlash: (m: string) => void;
   /** T02108：启动会校验清单的「去补充」深链落到本页对应能力卡片（report?card=prd-import / tc-gen） */
@@ -424,6 +427,10 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
       {/* T06641（十一期 §5.1）：第 12 张卡——JMeter 性能测试；三段式骨架，环境/执行能力由后续任务接入 */}
       {showJmeterPerf && (
         <JmeterPerfPanel projects={projects} scope={gitScope} onScopeChange={onGitScopeChange} onClose={closeJmeterPerf} onEnvState={onJmeterEnvDown} />
+      )}
+      {/* T06685~T06689（十一期 §5.1 / FR-4~6）：第 13 张卡——Jenkins 流程编排五步向导；模板固定，不消耗 AI 额度 */}
+      {showJenkinsPipeline && (
+        <JenkinsPipelinePanel projects={projects} initialProjectId={projectId} onClose={closeJenkinsPipeline} onFlash={onFlash} />
       )}
       {/* T01492：从 PRD 生成测试用例面板（日志/正文同走右侧控制台；停止已接进控制台 stopAll） */}
       {showTcGen && (
@@ -780,6 +787,8 @@ const GIT_TONE_OTHER = '环境未就绪 — 展开面板查看原因与修复入
 /** T03377：Sonar 卡 blockedVisual 底部文案——无共同工作空间 / 其它原因各一句（S2301） */
 const SONAR_TONE_NO_WORKSPACE = '环境未就绪 — 展开面板绑定工作空间后即可扫描';
 const SONAR_TONE_OTHER = '环境未就绪 — 展开面板查看原因与设置入口';
+/** T06685（十一期 §5.1）：Jenkins 卡门禁文案（settings 未 configured/healthy） */
+const JENKINS_TONE_DOWN = '环境未就绪 — 展开面板完成四项检测后即可创建 Job';
 
 /** AI 工具未配置时的通用提示（S2301：与「AI 不可用」诊断文案拆开，各自独立） */
 const AI_TOOL_MISSING_DEFAULT = '请先在「模型管理」配置并选择 AI 工具';
@@ -1293,10 +1302,22 @@ export function ReportPage() {
   const [showSonarScan, setShowSonarScan] = useSessionState('report.showSonarScan', false);
   /** T06641（十一期）：JMeter 性能测试面板展开态（第 12 张卡，紧随 Sonar 之后，互斥） */
   const [showJmeterPerf, setShowJmeterPerf] = useSessionState('report.showJmeterPerf', false);
+  /** T06685（十一期）：Jenkins 流程编排面板展开态（第 13 张卡，紧随 JMeter 之后，互斥） */
+  const [showJenkinsPipeline, setShowJenkinsPipeline] = useSessionState('report.showJenkinsPipeline', false);
+  /** T06685：Jenkins settings 门禁——configured && healthy 才点亮卡片；失败按未就绪灰化 */
+  const [jenkinsReady, setJenkinsReady] = useState(false);
   /** T03377：缺 scanner / Java / 服务器地址 / projectKey 由面板探测后上抛（页面层不重复探测，两处探测会打两次子进程） */
   const [sonarEnvDown, setSonarEnvDown] = useState(false);
   /** T06641：JMeter 卡环境缺失由面板探测后上抛（页面层不重复探测） */
   const [jmeterEnvDown, setJmeterEnvDown] = useState(false);
+  // T06685：卡片门禁取一次 settings 快照；用户去设置后重新进入本页会刷新（不做轮询）
+  useEffect(() => {
+    let alive = true;
+    void api.get<{ configured: boolean; healthy: boolean }>('/settings/jenkins')
+      .then((v) => { if (alive) setJenkinsReady(Boolean(v.configured && v.healthy)); })
+      .catch(() => { if (alive) setJenkinsReady(false); });
+    return () => { alive = false; };
+  }, []);
   // T00908：「已上传 PRD 文档」弹层展开态 + 导入面板强制重挂载计数（选择文档后递增 key 触发面板重挂，
   //          使 useSessionState 重新读取 sessionStorage 中的目标项目与 docId，保证自动带入生效）
   // T06008：能力卡片视图偏好——全量/常用双视图、收藏集合、卡片顺序全部走 localStorage，刷新/重开保持。
@@ -1406,6 +1427,7 @@ export function ReportPage() {
     gitExtract: setShowGitExtract,
     sonarScan: setShowSonarScan,
     jmeterPerf: setShowJmeterPerf,
+    jenkinsPipeline: setShowJenkinsPipeline,
   } as const;
   type PanelKey = keyof typeof panelSetters;
   const panelOpen: Record<PanelKey, boolean> = {
@@ -1416,6 +1438,7 @@ export function ReportPage() {
     gitExtract: showGitExtract,
     sonarScan: showSonarScan,
     jmeterPerf: showJmeterPerf,
+    jenkinsPipeline: showJenkinsPipeline,
   };
   /** T03366：卡片 blocked 视觉的判据——勾了项目但没有共同工作空间（未绑定 / 跨空间）。
    *  注意与 needsAi 的 AI 不可用是两套语义：这里点击**仍展开**面板（要的就是面板里的绑定入口）。 */
@@ -1555,6 +1578,16 @@ export function ReportPage() {
       blockedVisual: jmeterEnvDown,
       toneText: jmeterEnvDown ? '未找到 JMeter，将回退 Python 回放模式' : '',
       onToggle: () => togglePanel('jmeterPerf') },
+    // T06685（十一期 PRD §5.1 / AC-02）：第 13 张卡，紧随 JMeter 之后；needsAi=false，模板渲染/校验是确定性执行。
+    // 门禁只看 settings（configured && healthy），未就绪灰化但可展开查看引导，不弹错误框。
+    { key: 'jenkins-pipeline', needsAi: false, icon: <ReportCardIcon name="jenkins-pipeline" />, title: 'Jenkins 流程编排',
+      desc: withScopeNote('按固定 served 模板生成 Jenkinsfile → 预览/行级校验 → 创建或更新 Job → 构建日志与审计', jenkinsReady ? '' : '环境未就绪：先到设置 → Jenkins 完成四项检测'),
+      hint: 'Jenkins 流程编排 — 固定 served 模板、9 阶段、Windows Agent；五步向导完成仓库采集、参数配置、脚本预览与 Job 创建/更新',
+      aria: 'Jenkins 流程编排',
+      open: showJenkinsPipeline,
+      blockedVisual: !jenkinsReady,
+      toneText: jenkinsReady ? '' : JENKINS_TONE_DOWN,
+      onToggle: () => togglePanel('jenkinsPipeline') },
   ];
 
   // T06008：顺序还原——localStorage 里的旧顺序优先，已下线的新卡片自动追加到末尾，避免历史配置把新能力吞掉。
@@ -2030,6 +2063,7 @@ export function ReportPage() {
           gitScope={gitScope} onGitScopeChange={setGitScope} onGitEnvDown={setGitEnvDown} onFlash={flash}
           showSonarScan={showSonarScan} closeSonarScan={() => setShowSonarScan(false)} onSonarEnvDown={setSonarEnvDown}
           showJmeterPerf={showJmeterPerf} closeJmeterPerf={() => setShowJmeterPerf(false)} onJmeterEnvDown={setJmeterEnvDown}
+          showJenkinsPipeline={showJenkinsPipeline} closeJenkinsPipeline={() => setShowJenkinsPipeline(false)}
           showPrdGen={showPrdGen} closePrdGen={closePrdGen} prdGenSaved={prdGenSaved}
           showTcGen={showTcGen} closeTcGen={closeTcGen} tcImported={tcImported}
           showPrdImport={showPrdImport} closePrdImport={closePrdImport} prdImportSaved={prdImportSaved}

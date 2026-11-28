@@ -25,6 +25,8 @@ const ICON_SRC = {
   'git-extract': gitExtract,
   'sonar-scan': sonarScan,
   'jmeter-perf': jmeterPerf,
+  // T06685：Jenkins 流程编排卡沿用 Git 提取的流水线图标，避免为本期单卡新增一套视觉资产
+  'jenkins-pipeline': gitExtract,
 } as const;
 
 export type ReportCardIconKey = keyof typeof ICON_SRC;

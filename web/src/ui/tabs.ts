@@ -1,4 +1,4 @@
-import { Activity, Boxes, CalendarRange, FlaskConical, Gauge, Home, Inbox, LayoutDashboard, Lightbulb, ListChecks, ListOrdered, ListTodo, Map, ScrollText, Settings, Sparkles, type LucideIcon } from 'lucide-react';
+import { Activity, Boxes, CalendarRange, FlaskConical, Gauge, Home, Inbox, LayoutDashboard, Lightbulb, ListChecks, ListOrdered, ListTodo, Map, Rocket, ScrollText, Settings, Sparkles, type LucideIcon } from 'lucide-react';
 
 /**
  * T03184（PM-102）：页面路由单源。
@@ -8,7 +8,7 @@ import { Activity, Boxes, CalendarRange, FlaskConical, Gauge, Home, Inbox, Layou
  * 本表保留全部页面键，确保旧链接、命令面板与深链仍能逐页直达。
  */
 
-export type Tab = 'dashboard' | 'inbox' | 'tasks' | 'test-dashboard' | 'test-map' | 'test-tasks' | 'test-runs' | 'test-run-detail' | 'test-task-monitor' | 'aitools' | 'prompts' | 'req' | 'plan' | 'queue' | 'report' | 'exec-sessions' | 'settings';
+export type Tab = 'dashboard' | 'inbox' | 'tasks' | 'test-dashboard' | 'test-map' | 'test-tasks' | 'test-runs' | 'test-run-detail' | 'test-task-monitor' | 'aitools' | 'prompts' | 'req' | 'plan' | 'queue' | 'report' | 'cicd' | 'exec-sessions' | 'settings';
 
 export const TABS: { key: Tab; label: string; icon: LucideIcon }[] = [
   { key: 'dashboard', label: '首页', icon: Home },
@@ -26,6 +26,7 @@ export const TABS: { key: Tab; label: string; icon: LucideIcon }[] = [
   { key: 'plan', label: '项目管理', icon: CalendarRange }, // T00664：更名——后续定位为项目管理模块
   // T01154：仪表盘入口提升为「首页」；T06289：原 AI 工作台归入「项目 / 能力中心」
   { key: 'report', label: '能力中心', icon: Sparkles },
+  { key: 'cicd', label: 'CI/CD', icon: Rocket },
   { key: 'queue', label: '队列', icon: ListOrdered },
   { key: 'exec-sessions', label: '执行会话', icon: Activity }, // T01271-FR1.4：外部平台执行会话观测面板
   { key: 'settings', label: '设置', icon: Settings },
