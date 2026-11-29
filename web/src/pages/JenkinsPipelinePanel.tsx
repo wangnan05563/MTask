@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, type Project } from '../api/client';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { api, formatApiError, type Project } from '../api/client';
+import { getActiveProject, resolveWorkspaceProject, useActiveProject } from '../ui/activeProject';
 import './jenkinsPipeline.css';
 
 /**
@@ -94,8 +95,25 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
 }) {
   const draft = useRef(readDraft()).current;
   const [settings, setSettings] = useState<SettingsView | null>(null);
-  const [step, setStep] = useState<number>(Math.min(Math.max(draft.step ?? 1, 1), 4));
-  const [projectId, setProjectId] = useState(draft.projectId || initialProjectId || '');
+  const [step, setStep] = useState<number>(Math.min(Math.max(draft.step ?? 1, 1), 2));
+  const [projectId, setProjectId] = useState(resolveWorkspaceProject(getActiveProject(), projects) || draft.projectId || initialProjectId || '');
+  // T06770：卡片默认/跟随顶栏当前工作区；切换后清掉仓库/目录/预览等上一项目的派生状态。
+  const [globalProject] = useActiveProject();
+  const workspaceId = resolveWorkspaceProject(globalProject, projects);
+  const syncedGlobal = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (syncedGlobal.current === workspaceId) return;
+    syncedGlobal.current = workspaceId;
+    if (projectId === workspaceId) return;
+    setProjectId(workspaceId);
+    setRepoIndex(0);
+    setRepos(null);
+    setDirs(null);
+    setPreview(null);
+    setScript('');
+    setValidation(null);
+    setConfirmed(false);
+  }, [workspaceId, projectId]);
   const [repos, setRepos] = useState<RepoResponse | null>(null);
   const [reposLoading, setReposLoading] = useState(false);
   const [repoIndex, setRepoIndex] = useState(draft.repoIndex ?? 0);

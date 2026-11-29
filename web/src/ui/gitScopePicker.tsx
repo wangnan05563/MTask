@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { AlertTriangle, CheckSquare, ChevronDown, FolderGit2, FolderOpen, GitCommitHorizontal, Loader2, Square } from 'lucide-react';
 import { api, type Project, type Task, type TaskCategory } from '../api/client';
+import { resolveWorkspaceProject, useActiveProject } from './activeProject';
 import { FIELD_QUIET, PILL } from './primitives';
 import { wsBasename } from './WorkspaceSelect';
 import { useSessionState } from './session';
@@ -46,9 +47,26 @@ export const EMPTY_GIT_SCOPE: GitScope = {
   allowUnlinkedCommits: false, commitIdsByProject: {}, repoSubByProject: {},
 };
 
-/** 会话级共享范围（PRD「范围存会话级，与 Sonar 卡互相沿用上次范围」） */
-export function useGitScope(): [GitScope, Dispatch<SetStateAction<GitScope>>] {
-  return useSessionState<GitScope>('git.scope', EMPTY_GIT_SCOPE);
+/** 会话级共享范围（PRD「范围存会话级，与 Sonar 卡互相沿用上次范围」）。
+ *  T06770：默认/跟随顶栏当前工作区；切换工作区时清空任务与手动提交，避免把上一项目的任务勾选带到新项目。 */
+export function useGitScope(projects?: readonly Project[]): [GitScope, Dispatch<SetStateAction<GitScope>>] {
+  const [scope, setScope] = useSessionState<GitScope>('git.scope', EMPTY_GIT_SCOPE);
+  const [globalProject] = useActiveProject();
+  const target = resolveWorkspaceProject(globalProject, projects);
+  const synced = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (synced.current === target) return;
+    synced.current = target;
+    setScope((prev) => {
+      const nextIds = target ? [target] : [];
+      // 同一工作区保留用户已勾选的任务/提交；范围真正变化时整组重置，旧任务在新项目下没有意义
+      if (prev.projectIds.length === nextIds.length && prev.projectIds.every((id, i) => id === nextIds[i])) return prev;
+      return { ...EMPTY_GIT_SCOPE, projectIds: nextIds };
+    });
+  }, [target, setScope]);
+
+  return [scope, setScope];
 }
 
 /** 任务是否已回写提交（列表行内字段：`gitLinkCount` 优先，退化用内联数组长度） */

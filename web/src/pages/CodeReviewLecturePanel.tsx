@@ -374,7 +374,7 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 
 export function CodeReviewLecturePanel({ projectIds, onProjectIdsChange, projects, toolId, onClose }: {
   readonly projectIds: string[];
-  /** T03311：与顶部「报表范围」同一份 state——卡片内改选即写回，顶部改选本卡片自动回填 */
+  /** T06770：范围改由能力卡片范围驱动（默认跟随顶栏当前工作区，可卡内另选），不再改写报表生成范围。 */
   readonly onProjectIdsChange: (ids: string[]) => void;
   readonly projects: Project[];
   readonly toolId: string;
@@ -900,7 +900,7 @@ function LectureScopeSection(props: ScopeSectionProps) {
         <ProjectScopePicker projects={projects} value={projectIds} onChange={onProjectIdsChange} workspaceConstraint />
       </div>
       <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-        已选 {selectedIds.length} 个{projectIds.length === 0 ? '（全部项目）' : ''}，与顶部「报表范围」联动
+        已选 {selectedIds.length} 个{projectIds.length === 0 ? '（全部项目）' : ''}，默认跟随当前工作区，可卡内另选
       </span>
       {/* T05682：区间 / base / head / 提交人 / 粘贴 patch 入口已移除；
           采集范围只来自「从 Git 树选范围」或下方「已完成任务勾选」，两者可混用 */}

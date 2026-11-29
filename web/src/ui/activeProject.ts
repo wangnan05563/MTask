@@ -7,7 +7,8 @@
  *
  * 顶层顶栏切换器与任务、计划、通用需求、队列等页面共用同一份值。
  */
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useSessionState } from './session';
 
 export const ACTIVE_PROJECT_KEY = 'tasks.activeProject';
 /** 任务页沿用的全部项目哨兵；全局 store 对外仍用空串表示全部，入页时再映射。 */
@@ -92,6 +93,65 @@ export function useActiveProject(): readonly [string, (projectId: string) => voi
   const value = useSyncExternalStore(subscribe, getActiveProject, getActiveProject);
   const update = useCallback((projectId: string) => setActiveProject(projectId), []);
   return [value, update] as const;
+}
+
+/** T06770：把顶栏工作区解析成卡片可用的单项目值——空串保持空；项目列表已加载但目标不存在时也按空处理。 */
+export function resolveWorkspaceProject(globalProject: string, projects?: readonly { id: string }[]): string {
+  if (!globalProject) return '';
+  if (projects && projects.length > 0 && !projects.some((p) => p.id === globalProject)) return '';
+  return globalProject;
+}
+
+/**
+ * T06770「能力卡片目标项目」：默认等于顶栏当前工作区，顶栏切换后自动跟随。
+ *
+ * 为什么用 layout effect：useSessionState 会先从 sessionStorage 水合旧值；若等到普通 effect 再纠正，
+ * 首帧会先闪一下旧项目（验收明确要求「无视觉闪烁」）。layout effect 在浏览器绘制前回写，
+ * 首个可见帧就是当前工作区。
+ *
+ * 卡片内 onChange 仍只写回本卡片的会话键，不反向改顶栏——顶栏是用户显式选择的全局上下文。
+ */
+export function useWorkspaceProject(
+  key: string,
+  projects?: readonly { id: string }[],
+): readonly [string, Dispatch<SetStateAction<string>>] {
+  const [value, setValue] = useSessionState<string>(key, '');
+  const [globalProject] = useActiveProject();
+  const target = resolveWorkspaceProject(globalProject, projects);
+  const synced = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (synced.current === target) return;
+    synced.current = target;
+    setValue((prev) => (prev === target ? prev : target));
+  }, [target, setValue]);
+
+  return [value, setValue] as const;
+}
+
+/**
+ * T06770「能力卡片项目范围」：多选场景（总结汇报、代码评审等）默认/跟随顶栏当前工作区。
+ * 顶栏为空（全部项目）时回到空范围，保持「全部项目」既有语义；不保留上一次的单项目脏选择。
+ */
+export function useWorkspaceProjectIds(
+  key: string,
+  projects?: readonly { id: string }[],
+): readonly [string[], Dispatch<SetStateAction<string[]>>] {
+  const [value, setValue] = useSessionState<string[]>(key, []);
+  const [globalProject] = useActiveProject();
+  const target = resolveWorkspaceProject(globalProject, projects);
+  const synced = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (synced.current === target) return;
+    synced.current = target;
+    setValue((prev) => {
+      const next = target ? [target] : [];
+      return prev.length === next.length && prev.every((id, i) => id === next[i]) ? prev : next;
+    });
+  }, [target, setValue]);
+
+  return [value, setValue] as const;
 }
 
 /** 顶栏展示名：空串统一为「全部项目」；项目已删/未加载时给出明确的未知态，而不是冒充全部。 */

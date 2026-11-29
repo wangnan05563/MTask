@@ -127,7 +127,8 @@ export function JmeterPerfPanel({
   /** T06646：当前运行 runId；传入后面板订阅 `/perf/run/stream` 实时指标。 */
   readonly runId?: string | null;
 }) {
-  const projectId = scope.projectIds[0] ?? projects[0]?.id ?? '';
+  // T06770：范围为空时保持未选中（不再偷偷回退到 projects[0]），由顶栏工作区/本卡片范围显式决定。
+  const projectId = scope.projectIds[0] ?? '';
   const project = projects.find((p) => p.id === projectId);
   const [env, setEnv] = useState<PerfEnvView | null>(null);
   const [config, setConfig] = useState<PerfConfigView | null>(null);
@@ -361,9 +362,10 @@ export function JmeterPerfPanel({
             <select
               aria-label="选择压测项目"
               value={projectId}
-              onChange={(e) => onScopeChange({ ...scope, projectIds: [e.target.value], taskIds: [] })}
+              onChange={(e) => onScopeChange({ ...scope, projectIds: [e.target.value].filter(Boolean), taskIds: [] })}
               style={{ ...FIELD_QUIET, minWidth: 180 }}
             >
+              <option value="">请选择项目</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>

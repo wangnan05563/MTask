@@ -3,7 +3,7 @@ import { FIELD_XS } from '../ui/primitives'; // PM-302 ① 单源 ui/primitives.
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api, type Project, type AITool } from '../api/client';
 import { ProjectListHint, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
-import { useActiveProject } from '../ui/activeProject'; // T06329：报表范围跟随顶栏全局项目
+import { useActiveProject, useWorkspaceProjectIds } from '../ui/activeProject'; // T06329/T06770：顶栏工作区 → 能力卡片默认范围
 import { scopeSummary } from '../ui/projectScopePicker'; // T02857：范围多选器提到 ui 层（总结汇表面板复用同一份）
 import { NoticeToast, useNotice } from '../ui/notice';
 import { ResourceHint, useResource, type ResourceHintView } from '../ui/resourceState'; // T02213：开关状态取数改走可见失败态层
@@ -366,9 +366,9 @@ function legacyProjectScope(): string[] {
 function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange, projects, scopeNote, showKickoffPpt, closeKickoffPpt, showSummaryPpt, closeSummaryPpt, showReviewLecture, closeReviewLecture, showGitExtract, closeGitExtract, gitScope, onGitScopeChange, onGitEnvDown, showSonarScan, closeSonarScan, onSonarEnvDown, showJmeterPerf, closeJmeterPerf, onJmeterEnvDown, showJenkinsPipeline, closeJenkinsPipeline, onFlash, openCard, showPrdGen, closePrdGen, prdGenSaved, showTcGen, closeTcGen, tcImported, showPrdImport, closePrdImport, prdImportSaved, showAiImport, closeAiImport, aiImportSaved, prdImportKey }: {
   readonly aiToolId: string;
   readonly projectId: string;
-  /** T02857：总结汇表面板默认消费顶部多选范围（空=全部项目），与 kickoff 的单项目口径不同 */
+  /** T06770：能力卡片范围默认跟随顶栏当前工作区（空=全部项目）；顶栏切换后同步刷新。 */
   readonly projectIds: string[];
-  /** T03311：讲稿卡内改范围要写回顶部「报表范围」——同一份 state，双向联动不另存副本 */
+  /** T06770：讲稿卡内改范围只写回能力卡片范围，不再覆盖顶部报表范围，避免把报表聚合范围意外收窄。 */
   readonly onProjectIdsChange: (ids: string[]) => void;
   readonly projects: Project[];
   /** T02190：多项目范围时单项目工件卡片的明示文案（见 ReportPage 的 singleScopeNote） */
@@ -407,7 +407,7 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
       {showKickoffPpt && (
         <KickoffPptPanel projectId={projectId} toolId={aiToolId} onClose={closeKickoffPpt} openCard={openCard} scopeNote={scopeNote} />
       )}
-      {/* T02857（PRD-阶段性项目总结汇报PPT §3.1 FR-1.3）：第 8 张卡——默认跟随顶部多选范围（A-6 例外仅限本卡片） */}
+      {/* T02857（PRD-阶段性项目总结汇报PPT §3.1 FR-1.3）：第 8 张卡——默认跟随顶栏当前工作区（A-6 例外仅限本卡片） */}
       {showSummaryPpt && (
         <SummaryPptPanel projectIds={projectIds} projects={projects} toolId={aiToolId} onClose={closeSummaryPpt} openCard={openCard} />
       )}
@@ -1217,6 +1217,10 @@ export function ReportPage() {
   // 顶栏项目只在首次进入时作为默认值；用户后续改选或清空为“全部项目”后，
   // 不再被顶栏切换覆盖，保留跨项目聚合报表能力。
   const [globalProject] = useActiveProject();
+  // T06770：能力卡片有自己的范围状态——默认等于顶栏当前工作区，顶栏切换时自动跟随；
+  // 顶部「报表范围」仍保留跨项目聚合语义，不被卡片同步改写。
+  const [cardProjectIds, setCardProjectIds] = useWorkspaceProjectIds('report.cardProjects', projects);
+  const cardProjectId = cardProjectIds[0] ?? '';
   // 进入页面渲染时就判定「本会话是否已有报表范围」：useSessionState 会在挂载 effect 里立刻写入当前值，
   // 若放到 effect 里再看 storage，空数组也会被当成“已有值”，分不清首次进入与用户主动清空。
   const scopeWasStored = useMemo(() => {
@@ -1294,7 +1298,7 @@ export function ReportPage() {
   // 范围由页面层持有（useGitScope → 会话键 git.scope）：卡片要按「环境是否就绪」出 blocked 视觉，
   // 面板要出同一份范围——两处各存一份必然漂移，故由本页单存单向下传。
   const [showGitExtract, setShowGitExtract] = useSessionState('report.showGitExtract', false);
-  const [gitScope, setGitScope] = useGitScope();
+  const [gitScope, setGitScope] = useGitScope(projects);
   /** T03366：面板取数后上抛的「环境不可用」（非仓库 / 无 git）——这类只有服务端知道，页面层无从算 */
   const [gitEnvDown, setGitEnvDown] = useState(false);
   // T03377（八期 §3.4.2）：Sonar 质量扫描面板展开态（第 11 张卡，插在提取卡之后，互斥）。
@@ -1402,7 +1406,7 @@ export function ReportPage() {
   // 使其挂载时读取标记自动带入所选 PRD（见 PrdImportPanel 的 prd-import.docId 消费）
   const associatePrdDoc = (docId: string, filename: string) => {
     try {
-      sessionStorage.setItem('prd-import.project', JSON.stringify(projectId));
+      sessionStorage.setItem('prd-import.project', JSON.stringify(cardProjectId));
       sessionStorage.setItem('prd-import.docId', docId);
     } catch { /* 会话写入异常静默，不影响面板手动选择 */ }
     setShowPrdImport(true);
@@ -1458,8 +1462,8 @@ export function ReportPage() {
   // T00908：「已上传 PRD 文档」倾斜动画按钮——无文字图标入口，置于「从 PRD 导入项目计划」卡片右上角。
   // 未选项目时不弹层，改用 flash 提示先确定范围（弹层需按项目拉取 PRD 管理视图）
   const prdDocsAction = (
-    <PrdDocsActionButton hasScope={Boolean(projectId)} onOpen={() => setPrdDocsOpen(true)}
-      onNoScope={() => flash('请先在页面顶部选择目标项目范围，再查看已上传 PRD 文档')} />
+    <PrdDocsActionButton hasScope={Boolean(cardProjectId)} onOpen={() => setPrdDocsOpen(true)}
+      onNoScope={() => flash('请先在顶部选择当前项目/工作区，再查看已上传 PRD 文档')} />
   );
 
   // 五张能力卡片配置（S3776：数据驱动替代五段重复 JSX）
@@ -1475,18 +1479,18 @@ export function ReportPage() {
 
   // T02190：顶部范围选择器可多选（T02165 起周报/报表链路按 projectIds 聚合），但「启动会 PPT」
   // 是**单项目工件**（一份 PPT 只属于一个项目，后端无多项目入参），面板整体取范围首个项目；
-  // 「从 PRD 导入项目计划」面板自带目标项目下拉，只有卡片角标的「已上传 PRD 文档」入口取 projectIds[0]。
+  // 「从 PRD 导入项目计划」面板自带目标项目下拉，只有卡片角标的「已上传 PRD 文档」入口取能力卡片范围首项。
   // 多选时不标注就会形成「范围显示 3 个项目、产物只按第 1 个生成」的口径分裂，
   // 故按各自真实落位分别明示（口径 1：提示优先，产物仍单项目；不改动 projectIds 语义）。
-  const scopeName = projects.find((p) => p.id === projectId)?.name ?? projectId;
-  const scopeNoteOf = (subject: string): string => scopedNote(subject, projectIds.length, scopeName);
+  const scopeName = projects.find((p) => p.id === cardProjectId)?.name ?? cardProjectId;
+  const scopeNoteOf = (subject: string): string => scopedNote(subject, cardProjectIds.length, scopeName);
 
   // T03189（G-1）：材料准备耗时从「卡片展开」起算——只埋四类有成品下载的卡种；
-  // projectId 是范围首项（总结汇报可多项目合并），仅作样本归属，不参与指标口径。
+  // 离线/AI 周报仍属报表范围（projectId=报表范围首项）；kickoff/summary 已改由能力卡片范围驱动。
   const openOfflineTiming = () => { void startMaterialTiming('offline-report', projectId); };
   const openAiReportTiming = () => { void startMaterialTiming('ai-report', projectId); };
-  const openKickoffTiming = () => { void startMaterialTiming('kickoff-ppt', projectId); };
-  const openSummaryTiming = () => { void startMaterialTiming('summary-ppt', projectId); };
+  const openKickoffTiming = () => { void startMaterialTiming('kickoff-ppt', cardProjectId); };
+  const openSummaryTiming = () => { void startMaterialTiming('summary-ppt', cardProjectId); };
 
   const reportCards: ReportCardCfg[] = [
     { key: 'ai-import', needsAi: true, icon: <ReportCardIcon name="ai-import" />, title: 'AI 项目计划导入',
@@ -1505,7 +1509,7 @@ export function ReportPage() {
       onToggle: () => togglePanel('prdGen') },
     { key: 'prd-import', needsAi: true, icon: <ReportCardIcon name="prd-import" />, title: '从 PRD 导入项目计划',
       desc: withScopeNote('AI 拆分 WBS + 逐条提取需求 → 生成计划与需求跟踪矩阵（可选同步待办任务）',
-        multiProjectNote(`角标「已上传 PRD 文档」只列首个项目「${scopeName}」的文档；导入目标项目以面板内下拉为准`, projectIds.length)),
+        multiProjectNote(`角标「已上传 PRD 文档」只列首个项目「${scopeName}」的文档；导入目标项目以面板内下拉为准`, cardProjectIds.length)),
       hint: '从 PRD 导入项目计划 — 上传 PRD（Word/Excel/Markdown/文本/PDF），AI 拆分 WBS 并逐条提取需求，确认后导入计划与需求跟踪矩阵', aria: '从 PRD 导入项目计划',
       open: showPrdImport,
       action: prdDocsAction,
@@ -1527,10 +1531,10 @@ export function ReportPage() {
       onReset: resetArtifacts,
       onToggle: () => togglePanel('kickoffPpt') },
     // T02857（PRD-阶段性项目总结汇报PPT §3.1 FR-1.1）：第 8 张卡——文案逐字取 PRD 口径；
-    // 与 kickoff 的单项目口径不同，本卡片的多项目合并产物是 T02190 的首个例外（A-6），范围默认跟随顶部选择器
+    // 与 kickoff 的单项目口径不同，本卡片的多项目合并产物是 T02190 的首个例外（A-6），范围默认跟随当前工作区
     { key: 'summary-ppt', needsAi: true, icon: <ReportCardIcon name="summary-ppt" />, title: '阶段总结 PPT 生成',
       desc: withScopeNote('按汇报周期与项目范围自动装配阶段总结汇报材料（原生可编辑 .pptx）',
-        multiProjectNote(`合并版：${projectIds.length} 个项目将在同一份 deck 内分区呈现`, projectIds.length)),
+        multiProjectNote(`合并版：${cardProjectIds.length} 个项目将在同一份 deck 内分区呈现`, cardProjectIds.length)),
       hint: '周期内至少有 1 个项目有活动数据', aria: '阶段总结 PPT 生成',
       open: showSummaryPpt,
       onOpen: openSummaryTiming,
@@ -1540,7 +1544,7 @@ export function ReportPage() {
     // 总结汇报先落地为第 8 张，本卡为第 9 张，标题逐字取 PRD §1 口径（T03300 起精简为「代码评审讲稿生成」），不改写、不顶替。
     { key: 'review-lecture', needsAi: true, icon: <ReportCardIcon name="review-lecture" />, title: '代码评审讲稿生成',
       desc: withScopeNote('按评审范围采集阶段性增量（Git Diff / Commit 日志），装配可直接照念的八段评审会议讲稿——左 diff、右讲稿、锚点可定位',
-        multiProjectNote(`多项目：按「总-分-总」装配，每项目独立成章（${projectIds.length} 个项目）`, projectIds.length)),
+        multiProjectNote(`多项目：按「总-分-总」装配，每项目独立成章（${cardProjectIds.length} 个项目）`, cardProjectIds.length)),
       hint: '项目已配置工作空间路径，或可粘贴 patch 走降级通道', aria: '代码评审讲稿生成',
       open: showReviewLecture,
       onReset: resetArtifacts,
@@ -2055,7 +2059,7 @@ export function ReportPage() {
           )}
         </div>
 
-        <ReportWorkPanels aiToolId={activeToolId} projectId={projectId} projectIds={projectIds} onProjectIdsChange={setProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
+        <ReportWorkPanels aiToolId={activeToolId} projectId={cardProjectId} projectIds={cardProjectIds} onProjectIdsChange={setCardProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
           showKickoffPpt={showKickoffPpt} closeKickoffPpt={closeKickoffPpt} openCard={openCard}
           showSummaryPpt={showSummaryPpt} closeSummaryPpt={() => setShowSummaryPpt(false)}
           showReviewLecture={showReviewLecture} closeReviewLecture={() => setShowReviewLecture(false)}
@@ -2072,7 +2076,7 @@ export function ReportPage() {
       </div>
 
       {/* T00908：「已上传 PRD 文档」弹层——选择文档即关联到计划导入流程 */}
-      <PrdDocsPopup open={prdDocsOpen} projectId={projectId} onAssociate={associatePrdDoc} onClose={() => setPrdDocsOpen(false)} />
+      <PrdDocsPopup open={prdDocsOpen} projectId={cardProjectId} onAssociate={associatePrdDoc} onClose={() => setPrdDocsOpen(false)} />
 
       <NoticeToast notice={notice} onDismiss={dismissNotice} />
 

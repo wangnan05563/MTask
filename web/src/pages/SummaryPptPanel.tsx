@@ -14,8 +14,9 @@
  * 与 `KickoffPptPanel` 同构的三点：streamEvents 调用范式、AbortController 登记进 store、
  * 编辑态落 sessionStorage（切页/刷新回来不丢正在进行的大纲）。确认一律走 `askConfirm`。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, type Project } from '../api/client';
+import { useActiveProject, useWorkspaceProjectIds } from '../ui/activeProject';
 import { streamEvents, GATE_BUSY_MSG } from '../api/sse';
 import { describeStreamFailure } from '../api/streamError'; // T03999：传输层断连不再只透出裸文案
 import { summaryPptStore, useSummaryPpt, type SummaryOutlineItem, type SummaryStreamResult } from '../stores/summaryPptStore';
@@ -361,7 +362,7 @@ function PeriodScopeSection({ period, onPeriod, start, end, onStart, onEnd, cust
       <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--fs-s)', cursor: 'pointer' }}>
           <input type="checkbox" checked={overrideOn} onChange={(e) => onOverrideOn(e.target.checked)}
-            aria-label="本卡片另选项目（仅本次生成生效，不改顶部选区）" style={{ cursor: 'pointer' }} />
+            aria-label="本卡片另选项目（仅本次生成生效，不改当前工作区）" style={{ cursor: 'pointer' }} />
           {' '}本卡片另选项目
         </label>
         {overrideOn ? (
@@ -369,9 +370,9 @@ function PeriodScopeSection({ period, onPeriod, start, end, onStart, onEnd, cust
             <ProjectScopePicker projects={projects} value={overrideIds} onChange={onOverrideIds} />
           </div>
         ) : (
-          <span style={{ fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>跟随顶部范围：<strong>{scopeSummary(topIds.map((id) => projects.find((p) => p.id === id)?.name ?? id))}</strong></span>
+          <span style={{ fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>跟随当前工作区：<strong>{scopeSummary(topIds.map((id) => projects.find((p) => p.id === id)?.name ?? id))}</strong></span>
         )}
-        {overrideOn && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--warn)' }}>本次不跟随顶部范围（顶部选区不受影响）</span>}
+        {overrideOn && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--warn)' }}>本次不跟随当前工作区（当前工作区不受影响）</span>}
       </div>
 
       <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -632,9 +633,18 @@ export function SummaryPptPanel({ projectIds: topIds, projects, toolId, onClose,
   const [start, setStart] = useSessionState('report.summaryPpt.start', daysAgoYmd(29));
   const [end, setEnd] = useSessionState('report.summaryPpt.end', todayYmd());
   const [overrideOn, setOverrideOn] = useSessionState('report.summaryPpt.override', false);
-  const [overrideIds, setOverrideIds] = useSessionState<string[]>('report.summaryPpt.projects', []);
+  const [overrideIds, setOverrideIds] = useWorkspaceProjectIds('report.summaryPpt.projects', projects);
   const [mode, setMode] = useSessionState<ModeKey>('report.summaryPpt.mode', 'merged');
   const [style, setStyle] = useSessionState<StyleKey>('report.summaryPpt.style', 'standard');
+  // T06770：顶栏工作区一切换，本卡片的「另选项目」覆盖即失效并回到跟随当前工作区，
+  // 避免覆盖开关仍停留在旧项目、与顶栏显示不一致。
+  const [globalProject] = useActiveProject();
+  const syncedWorkspace = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (syncedWorkspace.current === globalProject) return;
+    syncedWorkspace.current = globalProject;
+    setOverrideOn(false);
+  }, [globalProject, setOverrideOn]);
 
   const [pre, setPre] = useState<PreflightResult | null>(null);
   /** 当前 pre 对应的周期/范围签名：异步返回时若用户已改档，这份 pre 不能拿来发起调用 */

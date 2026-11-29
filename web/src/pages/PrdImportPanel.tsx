@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api } from '../api/client';
 import { Eye, FileCode2, FileUp, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { useWorkspaceProject } from '../ui/activeProject';
 import { useSessionState } from '../ui/session';
 import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/projectList';
 import { CopyButton } from '../ui/CopyButton';
@@ -753,7 +754,7 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
   // T02201：项目列表走统一容错层（加载中/失败可见 + 重试，失败不写缓存）
   const projectList = useProjectList();
   const { projects } = projectList;
-  const [projectId, setProjectId] = useSessionState<string>('prd-import.project', '');
+  const [projectId, setProjectId] = useWorkspaceProject('prd-import.project', projects);
   const [createTasks, setCreateTasks] = useSessionState<boolean>('prd-import.createTasks', true);
   // T02076：同名计划处置开关——缺省新建让号，显式选 'reuse' 走幂等补写（不改原行 status/progress）
   const [onDuplicatePlan, setOnDuplicatePlan] = useSessionState<'rename' | 'reuse'>('prd-import.onDuplicatePlan', 'rename');

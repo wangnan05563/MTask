@@ -2,7 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api } from '../api/client';
 import { Save, Sparkles, Upload, X } from 'lucide-react';
-import { useSessionState } from '../ui/session';
+import { useWorkspaceProject } from '../ui/activeProject';
 import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/projectList';
 import { aiImportStore, type AiImportDraftRow } from '../stores/aiImportStore';
 
@@ -21,7 +21,7 @@ export function AiPlanImportPanel({ toolId, onClose, onSaved }: {
   // T02201：项目列表走统一容错层（加载中/失败可见 + 重试，失败不写缓存）
   const projectList = useProjectList();
   const { projects } = projectList;
-  const [projectId, setProjectId] = useSessionState<string>('ai-import.project', '');
+  const [projectId, setProjectId] = useWorkspaceProject('ai-import.project', projects);
   const { busy, fileName, error, rows } = snap;
 
   /** 上传文件 → 后端解析（Excel 表格文本 + AI 识别；md/docx 走 WBS 拆分）→ 草稿预览 */

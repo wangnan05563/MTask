@@ -3,7 +3,7 @@ import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视
 import { api, type Project } from '../api/client';
 import { streamEvents } from '../api/sse';
 import { describeStreamFailure } from '../api/streamError'; // T03999：链路被掐时不再只透出裸文案
-import { useSessionState } from '../ui/session';
+import { useWorkspaceProject } from '../ui/activeProject';
 import { ProjectListHint, patchProject, projectListPlaceholder, useProjectList } from '../ui/projectList';
 import { MarkdownContent } from '../ui/Markdown';
 import { prdGenStore, usePrdGen, type PrdGenIssue } from '../stores/prdGenStore';
@@ -192,7 +192,7 @@ export function PrdGenPanel({ toolId, onClose, onSaved }: {
   // T02201：项目列表走统一容错层；原 prd-gen.projects.cache 会话缓存会把一次空/旧结果复用整场会话
   const projectList = useProjectList();
   const { projects } = projectList;
-  const [projectId, setProjectId] = useSessionState<string>('prd-gen.project', '');
+  const [projectId, setProjectId] = useWorkspaceProject('prd-gen.project', projects);
   const [rows, setRows] = useState<IssueRow[]>([]);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');

@@ -14,6 +14,7 @@ import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视
 import { api } from '../api/client';
 import { streamEvents } from '../api/sse';
 import { describeStreamFailure } from '../api/streamError'; // T03959：传输层断连不再只透出「network error」
+import { useWorkspaceProject } from '../ui/activeProject';
 import { useSessionState } from '../ui/session';
 import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/projectList';
 import {
@@ -88,7 +89,7 @@ export function TestCaseGenPanel({ toolId, onClose, onImported }: {
   // T02201：项目列表改走统一容错层（原 tcgen.projects.cache 会话缓存会把一次空/旧结果复用到整场会话）
   const projectList = useProjectList();
   const { projects } = projectList;
-  const [projectId, setProjectId] = useSessionState<string>('tcgen.project', '');
+  const [projectId, setProjectId] = useWorkspaceProject('tcgen.project', projects);
   const [docs, setDocs] = useState<Array<{ id: string; filename: string }>>([]);
   /** 项目已有需求条数：生成前把「默认复用、不按所选 PRD 拆分」说在前面（T03592） */
   const [reqCount, setReqCount] = useState(0);
