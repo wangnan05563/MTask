@@ -14,6 +14,7 @@ export type JenkinsErrorCode =
   | 'JENKINS_CSRF'
   | 'JENKINS_JOB_NOT_FOUND'
   | 'JENKINS_JOB_EXISTS'
+  | 'JENKINS_RESOURCE_NOT_FOUND'
   | 'JENKINS_UNREACHABLE'
   | 'JENKINS_QUEUE_CANCELLED'
   | 'JENKINS_HTTP';
@@ -24,6 +25,7 @@ export const JENKINS_ERROR_HINTS: Record<JenkinsErrorCode, string> = {
   JENKINS_CSRF: '在 Jenkins 全局安全配置中允许 API Token，或确认反向代理未剥离 crumb Header',
   JENKINS_JOB_NOT_FOUND: 'Job 可能已被他人删除，请刷新 CI/CD 列表后重试',
   JENKINS_JOB_EXISTS: '同名 Job 已存在，改走「更新」而不是重复创建',
+  JENKINS_RESOURCE_NOT_FOUND: 'Jenkins 资源不存在，可能已被删除或路径不正确；请刷新列表后重试',
   JENKINS_UNREACHABLE: '控制器不可达，请检查地址、端口、防火墙与 Jenkins 是否在运行',
   JENKINS_QUEUE_CANCELLED: '排队项已被取消，请重新触发构建',
   JENKINS_HTTP: 'Jenkins 返回了未预期的响应，请查看 CI/CD 审计与 Jenkins 系统日志',
@@ -54,6 +56,20 @@ export interface JenkinsRequestOptions {
   accept?: string;
 }
 
+export interface JenkinsResponse {
+  status: number;
+  text: string;
+  json: unknown;
+  headers: Headers;
+}
+
+export interface JenkinsTextResponse {
+  status: number;
+  text: string;
+  contentType: string;
+  headers: Headers;
+}
+
 const CRUMB_TTL_MS = 10 * 60 * 1000;
 const crumbCache = new Map<string, { field: string; crumb: string; expiresAt: number }>();
 
@@ -75,13 +91,18 @@ export function encodeJobFullName(jobName: string): string {
   return jobName.split('/').filter(Boolean).map(encodeURIComponent).join('/');
 }
 
-async function fetchText(url: string, init: RequestInit, timeoutMs: number): Promise<{ status: number; text: string; contentType: string }> {
+async function fetchText(url: string, init: RequestInit, timeoutMs: number): Promise<JenkinsTextResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal, redirect: 'manual' });
     const text = await res.text().catch(() => '');
-    return { status: res.status, text, contentType: res.headers.get('content-type') ?? '' };
+    return {
+      status: res.status,
+      text,
+      contentType: res.headers.get('content-type') ?? '',
+      headers: res.headers,
+    };
   } catch (e) {
     const err = e as Error & { cause?: { code?: string } };
     const cause = err.cause?.code ?? '';
@@ -111,7 +132,9 @@ function mapHttpError(status: number, text: string): JenkinsApiError {
     }
     return new JenkinsApiError('JENKINS_AUTH', 'Jenkins 拒绝访问（403），请确认账号权限', status, text);
   }
-  if (status === 404) return new JenkinsApiError('JENKINS_JOB_NOT_FOUND', 'Jenkins 资源不存在（404）', status, text);
+  if (status === 404) {
+    return new JenkinsApiError('JENKINS_RESOURCE_NOT_FOUND', 'Jenkins 资源不存在（404）', status, text);
+  }
   if (status === 409) return new JenkinsApiError('JENKINS_JOB_EXISTS', 'Jenkins 冲突（409）：同名 Job 已存在', status, text);
   if (status === 502 || status === 503 || status === 504) {
     return new JenkinsApiError('JENKINS_UNREACHABLE', `Jenkins 控制器不可用（HTTP ${status}）`, status, text);
@@ -157,10 +180,12 @@ export class JenkinsClient {
   }
 
   /** 底层请求；GET 默认重试 2 次（300ms / 900ms），写请求绝不自动重试。 */
-  async request(path: string, opts: JenkinsRequestOptions = {}): Promise<{ status: number; text: string; json: unknown }> {
+  async request(path: string, opts: JenkinsRequestOptions = {}): Promise<JenkinsResponse> {
     if (!path.startsWith('/')) throw new JenkinsApiError('JENKINS_HTTP', `非法路径：${path}`);
     const method = opts.method ?? 'GET';
-    const timeoutMs = opts.timeoutMs ?? (method === 'GET' ? 30_000 : 60_000);
+    // GET 保持 30s；写请求用设置页的 timeoutSec（30~3600s），避免固定 60s 与配置脱节。
+    const writeTimeoutMs = Math.max(this.conn.timeoutSec || 60, 30) * 1000;
+    const timeoutMs = opts.timeoutMs ?? (method === 'GET' ? 30_000 : writeTimeoutMs);
     const attempts = method === 'GET' && opts.retryGet !== false ? 3 : 1;
     const headers: Record<string, string> = {
       Authorization: basicAuth(this.conn),
@@ -177,6 +202,14 @@ export class JenkinsClient {
       try {
         const res = await fetchText(`${this.conn.url}${path}`, { method, headers, body: opts.body ?? undefined }, timeoutMs);
         if (res.status === 403 && method !== 'GET') crumbCache.delete(cacheKey(this.conn));
+        if (res.status >= 300 && res.status < 400) {
+          throw new JenkinsApiError(
+            'JENKINS_AUTH',
+            `Jenkins 返回重定向（HTTP ${res.status}），可能被 SSO/反向代理拦截`,
+            res.status,
+            res.headers.get('location') ?? res.text,
+          );
+        }
         if (res.status >= 400) {
           const err = mapHttpError(res.status, res.text);
           // 仅 5xx / 网络错误可重试；4xx 立刻失败。
@@ -185,11 +218,12 @@ export class JenkinsClient {
         } else {
           const json = res.text && (res.contentType.includes('json') || (opts.accept ?? '').includes('json'))
             ? parseJson<unknown>(res.text, res.status) : undefined;
-          return { status: res.status, text: res.text, json };
+          return { status: res.status, text: res.text, json, headers: res.headers };
         }
       } catch (e) {
         const err = e instanceof JenkinsApiError ? e : new JenkinsApiError('JENKINS_UNREACHABLE', (e as Error).message);
-        if (err.status >= 400 && err.status < 500) throw err;
+        // 3xx 是认证/代理问题，不应按 5xx 重试。
+        if ((err.status >= 300 && err.status < 500)) throw err;
         lastError = err;
       }
       if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, attempt === 0 ? 300 : 900));
@@ -224,7 +258,9 @@ export class JenkinsClient {
       await this.getJob(jobName);
       return true;
     } catch (e) {
-      if (e instanceof JenkinsApiError && e.code === 'JENKINS_JOB_NOT_FOUND') return false;
+      if (e instanceof JenkinsApiError && (e.code === 'JENKINS_RESOURCE_NOT_FOUND' || e.code === 'JENKINS_JOB_NOT_FOUND')) {
+        return false;
+      }
       throw e;
     }
   }
@@ -250,7 +286,10 @@ export class JenkinsClient {
     const res = await this.request(`${jobPath(jobName)}/buildWithParameters`, {
       method: 'POST', body, contentType: 'application/x-www-form-urlencoded', accept: 'text/plain',
     });
-    return { queueUrl: res.status === 201 || res.status === 200 ? (res.text.trim() || null) : null };
+    // 真实 Jenkins 的队列地址在 Location 头；响应体为空时不能把空串当队列 URL。
+    // 部分反向代理/旧版本会把 URL 放在 body，保留兜底兼容。
+    const location = res.headers.get('location')?.trim() ?? '';
+    return { queueUrl: location || res.text.trim() || null };
   }
 
   async getQueueItem(queueId: number | string): Promise<{ cancelled?: boolean; executable?: { number: number; url?: string } }> {
@@ -262,14 +301,62 @@ export class JenkinsClient {
   }
 
   async getBuild(jobName: string, buildNumber: number): Promise<Record<string, unknown>> {
-    return await this.getJson(`${jobPath(jobName)}/${buildNumber}/api/json?tree=number,result,building,duration,timestamp,url,actions[queueId,causes[shortDescription]]`);
+    return await this.getJson(`${jobPath(jobName)}/${buildNumber}/api/json?tree=number,result,building,duration,timestamp,url,artifacts[fileName,relativePath],actions[queueId,causes[shortDescription]]`);
+  }
+
+  /** FR-8：Jenkins 构建产物清单；大小需另行 HEAD，先落相对路径供 UI 展示。 */
+  async getBuildArtifacts(jobName: string, buildNumber: number): Promise<{ baseUrl: string; artifacts: Array<{ fileName: string; relativePath: string }> }> {
+    const raw = await this.getJson<{ url?: string; artifacts?: Array<{ fileName?: string; relativePath?: string }> }>(
+      `${jobPath(jobName)}/${buildNumber}/api/json?tree=url,artifacts[fileName,relativePath]`,
+    );
+    const artifacts = (raw?.artifacts ?? [])
+      .map((a) => ({ fileName: String(a.fileName ?? '').trim(), relativePath: String(a.relativePath ?? '').trim() }))
+      .filter((a) => a.fileName && a.relativePath);
+    return { baseUrl: String(raw?.url ?? '').trim(), artifacts };
+  }
+
+  /** 产物大小：仅对同一 Jenkins 主机做 HEAD，失败返回 0（UI 显示未知），不伪造。 */
+  async headArtifactSize(url: string): Promise<number> {
+    if (!url.startsWith(this.conn.url)) return 0;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const res = await fetch(url, {
+        method: 'HEAD',
+        headers: { Authorization: basicAuth(this.conn) },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (res.status >= 300) return 0;
+      const len = Number(res.headers.get('content-length'));
+      return Number.isFinite(len) && len > 0 ? len : 0;
+    } catch {
+      return 0;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async getBuildLog(jobName: string, buildNumber: number, start = 0): Promise<{ text: string; nextStart: number | null }> {
+    const safeStart = Math.max(0, Math.floor(start));
+    try {
+      const res = await this.request(`${jobPath(jobName)}/${buildNumber}/logText/progressiveText?start=${safeStart}`, {
+        method: 'GET', accept: 'text/plain',
+      });
+      const header = res.headers.get('x-text-size');
+      const nextStart = header && /^\d+$/.test(header.trim()) ? Number(header.trim()) : null;
+      return { text: res.text, nextStart };
+    } catch (e) {
+      // 老版本/代理未开放 progressiveText 时退回 consoleText；只接受 404 降级。
+      if (!(e instanceof JenkinsApiError && e.status === 404)) throw e;
+    }
     const res = await fetchText(`${this.conn.url}${jobPath(jobName)}/${buildNumber}/consoleText`, {
       method: 'GET',
-      headers: { Authorization: basicAuth(this.conn), Accept: 'text/plain', ...(start > 0 ? { 'X-Text-Size': String(start) } : {}) },
+      headers: { Authorization: basicAuth(this.conn), Accept: 'text/plain' },
     }, 30_000);
+    if (res.status >= 300 && res.status < 400) {
+      throw new JenkinsApiError('JENKINS_AUTH', `Jenkins 返回重定向（HTTP ${res.status}），可能被 SSO/反向代理拦截`, res.status, res.headers.get('location') ?? '');
+    }
     if (res.status >= 400) throw mapHttpError(res.status, res.text);
     return { text: res.text, nextStart: null };
   }

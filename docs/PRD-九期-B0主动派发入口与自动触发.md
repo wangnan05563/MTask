@@ -6,7 +6,7 @@
 > 项目：MTask 九期  
 > 关联任务：T05739（分发调研）、T05747（PushDispatcher）、T05792 / T05793（评审与平台适配）、T05800（按平台 Token 与角色隔离草案）  
 > 适用端：MTask 桌面版 / 打包版；生产端口 `39877`，开发端口 `39876`  
-> 设计基线：`docs/调研-MTask向WorkBuddy分发任务方案及开源参考.md`、`docs/九期-A通道平台适配现状.md`、`docs/九期-按平台token与角色隔离-草案.md`
+> 设计基线：`docs/调研-MTask向WorkBuddy分发任务方案及开源参考.md`、`.workbuddy/docs-archive-20261127/根文档/九期-A通道平台适配现状.md`、`.workbuddy/docs-archive-20261127/根文档/九期-按平台token与角色隔离-草案.md`
 
 ---
 
@@ -885,7 +885,7 @@ D 应急：N 条待人工确认
 - 网关口令只放 `Authorization: Bearer`，不写日志、不回显、不进 URL。
 - 任务派发载荷沿用 `QueueService.snapshotTaskContext`；自动派发不得额外读取与本任务无关的密钥。
 - 结果回传不得包含 token/密码；前端展示前做敏感字段遮蔽。
-- 按平台具名 Token / 角色（`docs/九期-按平台token与角色隔离-草案.md`）作为 P2/P3 前置；本期至少记录 `actor` 与 `platform`，为后续审计留字段。
+- 按平台具名 Token / 角色（`.workbuddy/docs-archive-20261127/根文档/九期-按平台token与角色隔离-草案.md`）作为 P2/P3 前置；本期至少记录 `actor` 与 `platform`，为后续审计留字段。
 
 ### 6.7 FR-6 多平台扩展边界
 
@@ -1424,8 +1424,8 @@ DispatchScheduler.tick()
 ### 15.2 内部依据
 
 - `docs/调研-MTask向WorkBuddy分发任务方案及开源参考.md`
-- `docs/九期-A通道平台适配现状.md`
-- `docs/九期-按平台token与角色隔离-草案.md`
+- `.workbuddy/docs-archive-20261127/根文档/九期-A通道平台适配现状.md`
+- `.workbuddy/docs-archive-20261127/根文档/九期-按平台token与角色隔离-草案.md`
 - `server/src/services/PushDispatcher.ts`
 - `server/src/services/RelayDispatchService.ts`
 - `server/src/services/QueueService.ts`

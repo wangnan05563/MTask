@@ -507,7 +507,18 @@ export interface JenkinsAuditRow {
   createdAt: string;
 }
 
+let lastAuditCleanupAt = 0;
+/** FR-10：审计保留 90 天；启动时和每天首次写审计时清理，避免长期运行后无限增长。 */
+export function cleanupJenkinsAudit(force = false): number {
+  const now = Date.now();
+  if (!force && now - lastAuditCleanupAt < 24 * 3600 * 1000) return 0;
+  lastAuditCleanupAt = now;
+  const cutoff = new Date(now - 90 * 24 * 3600 * 1000).toISOString();
+  return getDb().prepare('DELETE FROM jenkins_audit WHERE created_at < ?').run(cutoff).changes;
+}
+
 export function recordJenkinsAudit(event: string, target: string, detail: Record<string, unknown>): void {
+  cleanupJenkinsAudit();
   getDb().prepare(`INSERT INTO jenkins_audit (id, event, actor, target, detail_json, created_at)
     VALUES (?, ?, ?, ?, ?, ?)`)
     .run(randomUUID(), event, 'local', target, JSON.stringify(detail), nowIso());

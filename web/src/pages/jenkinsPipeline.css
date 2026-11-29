@@ -4,8 +4,6 @@
 .jenkins-step b { font-weight: 700; }
 .jenkins-panel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .jenkins-stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
-.jenkins-panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.jenkins-panel-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 @media (max-width: 760px) {
   .jenkins-panel-grid { grid-template-columns: 1fr; }
   .jenkins-stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -14,6 +12,4 @@
   .jenkins-step { padding: 4px 7px; }
   .jenkins-step-label { display: none; }
   .jenkins-stage-grid { grid-template-columns: 1fr 1fr; }
-  .jenkins-panel-head { align-items: flex-start; }
-  .jenkins-panel-head > :last-child { margin-left: 0 !important; }
 }

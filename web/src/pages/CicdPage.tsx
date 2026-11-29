@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '../api/client';
+import { api, formatApiError } from '../api/client';
 import { useProjectList } from '../ui/projectList';
 import './cicdPage.css';
 
@@ -15,6 +15,7 @@ interface JobDto {
   jobName: string; jobFullName: string; repoUrl: string; branch: string;
   installDir: string; scriptPath: string; nodeLabel: string; template: string;
   stages: Record<string, boolean>; status: string; lastBuildId: string | null;
+  latestBuild?: BuildDto | null;
   createdAt: string; updatedAt: string;
 }
 interface BuildStage { name: string; status: string; startedAt?: string; durationMs?: number }
@@ -22,7 +23,9 @@ interface BuildDto {
   id: string; jobId: string; queueId: string | null; buildNumber: number | null;
   status: string; stageSource: string; params: Record<string, unknown>; stages: BuildStage[];
   startedAt: string | null; finishedAt: string | null; durationMs: number | null;
-  logTail: string; logLineCount: number; errorCode: string | null; errorMessage: string | null;
+  logTail: string; logLineCount: number; logStartLine?: number; logOffset?: number;
+  logRedactedCount?: number; logStale?: boolean;
+  errorCode: string | null; errorMessage: string | null;
   errorHint: string | null; abortRequestedAt: string | null; abortConfirmedAt: string | null;
   createdAt: string; updatedAt: string; redactedCount?: number;
 }
@@ -31,7 +34,8 @@ interface Kpi {
   aborted: number; todaySuccess: number; todayFailure: number; avgDurationMs: number;
 }
 interface JobDetail { job: JobDto; script: string; builds: BuildDto[]; kpi: Kpi }
-interface SettingsView { configured: boolean; healthy: boolean; url: string; jobPrefix: string }
+interface SettingsView { configured: boolean; healthy: boolean; url: string; jobPrefix: string; pollSec?: number }
+interface ArtifactDto { id: string; name: string; path: string; url: string; sizeBytes: number; kind: string }
 
 const STAGE_NAMES = ['代码拉取', 'Maven 打包', 'Sonar 扫描', '备份', '上传', '配置替换', 'Redis 启动', 'Zookeeper 启动', 'bemp-served 启动'];
 const STATUS_TEXT: Record<string, string> = {
@@ -52,11 +56,18 @@ function fmtTime(iso: string | null): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
+function fmtBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '大小未知';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 function statusOf(job: JobDto, latest?: BuildDto): string {
   return latest?.status ?? job.status ?? 'idle';
 }
-function latestBuild(builds: BuildDto[], jobId: string): BuildDto | undefined {
-  return builds.find((b) => b.jobId === jobId);
+function latestBuild(builds: BuildDto[], job: JobDto): BuildDto | undefined {
+  if (job.latestBuild !== undefined) return job.latestBuild ?? undefined;
+  return builds.find((b) => b.jobId === job.id);
 }
 
 function StatusPill({ status }: { readonly status: string }) {
@@ -79,9 +90,11 @@ export function CicdPage() {
   const [toast, setToast] = useState('');
   const [drawer, setDrawer] = useState<{ detail: JobDetail; build: BuildDto | null } | null>(null);
   const [drawerTab, setDrawerTab] = useState<'log' | 'history' | 'artifacts'>('log');
-  const [drawerLog, setDrawerLog] = useState<{ text: string; redacted: number }>({ text: '', redacted: 0 });
+  const [drawerLog, setDrawerLog] = useState<{ text: string; redacted: number; startLine: number }>({ text: '', redacted: 0, startLine: 1 });
+  const [artifacts, setArtifacts] = useState<ArtifactDto[]>([]);
+  const [artifactsError, setArtifactsError] = useState('');
   const [autoFollow, setAutoFollow] = useState(true);
-  const [edit, setEdit] = useState<{ job: JobDto; branch: string; installDir: string; nodeLabel: string; scriptPath: string } | null>(null);
+  const [edit, setEdit] = useState<{ job: JobDto; branch: string; installDir: string; nodeLabel: string; scriptPath: string; script: string } | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -97,7 +110,7 @@ export function CicdPage() {
       ]);
       setJobs(j.jobs); setBuilds(b.builds); setKpi(b.kpi); setSettings(s);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatApiError(e));
     } finally { setLoading(false); }
   }, []);
 
@@ -106,7 +119,7 @@ export function CicdPage() {
   const filtered = useMemo(() => jobs.filter((j) => {
     if (product && j.productId !== product) return false;
     if (env && j.environment !== env) return false;
-    const l = latestBuild(builds, j.id);
+    const l = latestBuild(builds, j);
     if (status && statusOf(j, l) !== status) return false;
     if (query.trim() && !j.jobFullName.toLowerCase().includes(query.trim().toLowerCase())) return false;
     return true;
@@ -117,10 +130,10 @@ export function CicdPage() {
   async function runJob(job: JobDto): Promise<void> {
     setBusy(`run-${job.id}`); setError('');
     try {
-      const b = await api.post<BuildDto>(`/jenkins/jobs/${job.id}/builds`, {});
+      const b = await api.post<BuildDto>(`/jenkins/jobs/${job.id}/build`, {});
       setToast(`已触发 ${job.jobFullName} · 队列 ${b.queueId ?? '已提交'}`);
       await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setError(formatApiError(e)); }
     finally { setBusy(''); }
   }
 
@@ -132,8 +145,8 @@ export function CicdPage() {
       const b = d.builds[0] ?? null;
       setDrawer({ detail: d, build: b });
       setDrawerTab('log');
-      setDrawerLog({ text: b?.logTail ?? '', redacted: 0 });
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      setDrawerLog({ text: b?.logTail ?? '', redacted: 0, startLine: b?.logStartLine ?? 1 });
+    } catch (e) { setError(formatApiError(e)); }
   }
 
   useEffect(() => {
@@ -148,7 +161,7 @@ export function CicdPage() {
   }, [drawer?.detail.job.id]); // 只在打开/切换 Job 时移动焦点
 
   // T06691：列表有活动构建时 10s 轻量刷新；页面隐藏时暂停，避免后台打爆 Jenkins
-  const anyActive = jobs.some((j) => ['queue', 'running'].includes(statusOf(j, latestBuild(builds, j.id))));
+  const anyActive = jobs.some((j) => ['queue', 'running'].includes(statusOf(j, latestBuild(builds, j))));
   useEffect(() => {
     if (!anyActive) return undefined;
     const timer = globalThis.setInterval(() => {
@@ -157,7 +170,8 @@ export function CicdPage() {
     return () => globalThis.clearInterval(timer);
   }, [anyActive, refresh]);
 
-  // T06691：运行中 5s 轮询；页面隐藏时暂停（R6）
+  // T06691：运行中轮询；默认 5s，可在设置中调整（3~30s）。页面隐藏时暂停（R6）。
+  const pollMs = Math.max(3, Math.min(30, settings?.pollSec ?? 5)) * 1000;
   useEffect(() => {
     const b = drawer?.build;
     if (!b || !['queue', 'running'].includes(b.status)) return undefined;
@@ -167,19 +181,30 @@ export function CicdPage() {
         setDrawer((prev) => (prev ? { ...prev, build: next } : prev));
         if (['success', 'failure', 'aborted', 'unknown'].includes(next.status)) void refresh();
       }).catch(() => { /* 轮询失败保留旧状态，下一轮再试 */ });
-    }, 5000);
+    }, pollMs);
     return () => globalThis.clearInterval(timer);
-  }, [drawer?.build?.id, drawer?.build?.status, refresh]);
+  }, [drawer?.build?.id, drawer?.build?.status, pollMs, refresh]);
 
-  // T06693/T06694：日志按需读取；运行中每次刷新构建号时重取
+  // T06693/T06694：日志按需读取；构建每次更新（updatedAt/构建号/状态）都重取增量。
   useEffect(() => {
     if (!drawer || drawerTab !== 'log' || !drawer.build?.id) return;
     let alive = true;
     void api.get<BuildDto & { redactedCount: number }>(`/jenkins/builds/${drawer.build.id}/log`)
-      .then((r) => { if (alive) setDrawerLog({ text: r.logTail, redacted: r.redactedCount }); })
-      .catch((e) => { if (alive) setError(e instanceof Error ? e.message : String(e)); });
+      .then((r) => { if (alive) setDrawerLog({ text: r.logTail, redacted: r.redactedCount, startLine: r.logStartLine ?? 1 }); })
+      .catch((e) => { if (alive) setError(formatApiError(e)); });
     return () => { alive = false; };
-  }, [drawer?.build?.id, drawer?.build?.status, drawerTab]);
+  }, [drawer?.build?.id, drawer?.build?.buildNumber, drawer?.build?.status, drawer?.build?.updatedAt, drawerTab]);
+
+  useEffect(() => {
+    if (!drawer || drawerTab !== 'artifacts' || !drawer.build?.id) return;
+    let alive = true;
+    setArtifacts([]);
+    setArtifactsError('');
+    void api.get<{ artifacts: ArtifactDto[] }>(`/jenkins/builds/${drawer.build.id}/artifacts`)
+      .then((r) => { if (alive) setArtifacts(r.artifacts); })
+      .catch((e) => { if (alive) setArtifactsError(formatApiError(e)); });
+    return () => { alive = false; };
+  }, [drawer?.build?.id, drawer?.build?.updatedAt, drawerTab]);
 
   useEffect(() => {
     if (autoFollow && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -206,21 +231,33 @@ export function CicdPage() {
       setDrawer((prev) => (prev ? { ...prev, build: next } : prev));
       setToast(next.status === 'aborted' ? '已中止构建' : '已发送中止请求');
       await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setError(formatApiError(e)); }
     finally { setBusy(''); }
+  }
+
+  async function openEdit(job: JobDto): Promise<void> {
+    try {
+      const detail = await api.get<JobDetail>(`/jenkins/jobs/${job.id}`);
+      setEdit({
+        job: detail.job, branch: detail.job.branch, installDir: detail.job.installDir,
+        nodeLabel: detail.job.nodeLabel, scriptPath: detail.job.scriptPath,
+        script: detail.script,
+      });
+    } catch (e) { setError(formatApiError(e)); }
   }
 
   async function saveEdit(): Promise<void> {
     if (!edit) return;
     setBusy('edit');
     try {
-      await api.put(`/jenkins/jobs/${edit.job.id}`, {
-        branch: edit.branch, installDir: edit.installDir, nodeLabel: edit.nodeLabel, scriptPath: edit.scriptPath,
+      await api.patch(`/jenkins/jobs/${edit.job.id}`, {
+        branch: edit.branch, installDir: edit.installDir, nodeLabel: edit.nodeLabel,
+        scriptPath: edit.scriptPath, script: edit.script,
       });
       setToast('Job 配置已更新');
       setEdit(null);
       await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setError(formatApiError(e)); }
     finally { setBusy(''); }
   }
 
@@ -231,7 +268,7 @@ export function CicdPage() {
       await api.del(`/jenkins/jobs/${job.id}`, { confirm: true });
       setToast('Job 已删除');
       await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setError(formatApiError(e)); }
     finally { setBusy(''); }
   }
 
@@ -293,7 +330,7 @@ export function CicdPage() {
             <thead><tr><th>Job 名</th><th>产品</th><th>环境</th><th>最近构建</th><th>状态</th><th>耗时</th><th>完成时间</th><th>操作</th></tr></thead>
             <tbody>
               {filtered.map((j) => {
-                const l = latestBuild(builds, j.id);
+                const l = latestBuild(builds, j);
                 const st = statusOf(j, l);
                 return (
                   <tr key={j.id} data-t06690="job-row" data-status={st}>
@@ -306,7 +343,7 @@ export function CicdPage() {
                     <td className="cicd-actions">
                       <button type="button" className="cicd-btn sm" disabled={!canWrite || busy === `run-${j.id}` || ['queue', 'running'].includes(st)} onClick={() => void runJob(j)}>{busy === `run-${j.id}` ? '触发中…' : '构建'}</button>
                       <button type="button" className="cicd-btn sm" onClick={(e) => void openDetail(j, e.currentTarget)}>详情</button>
-                      <button type="button" className="cicd-btn sm" disabled={!canWrite} onClick={() => setEdit({ job: j, branch: j.branch, installDir: j.installDir, nodeLabel: j.nodeLabel, scriptPath: j.scriptPath })}>编辑</button>
+                      <button type="button" className="cicd-btn sm" disabled={!canWrite} onClick={() => void openEdit(j)}>编辑</button>
                       <button type="button" className="cicd-btn sm danger" disabled={!canWrite || busy === `del-${j.id}` || ['queue', 'running'].includes(st)} onClick={() => void removeJob(j)}>删除</button>
                     </td>
                   </tr>
@@ -361,10 +398,11 @@ export function CicdPage() {
                 ) : (
                   <>
                     {drawerLog.redacted > 0 && <div className="cicd-redact">已脱敏 {drawerLog.redacted} 处敏感值（Token/密码等显示为 ***）</div>}
+                    {drawer.build?.logStale && <div className="cicd-muted">Jenkins 暂不可达，当前显示本地缓存日志。</div>}
                     <div ref={logRef} className="cicd-log" role="log" aria-label="构建日志尾部">
                       {drawerLog.text.split('\n').map((line, i) => (
                         <div className={`cicd-log-line${/error|failed|exception|错误|失败/i.test(line) ? ' err' : ''}`} key={`${i}-${line.slice(0, 20)}`}>
-                          <span className="cicd-ln">{i + 1}</span><code>{line || ' '}</code>
+                          <span className="cicd-ln">{drawerLog.startLine + i}</span><code>{line || ' '}</code>
                         </div>
                       ))}
                     </div>
@@ -386,9 +424,18 @@ export function CicdPage() {
 
             {drawerTab === 'artifacts' && (
               <div className="cicd-artifacts">
-                {drawer.detail.script ? <div className="cicd-muted">产物路径由构建日志输出；当前版本未提供制品 API，先查看日志中的上传段落。</div> : null}
-                <div className="cicd-art-row"><b>部署包</b><span>{drawer.detail.job.installDir || '未配置安装目录'}</span></div>
-                <div className="cicd-art-row"><b>构建日志</b><span>当前构建 #${drawer.build?.buildNumber ?? '—'}，尾 500 行</span></div>
+                {artifactsError && <div role="alert" className="cicd-build-error">{artifactsError}</div>}
+                {!artifactsError && artifacts.length === 0 && (
+                  <div className="cicd-muted">{drawer.build?.buildNumber ? '当前构建没有 Jenkins 产物；部署包/备份目录请查看日志中的上传与备份段落。' : '构建尚未开始，暂无产物。'}</div>
+                )}
+                {artifacts.map((a) => (
+                  <div className="cicd-art-row" key={a.id}>
+                    <b>{a.name}</b>
+                    <span>{a.path} · {fmtBytes(a.sizeBytes)}</span>
+                    {a.url ? <a href={a.url} target="_blank" rel="noreferrer">下载</a> : null}
+                  </div>
+                ))}
+                <div className="cicd-art-row"><b>安装目录</b><span>{drawer.detail.job.installDir || '未配置安装目录'}</span></div>
                 <div className="cicd-art-row"><b>Sonar 报告</b><span>{drawer.detail.job.stages.sonar ? '已启用 Sonar 阶段，报告链接见日志' : '该 Job 未启用 Sonar 阶段'}</span></div>
               </div>
             )}
@@ -397,7 +444,7 @@ export function CicdPage() {
               <button type="button" className="cicd-btn" disabled={!canWrite} onClick={() => { void runJob(drawer.detail.job); }}>重新构建</button>
               <button type="button" className="cicd-btn danger" data-t06696="abort" disabled={!canWrite || !['queue', 'running'].includes(drawer.build?.status ?? '') || busy === 'abort'} onClick={() => void abortBuild()}>{busy === 'abort' ? '中止中…' : '中止'}</button>
               <button type="button" className="cicd-btn" onClick={() => void copyLog()}>复制日志</button>
-              <a className="cicd-btn" href={settings?.url ? `${settings.url}/job/${encodeURIComponent(drawer.detail.job.jobFullName)}` : '#'} target="_blank" rel="noreferrer">打开 Jenkins</a>
+              <a className="cicd-btn" href={settings?.url ? `${settings.url}/job/${drawer.detail.job.jobFullName.split('/').filter(Boolean).map((s) => encodeURIComponent(s)).join('/job/')}` : '#'} target="_blank" rel="noreferrer">打开 Jenkins</a>
             </div>
           </div>
         </div>, document.body)}
@@ -411,6 +458,8 @@ export function CicdPage() {
             <label>安装目录<input value={edit.installDir} onChange={(e) => setEdit({ ...edit, installDir: e.target.value })} /></label>
             <label>产物路径<input value={edit.scriptPath} onChange={(e) => setEdit({ ...edit, scriptPath: e.target.value })} /></label>
             <label>节点标签<input value={edit.nodeLabel} onChange={(e) => setEdit({ ...edit, nodeLabel: e.target.value })} /></label>
+            <label>Jenkinsfile<textarea rows={10} value={edit.script} onChange={(e) => setEdit({ ...edit, script: e.target.value })} spellCheck={false} /></label>
+            <p className="cicd-muted">脚本会按当前内容原样保存，避免覆盖你在向导中的自定义修改；修改安装目录/分支后，请同步脚本中的变量。</p>
             <div className="cicd-modal-actions">
               <button type="button" className="cicd-btn" onClick={() => setEdit(null)}>取消</button>
               <button type="button" className="cicd-btn primary" disabled={busy === 'edit'} onClick={() => void saveEdit()}>{busy === 'edit' ? '保存中…' : '保存并更新'}</button>

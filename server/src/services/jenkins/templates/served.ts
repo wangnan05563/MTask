@@ -130,8 +130,17 @@ function asPosix(path: string): string {
 }
 
 function escapeSingleQuoted(value: string): string {
-  // Declarative Jenkinsfile 的 label/workspace 用单引号字符串；模板变量不允许带单引号之外的注入面。
-  return value.replace(/'/g, "\\'");
+  // 先转义反斜杠，否则以 \ 结尾的输入会转义闭合引号，导致字符串越界。
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+function escapeDoubleQuoted(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$');
+}
+
+/** 模板文本变量禁止控制字符、引号、反斜杠和 Groovy 插值符号。 */
+function hasTemplateUnsafeChars(value: string): boolean {
+  return /[\u0000-\u001f\u007f"'`\\$]/.test(value);
 }
 
 function environmentChoices(current: JenkinsEnvironment): string {
@@ -206,17 +215,19 @@ ${stages}
   }
   post {
     always {
-      echo "构建结束：${input.productName} / ${input.environment}"
+      echo "构建结束：${escapeDoubleQuoted(input.productName)} / ${input.environment}"
     }
   }
 }
 `;
   const normalized = content.replace(/\r\n/g, '\n');
   const validation = validateJenkinsfile(normalized);
+  const physicalLines = normalized.split('\n');
+  const lineCount = physicalLines[physicalLines.length - 1] === '' ? physicalLines.length - 1 : physicalLines.length;
   return {
     version: TEMPLATE_NAME,
     content: normalized,
-    lineCount: normalized.split('\n').length - 1,
+    lineCount,
     byteLength: Buffer.byteLength(normalized, 'utf8'),
     stageCount: SERVED_STAGES.length,
     skipParamCount: SERVED_STAGES.length,
@@ -236,11 +247,30 @@ export function validateTemplateInput(input: ServedTemplateInput): JenkinsfileVa
   const add = (code: string, message: string) => errors.push({ line: 0, code, message });
   if (!input || typeof input !== 'object') { add('bad-input', '模板参数不能为空'); return errors; }
   if (!input.productName?.trim()) add('missing-product', '产品名不能为空');
+  else if (/[\u0000-\u001f\u007f\\"`$]/.test(input.productName)) {
+    add('bad-product', '产品名不能包含换行、引号、反斜杠或 $ 插值符号');
+  }
   if (!input.repoUrl?.trim()) add('missing-repo', '仓库地址不能为空');
+  else if (/[\u0000-\u001f\u007f\\"'`$]/.test(input.repoUrl)) {
+    add('bad-repo', '仓库地址不能包含换行、引号、反斜杠或 $ 插值符号');
+  } else if (/:\/\/[^/\s@]+@/.test(input.repoUrl)) {
+    add('repo-credentials', '仓库地址不能内嵌用户名/Token，请改用 Jenkins Credentials');
+  }
   if (!input.branch?.trim()) add('missing-branch', '分支不能为空');
+  else if (!/^[A-Za-z0-9._/-]+$/.test(input.branch) || input.branch.includes('..')) {
+    add('bad-branch', '分支仅允许字母、数字、点、下划线、短横线和斜杠，且不能包含 ..');
+  }
   if (!input.installDir?.trim()) add('missing-install-dir', '安装目录不能为空');
-  else if (!/^[A-Za-z]:\/[^/]/.test(asPosix(input.installDir))) add('bad-install-dir', '安装目录必须是 Windows 绝对路径并使用正斜杠');
+  else {
+    const installDir = asPosix(input.installDir);
+    if (!/^[A-Za-z]:\/[^/]/.test(installDir)) add('bad-install-dir', '安装目录必须是 Windows 绝对路径并使用正斜杠');
+    else if (/[\u0000-\u001f\u007f\\"'`$]/.test(installDir)) add('bad-install-dir', '安装目录不能包含换行、引号、反斜杠或 $ 插值符号');
+  }
+  if (input.scriptPath?.trim() && /[\u0000-\u001f\u007f\\"'`$]/.test(input.scriptPath)) {
+    add('bad-artifact-path', '产物路径不能包含换行、引号、反斜杠或 $ 插值符号');
+  }
   if (!input.nodeLabel?.trim()) add('missing-node-label', '节点标签不能为空');
+  else if (!/^[A-Za-z0-9._-]+$/.test(input.nodeLabel)) add('bad-node-label', '节点标签仅允许字母、数字、点、下划线与短横线');
   if (!SUPPORTED_ENVIRONMENTS.includes(input.environment)) add('bad-environment', `环境非法：${String(input.environment)}`);
   for (const s of SERVED_STAGES) {
     if (typeof input.stageEnabled?.[s.key] !== 'boolean') add('missing-stage-switch', `阶段 ${s.title} 缺少开关`);
@@ -285,10 +315,18 @@ export function validateJenkinsfile(content: string): JenkinsfileValidation {
   if (!/choice\(name:\s*'DEPLOY_ENVIRONMENT'/.test(content)) add(1, 'missing-env-choice', '缺少 DEPLOY_ENVIRONMENT choice');
   if (!/string\(name:\s*'GIT_BRANCH'/.test(content)) add(1, 'missing-branch-param', '缺少 GIT_BRANCH string 参数');
   if (!/booleanParam\(name:\s*'FORCE_OVERWRITE'/.test(content)) add(1, 'missing-force-param', '缺少 FORCE_OVERWRITE 参数');
+  if (!/INSTALL_DIR\s*=\s*'/.test(content)) add(1, 'missing-install-dir-env', 'environment 缺少 INSTALL_DIR');
+  else {
+    const installMatch = content.match(/INSTALL_DIR\s*=\s*'([^']*)'/);
+    if (!installMatch?.[1]?.trim()) add(1, 'empty-install-dir-env', 'environment 的 INSTALL_DIR 不能为空');
+    else if (!/^[A-Za-z]:\/[^/]/.test(asPosix(installMatch[1]))) add(1, 'bad-install-dir-env', 'environment 的 INSTALL_DIR 必须是 Windows 绝对路径');
+  }
+  if (!/GIT_BRANCH\s*=\s*'/.test(content)) add(1, 'missing-branch-env', 'environment 缺少 GIT_BRANCH');
+  if (!/powershell\s*'''/.test(content)) add(1, 'missing-powershell', 'served 模板仅允许 PowerShell 步骤（缺少 powershell 三引号块）');
   if (/{{[^}]+}}/.test(content)) add(1, 'placeholder', '存在未替换的 {{占位符}}');
   if (/\b(?:password|token|secret)\s*[:=]\s*['"][^'"]+['"]/i.test(content)) add(1, 'plaintext-secret', '脚本不得包含明文 password/token/secret');
   for (let i = 0; i < lines.length; i += 1) {
-    if (/^\s*(sh|npm|nginx)\b/.test(lines[i])) add(i + 1, 'forbidden-command', 'served 模板禁止 sh/npm/nginx');
+    if (/^\s*(sh|bash|bat|cmd|python|npm|nginx)\b/.test(lines[i])) add(i + 1, 'forbidden-command', 'served 模板禁止 sh/bash/bat/cmd/python/npm/nginx');
   }
 
   let depth = 0;

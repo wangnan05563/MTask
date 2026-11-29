@@ -104,22 +104,83 @@ export function assertJobNameAllowed(prefix: string, jobName: string): void {
 }
 
 /** 把 Jenkinsfile 包装成 Pipeline Job 的 config.xml；CDATA 必须防止提前闭合。 */
-export function buildPipelineConfigXml(jenkinsfile: string, description: string): string {
+export function buildPipelineConfigXml(
+  jenkinsfile: string,
+  description: string,
+  options: { branch?: string; environment?: string; stageEnabled?: Record<string, boolean> } = {},
+): string {
+  const xmlEscape = (value: string): string => value.replace(/[<>&"']/g, (c) => ({
+    '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;',
+  }[c] ?? c));
   const safeCdata = jenkinsfile.replace(/]]>/g, ']]]]><![CDATA[>');
-  const safeDesc = description.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] ?? c));
+  const safeDesc = xmlEscape(description);
+  const branchValue = options.branch?.trim() || 'main';
+  const environmentValue = SUPPORTED_ENVIRONMENTS.includes(options.environment as typeof SUPPORTED_ENVIRONMENTS[number])
+    ? options.environment as typeof SUPPORTED_ENVIRONMENTS[number]
+    : 'dev';
+  const environmentChoices = [environmentValue, ...SUPPORTED_ENVIRONMENTS.filter((v) => v !== environmentValue)];
+  const stageEnabled = options.stageEnabled
+    ?? Object.fromEntries(SERVED_STAGES.map((s) => [s.key, true])) as Record<string, boolean>;
+
+  // 新建 Pipeline Job 时 Jenkinsfile 里的 parameters 通常要等首次运行才注册；
+  // 先把参数写入 config.xml，保证“创建后立即 buildWithParameters”首跑可用（PRD FR-7）。
+  const stringParameter = (name: string, desc: string, value: string): string => `      <hudson.model.StringParameterDefinition>
+        <name>${xmlEscape(name)}</name>
+        <description>${xmlEscape(desc)}</description>
+        <defaultValue>${xmlEscape(value)}</defaultValue>
+        <trim>false</trim>
+      </hudson.model.StringParameterDefinition>`;
+  const booleanParameter = (name: string, desc: string, value: boolean): string => `      <hudson.model.BooleanParameterDefinition>
+        <name>${xmlEscape(name)}</name>
+        <description>${xmlEscape(desc)}</description>
+        <defaultValue>${value ? 'true' : 'false'}</defaultValue>
+      </hudson.model.BooleanParameterDefinition>`;
+  const parameterDefinitions = [
+    stringParameter('GIT_BRANCH', '部署分支', branchValue),
+    `      <hudson.model.ChoiceParameterDefinition>
+        <name>DEPLOY_ENVIRONMENT</name>
+        <description>部署环境</description>
+        <choices class="java.util.Arrays$ArrayList">
+          <a class="string-array">
+${environmentChoices.map((v) => `            <string>${xmlEscape(v)}</string>`).join('\n')}
+          </a>
+        </choices>
+      </hudson.model.ChoiceParameterDefinition>`,
+    booleanParameter('FORCE_OVERWRITE', '强制覆盖', false),
+    ...SERVED_STAGES.map((stage) => booleanParameter(
+      stage.skipParam,
+      `跳过${stage.title}（启用该阶段时默认 false）`,
+      stageEnabled[stage.key] !== true,
+    )),
+  ].join('\n');
+
   return `<?xml version='1.1' encoding='UTF-8'?>
 <flow-definition plugin="workflow-job">
   <description>${safeDesc}</description>
   <keepDependencies>false</keepDependencies>
-  <properties/>
+  <properties>
+    <hudson.model.ParametersDefinitionProperty>
+      <parameterDefinitions>
+${parameterDefinitions}
+      </parameterDefinitions>
+    </hudson.model.ParametersDefinitionProperty>
+  </properties>
   <definition class="org.jenkinsci.plugins.workflow.cx.CpsFlowDefinition" plugin="workflow-cps">
     <script><![CDATA[${safeCdata}]]></script>
     <sandbox>true</sandbox>
   </definition>
   <triggers/>
   <disabled>false</disabled>
-</flow-definition>
+  </flow-definition>
 `;
+}
+
+export function extractPipelineScript(configXml: string): string {
+  // 拼接所有 CDATA 段；buildPipelineConfigXml 会把脚本里的 ]]> 拆成
+  // ]]]]><![CDATA[>，按段拼接后正好还原原文。
+  return [...(configXml ?? '').matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g)]
+    .map((m) => m[1] ?? '')
+    .join('');
 }
 
 function rowToDto(row: JobRow): JobDto {
@@ -216,7 +277,11 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
     );
   }
 
-  const configXml = buildPipelineConfigXml(finalScript, `由 MTask 生成 · ${TEMPLATE_NAME} · 产品 ${input.productName} · 环境 ${input.environment}`);
+  const configXml = buildPipelineConfigXml(
+    finalScript,
+    `由 MTask 生成 · ${TEMPLATE_NAME} · 产品 ${input.productName} · 环境 ${input.environment}`,
+    { branch: input.branch || conn.defaultBranch, environment: input.environment, stageEnabled },
+  );
   const action: 'created' | 'updated' = existsOnJenkins ? 'updated' : 'created';
   if (existsOnJenkins) await client.updateJobConfig(jobFullName, configXml);
   else await client.createItem(jobFullName, configXml);
@@ -226,25 +291,36 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
   const id = local?.id ?? randomUUID();
   const stagesJson = JSON.stringify(stageEnabled);
   const db = getDb();
-  if (local) {
-    db.prepare(`UPDATE jenkins_jobs SET
+  try {
+    if (local) {
+      db.prepare(`UPDATE jenkins_jobs SET
       product_id=?, product_name=?, environment=?, job_name=?, job_full_name=?, repo_url=?, branch=?, install_dir=?,
       script_path=?, node_label=?, template=?, stages_json=?, config_xml=?, status=CASE WHEN status='deleted' THEN 'idle' ELSE status END,
       updated_at=?, deleted_at=NULL, archived=0
       WHERE id=?`).run(
-      input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
-      input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
-      'served', stagesJson, configXml, timestamp, id,
-    );
-  } else {
-    db.prepare(`INSERT INTO jenkins_jobs (id, product_id, product_name, environment, job_name, job_full_name, repo_url, branch,
+        input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
+        input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
+        'served', stagesJson, configXml, timestamp, id,
+      );
+    } else {
+      db.prepare(`INSERT INTO jenkins_jobs (id, product_id, product_name, environment, job_name, job_full_name, repo_url, branch,
       install_dir, script_path, node_label, template, stages_json, config_xml, status, last_build_id, created_at, updated_at, archived)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'served', ?, ?, 'idle', NULL, ?, ?, 0)`).run(
-      id, input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
-      input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
-      stagesJson, configXml, timestamp, timestamp,
-    );
+        id, input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
+        input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
+        stagesJson, configXml, timestamp, timestamp,
+      );
+    }
+  } catch (e) {
+    // Jenkins 已写入但本地落库失败：新建 Job 反向删除，更新 Job 尝试恢复旧 config.xml，避免孤儿/配置漂移。
+    if (!local) {
+      try { await client.deleteJob(jobFullName); } catch { /* 补偿失败保留原错误，由审计排障 */ }
+    } else if (local.config_xml) {
+      try { await client.updateJobConfig(jobFullName, local.config_xml); } catch { /* 同上 */ }
+    }
+    throw e;
   }
+
   recordJenkinsAudit(action === 'created' ? 'job.create' : 'job.update', jobFullName, {
     productId: input.productId, environment: input.environment, jobUrl, template: TEMPLATE_NAME,
   });
@@ -286,7 +362,7 @@ export async function deleteJob(id: string, confirm: unknown): Promise<{ jobId: 
     await client.deleteJob(row.job_full_name);
     jenkinsDeleted = true;
   } catch (e) {
-    if (!(e instanceof JenkinsApiError && e.code === 'JENKINS_JOB_NOT_FOUND')) throw e;
+    if (!(e instanceof JenkinsApiError && (e.status === 404 || e.code === 'JENKINS_JOB_NOT_FOUND' || e.code === 'JENKINS_RESOURCE_NOT_FOUND'))) throw e;
   }
   const timestamp = nowIso();
   getDb().prepare(`UPDATE jenkins_jobs SET status='deleted', deleted_at=?, updated_at=? WHERE id=?`).run(timestamp, timestamp, id);

@@ -409,7 +409,7 @@ export function JenkinsSettingsTab() {
                 onChange={(e) => setDefaultBranch(e.target.value)} placeholder="main" />
             </div>
             <div>
-              <label style={LABEL} htmlFor="jenkins-timeout">超时（秒）</label>
+              <label style={LABEL} htmlFor="jenkins-timeout">写请求超时（秒）</label>
               <input id="jenkins-timeout" data-t06676="timeout" style={FIELD} type="number" min={30} max={3600}
                 value={timeoutSec} onChange={(e) => setTimeoutSec(Number(e.target.value))} />
             </div>

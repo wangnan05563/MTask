@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MTask「测试」菜单 · PRD 交互演示</title>
+<title>MTask「测试」菜单 · PRD v1.3 交互演示</title>
 <style>
 :root{
   --bg:#ffffff;
@@ -660,12 +660,78 @@ a{color:var(--blue);text-decoration:none}
 
 /* accessibility: reduce motion */
 @media (prefers-reduced-motion:reduce){
-  *,*:before,*:after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+  *,*:before,*:after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
   .chart-svg polyline:first-of-type{stroke-dashoffset:0}
 }
+
+/* ===== v1.3 test type / search / inbox / linkage ===== */
+.test-type-switch{display:inline-flex;align-items:center;padding:3px;border:1px solid var(--border);border-radius:9px;background:var(--surface);gap:2px}
+.test-type-btn{min-height:28px;padding:4px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:650;color:var(--muted);transition:background .18s var(--ease-out),color .18s,box-shadow .18s}
+.test-type-btn.active{background:#fff;color:var(--blue);box-shadow:0 1px 3px rgba(16,24,40,.1)}
+.test-type-btn[data-test-type="performance"].active{color:var(--purple)}
+.global-search{position:relative;min-width:190px}
+.global-search .searchbox{background:#fff;min-height:31px}
+.search-results,.inbox-popover{position:absolute;right:0;top:calc(100% + 7px);width:min(390px,92vw);max-height:min(520px,70vh);overflow:auto;background:#fff;border:1px solid var(--border);border-radius:11px;box-shadow:0 18px 46px rgba(15,23,42,.16);padding:6px;z-index:65;display:none}
+.search-results.open,.inbox-popover.open{display:block;animation:menuIn .18s var(--ease-out)}
+.search-results-head,.inbox-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 8px;color:var(--muted);font-size:10px;font-weight:650}
+.search-result,.inbox-item{width:100%;display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px;border-radius:7px;text-align:left}
+.search-result:hover,.search-result.active,.inbox-item:hover{background:var(--blue-soft)}
+.search-result.unread,.inbox-item.unread{background:#f8fbff}
+.search-result-icon,.inbox-icon{width:26px;height:26px;border-radius:7px;background:var(--surface-2);color:var(--text-2);display:grid;place-items:center}
+.search-result-title,.inbox-title{font-size:11px;font-weight:620;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.search-result-meta,.inbox-meta{font-size:9.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.search-kind{width:26px;height:26px;border-radius:7px;background:var(--surface-2);color:var(--text-2);display:grid;place-items:center;font-size:8px;font-weight:700;text-transform:uppercase}
+.search-copy{min-width:0;display:block}
+.search-copy b,.search-copy small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.search-copy b{font-size:11px;font-weight:620;color:var(--text)}
+.search-copy small{font-size:9.5px;color:var(--muted);margin-top:2px}
+.search-empty{padding:16px 10px;text-align:center;color:var(--muted);font-size:11px}
+.inbox-item{grid-template-columns:auto minmax(0,1fr) auto;border:0;background:transparent;cursor:pointer}
+.inbox-item > span:nth-child(2){min-width:0}
+.inbox-item b,.inbox-item small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inbox-item b{font-size:11px;font-weight:620;color:var(--text)}
+.inbox-item small{font-size:9.5px;color:var(--muted);margin-top:2px}
+.inbox-item.read{opacity:.62}
+.inbox-item i{width:6px;height:6px;border-radius:50%;background:var(--blue)}
+.task-test-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.inbox-btn{position:relative;width:32px;height:32px;border:1px solid var(--border);border-radius:8px;background:#fff;display:grid;place-items:center;color:var(--text-2)}
+.inbox-btn:hover{border-color:var(--blue-line);background:var(--blue-soft);color:var(--blue)}
+.inbox-count{position:absolute;right:-5px;top:-5px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:var(--red);color:#fff;font-size:8.5px;font-weight:700;display:grid;place-items:center;border:2px solid #fff}
+.stage-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:-4px 0 14px;padding:8px 11px;border:1px solid var(--border);border-radius:9px;background:linear-gradient(90deg,#fbfcfe,#fff)}
+.stage-line .stage-label{font-size:10px;color:var(--muted);font-weight:700;letter-spacing:.04em}
+.stage-btn{padding:3px 7px;border-radius:6px;border:1px solid var(--border);background:#fff;font-size:10px;color:var(--text-2)}
+.stage-btn.active{border-color:var(--blue-line);background:var(--blue-soft);color:var(--blue);font-weight:650}
+.stage-line .stage-note{margin-left:auto;font-size:10px;color:var(--muted)}
+.type-aware{display:none}
+body[data-test-type="ui"] .ui-only,body[data-test-type="performance"] .performance-only{display:initial}
+body[data-test-type="ui"] .performance-only,body[data-test-type="performance"] .ui-only{display:none!important}
+.type-summary{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+.metric-delta{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:650;border-radius:5px;padding:2px 5px}
+.metric-delta.good{color:var(--green);background:var(--green-soft)}
+.metric-delta.bad{color:var(--red);background:var(--red-soft)}
+.metric-delta.warn{color:var(--amber);background:var(--amber-soft)}
+.metric-bars{display:grid;gap:8px;padding:4px 0}
+.metric-bar-row{display:grid;grid-template-columns:90px minmax(0,1fr) 70px;gap:9px;align-items:center;font-size:10.5px;color:var(--text-2)}
+.metric-track{height:7px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.metric-track i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#8b5cf6,#6366f1);transform-origin:left;animation:metricGrow .5s var(--ease-out) both}
+@keyframes metricGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.threshold-table{width:100%;border-collapse:collapse;font-size:10.5px}
+.threshold-table th,.threshold-table td{text-align:left;padding:7px 8px;border-bottom:1px solid #edf0f3}
+.threshold-table th{color:var(--muted);font-weight:600;background:var(--surface)}
+.linkage-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.task-test-block{border:1px solid var(--blue-line);background:var(--blue-soft);border-radius:9px;padding:11px 12px;margin-top:10px}
+.task-test-block h4{margin:0 0 6px;font-size:11px;color:var(--blue)}
+.task-test-block p{margin:3px 0;font-size:10.5px;color:var(--text-2);line-height:1.55}
+.type-filter{display:inline-flex;gap:3px;padding:2px;border:1px solid var(--border);border-radius:7px;background:var(--surface)}
+.type-filter button{padding:4px 7px;border-radius:5px;font-size:10px;color:var(--muted)}
+.type-filter button.active{background:#fff;color:var(--blue);box-shadow:0 1px 2px rgba(16,24,40,.08);font-weight:650}
+.focus-trap{outline:none}
+@media(max-width:1180px){.global-search{min-width:150px}.topbar-hint{display:none}}
+@media(max-width:980px){.global-search{display:none}.stage-line .stage-note{display:none}}
+@media(max-width:720px){.test-type-btn{padding:4px 7px}.topbar{gap:8px}.scope-cluster{gap:5px}.scope-label{display:none}.stage-line{margin-bottom:10px}.metric-bar-row{grid-template-columns:72px minmax(0,1fr) 58px}}
 </style>
 </head>
-<body>
+<body data-test-type="ui">
 <svg class="svg-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></symbol>
   <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m4 6 1.5 1.5L8 4.5M4 12l1.5 1.5L8 10.5M4 18l1.5 1.5L8 16.5"/></symbol>
@@ -732,7 +798,7 @@ a{color:var(--blue);text-decoration:none}
         </div>
       </div>
     </nav>
-    <div class="sidebar-foot"><b>交互演示 · v1.2.2</b><span class="sidebar-foot-text">数据为模拟；顶栏切换「项目 / 产品」维度，测试数据、历史资产与归档 sheet 随之联动。点击右下角「PRD 对照」查看 v1.2.2 跨模块联动契约。</span></div>
+    <div class="sidebar-foot"><b>交互演示 · v1.3</b><span class="sidebar-foot-text">UI / 性能双类型并列；项目 / 产品作用域、历史资产与归档共享生命周期。P1 / P2 能力带阶段标识，点击右下角「PRD 对照」查看联动契约与练习入口。</span></div>
   </aside>
 
   <main class="main">
@@ -756,8 +822,18 @@ a{color:var(--blue);text-decoration:none}
         <span class="scope-readonly" id="scopeReadonly">只读聚合</span>
       </div>
       <div class="topbar-right">
-        <span class="topbar-hint">项目 / 产品互斥 · 测试模块数据随切换</span>
-        <span class="demo-pill"><span class="pulse"></span>DEMO v1.2.2</span>
+        <span class="topbar-hint">类型并列 · 作用域互斥 · 生命周期共享</span>
+        <div class="test-type-switch" role="tablist" aria-label="测试类型">
+          <button class="test-type-btn active" data-test-type="ui" role="tab" aria-selected="true"><svg class="ico ico-sm"><use href="#i-layers"></use></svg>UI 测试</button>
+          <button class="test-type-btn" data-test-type="performance" role="tab" aria-selected="false"><svg class="ico ico-sm"><use href="#i-activity"></use></svg>性能测试</button>
+        </div>
+        <div class="global-search">
+          <div class="searchbox"><svg class="ico ico-sm"><use href="#i-search"></use></svg><input id="globalSearch" placeholder="全局搜索  ⌘K" aria-label="全局搜索" aria-expanded="false" aria-controls="searchResults" autocomplete="off" /></div>
+          <div class="search-results" id="searchResults" role="listbox" aria-label="全局搜索结果"></div>
+        </div>
+        <button class="inbox-btn" id="inboxBtn" aria-label="收件箱" aria-expanded="false" aria-controls="inboxPopover"><svg class="ico ico-sm"><use href="#i-archive"></use></svg><span class="inbox-count" id="inboxCount">4</span></button>
+        <div class="inbox-popover" id="inboxPopover" role="dialog" aria-label="收件箱"></div>
+        <span class="demo-pill"><span class="pulse"></span>DEMO v1.3</span>
       </div>
     </header>
     <div class="scope-strip" id="scopeStrip">
@@ -766,6 +842,14 @@ a{color:var(--blue);text-decoration:none}
       <span class="strip-meta" id="scopeStripMeta">3 个活跃项目 · 8 张地图 · 26 次运行</span>
       <span class="pill green" id="scopeStripMode">可写</span>
       <span class="strip-hint" id="scopeStripHint">产品维度仅作用于测试模块；离开测试会自动回项目维度</span>
+    </div>
+    <div class="stage-line" aria-label="演示阶段筛选">
+      <span class="stage-label">演示阶段</span>
+      <button class="stage-btn active" data-stage="all">全部</button>
+      <button class="stage-btn" data-stage="P0">P0 已规划</button>
+      <button class="stage-btn" data-stage="P1">P1 超前演示</button>
+      <button class="stage-btn" data-stage="P2">P2 超前演示</button>
+      <span class="stage-note" id="stageNote">阶段仅表示产品规划，不代表能力已实现</span>
     </div>
 
     <!-- 测试看板 -->
@@ -854,14 +938,14 @@ a{color:var(--blue);text-decoration:none}
         <div class="card detail-card">
           <div class="detail-head"><div><div class="eyebrow">节点详情</div><h2 class="detail-title" id="detailTitle">批量操作栏</h2><div class="detail-path" id="detailPath">任务 / 任务列表 / 批量操作栏</div></div><span class="pill blue" id="detailLevel">功能点</span></div>
           <div class="detail-grid">
-            <div class="stat"><label>入口 / 路由</label><b id="detailRoute">tasks</b></div>
-            <div class="stat"><label>node_code（跨版本稳定）</label><b><code id="detailCode">fn:tasks.list:batch</code></b></div>
-            <div class="stat"><label>置信度</label><b id="detailConf">92%</b></div>
-            <div class="stat"><label>覆盖率</label><b id="detailCoverage">78%</b></div>
-            <div class="stat"><label>关联测试任务</label><b id="detailTasks">6 条</b></div>
-            <div class="stat"><label>节点 health（最近 1 次）</label><b id="detailHealth"><span class="hdot green"></span> green</b></div>
-            <div class="stat"><label>质量门 quality_gate_passed</label><b id="detailGate"><span class="pill green">已通过</span></b></div>
-            <div class="stat"><label>来源</label><b id="detailOrigin">静态解析 + AI 补全</b></div>
+            <div class="stat"><label id="detailRouteLabel">入口 / 路由</label><b id="detailRoute">tasks</b></div>
+            <div class="stat"><label id="detailCodeLabel">node_code（跨版本稳定）</label><b><code id="detailCode">fn:tasks.list:batch</code></b></div>
+            <div class="stat"><label id="detailConfLabel">置信度</label><b id="detailConf">92%</b></div>
+            <div class="stat"><label id="detailCoverageLabel">覆盖率</label><b id="detailCoverage">78%</b></div>
+            <div class="stat"><label id="detailTasksLabel">关联测试任务</label><b id="detailTasks">6 条</b></div>
+            <div class="stat"><label id="detailHealthLabel">节点 health（最近 1 次）</label><b id="detailHealth"><span class="hdot green"></span> green</b></div>
+            <div class="stat"><label id="detailGateLabel">质量门 quality_gate_passed</label><b id="detailGate"><span class="pill green">已通过</span></b></div>
+            <div class="stat"><label id="detailOriginLabel">来源</label><b id="detailOrigin">静态解析 + AI 补全</b></div>
           </div>
           <div class="code-box" id="detailRefs"><span class="c">// source_refs</span><br><span class="s">web/src/pages/TasksPage.tsx#BatchBar</span><br><span class="s">web/src/components/TaskBulkBar.tsx</span></div>
           <div class="detail-desc" id="detailDesc">任务列表底部的批量操作区，支持批量改优先级、移动项目、归档与导出。人工修改后 origin=manual，后续 AI 分析以人工值为准。</div>
@@ -907,7 +991,7 @@ a{color:var(--blue);text-decoration:none}
           </div>
           <div class="table-wrap">
             <table class="table" aria-label="测试任务草稿">
-              <thead><tr><th style="width:30px"><input class="input-check" type="checkbox" id="selectAll" checked aria-label="全选" /></th><th>节点路径</th><th>任务标题（可编辑）</th><th>优先级</th><th>目标项目</th><th>复杂度</th><th>状态</th><th>去重</th></tr></thead>
+              <thead id="draftHead"><tr><th style="width:30px"><input class="input-check" type="checkbox" id="selectAll" checked aria-label="全选" /></th><th>节点路径</th><th>任务标题（可编辑）</th><th>优先级</th><th>目标项目</th><th>复杂度</th><th>状态</th><th>去重</th></tr></thead>
               <tbody id="draftBody"></tbody>
             </table>
           </div>
@@ -1008,6 +1092,7 @@ a{color:var(--blue);text-decoration:none}
         </div>
         <div class="actions">
           <span class="pill outline" id="historyScopePill">项目 · MTask</span>
+          <div class="type-filter" aria-label="历史资产测试类型"><button class="active" data-history-type="all">全部</button><button data-history-type="ui">UI</button><button data-history-type="performance">性能</button></div>
           <button class="btn" id="historyRefreshBtn"><svg class="ico"><use href="#i-refresh"></use></svg>刷新</button>
           <button class="btn primary" id="historyTransferBtn"><svg class="ico"><use href="#i-archive"></use></svg>沉淀当前项目</button>
         </div>
@@ -1035,6 +1120,7 @@ a{color:var(--blue);text-decoration:none}
       <div class="archive-note"><svg class="ico"><use href="#i-alert"></use></svg><span><b>测试资产 sheet</b>按项目记录一个归档批次（<code>test_archive_batches</code>，project_id UNIQUE）。「恢复项目」会连同任务/计划/PRD/需求/手工用例一起恢复；「彻底删除」仅删除测试地图、节点、草稿、测试任务、运行与证据，项目快照保留。</span></div>
       <div class="archive-toolbar">
         <div class="segmented" id="archiveScopeSeg"><button class="active" data-archive-scope="scope">按当前作用域</button><button data-archive-scope="all">全部归档</button></div>
+        <div class="type-filter" aria-label="归档测试类型"><button class="active" data-archive-type="all">全部类型</button><button data-archive-type="ui">UI</button><button data-archive-type="performance">性能</button></div>
         <div class="searchbox" style="min-width:180px;background:#fff"><svg class="ico ico-sm"><use href="#i-search"></use></svg><input placeholder="搜索项目 / 产品…" id="archiveSearch" /></div>
         <select id="archiveStateFilter" style="padding:7px 9px;border:1px solid var(--border);border-radius:7px;background:#fff;font:inherit;font-size:11.5px"><option value="all">全部状态</option><option value="snapshotted">已沉淀</option><option value="archived">已归档</option><option value="purged">已删除</option></select>
         <span class="tiny muted" id="archiveResultHint">共 3 个批次</span>
@@ -1114,11 +1200,25 @@ a{color:var(--blue);text-decoration:none}
       <div class="resolved-note"><span class="tag">L-08</span><div class="body"><b>AI 控制台 / 会话</b><span class="desc">会话终止不改 run 终态；租约到期回收，监控页「会话失联」黄条；立即停止走测试侧 abort。</span></div></div>
       <div class="resolved-note"><span class="tag">L-09/10/11</span><div class="body"><b>全局搜索 / 收件箱 / 需求矩阵</b><span class="desc">仅活跃项目实体进搜索索引；通知复用收件箱（P0 三类）；需求追溯 P2 只读。深链统一带作用域参数，非法回落只读。</span></div></div>
     </div>
-    <div class="drawer-section"><h3>结论</h3><p>PRD v1.2.2 复审通过：v1.1 的 14 项、v1.2 的 4 项、v1.2.1 的 4 项补丁保持关闭；本轮跨模块联动专项关闭 7 个联动断点（dedupe 释放广播、purge 后任务详情降级、scope 自动刷新、全局搜索过滤、会话失联边界、product_key 变更收敛、通知通道），新增 §4.13 契约 L-01~L-11 与 AC-42。Demo 完成动效与视觉优化（视图/作用域过渡、KPI 与卡片入场、趋势图描线、热力图逐行入场、模态/抽屉/toast 弹性动效、<code>prefers-reduced-motion</code> 降级），Playwright 回归 <code>errors=[]</code>。开发以整合文档 <code>测试菜单模块-PRD与DEMO-T06393.html</code> 为唯一对照基线；Demo 仍是交互走查稿，不能替代 MCP / 服务端联调验收。</p></div>
+    <div class="drawer-section"><h3><svg class="ico ico-sm" style="color:var(--purple)"><use href="#i-activity"></use></svg>v1.3 · UI / 性能双类型与联动练习</h3>
+      <div class="checklist">
+        <div class="check-item"><span class="tick"><svg class="ico" style="width:11px;height:11px"><use href="#i-check"></use></svg></span>UI 与性能为并列测试类型；地图、草稿、任务、运行按类型隔离，历史 / 归档共享并按类型筛选</div>
+        <div class="check-item"><span class="tick"><svg class="ico" style="width:11px;height:11px"><use href="#i-check"></use></svg></span>性能闭环覆盖服务 / API / 事务节点、场景校验、P50 / P95 / P99、吞吐 / 错误率 / 资源、同指纹基线、阈值判定、报告导出与重跑</div>
+        <div class="check-item"><span class="tick"><svg class="ico" style="width:11px;height:11px"><use href="#i-check"></use></svg></span>全局搜索、收件箱、任务详情测试区块与联动练习均可操作；非法深链回落只读聚合且不覆盖用户选择</div>
+      </div>
+      <div class="linkage-actions">
+        <button class="btn sm" data-linkage="task-block">任务详情测试区块</button>
+        <button class="btn sm" data-linkage="run-issue">运行失败 → 缺陷</button>
+        <button class="btn sm" data-linkage="snapshot-archive">沉淀 → 归档批次</button>
+        <button class="btn sm" data-linkage="invalid-scope">非法深链降级</button>
+      </div>
+      <div class="tiny muted" style="margin-top:8px;line-height:1.6">P1 / P2 按钮仅演示规划能力：产品 rollup、自动派发、性能基线门禁与报告重跑均不代表服务端已实现。</div>
+    </div>
+    <div class="drawer-section"><h3>结论</h3><p>PRD v1.3 在 v1.2.2 联动契约基础上扩展性能测试域，并补齐全局搜索、收件箱、任务测试区块与完整生命周期演示。Demo 保留离线单文件与 <code>file://</code> 打开能力；P1 / P2 均显著标注阶段。开发以整合文档 <code>测试菜单模块-PRD与DEMO-T06393.html</code> 为唯一对照基线；Demo 仍是交互走查稿，不能替代 MCP / 服务端联调验收。</p></div>
   </div>
 </aside>
-<div class="modal-layer" id="modalLayer" role="dialog" aria-modal="true"><div class="modal" id="modalBox"><div class="modal-head"><div><h3 id="modalTitle">标题</h3><p id="modalSub">说明</p></div><button class="modal-close" id="modalClose" aria-label="关闭"><svg class="ico"><use href="#i-x"></use></svg></button></div><div class="modal-body" id="modalBody"></div><div class="modal-foot" id="modalFoot"></div></div></div>
-<div class="toast" id="toast"></div>
+<div class="modal-layer" id="modalLayer" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalSub"><div class="modal" id="modalBox" tabindex="-1"><div class="modal-head"><div><h3 id="modalTitle">标题</h3><p id="modalSub">说明</p></div><button class="modal-close" id="modalClose" aria-label="关闭"><svg class="ico"><use href="#i-x"></use></svg></button></div><div class="modal-body" id="modalBody"></div><div class="modal-foot" id="modalFoot"></div></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script>
 (() => {
   "use strict";
@@ -1128,14 +1228,43 @@ a{color:var(--blue);text-decoration:none}
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const icon = (name, extra = "") => `<svg class="ico ${extra}"><use href="#i-${name}"></use></svg>`;
 
+  const eventListeners = new Map();
+  const on = (event, handler) => {
+    if (!eventListeners.has(event)) eventListeners.set(event, new Set());
+    eventListeners.get(event).add(handler);
+  };
+  const emit = (event, payload = {}) => {
+    state.lastEvent = { event, payload, at: Date.now() };
+    (eventListeners.get(event) || []).forEach((handler) => handler(payload));
+  };
+  let lifecycleRefreshTimer = null;
+  const scheduleLifecycleRefresh = () => {
+    clearTimeout(lifecycleRefreshTimer);
+    lifecycleRefreshTimer = setTimeout(() => {
+      refreshCurrentView();
+      renderScopeMenu();
+    }, 300);
+  };
+
   const state = {
     view: "dashboard",
+    testType: "ui",
+    stage: "all",
     mapMode: "tree",
     selectedNode: "task.batch",
     selectedItems: new Set(["i1", "i2", "i3", "i4"]),
     generated: {},
     currentRun: null,
     confirmedDraft: false,
+    globalQuery: "",
+    searchActiveIndex: -1,
+    searchResults: [],
+    inboxRead: new Set(),
+    historyTypeFilter: "all",
+    archiveTypeFilter: "all",
+    purgedTaskIds: new Set(),
+    reportRetries: new Set(),
+    lastEvent: null,
     // PRD v1.1：同 scope_key 仅一个 is_active=1；当前生效 v20261126-1，没有草稿
     mapVersion: "v20261126-1",
     mapState: "published",
@@ -1155,14 +1284,14 @@ a{color:var(--blue);text-decoration:none}
     archiveSearch: "",
     archiveSelected: new Set(),
     snapshots: [
-      { id: "snap-autoclicker", project: "AutoClicker", projectId: "prj_autoclicker", product: "mtask", productLabel: "MTask", at: "11/20 18:00", by: "QA Lead", tasks: 18, doneTasks: 12, plans: 4, donePlans: 3, testAssets: { maps: 1, nodes: 64, drafts: 0, testTasks: 4, runs: 7, lastRunAt: "11/20 17:42" } },
-      { id: "snap-airmirror", project: "AirMirror", projectId: "prj_airmirror", product: "airmirror", productLabel: "AirMirror", at: "11/18 09:30", by: "QA Lead", tasks: 9, doneTasks: 6, plans: 2, donePlans: 2, testAssets: { maps: 1, nodes: 37, drafts: 1, testTasks: 2, runs: 3, lastRunAt: "11/18 09:12" } },
-      { id: "snap-bemp", project: "BempDiff", projectId: "prj_bemp", product: "bemp", productLabel: "未绑定产品", at: "11/10 15:20", by: "QA Lead", tasks: 22, doneTasks: 20, plans: 5, donePlans: 5, testAssets: { maps: 2, nodes: 44, drafts: 0, testTasks: 3, runs: 5, lastRunAt: "11/10 14:58" } },
+      { id: "snap-autoclicker", project: "AutoClicker", projectId: "prj_autoclicker", product: "mtask", productLabel: "MTask", at: "11/20 18:00", by: "QA Lead", tasks: 18, doneTasks: 12, plans: 4, donePlans: 3, testTypes: ["ui"], testAssets: { maps: 1, nodes: 64, drafts: 0, testTasks: 4, runs: 7, lastRunAt: "11/20 17:42" } },
+      { id: "snap-airmirror", project: "AirMirror", projectId: "prj_airmirror", product: "airmirror", productLabel: "AirMirror", at: "11/18 09:30", by: "QA Lead", tasks: 9, doneTasks: 6, plans: 2, donePlans: 2, testTypes: ["ui"], testAssets: { maps: 1, nodes: 37, drafts: 1, testTasks: 2, runs: 3, lastRunAt: "11/18 09:12" } },
+      { id: "snap-bemp", project: "BempDiff", projectId: "prj_bemp", product: "bemp", productLabel: "未绑定产品", at: "11/10 15:20", by: "QA Lead", tasks: 22, doneTasks: 20, plans: 5, donePlans: 5, testTypes: ["ui"], testAssets: { maps: 2, nodes: 44, drafts: 0, testTasks: 3, runs: 5, lastRunAt: "11/10 14:58" } },
     ],
     archiveBatches: [
-      { id: "batch-mtask", project: "MTask", projectId: "prj_mtask", product: "mtask", productLabel: "MTask", maps: 3, nodes: 218, drafts: 2, tasks: 12, runs: 26, lastRun: "2h 前", at: "11/25 10:20", state: "snapshotted" },
-      { id: "batch-autoclicker", project: "AutoClicker", projectId: "prj_autoclicker", product: "mtask", productLabel: "MTask", maps: 1, nodes: 64, drafts: 0, tasks: 4, runs: 7, lastRun: "11/20", at: "11/20 18:00", state: "snapshotted" },
-      { id: "batch-airmirror", project: "AirMirror", projectId: "prj_airmirror", product: "airmirror", productLabel: "AirMirror", maps: 1, nodes: 37, drafts: 1, tasks: 2, runs: 3, lastRun: "11/18", at: "11/18 09:30", state: "archived" },
+      { id: "batch-mtask", project: "MTask", projectId: "prj_mtask", product: "mtask", productLabel: "MTask", maps: 3, nodes: 218, drafts: 2, tasks: 12, runs: 26, lastRun: "2h 前", at: "11/25 10:20", state: "snapshotted", testTypes: ["ui", "performance"] },
+      { id: "batch-autoclicker", project: "AutoClicker", projectId: "prj_autoclicker", product: "mtask", productLabel: "MTask", maps: 1, nodes: 64, drafts: 0, tasks: 4, runs: 7, lastRun: "11/20", at: "11/20 18:00", state: "snapshotted", testTypes: ["ui"] },
+      { id: "batch-airmirror", project: "AirMirror", projectId: "prj_airmirror", product: "airmirror", productLabel: "AirMirror", maps: 1, nodes: 37, drafts: 1, tasks: 2, runs: 3, lastRun: "11/18", at: "11/18 09:30", state: "archived", testTypes: ["ui"] },
     ],
   };
 
@@ -1268,30 +1397,41 @@ a{color:var(--blue);text-decoration:none}
     { key: "airmirror", name: "AirMirror 产品", meta: "1 个项目" },
   ];
 
+  function resolveScope(raw = {}) {
+    const dimension = raw.dimension === "product" ? "product" : "project";
+    const id = dimension === "project" ? (raw.projectId ?? "") : (raw.productKey ?? "");
+    const key = `${dimension}:${id || "__all__"}`;
+    const profile = scopeProfiles[key];
+    if (profile) return { profile, key, valid: true, fallback: false };
+    return { profile: scopeProfiles["project:__all__"], key: "project:__all__", valid: false, fallback: true };
+  }
+
   function currentScope() {
-    const key = state.dimension === "project"
-      ? `project:${state.projectId || "__all__"}`
-      : `product:${state.productKey || "__all__"}`;
-    return scopeProfiles[key] || scopeProfiles["project:prj_mtask"];
+    return resolveScope({ dimension: state.dimension, projectId: state.projectId, productKey: state.productKey }).profile;
   }
   const projectKeyByName = { MTask: "prj_mtask", AutoClicker: "prj_autoclicker", AirMirror: "prj_airmirror" };
   const productOfProject = { prj_mtask: "mtask", prj_autoclicker: "mtask", prj_airmirror: "airmirror" };
   const allProjects = () => state.projectId === "";
   const allProducts = () => state.productKey === "";
 
+  function matchesStage(item) {
+    return state.stage === "all" || (item.stage || "P0") === state.stage;
+  }
   function runMatchesScope(run) {
+    if (run.testType !== state.testType || !matchesStage(run)) return false;
     if (state.dimension === "project") return allProjects() || run.project === state.projectId;
     return allProducts() || run.product === state.productKey;
   }
-  function scopedRuns() { return runs.filter(runMatchesScope); }
+  function scopedRuns() { return allRuns().filter(runMatchesScope); }
 
   function draftMatchesScope(item) {
+    if (item.testType !== state.testType || !matchesStage(item)) return false;
     const pid = item.projectKey || projectKeyByName[item.project];
     const product = item.productKey || productOfProject[pid];
     if (state.dimension === "project") return allProjects() || pid === state.projectId;
     return allProducts() || product === state.productKey;
   }
-  function scopedDrafts() { return draftItems.filter(draftMatchesScope); }
+  function scopedDrafts() { return (state.testType === "performance" ? performanceDrafts : draftItems).filter(draftMatchesScope); }
 
   /* ---------- data ---------- */
   const kpis = [
@@ -1441,6 +1581,43 @@ a{color:var(--blue);text-decoration:none}
     ["cap.monitor", "ai.exec"],
   ];
 
+  const performanceTreeData = [
+    {
+      id: "perf.product", label: "MTask 服务拓扑", level: "product", health: "green", route: "gateway", refs: ["server/src/app.ts", "deploy/prod.yaml"], conf: 0.96, coverage: 91, tasks: 6,
+      desc: "性能地图以服务、API 与事务建模；节点健康度由同场景、同环境、同指纹的最近一次有效运行决定。",
+      children: [
+        { id: "perf.gateway", label: "API 网关", level: "service", health: "green", route: "gateway", refs: ["server/src/gateway.ts"], conf: 0.98, coverage: 96, tasks: 3, desc: "统一入口，包含鉴权、限流、路由与请求日志；P95 预算 180ms。" },
+        { id: "perf.task", label: "任务服务", level: "service", health: "amber", route: "task-service", refs: ["server/src/services/task.ts"], conf: 0.94, coverage: 88, tasks: 4, desc: "任务查询与批量写入服务；批量导出事务出现 P95 回归。" },
+        { id: "perf.db", label: "PostgreSQL", level: "service", health: "green", route: "postgres", refs: ["server/src/db.ts"], conf: 0.99, coverage: 93, tasks: 2, desc: "主库与连接池；关注慢查询、锁等待、CPU 与内存。" },
+        { id: "perf.api.list", label: "GET /api/tasks", level: "api", health: "green", route: "GET /api/tasks", refs: ["server/src/routes/tasks.ts"], conf: 0.97, coverage: 94, tasks: 2, desc: "任务列表查询，P95 86ms，错误率 0.08%。" },
+        { id: "perf.api.export", label: "POST /api/tasks/export", level: "api", health: "red", route: "POST /api/tasks/export", refs: ["server/src/routes/tasks.ts"], conf: 0.93, coverage: 72, tasks: 3, desc: "批量导出 API，P95 1.84s，超过同指纹基线 34%。" },
+        { id: "perf.tx.batch", label: "批量归档事务", level: "transaction", health: "red", route: "tx.batch_archive", refs: ["server/src/services/taskArchive.ts"], conf: 0.91, coverage: 68, tasks: 3, desc: "事务级场景，覆盖 200 任务批量归档；吞吐下降 18%，触发回归阈值。" },
+        { id: "perf.tx.report", label: "项目报表聚合事务", level: "transaction", health: "amber", route: "tx.report_rollup", refs: ["server/src/services/report.ts"], conf: 0.9, coverage: 81, tasks: 2, desc: "报表聚合事务，P99 2.41s；资源使用接近阈值。" },
+      ],
+    },
+  ];
+  performanceTreeData.forEach(normalizeHealth);
+  const performanceLevelLabel = { product: "服务域", service: "服务", api: "API", transaction: "事务" };
+  const performanceLevelClass = { product: "purple", service: "blue", api: "green", transaction: "amber" };
+  const performanceNodeCodes = {
+    "perf.product": "perf:domain:mtask", "perf.gateway": "service:gateway", "perf.task": "service:task", "perf.db": "service:postgres",
+    "perf.api.list": "api:GET:/api/tasks", "perf.api.export": "api:POST:/api/tasks/export", "perf.tx.batch": "tx:batch_archive", "perf.tx.report": "tx:report_rollup",
+  };
+
+  const performanceScenarios = [
+    { id: "SCN-PERF-001", title: "任务列表查询 · 200 并发", node: "GET /api/tasks", kind: "API", status: "passed", env: "prod-like", fingerprint: "fp-7c21", duration: "10m", load: "200 VU", p95: 86, baseline: 82, errorRate: 0.08, throughput: 1420, resources: 61, stage: "P0" },
+    { id: "SCN-PERF-002", title: "批量归档 · 200 任务", node: "批量归档事务", kind: "事务", status: "regressed", env: "prod-like", fingerprint: "fp-7c21", duration: "10m", load: "50 VU", p95: 1840, baseline: 1370, errorRate: 0.72, throughput: 82, resources: 78, stage: "P0" },
+    { id: "SCN-PERF-003", title: "报表聚合 · 50 并发", node: "项目报表聚合事务", kind: "事务", status: "warning", env: "prod-like", fingerprint: "fp-91ae", duration: "15m", load: "50 VU", p95: 910, baseline: 880, errorRate: 0.16, throughput: 96, resources: 86, stage: "P1" },
+    { id: "SCN-PERF-004", title: "登录鉴权链路 · 500 并发", node: "API 网关 / 鉴权", kind: "服务", status: "passed", env: "prod-like", fingerprint: "fp-4b10", duration: "10m", load: "500 VU", p95: 142, baseline: 151, errorRate: 0.04, throughput: 2380, resources: 57, stage: "P2" },
+  ];
+
+  const performanceDrafts = [
+    { id: "p1", node: "GET /api/tasks", sub: "API 级 · SCN-PERF-001", title: "【性能】任务列表查询·200并发｜prod-like", priority: "高", project: "MTask", projectKey: "prj_mtask", productKey: "mtask", complexity: 3, dedupe: "", scenarioId: "SCN-PERF-001", baseline: "P95 82ms · fp-7c21" },
+    { id: "p2", node: "批量归档事务", sub: "事务级 · SCN-PERF-002", title: "【性能】批量归档·200任务｜prod-like", priority: "紧急", project: "MTask", projectKey: "prj_mtask", productKey: "mtask", complexity: 4, dedupe: "", scenarioId: "SCN-PERF-002", baseline: "P95 1.37s · fp-7c21" },
+    { id: "p3", node: "项目报表聚合事务", sub: "事务级 · SCN-PERF-003", title: "【性能】报表聚合·50并发｜prod-like", priority: "中", project: "MTask", projectKey: "prj_mtask", productKey: "mtask", complexity: 3, dedupe: "", scenarioId: "SCN-PERF-003", baseline: "P95 880ms · fp-91ae" },
+    { id: "p4", node: "API 网关 / 鉴权", sub: "服务级 · SCN-PERF-004", title: "【性能】登录鉴权链路·500并发｜prod-like", priority: "中", project: "MTask", projectKey: "prj_mtask", productKey: "mtask", complexity: 3, dedupe: "已存在 T06441", scenarioId: "SCN-PERF-004", baseline: "P95 151ms · fp-4b10" },
+  ];
+
   const draftItems = [
     { id: "i1", node: "任务 / 任务列表", sub: "页面级 · v20261126-1", title: "【测试】任务列表·页面级｜MTask｜v20261126-1", priority: "高", project: "MTask", complexity: 3, dedupe: "" },
     { id: "i2", node: "项目 / 计划 / PERT 估算", sub: "功能点级 · v20261126-1", title: "【测试】PERT 估算·功能点级｜MTask｜v20261126-1", priority: "紧急", project: "MTask", complexity: 4, dedupe: "" },
@@ -1472,7 +1649,19 @@ a{color:var(--blue);text-decoration:none}
     { id: "RUN-20261126-0201", task: "T06431", title: "投屏设置", node: "投屏 / 设备连接", status: "failed", statusLabel: "失败", color: "red", progress: 56, platform: "WorkBuddy", meta: "2 断言失败 · 已生成 P1", phase: "断言失败", kpi: ["6 / 12", "50.0%", "0", "2m01s"], taskStatus: "todo", health: "red", gate: 0, autoComplete: false, project: "prj_airmirror", product: "airmirror" },
     { id: "RUN-20261126-0202", task: "T06432", title: "设备连接", node: "投屏 / 设备连接", status: "passed", statusLabel: "已通过", color: "green", progress: 100, platform: "Trae", meta: "耗时 1m36s · 7 断言", phase: "已结束", kpi: ["7 / 7", "100%", "0", "1m36s"], taskStatus: "todo", health: "green", gate: 0, autoComplete: false, project: "prj_airmirror", product: "airmirror" },
   ];
-  runs.forEach((r) => { if (!r.project) { r.project = "prj_mtask"; r.product = "mtask"; } });
+  runs.forEach((r) => { r.testType = "ui"; r.stage = "P0"; if (!r.project) { r.project = "prj_mtask"; r.product = "mtask"; } });
+  draftItems.forEach((d) => { d.testType = "ui"; d.stage = "P0"; });
+  performanceDrafts.forEach((d) => { d.testType = "performance"; d.stage = performanceScenarios.find((s) => s.id === d.scenarioId)?.stage || "P1"; });
+
+  const performanceRuns = [
+    { id: "PERF-20261127-0005", task: "T06442", title: "批量归档 · 200 任务", node: "批量归档事务", scenarioId: "SCN-PERF-002", status: "failed", statusLabel: "回归失败", color: "red", progress: 100, platform: "k6", meta: "P95 1.84s · 基线 1.37s · +34.3%", phase: "阈值判定", kpi: ["1.84s", "+34.3%", "0.72%", "82/s"], taskStatus: "todo", health: "red", gate: 0, autoComplete: false, project: "prj_mtask", product: "mtask", testType: "performance", env: "prod-like", fingerprint: "fp-7c21", metrics: { p50: 420, p95: 1840, p99: 3120, throughput: 82, errorRate: 0.72, cpu: 78, memory: 71 }, baseline: { p50: 390, p95: 1370, p99: 2480, throughput: 100, errorRate: 0.18, cpu: 66, memory: 64 }, thresholds: { p95: 10, errorRate: 0.5, throughput: -10, resources: 15 } },
+    { id: "PERF-20261127-0004", task: "T06443", title: "任务列表查询 · 200 并发", node: "GET /api/tasks", scenarioId: "SCN-PERF-001", status: "passed", statusLabel: "已通过", color: "green", progress: 100, platform: "k6", meta: "P95 86ms · 基线 82ms · +4.9%", phase: "报告生成", kpi: ["86ms", "+4.9%", "0.08%", "1420/s"], taskStatus: "todo", health: "green", gate: 1, autoComplete: false, project: "prj_mtask", product: "mtask", testType: "performance", env: "prod-like", fingerprint: "fp-7c21", metrics: { p50: 31, p95: 86, p99: 148, throughput: 1420, errorRate: 0.08, cpu: 61, memory: 58 }, baseline: { p50: 30, p95: 82, p99: 141, throughput: 1380, errorRate: 0.09, cpu: 60, memory: 57 }, thresholds: { p95: 10, errorRate: 0.5, throughput: -10, resources: 15 } },
+    { id: "PERF-20261127-0003", task: "T06444", title: "报表聚合 · 50 并发", node: "项目报表聚合事务", scenarioId: "SCN-PERF-003", status: "optimizing", statusLabel: "优化中", color: "purple", progress: 64, platform: "k6", meta: "P95 910ms · 资源 86% · 第 1 轮优化", phase: "优化查询计划", kpi: ["910ms", "+3.4%", "0.16%", "96/s"], taskStatus: "todo", health: "stale", gate: 0, autoComplete: false, project: "prj_mtask", product: "mtask", testType: "performance", env: "prod-like", fingerprint: "fp-91ae", metrics: { p50: 410, p95: 910, p99: 2410, throughput: 96, errorRate: 0.16, cpu: 72, memory: 86 }, baseline: { p50: 400, p95: 880, p99: 2290, throughput: 94, errorRate: 0.14, cpu: 68, memory: 74 }, thresholds: { p95: 10, errorRate: 0.5, throughput: -10, resources: 15 } },
+    { id: "PERF-20261127-0002", task: "T06445", title: "登录鉴权链路 · 500 并发", node: "API 网关 / 鉴权", scenarioId: "SCN-PERF-004", status: "blocked", statusLabel: "已阻塞", color: "amber", progress: 0, platform: "k6", meta: "压测机失联 · 等待重新派发", phase: "环境检查", kpi: ["—", "—", "—", "—"], taskStatus: "todo", health: "untested", gate: 0, autoComplete: false, project: "prj_mtask", product: "mtask", testType: "performance", env: "prod-like", fingerprint: "fp-4b10", metrics: null, baseline: null, thresholds: { p95: 10, errorRate: 0.5, throughput: -10, resources: 15 } },
+    { id: "PERF-20261126-0001", task: "T06446", title: "任务列表查询 · 100 并发", node: "GET /api/tasks", scenarioId: "SCN-PERF-001", status: "passed", statusLabel: "已通过", color: "green", progress: 100, platform: "k6", meta: "P95 82ms · 已作为当前基线", phase: "报告生成", kpi: ["82ms", "0%", "0.09%", "1380/s"], taskStatus: "todo", health: "green", gate: 1, autoComplete: false, project: "prj_mtask", product: "mtask", testType: "performance", env: "prod-like", fingerprint: "fp-7c21", metrics: { p50: 30, p95: 82, p99: 141, throughput: 1380, errorRate: 0.09, cpu: 60, memory: 57 }, baseline: { p50: 29, p95: 80, p99: 138, throughput: 1350, errorRate: 0.1, cpu: 59, memory: 56 }, thresholds: { p95: 10, errorRate: 0.5, throughput: -10, resources: 15 } },
+  ];
+  performanceRuns.forEach((r) => { r.stage = performanceScenarios.find((s) => s.id === r.scenarioId)?.stage || "P1"; r.reportState = r.status === "optimizing" ? "failed" : "ready"; });
+  const allRuns = () => [...runs, ...performanceRuns];
 
   const runColumns = [
     { key: "running", label: "运行中" },
@@ -1485,35 +1674,56 @@ a{color:var(--blue);text-decoration:none}
   /* ---------- dashboard ---------- */
   function renderKpis() {
     const p = currentScope();
-    const values = [p.kpi.menu, p.kpi.page, p.kpi.fn, p.kpi.pass, p.kpi.fpr, p.kpi.issues];
-    const notes = [p.notes.menu, p.notes.page, p.notes.fn, p.notes.pass, p.notes.fpr, p.notes.issues];
-    $("#kpiGrid").innerHTML = kpis.map((k, i) => `
+    const perfKpis = [
+      { label: "性能场景", value: "4", unit: "", delta: "2 回归", tone: "down", note: "服务 / API / 事务", icon: "map", color: "var(--purple)", soft: "var(--purple-soft)", glow: "rgba(124,58,237,.06)" },
+      { label: "场景通过率", value: "50", unit: "%", delta: "-12.5%", tone: "down", note: "passed / 有效场景", icon: "shield", color: "var(--green)", soft: "var(--green-soft)", glow: "rgba(22,163,74,.06)" },
+      { label: "P95 回归", value: "1", unit: " 个", delta: "+34.3%", tone: "down", note: "批量归档 · fp-7c21", icon: "activity", color: "var(--red)", soft: "var(--red-soft)", glow: "rgba(220,38,38,.06)" },
+      { label: "吞吐", value: "82", unit: " /s", delta: "-18%", tone: "down", note: "批量归档事务", icon: "refresh", color: "var(--cyan)", soft: "#ecfeff", glow: "rgba(8,145,178,.06)" },
+      { label: "错误率", value: "0.72", unit: "%", delta: "+0.54pp", tone: "down", note: "阈值 +0.5pp", icon: "bug", color: "var(--amber)", soft: "var(--amber-soft)", glow: "rgba(180,83,9,.06)" },
+      { label: "资源峰值", value: "86", unit: "%", delta: "+12pp", tone: "down", note: "报表聚合 · 内存", icon: "layers", color: "var(--blue)", soft: "var(--blue-soft)", glow: "rgba(37,99,235,.06)" },
+    ];
+    const source = state.testType === "performance" ? perfKpis : kpis;
+    const values = state.testType === "performance" ? source.map((k) => k.value) : [p.kpi.menu, p.kpi.page, p.kpi.fn, p.kpi.pass, p.kpi.fpr, p.kpi.issues];
+    const notes = state.testType === "performance" ? source.map((k) => k.note) : [p.notes.menu, p.notes.page, p.notes.fn, p.notes.pass, p.notes.fpr, p.notes.issues];
+    $("#kpiGrid").innerHTML = source.map((k, i) => `
       <div class="card kpi" style="--kpi-color:${k.color};--kpi-soft:${k.soft};--kpi-glow:${k.glow}">
         <div class="kpi-top"><span class="kpi-label">${k.label}</span><span class="kpi-ico">${icon(k.icon)}</span></div>
         <div class="kpi-value">${values[i]}${k.unit ? `<small>${k.unit}</small>` : ""}</div>
         <div class="kpi-foot"><span class="delta ${k.tone}">${k.delta}</span><span>${notes[i]}</span></div>
       </div>`).join("");
-    $("#costTokens").textContent = p.cost[0];
-    $("#costMoney").textContent = p.cost[1];
-    $("#costUnit").textContent = p.cost[2];
+    $("#costTokens").textContent = state.testType === "performance" ? "0.86M" : p.cost[0];
+    $("#costMoney").textContent = state.testType === "performance" ? "¥42.80" : p.cost[1];
+    $("#costUnit").textContent = state.testType === "performance" ? "¥3.10" : p.cost[2];
   }
 
   function renderHeatmap() {
     const p = currentScope();
-    $("#heatList").innerHTML = heatRows.map((row) => {
-      const coverage = Math.min(100, Math.round(row.coverage * p.heatFactor));
+    const rows = state.testType === "performance"
+      ? [{ name: "API 网关", coverage: 96, note: "P95 142ms" }, { name: "任务服务", coverage: 88, note: "P95 回归" }, { name: "PostgreSQL", coverage: 93, note: "资源正常" }, { name: "任务列表 API", coverage: 94, note: "P95 86ms" }, { name: "批量导出 API", coverage: 72, note: "P95 1.84s" }, { name: "报表聚合", coverage: 81, note: "内存 86%" }]
+      : heatRows;
+    $("#heatList").innerHTML = rows.map((row) => {
+      const coverage = Math.min(100, Math.round(row.coverage * (state.testType === "performance" ? 1 : p.heatFactor)));
       const filled = Math.round(coverage / 100 * 12);
       const cells = Array.from({ length: 12 }, (_, i) => {
         let cls = "red";
         if (i < filled) cls = "green";
         else if (i < Math.min(12, filled + 1)) cls = "amber";
-        return `<span class="heat-cell ${cls}" title="${esc(row.name)} · ${coverage}%"></span>`;
+        return `<span class="heat-cell ${cls}" title="${esc(row.name)} · ${coverage}% · ${esc(row.note)}"></span>`;
       }).join("");
-      return `<div class="heat-row"><span class="heat-name">${row.name}</span><div class="heat-cells">${cells}</div><span class="heat-pct">${coverage}%</span></div>`;
+      return `<div class="heat-row"><span class="heat-name">${esc(row.name)}</span><div class="heat-cells">${cells}</div><span class="heat-pct">${coverage}%</span></div>`;
     }).join("");
   }
 
   function renderFailures() {
+    if (state.testType === "performance") {
+      const list = [
+        { title: "批量归档事务 / P95", meta: "1.84s · 基线 1.37s · +34.3% · fp-7c21", severity: "P1", count: 1 },
+        { title: "批量归档事务 / 吞吐", meta: "82/s · 基线 100/s · -18%", severity: "P1", count: 1 },
+        { title: "报表聚合 / 内存", meta: "86% · 基线 74% · +12pp（阈值 +15%）", severity: "P2", count: 1 },
+      ];
+      $("#failureList").innerHTML = list.map((f) => `<div class="list-row failure-row"><div class="list-main"><div class="list-title"><span class="failure-dot"></span>${esc(f.title)}</div><div class="list-meta">${esc(f.meta)}</div></div><div class="list-side"><span class="pill ${f.severity === "P1" ? "red" : "amber"}">${f.severity}</span><button class="btn sm" data-perf-run="PERF-20261127-0005">查看报告</button></div></div>`).join("");
+      return;
+    }
     const list = failures.slice(0, currentScope().failureCount);
     $("#failureList").innerHTML = list.length ? list.map((f) => `
       <div class="list-row failure-row">
@@ -1523,6 +1733,12 @@ a{color:var(--blue);text-decoration:none}
   }
 
   function renderFlaky() {
+    if (state.testType === "performance") {
+      const list = [{ title: "报表聚合 / P99", meta: "同指纹近 3 次：2.29s → 2.41s → 2.31s · eligible=3", ratio: "1/3" }];
+      $("#flakyCountPill").textContent = `${list.length} 个`;
+      $("#flakyList").innerHTML = list.map((f) => `<div class="list-row flaky-row"><div class="list-main"><div class="list-title"><span class="pill purple">${f.ratio}</span>${esc(f.title)}</div><div class="list-meta">${esc(f.meta)}</div></div><div class="list-side"><span class="pill amber">波动</span><button class="btn sm" data-perf-run="PERF-20261127-0003">复核</button></div></div>`).join("");
+      return;
+    }
     const list = flaky.slice(0, currentScope().flakyCount);
     $("#flakyCountPill").textContent = `${list.length} 个`;
     $("#flakyList").innerHTML = list.length ? list.map((f) => `
@@ -1543,13 +1759,18 @@ a{color:var(--blue);text-decoration:none}
     return out;
   }
   let flatNodes = flattenTree(treeData);
-  function rebuildFlatNodes() { flatNodes = flattenTree(treeData); }
+  let flatPerformanceNodes = flattenTree(performanceTreeData);
+  const currentMapData = () => state.testType === "performance" ? performanceTreeData : treeData;
+  function rebuildFlatNodes() {
+    flatNodes = flattenTree(treeData);
+    flatPerformanceNodes = flattenTree(performanceTreeData);
+  }
 
   function treeMarkup(nodes) {
     return nodes.map((n) => {
       const has = n.children && n.children.length;
       return `<div class="tree-branch">
-        <div class="tree-node ${has ? "open" : ""} ${n.id === state.selectedNode ? "active" : ""}" data-node="${n.id}">
+        <div class="tree-node ${has ? "open" : ""} ${n.id === state.selectedNode ? "active" : ""}" data-node="${n.id}" role="button" tabindex="0" aria-label="${esc(n.label)}">
           <button class="tree-caret ${has ? "" : "empty"}" data-caret="${n.id}" aria-label="展开/折叠">${icon("chevron")}</button>
           <span class="hdot ${healthClass[n.health] || "gray"}"></span>
           <span class="tree-label">${esc(n.label)}</span>
@@ -1561,6 +1782,7 @@ a{color:var(--blue);text-decoration:none}
   }
 
   function findNode(id) {
+    if (state.testType === "performance") return flatPerformanceNodes.find((n) => n.id === id) || null;
     return flatNodes.find((n) => n.id === id) || capData[id] || null;
   }
 
@@ -1569,41 +1791,64 @@ a{color:var(--blue);text-decoration:none}
     if (!node) return;
     state.selectedNode = id;
     $$(".tree-node").forEach((el) => el.classList.toggle("active", el.dataset.node === id));
+    const isPerformance = state.testType === "performance";
     const level = node.level || "function";
     $("#detailTitle").textContent = node.label;
     $("#detailPath").textContent = node._path || node.path || node.label;
-    $("#detailLevel").className = `pill ${levelClass[level] || "gray"}`;
-    $("#detailLevel").textContent = levelLabel[level] || "节点";
+    $("#detailLevel").className = `pill ${(isPerformance ? performanceLevelClass[level] : levelClass[level]) || "gray"}`;
+    $("#detailLevel").textContent = (isPerformance ? performanceLevelLabel[level] : levelLabel[level]) || "节点";
+    $("#detailRouteLabel").textContent = isPerformance ? "Endpoint / 事务" : "入口 / 路由";
+    $("#detailCodeLabel").textContent = isPerformance ? "perf_node_code" : "node_code（跨版本稳定）";
+    $("#detailConfLabel").textContent = isPerformance ? "识别置信度" : "置信度";
+    $("#detailCoverageLabel").textContent = isPerformance ? "场景覆盖率" : "覆盖率";
+    $("#detailTasksLabel").textContent = isPerformance ? "关联性能场景" : "关联测试任务";
+    $("#detailHealthLabel").textContent = isPerformance ? "性能 health（最近有效运行）" : "节点 health（最近 1 次）";
+    $("#detailGateLabel").textContent = isPerformance ? "回归门禁" : "质量门 quality_gate_passed";
+    $("#detailOriginLabel").textContent = isPerformance ? "建模来源" : "来源";
     $("#detailRoute").textContent = node.route || "—";
-    $("#detailCode").textContent = node.code || nodeCodes[id] || id;
+    $("#detailCode").textContent = isPerformance ? (performanceNodeCodes[id] || id) : (node.code || nodeCodes[id] || id);
     $("#detailConf").textContent = `${Math.round((node.conf || 0.9) * 100)}%`;
     $("#detailCoverage").textContent = `${node.coverage || 0}%`;
-    $("#detailTasks").textContent = `${node.tasks || 0} 条`;
+    $("#detailTasks").textContent = `${node.tasks || 0} 个`;
     const health = node.health || "untested";
     $("#detailHealth").innerHTML = `<span class="hdot ${healthClass[health]}"></span> ${healthShort[health]}`;
     const gateRaw = node.gate !== undefined ? node.gate : gatePassedIds.has(id);
     const gate = node.health === "green" && gateRaw ? 1 : 0;
-    $("#detailGate").innerHTML = gate
-      ? `<span class="pill green">已通过</span> <span class="tiny muted">连续 2 次 passed</span>`
-      : `<span class="pill gray">未通过</span> <span class="tiny muted">${health === "green" ? "仅首次通过，需连续 2 次" : "最近运行未通过"}</span>`;
-    $("#detailOrigin").textContent = node.origin || (level === "capability" ? "人工梳理 + AI 补全" : "静态解析 + AI 补全");
+    $("#detailGate").innerHTML = isPerformance
+      ? (health === "green" ? `<span class="pill green">通过</span> <span class="tiny muted">P95 / 吞吐 / 错误率 / 资源均未越阈</span>` : `<span class="pill red">回归</span> <span class="tiny muted">至少一项指标超过可配置阈值</span>`)
+      : gate
+        ? `<span class="pill green">已通过</span> <span class="tiny muted">连续 2 次 passed</span>`
+        : `<span class="pill gray">未通过</span> <span class="tiny muted">${health === "green" ? "仅首次通过，需连续 2 次" : "最近运行未通过"}</span>`;
+    $("#detailOrigin").textContent = node.origin || (isPerformance ? "OpenTelemetry + 路由解析 + 人工确认" : level === "capability" ? "人工梳理 + AI 补全" : "静态解析 + AI 补全");
     $("#detailDesc").textContent = node.desc || "";
     const refs = node.refs || [];
     $("#detailRefs").innerHTML = `<span class="c">// source_refs</span><br>${refs.map((r) => `<span class="s">${esc(r)}</span>`).join("<br>")}`;
   }
 
   function renderGraph() {
-    const nodeMap = Object.fromEntries(graphNodes.map((n) => [n.id, n]));
-    const lines = graphEdges.map(([a, b]) => {
+    const perfNodes = [
+      { id: "perf.gateway", label: "API 网关", type: "cap", x: 38, y: 48, w: 150, h: 44 },
+      { id: "perf.task", label: "任务服务", type: "cap", x: 264, y: 48, w: 150, h: 44 },
+      { id: "perf.db", label: "PostgreSQL", type: "cap", x: 490, y: 48, w: 150, h: 44 },
+      { id: "perf.api.list", label: "GET /api/tasks", type: "page", x: 38, y: 208, w: 176, h: 44 },
+      { id: "perf.api.export", label: "POST /api/tasks/export", type: "page", x: 264, y: 208, w: 190, h: 44 },
+      { id: "perf.tx.batch", label: "批量归档事务", type: "page", x: 38, y: 368, w: 176, h: 44 },
+      { id: "perf.tx.report", label: "报表聚合事务", type: "page", x: 264, y: 368, w: 176, h: 44 },
+    ];
+    const perfEdges = [["perf.gateway", "perf.task"], ["perf.task", "perf.db"], ["perf.gateway", "perf.api.list"], ["perf.task", "perf.api.export"], ["perf.api.export", "perf.tx.batch"], ["perf.task", "perf.tx.report"]];
+    const sourceNodes = state.testType === "performance" ? perfNodes : graphNodes;
+    const sourceEdges = state.testType === "performance" ? perfEdges : graphEdges;
+    const nodeMap = Object.fromEntries(sourceNodes.map((n) => [n.id, n]));
+    const lines = sourceEdges.map(([a, b]) => {
       const A = nodeMap[a], B = nodeMap[b];
       if (!A || !B) return "";
       const ax = A.x + A.w / 2, ay = A.y + A.h / 2, bx = B.x + B.w / 2, by = B.y + B.h / 2;
       return `<line class="graph-edge" x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" />`;
     }).join("");
-    const nodes = graphNodes.map((n) => {
+    const nodes = sourceNodes.map((n) => {
       const info = findNode(n.id);
       const dotColor = { green: "#22c55e", red: "#ef4444", flaky: "#a78bfa", stale: "#f59e0b", untested: "#d1d5db" }[info?.health] || "#d1d5db";
-      return `<g class="graph-node ${n.type}" data-graph-node="${n.id}" transform="translate(${n.x},${n.y})">
+      return `<g class="graph-node ${n.type}" data-graph-node="${n.id}" transform="translate(${n.x},${n.y})" role="button" tabindex="0" aria-label="${esc(n.label)}">
         <rect width="${n.w}" height="${n.h}" />
         <circle class="node-dot" cx="13" cy="13" r="3" fill="${dotColor}" />
         <text x="${n.w / 2}" y="${n.h / 2 + 1}">${esc(n.label)}</text>
@@ -1624,30 +1869,46 @@ a{color:var(--blue);text-decoration:none}
       : state.dimension === "product" && state.productKey
         ? projectCatalog.find((x) => x.productKey === state.productKey)?.name
         : "多个项目";
-    const cards = [
-      { title: `全量 · 菜单级 · ${p.version}`, status: "审查中", cls: "blue", count: p.drafts, project: target, at: "10:32", by: "QA Lead" },
-      { title: `增量 · 页面级 · ${p.version}`, status: "待审查", cls: "amber", count: Math.max(1, Math.round(p.pages / 6)), project: target, at: "09:18", by: "增量 · 0.21" },
-    ];
-    if (p.drafts >= 6) cards.push({ title: `全量 · 功能点级 · ${p.version}`, status: "已确认", cls: "green", count: p.fns, project: target, at: "11/24", by: "已生成历史任务" });
-    $("#draftListItems").innerHTML = cards.map((c, i) => `<div class="draft-item ${i === 0 ? "active" : ""}" role="button" tabindex="0"><div class="draft-item-title">${esc(c.title)}</div><div class="draft-item-meta"><span class="pill ${c.cls}">${c.status}</span><span>${c.count} 条</span><span>${esc(c.project)}</span></div><div class="draft-item-meta"><span>创建 ${c.at}</span><span>${esc(c.by)}</span></div></div>`).join("");
+    const cards = state.testType === "performance"
+      ? [
+        { title: `性能场景 · prod-like · ${p.label}`, status: "审查中", cls: "purple", count: 4, project: target, at: "11:12", by: "Perf QA" },
+        { title: "基线对比 · fp-7c21", status: "待审查", cls: "amber", count: 2, project: target, at: "10:48", by: "同环境 / 同指纹" },
+        { title: "资源阈值 · 15%", status: "已确认", cls: "green", count: 3, project: target, at: "11/26", by: "已生成历史任务" },
+      ]
+      : [
+        { title: `全量 · 菜单级 · ${p.version}`, status: "审查中", cls: "blue", count: p.drafts, project: target, at: "10:32", by: "QA Lead" },
+        { title: `增量 · 页面级 · ${p.version}`, status: "待审查", cls: "amber", count: Math.max(1, Math.round(p.pages / 6)), project: target, at: "09:18", by: "增量 · 0.21" },
+      ];
+    if (state.testType === "ui" && p.drafts >= 6) cards.push({ title: `全量 · 功能点级 · ${p.version}`, status: "已确认", cls: "green", count: p.fns, project: target, at: "11/24", by: "已生成历史任务" });
+    $("#draftListItems").innerHTML = cards.map((c, i) => `<div class="draft-item ${i === 0 ? "active" : ""}" role="button" tabindex="0" data-draft-card="${i}"><div class="draft-item-title">${esc(c.title)}</div><div class="draft-item-meta"><span class="pill ${c.cls}">${c.status}</span><span>${c.count} 条</span><span>${esc(c.project)}</span></div><div class="draft-item-meta"><span>创建 ${c.at}</span><span>${esc(c.by)}</span></div></div>`).join("");
+  }
+
+  function renderDraftHead() {
+    $("#draftHead").innerHTML = state.testType === "performance"
+      ? `<tr><th style="width:30px"><input class="input-check" type="checkbox" id="selectAll" aria-label="全选" /></th><th>场景 / 节点</th><th>任务标题</th><th>优先级</th><th>目标项目</th><th>并发模型</th><th>状态</th><th>基线</th></tr>`
+      : `<tr><th style="width:30px"><input class="input-check" type="checkbox" id="selectAll" aria-label="全选" /></th><th>节点路径</th><th>任务标题（可编辑）</th><th>优先级</th><th>目标项目</th><th>复杂度</th><th>状态</th><th>去重</th></tr>`;
   }
 
   function renderDraftRows() {
+    renderDraftHead();
     const list = scopedDrafts();
     $("#draftBody").innerHTML = list.map((item) => {
       const generated = state.generated[item.id];
       const checked = state.selectedItems.has(item.id);
       const disabled = !!item.dedupe || !!item.skipped || !!generated || state.confirmedDraft;
       const status = generated ? `<span class="pill green">已生成 ${generated}</span>` : item.skipped ? `<span class="pill gray">已跳过 skipped</span>` : item.dedupe ? `<span class="pill gray">已存在</span>` : `<span class="pill gray">待确认</span>`;
+      const last = state.testType === "performance"
+        ? `<span class="task-id muted">${esc(item.baseline || "—")}</span>`
+        : (item.dedupe || item.skipped) && !generated ? `<span class="task-id muted">${esc(item.dedupe || item.skipped)}${item.skipped ? " · 并发草稿占用" : ""}</span>` : generated ? `<span class="task-id">${generated}</span>` : `<span class="muted">—</span>`;
       return `<tr data-item="${item.id}">
         <td><input class="input-check row-check" type="checkbox" data-item="${item.id}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} aria-label="选择 ${esc(item.title)}" /></td>
         <td class="node-cell"><span class="node-path">${esc(item.node)}</span><span class="node-sub">${esc(item.sub)}</span></td>
         <td><div class="title-edit"><span>${esc(item.title)}</span>${icon("edit", "ico-sm")}</div></td>
         <td><span class="pill ${priorityClass(item.priority)}">${item.priority}</span></td>
         <td>${item.project}</td>
-        <td><span class="pill outline">${item.complexity} / 5</span></td>
+        <td>${state.testType === "performance" ? `<span class="pill outline">${esc(performanceScenarios.find((s) => s.id === item.scenarioId)?.load || "50 VU")}</span>` : `<span class="pill outline">${item.complexity} / 5</span>`}</td>
         <td class="status-cell">${status}</td>
-        <td>${(item.dedupe || item.skipped) && !generated ? `<span class="task-id muted">${esc(item.dedupe || item.skipped)}${item.skipped ? " · 并发草稿占用" : ""}</span>` : generated ? `<span class="task-id">${generated}</span>` : `<span class="muted">—</span>`}</td>
+        <td>${last}</td>
       </tr>`;
     }).join("");
     updateBulkBar();
@@ -1682,18 +1943,19 @@ a{color:var(--blue);text-decoration:none}
     const skipped = list.filter((x) => x.dedupe && !state.generated[x.id]);
     const concurrent = list.filter((x) => x.skipped);
     const targets = [...new Set(selected.map((x) => x.project))].join(" / ");
+    const isPerformance = state.testType === "performance";
     showModal({
-      title: "确认生成测试任务",
-      sub: `草稿 D20261126-03 · scope=${currentScope().mapScopeKey} · coverageMode=full / granularity=menu · 目标项目 ${targets}`,
+      title: isPerformance ? "确认生成性能测试任务" : "确认生成测试任务",
+      sub: isPerformance ? `场景集 SCN-PERF · scope=${currentScope().mapScopeKey} · env=prod-like · 基线匹配=同场景 / 同环境 / 同指纹` : `草稿 D20261126-03 · scope=${currentScope().mapScopeKey} · coverageMode=full / granularity=menu · 目标项目 ${targets}`,
       body: `<div class="summary-box">
         <div class="summary-row"><span>将创建任务</span><b>${selected.length} 个</b></div>
         <div class="summary-row"><span>目标项目</span><b>${targets}（派发到任务菜单，不含自动指派）</b></div>
-        <div class="summary-row"><span>标签</span><b>测试 / UI自动化</b></div>
-        <div class="summary-row"><span>去重跳过</span><b>${skipped.length} 条已存在 · ${concurrent.length} 条并发占用</b></div>
-        <div class="summary-row"><span>执行方式</span><b>BEGIN IMMEDIATE 草稿锁 · dedupe_key 不含 map_scope · 同键并发只建 1 个任务</b></div>
+        <div class="summary-row"><span>标签</span><b>${isPerformance ? "测试 / 性能测试" : "测试 / UI自动化"}</b></div>
+        <div class="summary-row"><span>${isPerformance ? "基线门禁" : "去重跳过"}</span><b>${isPerformance ? "P95 +10% · 错误率 +0.5pp · 吞吐 -10% · 资源 +15%" : `${skipped.length} 条已存在 · ${concurrent.length} 条并发占用`}</b></div>
+        <div class="summary-row"><span>执行方式</span><b>${isPerformance ? "场景校验 → 运行 → 指标采集 → 基线比较 → 报告 / 重跑" : "BEGIN IMMEDIATE 草稿锁 · dedupe_key 不含 map_scope · 同键并发只建 1 个任务"}</b></div>
       </div>
-      <div class="modal-list">${selected.map((x) => `<div class="modal-list-item"><span class="pill blue">${x.id.toUpperCase()}</span><span class="node-path">${esc(x.node)} · ${esc(x.sub)} · ${esc(x.project)}</span></div>`).join("")}${skipped.map((x) => `<div class="modal-list-item" style="opacity:.6"><span class="pill gray">已存在</span><span class="node-path">${esc(x.node)} · ${esc(x.dedupe)}</span></div>`).join("")}${concurrent.map((x) => `<div class="modal-list-item" style="opacity:.6"><span class="pill gray">SKIPPED</span><span class="node-path">${esc(x.node)} · test_task_dedupe 已被草稿 D20261125-07 占用（${esc(x.skipped)}）</span></div>`).join("")}</div>
-      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:11px;color:var(--text-2)"><input class="input-check" type="checkbox" id="confirmAck" /> 我已核对节点路径与去重结果，确认生成任务</label>`,
+      <div class="modal-list">${selected.map((x) => `<div class="modal-list-item"><span class="pill ${isPerformance ? "purple" : "blue"}">${x.id.toUpperCase()}</span><span class="node-path">${esc(x.node)} · ${esc(x.sub)} · ${esc(x.project)}</span></div>`).join("")}${skipped.map((x) => `<div class="modal-list-item" style="opacity:.6"><span class="pill gray">已存在</span><span class="node-path">${esc(x.node)} · ${esc(x.dedupe)}</span></div>`).join("")}${concurrent.map((x) => `<div class="modal-list-item" style="opacity:.6"><span class="pill gray">SKIPPED</span><span class="node-path">${esc(x.node)} · test_task_dedupe 已被草稿 D20261125-07 占用（${esc(x.skipped)}）</span></div>`).join("")}</div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:11px;color:var(--text-2)"><input class="input-check" type="checkbox" id="confirmAck" /> 我已核对${isPerformance ? "场景、环境、指纹与阈值" : "节点路径与去重结果"}，确认生成任务</label>`,
       footer: `<button class="btn" data-modal-close>取消</button><button class="btn primary" id="confirmCreate" disabled>确认创建</button>`,
     });
     $("#confirmAck").addEventListener("change", (e) => { $("#confirmCreate").disabled = !e.target.checked; });
@@ -1701,9 +1963,10 @@ a{color:var(--blue);text-decoration:none}
       hideModal();
       state.confirmedDraft = true;
       const ids = [...state.selectedItems];
+      const isPerformance = state.testType === "performance";
       ids.forEach((id, idx) => {
         setTimeout(() => {
-          state.generated[id] = `T0${6401 + idx}`;
+          state.generated[id] = isPerformance ? `T0${6451 + idx}` : `T0${6401 + idx}`;
           renderDraftRows();
           updateBulkBar();
           if (idx === ids.length - 1) {
@@ -1712,7 +1975,9 @@ a{color:var(--blue);text-decoration:none}
               const pill = $(".draft-item.active .pill");
               if (pill) { pill.className = "pill green"; pill.textContent = "已确认"; }
             }
-            toast(`已生成 ${ids.length} 个测试任务：T06401 ~ T06404，标签「测试 / UI自动化」`, "success");
+            emit("test:drafts", { ids, testType: state.testType });
+            scheduleLifecycleRefresh();
+            toast(`已生成 ${ids.length} 个${isPerformance ? "性能" : ""}测试任务，标签「测试 / ${isPerformance ? "性能测试" : "UI自动化"}」`, "success");
           }
         }, 380 + idx * 240);
       });
@@ -1724,6 +1989,26 @@ a{color:var(--blue);text-decoration:none}
   function openNewDraft() {
     const p = currentScope();
     if (p.readonly) { toast("TEST_409_SCOPE_READONLY：全部项目 / 全部产品为只读聚合态，先选择具体项目或产品", "warn"); return; }
+    if (state.testType === "performance") {
+      showModal({
+        title: "新建性能场景草稿",
+        sub: `作用域 ${p.label} · 环境 prod-like · 场景先入草稿，人工确认后才创建性能任务`,
+        body: `<div style="display:grid;gap:12px">
+          <label style="font-size:11px;color:var(--text-2)">场景类型<select id="perfScenarioKind" style="display:block;width:100%;margin-top:5px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;background:#fff;font:inherit"><option>API</option><option>事务</option><option>服务</option></select></label>
+          <label style="font-size:11px;color:var(--text-2)">场景名称<input id="perfScenarioName" value="任务详情查询 · 200 并发" style="display:block;width:100%;margin-top:5px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;font:inherit" /></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label style="font-size:11px;color:var(--text-2)">环境<select style="display:block;width:100%;margin-top:5px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;font:inherit"><option>prod-like</option><option>staging</option></select></label><label style="font-size:11px;color:var(--text-2)">并发模型<select style="display:block;width:100%;margin-top:5px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;font:inherit"><option>200 VU</option><option>50 VU</option><option>500 VU</option></select></label></div>
+          <div class="summary-box" style="margin-bottom:0"><div class="summary-row"><span>基线匹配</span><b>同场景 / 同环境 / 同指纹的最近 passed</b></div><div class="summary-row"><span>默认阈值</span><b>P95 +10% · 错误率 +0.5pp · 吞吐 -10% · 资源 +15%</b></div><div class="summary-row"><span>阶段</span><b><span class="pill amber">P1 超前演示</span> 基线门禁</b></div></div>
+        </div>`,
+        footer: `<button class="btn" data-modal-close>取消</button><button class="btn primary" id="createPerfDraftConfirm">生成场景草稿</button>`,
+      });
+      $("#createPerfDraftConfirm").addEventListener("click", () => {
+        hideModal();
+        emit("test:drafts", { action: "create", testType: "performance" });
+        scheduleLifecycleRefresh();
+        toast("已生成性能场景草稿（模拟）：状态 reviewing；需人工确认后创建任务", "success");
+      });
+      return;
+    }
     const targets = state.dimension === "product" && state.productKey
       ? projectCatalog.filter((x) => x.productKey === state.productKey)
       : projectCatalog;
@@ -1757,7 +2042,7 @@ a{color:var(--blue);text-decoration:none}
       <div class="run-node">${esc(run.node)}</div>
       <div class="mini-progress"><i class="${run.color}" style="width:${run.progress}%"></i></div>
       <div class="run-meta"><span><b>${run.progress}%</b></span><span>${esc(run.meta)}</span></div>
-      <div class="run-foot"><span class="run-link" data-monitor="${run.id}">专属监控</span><span class="run-link" data-run="${run.id}">运行详情 →</span></div>
+      <div class="run-foot"><span class="run-link" data-monitor="${run.id}">专属监控</span><span class="run-link" data-run="${run.id}">${state.testType === "performance" ? "性能报告 →" : "运行详情 →"}</span></div>
     </div>`;
   }
 
@@ -1776,8 +2061,12 @@ a{color:var(--blue);text-decoration:none}
   }
 
   function openRun(id) {
-    const run = runs.find((r) => r.id === id) || runs[0];
+    const run = allRuns().find((r) => r.id === id);
+    if (!run) { toast(`未找到运行 ${id}；可能已归档或不存在`, "warn"); return; }
+    if (run.testType !== state.testType) { toast(`TEST_404_TEST_TYPE_MISMATCH：${id} 不属于当前 ${state.testType} 类型`, "warn"); return; }
+    if (state.dimension === "project" ? !allProjects() && run.project !== state.projectId : !allProducts() && run.product !== state.productKey) { toast(`运行 ${id} 不属于当前作用域`, "warn"); return; }
     state.currentRun = run;
+    if (run.testType === "performance") { renderPerformanceRun(run); showView("run-detail"); return; }
     const p = currentScope();
     $("#runCrumb").textContent = run.id;
     $("#runDetailTitle").textContent = `${run.task} · ${run.title} · 菜单级`;
@@ -1801,6 +2090,53 @@ a{color:var(--blue);text-decoration:none}
     renderRunIssues(run);
     renderRunHistory(run);
     showView("run-detail");
+  }
+
+  function renderPerformanceRun(run) {
+    const p = currentScope();
+    const m = run.metrics;
+    const b = run.baseline;
+    const pct = (value, base) => base ? ((value - base) / base * 100) : 0;
+    const deltaClass = (value, inverse = false) => (inverse ? value <= 0 : value >= 0) ? "good" : "bad";
+    $("#runCrumb").textContent = run.id;
+    $("#runDetailTitle").textContent = `${run.task} · ${run.title} · 性能报告`;
+    $("#runDetailSub").textContent = `场景 ${run.scenarioId} · ${run.node} · ${run.env} · 指纹 ${run.fingerprint} · 平台 ${run.platform}`;
+    $("#runStatusPill").className = `pill ${run.color}`;
+    $("#runStatusPill").textContent = run.statusLabel;
+    $("#runSummaryTitle").textContent = `${run.id} · ${run.title}`;
+    $("#runSummarySub").textContent = `阶段：${run.phase} · ${run.progress}% · ${run.meta}`;
+    $("#runPlatformBadge").textContent = run.platform;
+    $("#runTaskState").innerHTML = taskStateStrip(run);
+    const cards = m ? [
+      { label: "P95", value: m.p95 >= 1000 ? (m.p95 / 1000).toFixed(2) : m.p95, unit: m.p95 >= 1000 ? "s" : "ms", icon: "activity", color: "var(--purple)", soft: "var(--purple-soft)" },
+      { label: "吞吐", value: m.throughput, unit: " /s", icon: "refresh", color: "var(--cyan)", soft: "#ecfeff" },
+      { label: "错误率", value: m.errorRate.toFixed(2), unit: "%", icon: "bug", color: "var(--red)", soft: "var(--red-soft)" },
+      { label: "资源峰值", value: Math.max(m.cpu, m.memory), unit: "%", icon: "layers", color: "var(--amber)", soft: "var(--amber-soft)" },
+    ] : [
+      { label: "P95", value: "—", unit: "", icon: "activity", color: "var(--purple)", soft: "var(--purple-soft)" },
+      { label: "吞吐", value: "—", unit: "", icon: "refresh", color: "var(--cyan)", soft: "#ecfeff" },
+      { label: "错误率", value: "—", unit: "", icon: "bug", color: "var(--red)", soft: "var(--red-soft)" },
+      { label: "资源峰值", value: "—", unit: "", icon: "layers", color: "var(--amber)", soft: "var(--amber-soft)" },
+    ];
+    $("#runKpis").innerHTML = cards.map((k) => `<div class="card kpi" style="min-height:92px;padding:12px 13px;--kpi-color:${k.color};--kpi-soft:${k.soft};--kpi-glow:transparent"><div class="kpi-top"><span class="kpi-label">${k.label}</span><span class="kpi-ico" style="width:26px;height:26px">${icon(k.icon)}</span></div><div class="kpi-value" style="font-size:20px;margin:10px 0 0">${k.value}<small>${k.unit}</small></div></div>`).join("");
+    $("#runOverview").innerHTML = `<div class="detail-grid" style="margin-top:0"><div class="stat"><label>场景</label><b>${run.scenarioId} · ${esc(run.title)}</b></div><div class="stat"><label>节点</label><b>${esc(run.node)}</b></div><div class="stat"><label>环境 / 指纹</label><b>${run.env} · ${run.fingerprint}</b></div><div class="stat"><label>基线来源</label><b>${b ? "同场景 / 同环境 / 同指纹最近 passed" : "无有效基线"}</b></div></div><div class="code-box"><span class="c">// performance_run_context（v1.3）</span><br><span class="k">test_type</span>: <span class="s">"performance"</span><br><span class="k">scenario_id</span>: <span class="s">"${run.scenarioId}"</span><br><span class="k">environment</span>: <span class="s">"${run.env}"</span><br><span class="k">workspace_fingerprint</span>: <span class="s">"${run.fingerprint}"</span><br><span class="k">thresholds</span>: <span class="s">{ p95: +10%, error_rate: +0.5pp, throughput: -10%, resources: +15% }</span></div><div class="detail-desc">性能结论由 <code>test_runs.test_type='performance'</code> 独立承载；基线只取同场景、同环境、同指纹的最近 passed 运行。门禁不影响 UI 任务状态，回归失败生成缺陷并保留报告与原始指标。</div>`;
+    const steps = [
+      { title: "校验场景与环境", detail: `SCN-PERF · ${run.env} · ${run.fingerprint}`, status: "passed", time: "0.2s" },
+      { title: "预热与基线匹配", detail: b ? `baseline=${b.p95}ms · 同指纹最近 passed` : "无有效基线，仅采集不判定", status: "passed", time: "0.4s" },
+      { title: "执行负载", detail: `${performanceScenarios.find((s) => s.id === run.scenarioId)?.load || "50 VU"} · k6`, status: run.progress === 100 ? "passed" : "running", time: run.progress === 100 ? "10m" : "进行中" },
+      { title: "采集指标", detail: m ? `P50 ${m.p50}ms · P95 ${m.p95}ms · P99 ${m.p99}ms` : "压测机失联，未采到有效指标", status: m ? "passed" : "failed", time: m ? "完成" : "超时" },
+      { title: "基线比较与阈值判定", detail: run.status === "failed" ? "P95 +34.3% 与吞吐 -18% 越阈" : run.status === "passed" ? "全部指标未越阈" : "优化中，等待复跑", status: run.status === "failed" ? "failed" : run.status === "passed" ? "passed" : "running", time: "—" },
+    ];
+    $("#runTimeline").innerHTML = `<div class="timeline">${steps.map((s) => `<div class="tstep"><div class="tstep-dot ${s.status}">${stepIcon(s.status)}</div><div class="tstep-main"><div class="tstep-title"><span class="kind">performance</span>${s.title}</div><div class="tstep-detail">${esc(s.detail)}</div></div><div class="tstep-side"><span class="pill ${s.status === "passed" ? "green" : s.status === "failed" ? "red" : "blue"}">${s.status}</span><span class="tiny muted">${s.time}</span></div></div>`).join("")}</div>`;
+    $("#runAssertions").innerHTML = m && b ? `<table class="assert-table"><thead><tr><th>指标</th><th>基线</th><th>当前</th><th>阈值</th><th>结果</th></tr></thead><tbody>${[
+      ["P95", `${b.p95}ms`, `${m.p95}ms`, `≤ +${run.thresholds.p95}%`, pct(m.p95, b.p95) <= run.thresholds.p95],
+      ["错误率", `${b.errorRate}%`, `${m.errorRate}%`, `≤ +${run.thresholds.errorRate}pp`, m.errorRate - b.errorRate <= run.thresholds.errorRate],
+      ["吞吐", `${b.throughput}/s`, `${m.throughput}/s`, `≥ ${run.thresholds.throughput}%`, pct(m.throughput, b.throughput) >= run.thresholds.throughput],
+      ["资源", `${Math.max(b.cpu, b.memory)}%`, `${Math.max(m.cpu, m.memory)}%`, `≤ +${run.thresholds.resources}%`, Math.max(m.cpu, m.memory) - Math.max(b.cpu, b.memory) <= run.thresholds.resources],
+    ].map(([name, base, current, threshold, ok]) => `<tr><td>${name}</td><td class="muted">${base}</td><td class="muted">${current}</td><td class="muted">${threshold}</td><td><span class="pill ${ok ? "green" : "red"}">${ok ? "通过" : "回归"}</span></td></tr>`).join("")}</tbody></table><div class="tiny muted" style="margin-top:10px">阈值可在性能场景设置中调整；本演示使用默认值。</div>` : `<div class="empty-inline">无有效指标，无法执行基线比较。</div>`;
+    $("#runEvidence").innerHTML = `<div class="evidence-grid">${evidenceTile("SUMMARY", `${run.id}-summary.json`, "blue", `perf-evidence/${run.id}/summary.json`)}${evidenceTile("METRICS", `${run.id}-metrics.json`, "blue", `perf-evidence/${run.id}/metrics.json`)}${evidenceTile("TRACE", `${run.id}-trace.json`, "blue", `perf-evidence/${run.id}/trace.json`)}${evidenceTile("REPORT", `${run.id}-report.html`, "blue", `perf-evidence/${run.id}/report.html`)}</div><div class="linkage-actions"><span class="pill ${run.reportState === "failed" ? "red" : run.reportState === "pending" ? "amber" : "green"}">报告 ${run.reportState === "failed" ? "生成失败" : run.reportState === "pending" ? "生成中" : "就绪"}</span><button class="btn sm" data-perf-export="${run.id}">导出报告</button><button class="btn sm" data-perf-retry="${run.id}" ${run.reportState === "failed" ? "" : "disabled"}>重试报告</button><button class="btn sm" data-perf-rerun="${run.id}">以同配置重跑</button></div><div class="tiny muted" style="margin-top:10px">性能报告保留场景、环境、指纹、阈值、基线与原始指标；证据仅存 path / url。</div>`;
+    $("#runIssues").innerHTML = run.status === "failed" ? `<div class="issue-row"><span class="pill red">P1</span><div class="issue-main"><div class="issue-title">批量归档 P95 回归 +34.3%</div><div class="issue-meta"><span>run ${run.id}</span><span>baseline fp-7c21</span><span>@perf-qa</span></div></div><button class="btn sm" data-toast="已打开缺陷任务 T06447（演示）">查看任务</button></div><div class="issue-row"><span class="pill amber">P2</span><div class="issue-main"><div class="issue-title">吞吐下降 18%，建议检查连接池</div><div class="issue-meta"><span>100/s → 82/s</span><span>open</span></div></div></div>` : `<div class="empty-inline">本次性能运行无 open 缺陷。</div>`;
+    $("#runHistory").innerHTML = `<table class="assert-table"><thead><tr><th>运行</th><th>场景 / 指纹</th><th>P95</th><th>吞吐</th><th>状态</th></tr></thead><tbody>${allRuns().filter((r) => r.testType === "performance" && r.scenarioId === run.scenarioId).map((r) => `<tr><td><b>${r.id}</b></td><td class="muted">${r.fingerprint}</td><td>${r.metrics ? r.metrics.p95 + "ms" : "—"}</td><td>${r.metrics ? r.metrics.throughput + "/s" : "—"}</td><td><span class="pill ${r.color}">${r.statusLabel}</span></td></tr>`).join("")}</tbody></table><div class="tiny muted" style="margin-top:10px">历史运行保留 365 天；重跑生成新 run，不改写既有报告。</div>`;
   }
 
   /* PRD v1.1 §4.7 / §4.8：任务状态行——tasks.status、health、quality_gate_passed 三者独立显示 */
@@ -1914,7 +2250,44 @@ a{color:var(--blue);text-decoration:none}
     ],
   };
 
+  function renderPerformanceMonitor(run) {
+    const m = run.metrics;
+    const b = run.baseline;
+    $("#monitorTitle").innerHTML = `${run.task} · ${esc(run.title)} <span class="pill purple" style="vertical-align:middle;margin-left:4px">性能测试</span><span class="pill amber" style="vertical-align:middle;margin-left:4px">P1 超前演示</span>`;
+    $("#monitorSub").textContent = `性能任务专属监控：场景 ${run.scenarioId} · ${run.env} · 指纹 ${run.fingerprint} · 基线与阈值独立于 UI 任务状态。`;
+    $("#monitorCrumb").textContent = run.task;
+    $("#monitorTaskState").innerHTML = taskStateStrip(run);
+    $("#monitorRunTitle").textContent = run.id;
+    const ring = $(".ring");
+    ring.style.setProperty("--p", run.progress);
+    const ringValue = $(".ring-inner b");
+    if (ringValue) ringValue.textContent = `${run.progress}%`;
+    const livePill = $("#monitorLivePill");
+    if (livePill) livePill.className = `pill ${run.color}`;
+    $("#monitorLiveStatus").textContent = run.statusLabel;
+    $("#monitorLivePhase").textContent = run.phase;
+    const progressBar = $("#monitorProgressBar");
+    if (progressBar) progressBar.style.width = `${run.progress}%`;
+    const cards = m ? [
+      ["P95", `${m.p95}ms`, b ? `基线 ${b.p95}ms` : "无基线"], ["吞吐", `${m.throughput}/s`, b ? `基线 ${b.throughput}/s` : "无基线"],
+      ["错误率", `${m.errorRate}%`, `阈值 +${run.thresholds.errorRate}pp`], ["资源峰值", `${Math.max(m.cpu, m.memory)}%`, `阈值 +${run.thresholds.resources}%`],
+      ["P99", `${m.p99}ms`, "长尾延迟"], ["场景", run.scenarioId, run.env], ["指纹", run.fingerprint, "基线匹配键"], ["回归门禁", run.status === "failed" ? "失败" : run.status === "passed" ? "通过" : "待定", "独立于 tasks.status"],
+    ] : [["P95", "—", "无指标"], ["吞吐", "—", "无指标"], ["错误率", "—", "无指标"], ["资源峰值", "—", "无指标"], ["P99", "—", "无指标"], ["场景", run.scenarioId, run.env], ["指纹", run.fingerprint, "基线匹配键"], ["回归门禁", "阻塞", "环境未就绪"]];
+    $("#monitorKpis").innerHTML = cards.map(([label, value, note]) => `<div class="mini-kpi"><label>${label}</label><b>${esc(value)}</b><div class="tiny muted" style="margin-top:2px">${esc(note)}</div></div>`).join("");
+    $("#monitorTimeline").innerHTML = `<div class="timeline">${[
+      ["passed", "场景校验", `${run.env} · ${run.fingerprint}`], ["passed", "基线匹配", b ? "同指纹最近 passed" : "无有效基线"], [m ? "passed" : "failed", "负载与采集", m ? `P95 ${m.p95}ms · ${m.throughput}/s` : "压测机失联"], [run.status === "failed" ? "failed" : run.status === "passed" ? "passed" : "running", "阈值判定", run.status === "failed" ? "P95 / 吞吐越阈" : run.status === "passed" ? "全部通过" : "进行中"],
+    ].map(([s, t, d]) => `<div class="tstep"><div class="tstep-dot ${s}">${stepIcon(s)}</div><div class="tstep-main"><div class="tstep-title">${t}</div><div class="tstep-detail">${esc(d)}</div></div></div>`).join("")}</div>`;
+    $("#monitorEvidence").innerHTML = [evidenceTile("SUMMARY", `${run.id}-summary.json`, "blue", `perf-evidence/${run.id}/summary.json`), evidenceTile("METRICS", `${run.id}-metrics.json`, "blue", `perf-evidence/${run.id}/metrics.json`), evidenceTile("TRACE", `${run.id}-trace.json`, "blue", `perf-evidence/${run.id}/trace.json`), evidenceTile("REPORT", `${run.id}-report.html`, "blue", `perf-evidence/${run.id}/report.html`)].join("");
+    $("#monitorIssues").innerHTML = run.status === "failed" ? `<div class="issue-row"><span class="pill red">P1</span><div class="issue-main"><div class="issue-title">批量归档 P95 回归</div><div class="issue-meta"><span>open</span><span>@perf-qa</span></div></div></div>` : `<div class="empty-inline">暂无性能缺陷。</div>`;
+    const list = allRuns().filter((r) => r.testType === "performance" && r.task === run.task);
+    $("#monitorHistory").innerHTML = list.slice(1).map((r) => `<div class="regression-row"><span><b>${r.id}</b> · ${esc(r.title)}</span><span class="pill ${r.color}">${r.statusLabel}</span></div>`).join("") || `<div class="empty-inline">暂无历史运行。</div>`;
+    $("#monitorRunCount").textContent = `${list.length} 次`;
+    $("#monitorAllRuns").innerHTML = `<div class="run-list-row head"><span>运行</span><span>状态</span><span>P95</span><span>吞吐</span><span>时间 / 平台</span></div>${list.map((r) => `<div class="run-list-row" role="button" tabindex="0" data-run="${r.id}"><b>${r.id}</b><span><span class="pill ${r.color}">${r.statusLabel}</span></span><span>${r.metrics ? r.metrics.p95 + "ms" : "—"}</span><span>${r.metrics ? r.metrics.throughput + "/s" : "—"}</span><span class="muted">11/27 · ${r.platform}</span></div>`).join("")}`;
+    $("#monitorNodeLine").innerHTML = `<span class="tiny muted">节点</span><b>${esc(run.node)}</b><span class="pill outline">${run.scenarioId}</span><span class="tiny muted">指纹</span><b>${run.fingerprint}</b><span class="pill ${run.status === "failed" ? "red" : run.status === "passed" ? "green" : "amber"}">${run.status === "failed" ? "回归" : run.status === "passed" ? "通过" : "待定"}</span>`;
+  }
+
   function renderMonitor(run) {
+    if (run.testType === "performance") { renderPerformanceMonitor(run); return; }
     $("#monitorTitle").innerHTML = `${run.task} · ${run.title}·菜单级 <span class="pill blue" style="vertical-align:middle;margin-left:4px">测试</span><span class="pill blue" style="vertical-align:middle;margin-left:4px">UI自动化</span>`;
     $("#monitorSub").textContent = `专属监控视图：任务状态行、实时运行、KPI、全部运行、缺陷与回归记录。地图版本 ${currentScope().version}（is_active=1）· 作用域 ${currentScope().mapScopeKey} · 粒度菜单级。`;
     $("#monitorCrumb").textContent = run.task;
@@ -1958,9 +2331,10 @@ a{color:var(--blue);text-decoration:none}
   }
 
   function openMonitor(id) {
-    let run = state.currentRun;
-    if (id) run = runs.find((r) => r.id === id) || run;
-    if (!run) run = runs[0];
+    const run = allRuns().find((r) => r.id === id);
+    if (!run) { toast(`未找到任务运行 ${id}`, "warn"); return; }
+    if (run.testType !== state.testType) { toast(`TEST_404_TEST_TYPE_MISMATCH：${id} 不属于当前 ${state.testType} 类型`, "warn"); return; }
+    if (state.dimension === "project" ? !allProjects() && run.project !== state.projectId : !allProducts() && run.product !== state.productKey) { toast(`运行 ${id} 不属于当前作用域`, "warn"); return; }
     state.currentRun = run;
     renderMonitor(run);
     showView("monitor");
@@ -1985,18 +2359,24 @@ a{color:var(--blue);text-decoration:none}
     toastTimer = setTimeout(() => { el.className = "toast"; }, 3400);
   }
 
+  let modalReturnFocus = null;
   function showModal({ title, sub, body, footer }) {
+    modalReturnFocus = document.activeElement;
     $("#modalTitle").textContent = title;
     $("#modalSub").textContent = sub || "";
     $("#modalBody").innerHTML = body;
     $("#modalFoot").innerHTML = footer || "";
     $("#modalLayer").classList.add("open");
     document.body.style.overflow = "hidden";
+    requestAnimationFrame(() => $("#modalBox").focus());
   }
   function hideModal() {
+    if (!$("#modalLayer").classList.contains("open")) return;
     $("#modalLayer").classList.remove("open");
     document.body.style.overflow = "";
     clearTimeout(analysisTimer);
+    if (modalReturnFocus && document.contains(modalReturnFocus)) modalReturnFocus.focus();
+    modalReturnFocus = null;
   }
 
   let analysisTimer = null;
@@ -2211,8 +2591,235 @@ a{color:var(--blue);text-decoration:none}
     });
   }
 
-  /* ---------- v1.2 作用域切换 ---------- */
+  /* ---------- v1.3 test type / lifecycle ---------- */
   function scopePillText(p) { return `${p.dimension === "product" ? "产品" : "项目"} · ${p.label}`; }
+
+  function syncTypeUI() {
+    const isPerformance = state.testType === "performance";
+    document.body.dataset.testType = state.testType;
+    $$(".test-type-btn").forEach((btn) => {
+      const active = btn.dataset.testType === state.testType;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    $("#dashboardSubtitle").textContent = isPerformance
+      ? `性能质量总览：场景通过率、P95 / P99、吞吐、错误率、资源与基线回归。当前范围：${currentScope().label} · prod-like。`
+      : `${currentScope().dimension === "product" ? "产品" : "项目"}级质量总览：覆盖率、通过率、Flaky、缺陷与执行成本。当前范围：${currentScope().label} · 14 天窗口。`;
+    $("#mapPanelTitle").textContent = isPerformance ? `服务 / API / 事务拓扑 · ${currentScope().label}` : state.mapMode === "graph" ? `功能能力图 · ${currentScope().label}` : currentScope().mapType === "product" ? `产品地图 · rollup ${currentScope().rollupProjects} 项目` : `${currentScope().label} · 菜单维度地图`;
+    $("#mapPanelHint").textContent = isPerformance ? "点击服务 / API / 事务查看指标与回归门禁" : state.mapMode === "graph" ? "点击节点查看详情 · 4 个能力 / 10 个页面" : currentScope().mapType === "product" ? "按 node_code 合并源项目 · 点击节点查看变体" : "展开/折叠 · 点击节点查看详情";
+    $("#draftPanelTitle").textContent = isPerformance ? `性能场景 · prod-like · ${currentScope().label}` : `全量 · 菜单级 · ${currentScope().version}`;
+    $("#draftPanelSub").textContent = isPerformance ? "场景校验、负载模型、环境 / 指纹与基线门禁；人工确认后创建性能任务" : `地图范围：${currentScope().label} · 模式：全量 · 基于 ${currentScope().version} active 地图生成`;
+    const tagline = $(".tagline");
+    if (tagline) tagline.innerHTML = isPerformance ? `<span class="pill blue">测试</span><span class="pill purple">性能测试</span><span class="pill gray">prod-like</span><span class="pill amber">P1 超前演示</span>` : `<span class="pill blue">测试</span><span class="pill blue">UI自动化</span><span class="pill gray">菜单级</span><span class="pill gray">全量</span>`;
+    const runTabs = $("#runTabs");
+    if (runTabs) runTabs.innerHTML = isPerformance
+      ? `<button class="tab" data-run-tab="overview">概览</button><button class="tab active" data-run-tab="timeline">时间线</button><button class="tab" data-run-tab="assertions">阈值判定</button><button class="tab" data-run-tab="evidence">报告与证据</button><button class="tab" data-run-tab="issues">缺陷</button><button class="tab" data-run-tab="history">历史</button>`
+      : `<button class="tab" data-run-tab="overview">概览</button><button class="tab active" data-run-tab="timeline">时间线</button><button class="tab" data-run-tab="assertions">断言（24）</button><button class="tab" data-run-tab="evidence">证据（4）</button><button class="tab" data-run-tab="issues">缺陷（2）</button><button class="tab" data-run-tab="history">历史</button>`;
+    const stageNote = $("#stageNote");
+    if (stageNote) stageNote.textContent = isPerformance ? "性能基线门禁与报告重跑为 P1 超前演示；P2 自动派发未实现" : "阶段仅表示产品规划，不代表能力已实现";
+    syncStageUI();
+  }
+
+  function refreshCurrentView() {
+    if (state.view === "dashboard") { renderKpis(); renderHeatmap(); renderFailures(); renderFlaky(); }
+    if (state.view === "map") { $("#treeStage").innerHTML = treeMarkup(currentMapData()); renderGraph(); renderMapVersionBadge(); if (state.selectedNode) selectNode(state.selectedNode); }
+    if (state.view === "tasks") { renderDraftList(); renderDraftRows(); }
+    if (state.view === "runs") renderKanban();
+    if (state.view === "history") renderHistory();
+    if (state.view === "archive") renderArchive();
+    if (state.view === "run-detail" && state.currentRun) state.currentRun.testType === "performance" ? renderPerformanceRun(state.currentRun) : openRun(state.currentRun.id);
+    if (state.view === "monitor" && state.currentRun) { renderMonitor(state.currentRun); }
+  }
+
+  function setTestType(testType, { silent = false } = {}) {
+    if (!["ui", "performance"].includes(testType) || testType === state.testType) return;
+    state.testType = testType;
+    state.confirmedDraft = false;
+    state.selectedNode = testType === "performance" ? "perf.product" : "task.batch";
+    state.selectedItems = new Set(scopedDrafts().filter((x) => !x.dedupe && !x.skipped).slice(0, 4).map((x) => x.id));
+    state.currentRun = scopedRuns()[0] || null;
+    syncTypeUI();
+    renderScopeMenu();
+    updateScopeUI();
+    renderMapVersionBadge();
+    $("#treeStage").innerHTML = treeMarkup(currentMapData());
+    renderGraph();
+    renderKpis();
+    renderHeatmap();
+    renderFailures();
+    renderFlaky();
+    renderDraftRows();
+    renderKanban();
+    if (state.selectedNode) selectNode(state.selectedNode);
+    if (!silent) {
+      emit("test:type", { testType });
+      scheduleLifecycleRefresh();
+      toast(`已切换到${testType === "performance" ? "性能测试" : "UI 测试"}：地图、草稿、任务与运行已按类型隔离`, "success");
+      const mainEl = $(".main");
+      if (mainEl) { mainEl.classList.remove("scope-refresh"); void mainEl.offsetWidth; mainEl.classList.add("scope-refresh"); setTimeout(() => mainEl.classList.remove("scope-refresh"), 450); }
+    }
+  }
+
+  /* ---------- v1.3 search / inbox / linkage ---------- */
+  const inboxItems = [
+    { id: "n1", testType: "ui", title: "测试地图 v20261126-1 已发布", meta: "MTask · 地图 · 11/26 09:40", action: "map", unread: true },
+    { id: "n2", testType: "performance", title: "批量归档场景 P95 回归 +34.3%", meta: "MTask · 质量门 · 11/27 10:12", action: "run", runId: "PERF-20261127-0005", unread: true },
+    { id: "n3", testType: "performance", title: "报表聚合报告生成失败，可重试", meta: "MTask · 报告 · 11/27 09:48", action: "report", runId: "PERF-20261127-0003", unread: true },
+    { id: "n4", testType: "ui", title: "PERT 估算运行失败并生成 P1 缺陷", meta: "MTask · 运行 · 11/26 10:42", action: "run", runId: "RUN-20261126-0007", unread: true },
+  ];
+
+  function syncStageUI() {
+    document.body.dataset.stage = state.stage;
+    $$(".stage-btn").forEach((btn) => btn.classList.toggle("active", btn.dataset.stage === state.stage));
+    const note = $("#stageNote");
+    if (note) note.textContent = state.stage === "all"
+      ? "阶段筛选作用于草稿 / 运行 / 搜索；看板与地图保留总览"
+      : `当前仅显示 ${state.stage} 草稿 / 运行 / 搜索；P1 / P2 为超前演示，不代表已实现`;
+  }
+
+  function setStage(stage) {
+    if (!["all", "P0", "P1", "P2"].includes(stage) || stage === state.stage) return;
+    state.stage = stage;
+    state.selectedItems = new Set(scopedDrafts().filter((x) => !x.dedupe && !x.skipped).slice(0, 4).map((x) => x.id));
+    state.currentRun = scopedRuns()[0] || null;
+    syncStageUI();
+    renderDraftRows();
+    renderKanban();
+    if (state.view === "history" || state.view === "archive") refreshCurrentView();
+    toast(stage === "all" ? "已显示全部演示阶段" : `已筛选 ${stage} 演示阶段`, "info");
+  }
+
+  function searchIndex() {
+    const query = state.globalQuery.trim().toLowerCase();
+    const items = [
+      ...scopedDrafts().map((d) => ({ id: d.id, type: "draft", title: d.title, meta: `${state.testType === "performance" ? "性能场景" : "测试草稿"} · ${d.node}`, view: "tasks" })),
+      ...scopedRuns().map((r) => ({ id: r.id, type: "run", title: `${r.id} · ${r.title}`, meta: `${r.statusLabel} · ${r.task} · ${r.node}`, runId: r.id, view: "run-detail" })),
+      ...(state.testType === "performance" ? flatPerformanceNodes : flatNodes).filter((n) => n.id !== "perf.product" && n.id !== "product").map((n) => ({ id: n.id, type: "node", title: n.label, meta: `${n._path || n.label} · ${n.route || "—"}`, nodeId: n.id, view: "map" })),
+    ];
+    if (state.testType === "performance") {
+      items.push(...performanceScenarios.filter((s) => matchesStage(s)).map((s) => ({ id: s.id, type: "scenario", title: s.title, meta: `${s.id} · ${s.kind} · ${s.env} · ${s.fingerprint}`, scenarioId: s.id, view: "runs" })));
+      items.push(...scopedRuns().filter((r) => r.metrics).map((r) => ({ id: `report-${r.id}`, type: "report", title: `${r.id} 性能报告`, meta: `${r.scenarioId} · P95 ${r.metrics.p95}ms · ${r.fingerprint}`, runId: r.id, view: "run-detail" })));
+    }
+    return query ? items.filter((x) => `${x.title} ${x.meta} ${x.id}`.toLowerCase().includes(query)).slice(0, 12) : items.slice(0, 8);
+  }
+
+  function renderGlobalSearch() {
+    state.searchResults = searchIndex();
+    state.searchActiveIndex = Math.min(state.searchActiveIndex, state.searchResults.length - 1);
+    const box = $("#searchResults");
+    box.innerHTML = state.searchResults.length
+      ? state.searchResults.map((r, i) => `<button class="search-result ${i === state.searchActiveIndex ? "active" : ""}" id="search-option-${i}" role="option" aria-selected="${i === state.searchActiveIndex}" data-search-index="${i}"><span class="search-kind">${r.type}</span><span class="search-copy"><b>${esc(r.title)}</b><small>${esc(r.meta)}</small></span><span class="tiny muted">↵</span></button>`).join("")
+      : `<div class="search-empty">没有匹配的${state.testType === "performance" ? "性能" : " UI"}实体</div>`;
+    box.classList.add("open");
+    $("#globalSearch").setAttribute("aria-expanded", "true");
+    $("#globalSearch").setAttribute("aria-activedescendant", state.searchActiveIndex >= 0 ? `search-option-${state.searchActiveIndex}` : "");
+  }
+
+  function closeGlobalSearch() {
+    $("#searchResults").classList.remove("open");
+    $("#globalSearch").setAttribute("aria-expanded", "false");
+    $("#globalSearch").removeAttribute("aria-activedescendant");
+    state.searchActiveIndex = -1;
+  }
+
+  function openSearchResult(index) {
+    const result = state.searchResults[index];
+    if (!result) return;
+    closeGlobalSearch();
+    if (result.runId) { openRun(result.runId); return; }
+    if (result.nodeId) { showView("map"); selectNode(result.nodeId); return; }
+    if (result.scenarioId) {
+      const run = scopedRuns().find((r) => r.scenarioId === result.scenarioId);
+      if (run) openRun(run.id); else showView("runs");
+      return;
+    }
+    showView(result.view);
+  }
+
+  function renderInbox() {
+    const unread = inboxItems.filter((n) => !state.inboxRead.has(n.id)).length;
+    $("#inboxCount").textContent = String(unread);
+    $("#inboxPopover").innerHTML = `<div class="inbox-head"><b>收件箱</b><span class="tiny muted">${unread} 条未读</span></div>${inboxItems.map((n) => `<button class="inbox-item ${state.inboxRead.has(n.id) ? "read" : ""}" data-inbox-item="${n.id}"><span class="pill ${n.testType === "performance" ? "purple" : "blue"}">${n.testType === "performance" ? "性能" : "UI"}</span><span><b>${esc(n.title)}</b><small>${esc(n.meta)}</small></span>${state.inboxRead.has(n.id) ? "" : "<i></i>"}</button>`).join("")}`;
+  }
+
+  function openInboxItem(id) {
+    const item = inboxItems.find((n) => n.id === id);
+    if (!item) return;
+    state.inboxRead.add(id);
+    $("#inboxPopover").classList.remove("open");
+    $("#inboxBtn").setAttribute("aria-expanded", "false");
+    renderInbox();
+    if (item.action === "map") showView("map");
+    if (item.action === "run" || item.action === "report") openRun(item.runId);
+    if (item.action === "run" && item.testType === "performance") $("#runTabs [data-run-tab='issues']")?.click();
+    if (item.action === "report") $("#runTabs [data-run-tab='evidence']")?.click();
+  }
+
+  function openTaskTestBlock(purged = false) {
+    const run = state.testType === "performance" ? performanceRuns[0] : runs[0];
+    const typeLabel = state.testType === "performance" ? "性能测试" : "UI自动化";
+    showModal({
+      title: purged ? "任务详情 · 测试资产已删除" : `任务详情 · ${run.task} 测试区块`,
+      sub: purged ? "L-03 purge 后安全降级：不报错、不残留死链" : `任务标签「测试 / ${typeLabel}」与 test_task_meta 同源展示`,
+      body: purged
+        ? `<div class="summary-box"><div class="summary-row"><span>任务</span><b>${run.task} · ${esc(run.title)}</b></div><div class="summary-row"><span>测试资产</span><b><span class="pill gray">已删除</span> 批次 purged · ${state.testType}</b></div><div class="summary-row"><span>降级内容</span><b>显示占位与审计时间，不显示地图 / 运行死链</b></div></div><div class="tiny muted" style="margin-top:10px">任务本身保留；仅移除测试标签与测试元数据。</div>`
+        : `<div class="task-test-block"><div class="task-test-head"><span class="pill ${state.testType === "performance" ? "purple" : "blue"}">${typeLabel}</span><span class="pill outline">${state.testType}</span><span class="tiny muted">test_task_meta</span></div><div class="summary-box"><div class="summary-row"><span>关联${state.testType === "performance" ? "场景" : "节点"}</span><b>${esc(run.node)}</b></div><div class="summary-row"><span>最近运行</span><b>${run.id} · ${run.statusLabel}</b></div><div class="summary-row"><span>health / 质量门</span><b>${run.health} / ${run.gate ? "passed" : "not passed"}</b></div><div class="summary-row"><span>任务状态</span><b>tasks.status = ${run.taskStatus}（与运行结论独立）</b></div></div><div class="linkage-actions"><button class="btn sm" data-task-open-run="${run.id}">打开最近运行</button><button class="btn sm danger" data-task-purge>模拟 purge 后降级</button></div></div>`,
+      footer: `<button class="btn" data-modal-close>关闭</button>`,
+    });
+  }
+
+  function retryPerformanceReport(id) {
+    const run = performanceRuns.find((r) => r.id === id);
+    if (!run) return;
+    if (run.reportState !== "failed") { toast("报告已就绪，无需重试", "info"); return; }
+    run.reportState = "ready";
+    state.reportRetries.add(id);
+    emit("test:reports", { runId: id, testType: "performance", action: "retry" });
+    if (state.currentRun?.id === id) renderPerformanceRun(run);
+    toast(`${id} 报告已重新生成：指标与基线保留，重试幂等`, "success");
+  }
+
+  function exportPerformanceReport(id) {
+    const run = performanceRuns.find((r) => r.id === id);
+    if (!run) return;
+    downloadText(`${id}-report.json`, JSON.stringify({ runId: run.id, testType: run.testType, scenarioId: run.scenarioId, environment: run.env, fingerprint: run.fingerprint, status: run.status, metrics: run.metrics, baseline: run.baseline, thresholds: run.thresholds, reportState: run.reportState }, null, 2), "application/json;charset=utf-8");
+    toast(`已导出 ${id} 性能报告（JSON）`, "success");
+  }
+
+  function rerunPerformanceRun(id) {
+    const source = performanceRuns.find((r) => r.id === id);
+    if (!source) return;
+    const suffix = String(performanceRuns.length + 1).padStart(4, "0");
+    const run = { ...source, id: `PERF-20261127-${suffix}`, status: "running", statusLabel: "运行中", color: "blue", progress: 8, phase: "环境检查", meta: "同场景 / 同环境 / 同指纹重新派发", metrics: null, reportState: "pending", gate: 0, health: "untested" };
+    performanceRuns.unshift(run);
+    emit("test:runs", { runId: run.id, testType: "performance", action: "rerun" });
+    scheduleLifecycleRefresh();
+    openRun(run.id);
+    toast(`已按同配置创建新运行 ${run.id}；既有报告与指标未被改写`, "success");
+  }
+
+  function runLinkageExercise(action) {
+    closeDrawer();
+    if (action === "task-block") { openTaskTestBlock(false); return; }
+    if (action === "run-issue") {
+      setTestType("performance", { silent: true });
+      openRun("PERF-20261127-0005");
+      $("#runTabs [data-run-tab='issues']")?.click();
+      toast("L-03：运行失败 → 缺陷任务；任务状态保持 todo", "success");
+      return;
+    }
+    if (action === "snapshot-archive") {
+      showView("history");
+      openTransferSnapshot();
+      return;
+    }
+    if (action === "invalid-scope") {
+      const resolved = resolveScope({ dimension: "project", projectId: "prj_not_exists" });
+      showModal({ title: "非法深链安全降级", sub: "L-01 · scope 解析失败不覆盖用户已保存的选择", body: `<div class="summary-box"><div class="summary-row"><span>请求 scope</span><b><code>project:prj_not_exists</code></b></div><div class="summary-row"><span>解析结果</span><b><span class="pill amber">fallback</span> ${resolved.profile.label} · 只读聚合</b></div><div class="summary-row"><span>用户选择</span><b>保持 localStorage 中的原值，不回写失效 ID</b></div></div><div class="tiny muted" style="margin-top:10px">真实页面会停留在只读聚合态并提示链接失效；本演示只展示解析结果。</div>`, footer: `<button class="btn" data-modal-close>知道了</button>` });
+    }
+  }
+
+  /* ---------- v1.2 作用域切换 ---------- */
 
   function renderScopeMenu() {
     const menu = $("#scopeMenu");
@@ -2254,12 +2861,16 @@ a{color:var(--blue);text-decoration:none}
     $("#archiveScopePill").textContent = scopePillText(p);
     $("#dashboardSubtitle").textContent = `${p.dimension === "product" ? "产品" : "项目"}级质量总览：覆盖率、通过率、Flaky、缺陷与执行成本。当前范围：${p.label} · 14 天窗口。`;
 
-    $("#mapPanelTitle").textContent = state.mapMode === "graph"
-      ? `功能能力图 · ${p.label}`
-      : (p.mapType === "product" ? `产品地图 · rollup ${p.rollupProjects} 项目` : `${p.label} · 菜单维度地图`);
-    $("#mapPanelHint").textContent = state.mapMode === "graph"
-      ? "点击节点查看详情 · 4 个能力 / 10 个页面"
-      : (p.mapType === "product" ? "按 node_code 合并源项目 · 点击节点查看变体" : "展开/折叠 · 点击节点查看详情");
+    $("#mapPanelTitle").textContent = state.testType === "performance"
+      ? `服务 / API / 事务拓扑 · ${p.label}`
+      : state.mapMode === "graph"
+        ? `功能能力图 · ${p.label}`
+        : (p.mapType === "product" ? `产品地图 · rollup ${p.rollupProjects} 项目` : `${p.label} · 菜单维度地图`);
+    $("#mapPanelHint").textContent = state.testType === "performance"
+      ? "点击服务 / API / 事务查看指标与回归门禁"
+      : state.mapMode === "graph"
+        ? "点击节点查看详情 · 4 个能力 / 10 个页面"
+        : (p.mapType === "product" ? "按 node_code 合并源项目 · 点击节点查看变体" : "展开/折叠 · 点击节点查看详情");
 
     $("#newDraftBtn").disabled = !!p.readonly;
     $("#newDraftBtn").title = p.readonly ? "聚合态只读（TEST_409_SCOPE_READONLY）" : "基于当前作用域的 active 地图创建拆分草稿";
@@ -2274,6 +2885,7 @@ a{color:var(--blue);text-decoration:none}
         : "需选择具体项目";
     $("#draftTargetChip").innerHTML = `目标项目 ${targetProject} <svg class="ico ico-sm"><use href="#i-chevron"></use></svg>`;
     $("#draftApiHint").innerHTML = `<b>POST /api/test/drafts</b> { mapId: "${p.mapScopeKey}", coverageMode: "full", granularity: "menu", targetProjectId: "${state.dimension === "project" && state.projectId ? state.projectId : "prj_autoclicker"}${state.dimension === "product" ? ' /* 产品级必须解析目标项目 */' : ""}" }　·　去重键 = sha1(node_code + granularity + target_project_id)`;
+    syncTypeUI();
 
     if (state.view === "history") renderHistory();
     if (state.view === "archive") renderArchive();
@@ -2299,10 +2911,13 @@ a{color:var(--blue);text-decoration:none}
     treeData[0].desc = p.mapType === "product"
       ? `产品地图是 ${p.rollupProjects} 个源项目 active 地图的确定性 rollup；同一项目不同时计入产品地图与项目地图。`
       : `项目地图 scope_key=${p.mapScopeKey}；发布后版本不可变。`;
+    performanceTreeData[0].label = `${p.label} 服务拓扑`;
+    performanceTreeData[0].desc = `性能服务域 scope_key=${p.mapScopeKey}；服务 / API / 事务按当前项目或产品聚合。`;
     rebuildFlatNodes();
     state.selectedItems = new Set(scopedDrafts().filter((x) => !x.dedupe && !x.skipped).slice(0, 4).map((x) => x.id));
     state.confirmedDraft = false;
-    $("#treeStage").innerHTML = treeMarkup(treeData);
+    syncTypeUI();
+    $("#treeStage").innerHTML = treeMarkup(currentMapData());
     renderGraph();
     renderScopeMenu();
     updateScopeUI();
@@ -2354,7 +2969,11 @@ a{color:var(--blue);text-decoration:none}
     const target = $("#view-" + view);
     if (target) target.classList.add("active");
     const parentView = view === "run-detail" ? "runs" : view === "monitor" ? "tasks" : view;
-    $$(".nav-subitem").forEach((b) => b.classList.toggle("active", b.dataset.view === parentView));
+    $$(".nav-subitem").forEach((b) => {
+      const active = b.dataset.view === parentView;
+      b.classList.toggle("active", active);
+      if (active) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
     $$(".nav-group").forEach((g) => {
       g.classList.toggle("active", isTest ? g.dataset.group === "test" : isSettings ? g.dataset.group === "settings" : false);
     });
@@ -2365,9 +2984,13 @@ a{color:var(--blue);text-decoration:none}
   }
 
   /* ---------- v1.2 历史资产 ---------- */
+  function filteredSnapshots() {
+    return state.snapshots.filter((s) => state.historyTypeFilter === "all" || (s.testTypes || ["ui"]).includes(state.historyTypeFilter));
+  }
   function renderHistory() {
     const p = currentScope();
-    const list = state.snapshots;
+    const list = filteredSnapshots();
+    $$("[data-history-type]").forEach((btn) => btn.classList.toggle("active", btn.dataset.historyType === state.historyTypeFilter));
     const totalMaps = list.reduce((s, x) => s + x.testAssets.maps, 0);
     const totalNodes = list.reduce((s, x) => s + x.testAssets.nodes, 0);
     const totalRuns = list.reduce((s, x) => s + x.testAssets.runs, 0);
@@ -2377,7 +3000,7 @@ a{color:var(--blue);text-decoration:none}
       { label: "测试运行", value: totalRuns, note: "随项目快照冻结" },
     ].map((x) => `<div class="card card-pad"><div class="card-sub">${x.label}</div><div style="font-size:24px;font-weight:700;letter-spacing:-.04em;margin:6px 0 3px">${x.value}</div><div class="tiny muted">${x.note}</div></div>`).join("");
     $("#historyGrid").innerHTML = list.map((s) => `<article class="card snapshot-card">
-      <div class="snapshot-head"><div><div class="snapshot-title">${esc(s.project)} <span class="pill purple">历史快照</span></div><div class="snapshot-meta">产品 ${esc(s.productLabel || "未绑定产品")} · 沉淀 ${s.at} · ${esc(s.by)} · <code>history_at</code> 已设置</div></div><button class="btn sm" data-snapshot-view="${s.id}"><svg class="ico ico-sm"><use href="#i-external"></use></svg>只读查看</button></div>
+      <div class="snapshot-head"><div><div class="snapshot-title">${esc(s.project)} <span class="pill purple">历史快照</span> ${(s.testTypes || ["ui"]).map((t) => `<span class="pill ${t === "performance" ? "purple" : "blue"}">${t === "performance" ? "性能" : "UI"}</span>`).join("")}</div><div class="snapshot-meta">产品 ${esc(s.productLabel || "未绑定产品")} · 沉淀 ${s.at} · ${esc(s.by)} · <code>history_at</code> 已设置</div></div><button class="btn sm" data-snapshot-view="${s.id}"><svg class="ico ico-sm"><use href="#i-external"></use></svg>只读查看</button></div>
       <div class="snapshot-stats"><div class="snapshot-stat"><b>${s.tasks}</b><span>任务</span></div><div class="snapshot-stat"><b>${s.doneTasks}</b><span>已完成任务</span></div><div class="snapshot-stat"><b>${s.plans}</b><span>计划</span></div><div class="snapshot-stat"><b>${s.donePlans}</b><span>已完成计划</span></div></div>
       <div class="snapshot-test"><div class="snapshot-test-title"><svg class="ico ico-sm"><use href="#i-flask"></use></svg>测试资产（随项目只读沉淀）</div><div class="test-asset-line"><span>地图 <b>${s.testAssets.maps}</b></span><span>节点 <b>${s.testAssets.nodes}</b></span><span>草稿 <b>${s.testAssets.drafts}</b></span><span>测试任务 <b>${s.testAssets.testTasks}</b></span><span>运行 <b>${s.testAssets.runs}</b></span><span>最近 <b>${esc(s.testAssets.lastRunAt)}</b></span></div></div>
       <div class="snapshot-actions"><button class="btn sm" data-snapshot-restore="${s.id}"><svg class="ico ico-sm"><use href="#i-undo"></use></svg>恢复项目（含测试资产）</button><button class="btn sm danger" data-snapshot-archive="${s.id}"><svg class="ico ico-sm"><use href="#i-archive"></use></svg>归档删除</button></div>
@@ -2398,10 +3021,12 @@ a{color:var(--blue);text-decoration:none}
     $("#transferSnapshotConfirm").addEventListener("click", () => {
       hideModal();
       const now = "11/26 11:20";
-      state.snapshots.unshift({ id: `snap-${Date.now()}`, project: p.label, projectId: p.id, product: p.dimension === "project" ? (productOfProject[p.id] || "") : p.id, productLabel: p.label, at: now, by: "QA Lead", tasks: 24, doneTasks: 21, plans: 6, donePlans: 5, testAssets: { maps: p.maps, nodes: p.nodes, drafts: p.drafts, testTasks: p.testTasks, runs: p.runs, lastRunAt: "11/26 11:18" } });
+      state.snapshots.unshift({ id: `snap-${Date.now()}`, project: p.label, projectId: p.id, product: p.dimension === "project" ? (productOfProject[p.id] || "") : p.id, productLabel: p.label, at: now, by: "QA Lead", tasks: 24, doneTasks: 21, plans: 6, donePlans: 5, testTypes: ["ui", "performance"], testAssets: { maps: p.maps, nodes: p.nodes, drafts: p.drafts, testTasks: p.testTasks, runs: p.runs, lastRunAt: "11/26 11:18" } });
       if (!state.archiveBatches.some((b) => b.projectId === p.id && b.state !== "purged")) {
-        state.archiveBatches.unshift({ id: `batch-${Date.now()}`, project: p.label, projectId: p.id, product: productOfProject[p.id] || "", productLabel: p.label, maps: p.maps, nodes: p.nodes, drafts: p.drafts, tasks: p.testTasks, runs: p.runs, lastRun: "刚刚", at: now, state: "snapshotted" });
+        state.archiveBatches.unshift({ id: `batch-${Date.now()}`, project: p.label, projectId: p.id, product: productOfProject[p.id] || "", productLabel: p.label, maps: p.maps, nodes: p.nodes, drafts: p.drafts, tasks: p.testTasks, runs: p.runs, lastRun: "刚刚", at: now, state: "snapshotted", testTypes: ["ui", "performance"] });
       }
+      emit("test:archive", { action: "transfer", projectId: p.id });
+      scheduleLifecycleRefresh();
       renderHistory();
       toast(`已沉淀 ${p.label}：测试资产随项目只读，批次状态 snapshotted；归档管理已新增记录`, "success");
     });
@@ -2420,6 +3045,8 @@ a{color:var(--blue);text-decoration:none}
       hideModal();
       state.snapshots = state.snapshots.filter((x) => x.id !== id);
       state.archiveBatches = state.archiveBatches.filter((b) => b.projectId !== s.projectId);
+      emit("test:archive", { action: "restore", projectId: s.projectId });
+      scheduleLifecycleRefresh();
       renderHistory();
       toast(`已恢复项目 ${s.project}：任务/计划/PRD/需求/手工用例与测试资产一并恢复；运行保持终态`, "success");
     });
@@ -2439,7 +3066,9 @@ a{color:var(--blue);text-decoration:none}
       state.snapshots = state.snapshots.filter((x) => x.id !== id);
       const existing = state.archiveBatches.find((b) => b.projectId === s.projectId);
       if (existing) { existing.state = "archived"; existing.at = "11/26 11:22"; }
-      else state.archiveBatches.unshift({ id: `batch-${Date.now()}`, project: s.project, projectId: s.projectId, product: s.product, productLabel: s.productLabel, maps: s.testAssets.maps, nodes: s.testAssets.nodes, drafts: s.testAssets.drafts, tasks: s.testAssets.testTasks, runs: s.testAssets.runs, lastRun: "历史快照", at: "11/26 11:22", state: "archived" });
+      else state.archiveBatches.unshift({ id: `batch-${Date.now()}`, project: s.project, projectId: s.projectId, product: s.product, productLabel: s.productLabel, maps: s.testAssets.maps, nodes: s.testAssets.nodes, drafts: s.testAssets.drafts, tasks: s.testAssets.testTasks, runs: s.testAssets.runs, lastRun: "历史快照", at: "11/26 11:22", state: "archived", testTypes: s.testTypes || ["ui"] });
+      emit("test:archive", { action: "archive", projectId: s.projectId });
+      scheduleLifecycleRefresh();
       renderHistory();
       toast(`已将 ${s.project} 转为归档批次（archived）；可在归档管理恢复或彻底删除`, "success");
     });
@@ -2466,6 +3095,7 @@ a{color:var(--blue);text-decoration:none}
     const q = state.archiveSearch.trim().toLowerCase();
     return state.archiveBatches.filter((b) => {
       if (!batchMatchesScope(b)) return false;
+      if (state.archiveTypeFilter !== "all" && !(b.testTypes || ["ui"]).includes(state.archiveTypeFilter)) return false;
       if (state.archiveStateFilter === "all" && b.state === "purged") return false;
       if (state.archiveStateFilter !== "all" && b.state !== state.archiveStateFilter) return false;
       if (q && !(`${b.project} ${b.productLabel}`.toLowerCase().includes(q))) return false;
@@ -2486,8 +3116,11 @@ a{color:var(--blue);text-decoration:none}
   function renderArchive() {
     renderArchiveTabs();
     const p = currentScope();
+    $$("[data-archive-type]").forEach((btn) => btn.classList.toggle("active", btn.dataset.archiveType === state.archiveTypeFilter));
     $("#archiveScopePill").textContent = scopePillText(p);
     const list = filteredBatches();
+    const visibleIds = new Set(list.map((b) => b.id));
+    [...state.archiveSelected].forEach((id) => { if (!visibleIds.has(id)) state.archiveSelected.delete(id); });
     const totalMaps = list.reduce((s, b) => s + b.maps, 0);
     const totalNodes = list.reduce((s, b) => s + b.nodes, 0);
     const totalRuns = list.reduce((s, b) => s + b.runs, 0);
@@ -2505,7 +3138,7 @@ a{color:var(--blue);text-decoration:none}
     }
     $("#archiveBody").innerHTML = list.length ? list.map((b) => `<tr class="${state.archiveSelected.has(b.id) ? "selected" : ""}" data-batch-row="${b.id}">
       <td><input class="input-check archive-row-check" type="checkbox" data-batch="${b.id}" ${state.archiveSelected.has(b.id) ? "checked" : ""} ${b.state === "purged" ? "disabled" : ""} aria-label="选择 ${esc(b.project)}" /></td>
-      <td><span class="proj">${esc(b.project)}</span><span class="sub">产品 ${esc(b.productLabel || "未绑定产品")}</span></td>
+      <td><span class="proj">${esc(b.project)}</span><span class="sub">产品 ${esc(b.productLabel || "未绑定产品")} · ${(b.testTypes || ["ui"]).map((t) => t === "performance" ? "性能" : "UI").join(" / ")}</span></td>
       <td>${b.maps}<span class="sub">active 版本</span></td>
       <td>${b.nodes}</td>
       <td>${b.drafts}</td>
@@ -2542,6 +3175,8 @@ a{color:var(--blue);text-decoration:none}
       hideModal();
       state.archiveBatches = state.archiveBatches.filter((x) => x.id !== id);
       state.archiveSelected.delete(id);
+      emit("test:archive", { action: "restore", projectId: b.projectId });
+      scheduleLifecycleRefresh();
       renderArchive();
       toast(`已恢复项目 ${b.project}：批次置 active，测试资产与项目数据一并恢复`, "success");
     });
@@ -2564,12 +3199,15 @@ a{color:var(--blue);text-decoration:none}
       b.at = b.at;
       state.archiveSelected.delete(id);
       state.archiveStateFilter = "purged";
+      emit("test:archive", { action: "purge", projectId: b.projectId });
+      scheduleLifecycleRefresh();
       renderArchive();
       toast(`已彻底删除 ${b.project} 的测试资产：地图 ${b.maps} / 节点 ${b.nodes} / 任务 ${b.tasks} / 运行 ${b.runs}；任务与项目快照保留；产品地图已隔离，审计追加 purge`, "success");
     });
   }
   function bulkRestore() {
-    const list = [...state.archiveSelected].map((id) => state.archiveBatches.find((b) => b.id === id)).filter((b) => b && b.state !== "purged");
+    const visible = new Set(filteredBatches().map((b) => b.id));
+    const list = [...state.archiveSelected].filter((id) => visible.has(id)).map((id) => state.archiveBatches.find((b) => b.id === id)).filter((b) => b && b.state !== "purged");
     if (!list.length) return;
     showModal({
       title: `批量恢复 ${list.length} 个项目`,
@@ -2581,12 +3219,15 @@ a{color:var(--blue);text-decoration:none}
       hideModal();
       state.archiveBatches = state.archiveBatches.filter((b) => !state.archiveSelected.has(b.id));
       state.archiveSelected.clear();
+      emit("test:archive", { action: "bulk-restore", count: list.length });
+      scheduleLifecycleRefresh();
       renderArchive();
       toast(`已批量恢复 ${list.length} 个项目及测试资产`, "success");
     });
   }
   function bulkPurge() {
-    const list = [...state.archiveSelected].map((id) => state.archiveBatches.find((b) => b.id === id)).filter((b) => b && b.state !== "purged");
+    const visible = new Set(filteredBatches().map((b) => b.id));
+    const list = [...state.archiveSelected].filter((id) => visible.has(id)).map((id) => state.archiveBatches.find((b) => b.id === id)).filter((b) => b && b.state !== "purged");
     if (!list.length) return;
     const sums = list.reduce((a, b) => ({ maps: a.maps + b.maps, nodes: a.nodes + b.nodes, drafts: a.drafts + b.drafts, tasks: a.tasks + b.tasks, runs: a.runs + b.runs }), { maps: 0, nodes: 0, drafts: 0, tasks: 0, runs: 0 });
     showModal({
@@ -2601,6 +3242,8 @@ a{color:var(--blue);text-decoration:none}
       list.forEach((b) => { b.state = "purged"; });
       state.archiveSelected.clear();
       state.archiveStateFilter = "purged";
+      emit("test:archive", { action: "bulk-purge", count: list.length });
+      scheduleLifecycleRefresh();
       renderArchive();
       toast(`已批量彻底删除 ${list.length} 个批次的测试资产；项目快照与任务数据保留；审计追加 purge`, "success");
     });
@@ -2680,6 +3323,14 @@ a{color:var(--blue);text-decoration:none}
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { hideModal(); closeDrawer(); }
+    if (e.key === "Tab" && $("#modalLayer").classList.contains("open")) {
+      const focusable = $$("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex='0']", $("#modalBox"));
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === $("#modalBox"))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
   });
 
   document.addEventListener("click", (e) => {
@@ -2731,7 +3382,7 @@ a{color:var(--blue);text-decoration:none}
     const run = e.target.closest("[data-run]");
     if (run) { e.preventDefault(); openRun(run.dataset.run); return; }
     const issue = e.target.closest("[data-issue]");
-    if (issue) { toast(`已生成缺陷任务（模拟）：${issue.dataset.issue}`, "success"); return; }
+    if (issue) { emit("test:issues", { title: issue.dataset.issue, testType: state.testType }); scheduleLifecycleRefresh(); toast(`已生成缺陷任务（模拟）：${issue.dataset.issue}`, "success"); return; }
     const toastBtn = e.target.closest("[data-toast]");
     if (toastBtn) { toast(toastBtn.dataset.toast, "info"); return; }
   });
@@ -2754,6 +3405,14 @@ a{color:var(--blue);text-decoration:none}
     const node = e.target.closest("[data-graph-node]");
     if (node) selectNode(node.dataset.graphNode);
   });
+  $("#graphSvg").addEventListener("keydown", (e) => {
+    const node = e.target.closest("[data-graph-node]");
+    if (node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectNode(node.dataset.graphNode); }
+  });
+  $("#treeStage").addEventListener("keydown", (e) => {
+    const node = e.target.closest(".tree-node");
+    if (node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectNode(node.dataset.node); }
+  });
 
   $$("[data-map-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2763,8 +3422,8 @@ a{color:var(--blue);text-decoration:none}
       const p = currentScope();
       $("#treeStage").style.display = isGraph ? "none" : "";
       $("#graphWrap").classList.toggle("active", isGraph);
-      $("#mapPanelTitle").textContent = isGraph ? `功能能力图 · ${p.label}` : (p.mapType === "product" ? `产品地图 · rollup ${p.rollupProjects} 项目` : `${p.label} · 菜单维度地图`);
-      $("#mapPanelHint").textContent = isGraph ? "点击节点查看详情 · 4 个能力 / 10 个页面" : (p.mapType === "product" ? "按 node_code 合并源项目 · 点击节点查看变体" : "展开/折叠 · 点击节点查看详情");
+      $("#mapPanelTitle").textContent = state.testType === "performance" ? `服务 / API / 事务拓扑 · ${p.label}` : isGraph ? `功能能力图 · ${p.label}` : (p.mapType === "product" ? `产品地图 · rollup ${p.rollupProjects} 项目` : `${p.label} · 菜单维度地图`);
+      $("#mapPanelHint").textContent = state.testType === "performance" ? "点击服务 / API / 事务查看指标与回归门禁" : isGraph ? "点击节点查看详情 · 4 个能力 / 10 个页面" : (p.mapType === "product" ? "按 node_code 合并源项目 · 点击节点查看变体" : "展开/折叠 · 点击节点查看详情");
       if (isGraph) renderGraph();
     });
   });
@@ -2773,11 +3432,12 @@ a{color:var(--blue);text-decoration:none}
     if (e.key === "Enter") toast(`搜索「${e.target.value || "全部"}」：找到 3 个节点（演示）`, "info");
   });
 
-  $("#selectAll").addEventListener("change", () => {
+  $("#draftHead").addEventListener("change", (e) => {
+    if (!e.target.matches("#selectAll")) return;
     const checks = $$(".row-check", $("#draftBody"));
     checks.forEach((c) => {
       if (c.disabled) return;
-      c.checked = $("#selectAll").checked;
+      c.checked = e.target.checked;
       if (c.checked) state.selectedItems.add(c.dataset.item); else state.selectedItems.delete(c.dataset.item);
     });
     updateBulkBar();
@@ -2799,36 +3459,142 @@ a{color:var(--blue);text-decoration:none}
     if (panel) panel.classList.add("active");
   });
 
+  /* ---------- v1.3 controls / lifecycle ---------- */
+  $$(".test-type-btn").forEach((btn) => btn.addEventListener("click", () => setTestType(btn.dataset.testType)));
+  $$(".stage-btn").forEach((btn) => btn.addEventListener("click", () => setStage(btn.dataset.stage)));
+  $$("[data-history-type]").forEach((btn) => btn.addEventListener("click", () => { state.historyTypeFilter = btn.dataset.historyType; renderHistory(); }));
+  $$("[data-archive-type]").forEach((btn) => btn.addEventListener("click", () => { state.archiveTypeFilter = btn.dataset.archiveType; renderArchive(); }));
+
+  $("#globalSearch").addEventListener("focus", renderGlobalSearch);
+  $("#globalSearch").addEventListener("input", (e) => { state.globalQuery = e.target.value; state.searchActiveIndex = -1; renderGlobalSearch(); });
+  $("#globalSearch").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!state.searchResults.length) return;
+      state.searchActiveIndex = e.key === "ArrowDown"
+        ? (state.searchActiveIndex + 1) % state.searchResults.length
+        : (state.searchActiveIndex - 1 + state.searchResults.length) % state.searchResults.length;
+      renderGlobalSearch();
+    }
+    if (e.key === "Enter" && state.searchActiveIndex >= 0) { e.preventDefault(); openSearchResult(state.searchActiveIndex); }
+    if (e.key === "Escape") { closeGlobalSearch(); e.target.blur(); }
+  });
+
+  $("#inboxBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = $("#inboxPopover").classList.toggle("open");
+    $("#inboxBtn").setAttribute("aria-expanded", String(open));
+    if (open) renderInbox();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      $("#globalSearch").focus();
+      renderGlobalSearch();
+    }
+    if (e.key === "Escape") {
+      closeGlobalSearch();
+      $("#inboxPopover").classList.remove("open");
+      $("#inboxBtn").setAttribute("aria-expanded", "false");
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const searchResult = e.target.closest("[data-search-index]");
+    if (searchResult) { openSearchResult(Number(searchResult.dataset.searchIndex)); return; }
+    const inboxItem = e.target.closest("[data-inbox-item]");
+    if (inboxItem) { openInboxItem(inboxItem.dataset.inboxItem); return; }
+    const linkage = e.target.closest("[data-linkage]");
+    if (linkage) { runLinkageExercise(linkage.dataset.linkage); return; }
+    const perfRun = e.target.closest("[data-perf-run]");
+    if (perfRun) { openRun(perfRun.dataset.perfRun); return; }
+    const perfExport = e.target.closest("[data-perf-export]");
+    if (perfExport) { exportPerformanceReport(perfExport.dataset.perfExport); return; }
+    const perfRetry = e.target.closest("[data-perf-retry]");
+    if (perfRetry) { retryPerformanceReport(perfRetry.dataset.perfRetry); return; }
+    const perfRerun = e.target.closest("[data-perf-rerun]");
+    if (perfRerun) { rerunPerformanceRun(perfRerun.dataset.perfRerun); return; }
+    const taskOpenRun = e.target.closest("[data-task-open-run]");
+    if (taskOpenRun) { hideModal(); openRun(taskOpenRun.dataset.taskOpenRun); return; }
+    const taskPurge = e.target.closest("[data-task-purge]");
+    if (taskPurge) {
+      const taskId = state.testType === "performance" ? "T06442" : "T06401";
+      state.purgedTaskIds.add(taskId);
+      emit("test:archive", { action: "purge-task-meta", taskId, testType: state.testType });
+      scheduleLifecycleRefresh();
+      openTaskTestBlock(true);
+      return;
+    }
+    if (!e.target.closest(".global-search")) closeGlobalSearch();
+    if (!e.target.closest("#inboxBtn") && !e.target.closest("#inboxPopover")) {
+      $("#inboxPopover").classList.remove("open");
+      $("#inboxBtn").setAttribute("aria-expanded", "false");
+    }
+  });
+
+  ["test:drafts", "test:runs", "test:issues", "test:archive", "test:reports", "test:scenarios", "test:maps"].forEach((event) => on(event, scheduleLifecycleRefresh));
+  renderInbox();
+
   /* ---------- init ---------- */
   Object.values(capData).forEach(normalizeHealth);
-  // v1.2：恢复作用域（深链优先；无深链时读 localStorage mtask.activeScope.v1）
+  let deepLinkFallback = false;
   try {
     const params = new URLSearchParams(location.search);
+    const hashRaw = location.hash.replace(/^#/, "");
+    const [hashView, hashQuery = ""] = hashRaw.split("?");
+    const hashParams = new URLSearchParams(hashQuery);
+    const param = (key) => params.get(key) ?? hashParams.get(key);
     const saved = JSON.parse(localStorage.getItem("mtask.activeScope.v1") || "null");
     if (saved && (saved.dimension === "project" || saved.dimension === "product")) {
       state.dimension = saved.dimension;
       state.projectId = saved.lastProjectId ?? state.projectId;
       state.productKey = saved.lastProductKey ?? state.productKey;
     }
-    const d = params.get("dimension");
-    if (d === "project" || d === "product") state.dimension = d;
-    if (params.get("projectId") !== null) state.projectId = params.get("projectId");
-    if (params.get("productKey") !== null) state.productKey = params.get("productKey");
-    const candidate = state.dimension === "project" ? `project:${state.projectId || "__all__"}` : `product:${state.productKey || "__all__"}`;
-    if (!scopeProfiles[candidate]) { state.dimension = "project"; state.projectId = ""; state.productKey = ""; }
-  } catch (err) {}
-  setScope({ dimension: state.dimension, projectId: state.projectId, productKey: state.productKey, silent: true });
-  state.currentRun = runs[0];
-  const hashView = location.hash.replace("#", "");
-  if (hashView === "run-detail") {
-    openRun(runs[0].id);
-  } else if (hashView === "monitor") {
-    openMonitor(runs[0].id);
-  } else if (["dashboard", "map", "tasks", "runs", "history", "archive"].includes(hashView)) {
-    showView(hashView);
-  } else {
+    const requestedType = param("testType");
+    state.testType = requestedType === "performance" ? "performance" : "ui";
+    const dimension = param("dimension");
+    if (dimension === "project" || dimension === "product") state.dimension = dimension;
+    if (param("projectId") !== null) state.projectId = param("projectId");
+    if (param("productKey") !== null) state.productKey = param("productKey");
+    const hasScopeParam = dimension !== null || param("projectId") !== null || param("productKey") !== null;
+    let resolution = resolveScope({ dimension: state.dimension, projectId: state.projectId, productKey: state.productKey });
+    if (!resolution.valid) {
+      deepLinkFallback = true;
+      state.dimension = "project";
+      state.projectId = "";
+      state.productKey = "";
+      resolution = resolveScope({ dimension: state.dimension, projectId: state.projectId, productKey: state.productKey });
+    }
+    setScope({ dimension: state.dimension, projectId: state.projectId, productKey: state.productKey, silent: true });
+    state.currentRun = scopedRuns()[0] || null;
+    const requestedView = param("view") || hashView || "dashboard";
+    const runId = param("runId");
+    const taskId = param("taskId");
+    if (runId) {
+      if (scopedRuns().some((r) => r.id === runId)) openRun(runId);
+      else { showView("dashboard"); toast(`深链运行 ${runId} 不属于当前类型 / 作用域，已安全降级`, "warn"); }
+    } else if (taskId) {
+      const run = scopedRuns().find((r) => r.task === taskId);
+      if (run) openMonitor(run.id);
+      else { showView("dashboard"); toast(`深链任务 ${taskId} 不属于当前类型 / 作用域，已安全降级`, "warn"); }
+    } else if (requestedView === "run-detail") {
+      if (state.currentRun) openRun(state.currentRun.id); else showView("runs");
+    } else if (requestedView === "monitor") {
+      if (state.currentRun) openMonitor(state.currentRun.id); else showView("runs");
+    } else if (["dashboard", "map", "tasks", "runs", "history", "archive"].includes(requestedView)) {
+      showView(requestedView);
+    } else {
+      showView("dashboard");
+    }
+    if (deepLinkFallback) toast("深链作用域无效，已回落全部项目只读聚合；未覆盖已保存选择", "warn");
+    else if (hasScopeParam) toast("已按深链作用域打开（未覆盖本地选择）", "info");
+  } catch (err) {
+    setScope({ dimension: "project", projectId: "prj_mtask", productKey: "mtask", silent: true });
+    state.currentRun = scopedRuns()[0] || null;
     showView("dashboard");
   }
+  syncStageUI();
 })();
 </script>
 </body>

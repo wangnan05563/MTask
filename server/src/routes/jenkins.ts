@@ -3,14 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDb } from '../db/connection.js';
-import { getJenkinsConnection, getJenkinsConfigView, recordJenkinsAudit } from '../services/jenkinsSettings.js';
+import { getJenkinsConnection, getJenkinsConfigView, recordJenkinsAudit, JenkinsNotReadyError } from '../services/jenkinsSettings.js';
 import { JenkinsApiError } from '../services/jenkins/client.js';
 import {
-  createOrUpdateJob, deleteJob, getJobById, getJobRowById, listJobs, JenkinsJobValidationError,
+  createOrUpdateJob, deleteJob, extractPipelineScript, getJobById, getJobRowById, listJobs, JenkinsJobValidationError,
   type CreateJobInput,
 } from '../services/jenkins/jobs.js';
 import {
-  abortBuild, getBuildById, getBuildLog, JenkinsBuildError, listBuildAudit, listBuilds, pollBuild, triggerBuild,
+  abortBuild, getBuildById, getBuildLog, JenkinsBuildError, listBuildArtifacts, listBuildAudit, listBuilds, listLatestBuilds, pollBuild, triggerBuild,
 } from '../services/jenkins/builds.js';
 import { renderServedTemplate, validateJenkinsfile, type JenkinsEnvironment } from '../services/jenkins/templates/served.js';
 
@@ -21,20 +21,25 @@ import { renderServedTemplate, validateJenkinsfile, type JenkinsEnvironment } fr
 export const jenkinsApi = Router();
 
 function fail(res: import('express').Response, e: unknown): void {
+  if (e instanceof JenkinsNotReadyError) {
+    res.status(409).json({ error: e.message, message: e.message, code: e.code, hint: e.hint });
+    return;
+  }
   if (e instanceof JenkinsJobValidationError) {
-    res.status(400).json({ error: e.message, code: e.code, hint: e.hint });
+    res.status(400).json({ error: e.message, message: e.message, code: e.code, hint: e.hint });
     return;
   }
   if (e instanceof JenkinsBuildError) {
-    res.status(e.code === 'BUILD_ALREADY_RUNNING' ? 409 : 400).json({ error: e.message, code: e.code, hint: e.hint });
+    res.status(e.code === 'BUILD_ALREADY_RUNNING' ? 409 : 400).json({ error: e.message, message: e.message, code: e.code, hint: e.hint });
     return;
   }
   if (e instanceof JenkinsApiError) {
     const status = e.code === 'JENKINS_NOT_READY' ? 409 : (e.status >= 400 && e.status < 600 ? e.status : 502);
-    res.status(status).json({ error: e.message, code: e.code, hint: e.hint, detail: e.detail });
+    res.status(status).json({ error: e.message, message: e.message, code: e.code, hint: e.hint, detail: e.detail });
     return;
   }
-  res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  const message = e instanceof Error ? e.message : String(e);
+  res.status(500).json({ error: message, message, code: 'INTERNAL_ERROR' });
 }
 
 function projectRow(id: string): { id: string; name: string; workspace_path?: string } | null {
@@ -48,6 +53,20 @@ function runGit(cwd: string, args: string[]): string | null {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
   if (r.status !== 0) return null;
   return (r.stdout ?? '').trim();
+}
+
+/** Git remote 可能内嵌 user:token；采集时剥离，避免进入 config.xml/数据库/UI。 */
+function scrubRepoUrl(raw: string): string {
+  const value = raw.trim();
+  try {
+    const parsed = new URL(value);
+    if (parsed.username || parsed.password) {
+      parsed.username = '';
+      parsed.password = '';
+      return parsed.toString();
+    }
+  } catch { /* SCP-like URL 不是标准 URL，走下方正则兜底 */ }
+  return value.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, '$1');
 }
 
 /** T06686：产品（项目）关联仓库采集；只读，不改 Git 配置。 */
@@ -64,11 +83,12 @@ jenkinsApi.get('/jenkins/products/:id/repos', (req, res) => {
       res.json({ repos: [], reason: 'workspace-missing', hint: `工作空间不存在：${workspace}` });
       return;
     }
-    const repoUrl = runGit(workspace, ['remote', 'get-url', 'origin']);
-    if (!repoUrl) {
+    const rawRepoUrl = runGit(workspace, ['remote', 'get-url', 'origin']);
+    if (!rawRepoUrl) {
       res.json({ repos: [], reason: 'not-a-repo', hint: '工作空间不是 Git 仓库或未配置 origin' });
       return;
     }
+    const repoUrl = scrubRepoUrl(rawRepoUrl);
     const branch = runGit(workspace, ['rev-parse', '--abbrev-ref', 'HEAD']) ?? 'main';
     const lastCommit = runGit(workspace, ['log', '-1', '--format=%h\t%ci\t%s']);
     res.json({
@@ -134,7 +154,9 @@ jenkinsApi.get('/jenkins/jobs', (req, res) => {
       env: String(req.query.env ?? '').trim() || undefined,
       status: String(req.query.status ?? '').trim() || undefined,
     });
-    res.json({ jobs: rows, items: rows, total: rows.length, summary: {
+    const latestBuilds = listLatestBuilds();
+    const jobs = rows.map((job) => ({ ...job, latestBuild: latestBuilds[job.id] ?? null }));
+    res.json({ jobs, items: jobs, total: jobs.length, summary: {
       total: rows.length,
       idle: rows.filter((r) => r.status === 'idle').length,
       running: rows.filter((r) => r.status === 'running' || r.status === 'queue').length,
@@ -156,7 +178,7 @@ jenkinsApi.get('/jenkins/jobs/:id', (req, res) => {
     const job = getJobById(req.params.id);
     if (!job) { res.status(404).json({ error: 'Job 不存在', code: 'JENKINS_JOB_NOT_FOUND' }); return; }
     const row = getJobRowById(req.params.id);
-    const script = row?.config_xml.match(/<!\[CDATA\[([\s\S]*?)\]\]>/)?.[1] ?? '';
+    const script = extractPipelineScript(row?.config_xml ?? '');
     const builds = listBuilds({ jobId: req.params.id, limit: 20 });
     res.json({ job, script, audit: listBuildAudit({ target: job.jobFullName, limit: 20 }), builds: builds.builds, kpi: builds.kpi });
   } catch (e) { fail(res, e); }
@@ -173,7 +195,7 @@ jenkinsApi.get('/jenkins/jobs/:id/builds', (req, res) => {
 });
 
 /** T06697：Job 参数与配置编辑——沿用原 Job 全名，只允许同产品覆盖；脚本可编辑但必须再次校验。 */
-jenkinsApi.put('/jenkins/jobs/:id', async (req, res) => {
+const updateJobHandler: import('express').RequestHandler = async (req, res) => {
   try {
     const row = getJobRowById(req.params.id);
     if (!row) { res.status(404).json({ error: 'Job 不存在', code: 'JENKINS_JOB_NOT_FOUND' }); return; }
@@ -182,6 +204,7 @@ jenkinsApi.put('/jenkins/jobs/:id', async (req, res) => {
     const stageEnabled = body.stageEnabled && typeof body.stageEnabled === 'object'
       ? body.stageEnabled as Record<string, boolean>
       : currentStages;
+    const currentScript = extractPipelineScript(row.config_xml);
     const result = await createOrUpdateJob({
       productId: row.product_id,
       productName: row.product_name,
@@ -193,7 +216,8 @@ jenkinsApi.put('/jenkins/jobs/:id', async (req, res) => {
       scriptPath: String(body.scriptPath ?? row.script_path),
       nodeLabel: String(body.nodeLabel ?? row.node_label),
       stageEnabled: stageEnabled as CreateJobInput['stageEnabled'],
-      script: typeof body.script === 'string' ? body.script : undefined,
+      // 未显式传 script 时保留当前脚本，避免编辑参数时静默覆盖用户自定义 Jenkinsfile。
+      script: typeof body.script === 'string' ? body.script : (currentScript || undefined),
       previewHash: typeof body.previewHash === 'string' ? body.previewHash : undefined,
     });
     recordJenkinsAudit('job.edit', row.job_full_name, {
@@ -202,7 +226,10 @@ jenkinsApi.put('/jenkins/jobs/:id', async (req, res) => {
     });
     res.json(result);
   } catch (e) { fail(res, e); }
-});
+};
+jenkinsApi.put('/jenkins/jobs/:id', updateJobHandler);
+// PRD M14 契约使用 PATCH；PUT 保留给现有调用方，二者共用同一处理。
+jenkinsApi.patch('/jenkins/jobs/:id', updateJobHandler);
 
 /** T06683：删除；确认由前端 body 显式传 confirm:true。 */
 jenkinsApi.delete('/jenkins/jobs/:id', async (req, res) => {
@@ -232,12 +259,15 @@ jenkinsApi.get('/jenkins/builds', (req, res) => {
 });
 
 /** T06691：触发构建（同 Job 不并发）。 */
-jenkinsApi.post('/jenkins/jobs/:id/builds', async (req, res) => {
+const triggerBuildHandler: import('express').RequestHandler = async (req, res) => {
   try {
-    const body = (req.body ?? {}) as { gitBranch?: string; environment?: string };
+    const body = (req.body ?? {}) as { gitBranch?: string; environment?: string; idempotencyKey?: string };
     res.status(201).json(await triggerBuild(req.params.id, body));
   } catch (e) { fail(res, e); }
-});
+};
+jenkinsApi.post('/jenkins/jobs/:id/builds', triggerBuildHandler);
+// PRD M14 契约使用 /build；保留 /builds 兼容现有 UI 与外部脚本。
+jenkinsApi.post('/jenkins/jobs/:id/build', triggerBuildHandler);
 
 jenkinsApi.get('/jenkins/builds/:id', (req, res) => {
   try {
@@ -247,14 +277,25 @@ jenkinsApi.get('/jenkins/builds/:id', (req, res) => {
   } catch (e) { fail(res, e); }
 });
 
+/** FR-8：构建产物（终态轮询时从 Jenkins 落库）。 */
+jenkinsApi.get('/jenkins/builds/:id/artifacts', (req, res) => {
+  try {
+    if (!getBuildById(req.params.id)) { res.status(404).json({ error: '构建不存在', message: '构建不存在', code: 'BUILD_NOT_FOUND' }); return; }
+    res.json({ artifacts: listBuildArtifacts(req.params.id) });
+  } catch (e) { fail(res, e); }
+});
+
 /** T06691：显式轮询一次（前端 5s 定时器调用；服务端不驻留轮询循环）。 */
 jenkinsApi.post('/jenkins/builds/:id/poll', async (req, res) => {
   try { res.json(await pollBuild(req.params.id)); } catch (e) { fail(res, e); }
 });
 
-/** T06694：日志尾 500 行 + 脱敏；返回脱敏计数供界面提示。 */
+/** T06694：日志尾 500 行 + 脱敏；支持 offset 增量读取。 */
 jenkinsApi.get('/jenkins/builds/:id/log', async (req, res) => {
-  try { res.json(await getBuildLog(req.params.id)); } catch (e) { fail(res, e); }
+  try {
+    const rawOffset = Number(req.query.offset);
+    res.json(await getBuildLog(req.params.id, Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : undefined));
+  } catch (e) { fail(res, e); }
 });
 
 /** T06696：中止；queue 取消排队，running 发 stop；已终态拒绝。 */

@@ -123,10 +123,12 @@ function extractSection(md, startRe, endRe) {
 }
 
 const prdRendered = renderMd(prdMd);
-const linkageMd = extractSection(prdMd, /^### 4\.13 /, /^## 5\. /);
+const linkageMd = extractSection(prdMd, /^### 4\.13 /, /^### 4\.14 /);
+const performanceMd = extractSection(prdMd, /^### 4\.14 /, /^## 5\. /);
 const acMd = extractSection(prdMd, /^## 8\. 验收标准/, /^## 9\. /);
 const constraintsMd = extractSection(prdMd, /^### 9\.5 /, /^## 10\. /);
 const linkageRendered = renderMd(linkageMd);
+const performanceRendered = renderMd(performanceMd);
 const acRendered = renderMd(acMd);
 const constraintsRendered = renderMd(constraintsMd);
 
@@ -137,12 +139,14 @@ const demoB64 = Buffer.from(demoHtml, 'utf8').toString('base64');
 
 const guardrails = `
 <div class="guard-grid">
-  <div class="guard"><b>① 单源口径，禁止前端自算</b><p>作用域解析只走 <code>TestScopeService.resolveScope()</code>；KPI 全部服务端计算（§4.5.3）；可见性单源 <code>history_at IS NULL AND archived=0</code>；去重键 <code>sha1(normalize(node_code)+'|'+granularity+'|'+target_project_id)</code>，不含 map_scope（§4.4.4）。</p></div>
+  <div class="guard"><b>① 单源口径，禁止前端自算</b><p>作用域解析只走 <code>TestScopeService.resolveScope()</code>；KPI 全部服务端计算（§4.5.3）；可见性单源 <code>history_at IS NULL AND archived=0</code>；去重键 <code>sha1(testType + normalize(node_code) + granularity + target_project_id + scenario_id + fingerprint)</code>，不含 map_scope（§4.4.4）。</p></div>
   <div class="guard"><b>② P0 / P1 / P2 边界不可越</b><p>P0 产品维度只读聚合预览，所有 <code>dimension=product</code> 写接口返回 <code>TEST_409_SCOPE_READONLY</code>（§6.5）；产品地图 rollup 发布、产品级草稿、变体抽屉 = P1；人工校正 = P2。DEMO 中产品发布按钮是 P1 超前演示，不是 P0 验收项。</p></div>
-  <div class="guard"><b>③ 事件发射点唯一、事务后发射</b><p><code>test:maps / drafts / runs / issues / archive</code> 只在 §4.13.2 指定收口发射，禁止事务内发；任务 done/归档/删除释放 dedupe 必须发 <code>test:drafts</code>；测试四页 + 顶栏 scope 下拉订阅 <code>test:archive</code> / <code>projects</code> 自动刷新。</p></div>
-  <div class="guard"><b>④ 深链契约与持久化分离</b><p>跨模块跳转统一带 <code>dimension/projectId/productKey</code> + 页面参数；非法/失效回落全部项目只读 + toast，不白屏；深链只覆盖本次会话，不写回 <code>mtask.activeScope.v1</code>，仅手动切换持久化（§4.11.1 / §4.13.3）。</p></div>
+  <div class="guard"><b>③ 事件发射点唯一、事务后发射</b><p><code>test:maps / drafts / runs / issues / archive / scenarios / reports</code> 只在 §4.13.2 指定收口发射，禁止事务内发；每个 <code>test:*</code> payload 必须带 <code>eventId / testType / scope / entity / occurredAt</code>；任务 done/归档/删除释放 dedupe 必须发 <code>test:drafts</code>；测试四页 + 顶栏 scope 下拉订阅 <code>test:archive</code> / <code>projects</code> 自动刷新。</p></div>
+  <div class="guard"><b>④ 深链契约与持久化分离</b><p>跨模块跳转统一带 <code>testType + dimension/projectId/productKey</code> + 页面参数；非法/失效回落全部项目只读 + toast，不白屏；实体类型不匹配不得展示另一类型详情；深链只覆盖本次会话，不写回 <code>mtask.activeScope.v1</code>，仅手动切换持久化（§4.11.1 / §4.13.3）。</p></div>
   <div class="guard"><b>⑤ 生命周期与 purge 级联</b><p>批次状态 active→snapshotted→archived→purged；purge 仅删测试表 + meta/dedupe + 移除「测试」tag，产品地图置 <code>stale + is_active=0</code> 隔离且任何读取不得返回；审计只追加 <code>test.batch.purge</code>；任务详情测试区块降级为「测试资产已删除」占位（§4.12 / §4.13 L-03）。</p></div>
   <div class="guard"><b>⑥ 会话与 run 终态解耦</b><p>AI 控制台终止会话不改 run 终态；租约到期由 <code>TestRunService</code> 回收；立即停止走测试侧 <code>abort</code>；监控页「会话失联」黄条（§4.13 L-08）。run 失败不改任务业务状态，health / quality_gate 独立（§4.8）。</p></div>
+  <div class="guard"><b>⑦ UI / 性能硬隔离</b><p><code>testType=ui|performance</code> 是实体、SQL 查询、唯一索引、缓存、搜索、事件、通知与深链的硬维度；看板可聚合但必须分类型展示分子/分母，性能回归不得计入 UI 通过率（§4.14.1 / AC-43）。</p></div>
+  <div class="guard"><b>⑧ 性能结论与任务状态分离</b><p>基线只取同场景、同环境、同指纹的最近通过且指标完整运行；默认 P95 +10%、错误率 +0.5pp、吞吐 -10%、资源 +15%。<code>regressed</code> 不等于 run failed，报告失败重试不得清空指标或改任务状态（§4.14.5~4.14.7）。</p></div>
 </div>
 <h3>DEMO ↔ PRD ↔ AC 对照表（开发逐项验收）</h3>
 <div class="table-wrap"><table><thead><tr><th>DEMO 交互</th><th>PRD 落点</th><th>验收</th><th>阶段</th></tr></thead><tbody>
@@ -156,7 +160,12 @@ const guardrails = `
 <tr><td>全部项目 / 全部产品只读 + TEST_409_SCOPE_READONLY</td><td>§4.11.4 / §6.5</td><td>AC-36</td><td>P0</td></tr>
 <tr><td>深链优先 / 非法回落 / 不写回持久化</td><td>§4.11.1 / §4.13.3</td><td>AC-29 / AC-30</td><td>P0</td></tr>
 <tr><td>非测试页签自动回项目维度</td><td>§4.11.5</td><td>AC-34</td><td>P0</td></tr>
-<tr><td>全局搜索排除沉淀项目实体</td><td>§4.13 L-09</td><td>AC-42④</td><td>P0</td></tr>
+<tr><td>全局搜索按类型 / 作用域 / 阶段过滤，键盘直达运行</td><td>§4.13 L-09 / §4.14.8</td><td>AC-42④ / AC-43 / AC-50</td><td>P0 / P1</td></tr>
+<tr><td>UI / 性能顶栏切换；地图、草稿、任务、运行按类型隔离</td><td>§4.14.1 / §6.5 / §6.7</td><td>AC-43</td><td>P0 底座</td></tr>
+<tr><td>服务 / API / 事务性能地图 + 场景配置与指标</td><td>§4.14.2~4.14.4</td><td>AC-44~AC-46</td><td>P1</td></tr>
+<tr><td>同场景 / 环境 / 指纹基线 + 可配置阈值</td><td>§4.14.5~4.14.6</td><td>AC-47</td><td>P2</td></tr>
+<tr><td>性能报告查看、失败重试、导出与重跑</td><td>§4.14.7</td><td>AC-48</td><td>P1 / P2</td></tr>
+<tr><td>收件箱类型徽标、任务测试区块与 purge 占位</td><td>§4.13 L-03 / L-10</td><td>AC-42② / AC-49 / AC-50</td><td>P0 / P1</td></tr>
 </tbody></table></div>
 <h3>实现期防御项（评审残留，随 P0 落实）</h3>
 <ul>
@@ -170,7 +179,7 @@ const shell = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>MTask 测试菜单模块 · PRD + DEMO 整合文档（T06393 · v1.2.2）</title>
+<title>MTask 测试菜单模块 · PRD + DEMO 整合文档（T06393 · v1.3）</title>
 <style>
 :root{--blue:#2563eb;--blue-soft:#eff6ff;--blue-line:#bfdbfe;--text:#0f172a;--text-2:#334155;--muted:#64748b;--border:#e2e8f0;--surface:#f8fafc;--green:#16a34a;--amber:#d97706;--ease:cubic-bezier(.22,.8,.36,1)}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -250,8 +259,8 @@ body{font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var
 <body>
 <div class="topbar">
   <div class="logo">M</div>
-  <div><h1>MTask「测试」菜单模块 · PRD + DEMO 整合文档</h1><div class="sub">T06393 · 2026-11-26 · 开发唯一对照基线：PRD 全文 + 可交互 DEMO + 联动契约，三者同文件、同版本，避免偏离</div></div>
-  <span class="badge">v1.2.2</span><span class="badge green">复审通过 · 冻结 P0</span>
+  <div><h1>MTask「测试」菜单模块 · PRD + DEMO 整合文档</h1><div class="sub">T06393 · 2026-11-27 · 开发唯一对照基线：PRD 全文 + 可交互 DEMO + UI / 性能联动契约，三者同文件、同版本，避免偏离</div></div>
+  <span class="badge">v1.3</span><span class="badge green">契约复审通过 · 按阶段实施</span>
   <div class="tabs">
     <button class="active" data-pane="prd">PRD 全文</button>
     <button data-pane="demo">交互 DEMO</button>
@@ -267,19 +276,21 @@ body{font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var
 </div>
 
 <div class="pane" id="pane-demo" style="position:relative">
-  <div class="demo-pane"><iframe id="demoFrame" title="测试菜单模块交互 DEMO v1.2.2"></iframe></div>
-  <div class="demo-note">内嵌 DEMO v1.2.2 · 数据为模拟 · 独立文件：<a href="测试菜单模块-DEMO.html" target="_blank">测试菜单模块-DEMO.html</a></div>
+  <div class="demo-pane"><iframe id="demoFrame" title="测试菜单模块交互 DEMO v1.3"></iframe></div>
+  <div class="demo-note">内嵌 DEMO v1.3 · 数据为模拟 · 独立文件：<a href="测试菜单模块-DEMO.html" target="_blank">测试菜单模块-DEMO.html</a></div>
 </div>
 
 <div class="pane" id="pane-link">
   <div class="link-doc">
-    <div class="link-intro"><b>开发防偏离六条硬约束</b> —— 以下每条都对应 PRD 章节与 AC，实现与评审逐项核对；DEMO 只作交互基线，功能验收以服务端 / MCP 联调为准。</div>
+    <div class="link-intro"><b>开发防偏离八条硬约束</b> —— 以下每条都对应 PRD 章节与 AC，实现与评审逐项核对；DEMO 只作交互基线，功能验收以服务端 / MCP 联调为准。</div>
     ${guardrails}
     <h2>§4.13 跨模块联动契约（PRD 原文）</h2>
     ${linkageRendered.html}
+    <h2>§4.14 性能测试域（PRD 原文）</h2>
+    ${performanceRendered.html}
     <h2>§9.5 关键实现约束（PRD 原文）</h2>
     ${constraintsRendered.html}
-    <h2>§8 验收标准（AC-01 ~ AC-42，PRD 原文）</h2>
+    <h2>§8 验收标准（AC-01 ~ AC-50，PRD 原文）</h2>
     ${acRendered.html}
   </div>
 </div>
@@ -336,4 +347,5 @@ body{font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var
 const outPath = path.join(DOCS, '测试菜单模块-PRD与DEMO-T06393.html');
 fs.writeFileSync(outPath, shell, 'utf8');
 console.log('written', outPath, (fs.statSync(outPath).size / 1024).toFixed(0) + 'KB');
-console.log('toc entries:', prdRendered.toc.length, '| linkage section chars:', linkageMd.length, '| ac chars:', acMd.length, '| constraints chars:', constraintsMd.length);
+console.log('toc entries:', prdRendered.toc.length, '| linkage chars:', linkageMd.length, '| performance chars:', performanceMd.length, '| ac chars:', acMd.length, '| constraints chars:', constraintsMd.length);
+console.log('embedded demo bytes:', Buffer.byteLength(demoHtml, 'utf8'), '| base64 round-trip:', Buffer.from(demoB64, 'base64').equals(Buffer.from(demoHtml, 'utf8')) ? 'OK' : 'FAILED');

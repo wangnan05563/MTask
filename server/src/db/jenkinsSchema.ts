@@ -63,12 +63,16 @@ CREATE TABLE IF NOT EXISTS jenkins_builds (
   build_number      INTEGER,
   status            TEXT NOT NULL DEFAULT 'queue',
   stage_source      TEXT NOT NULL DEFAULT 'wfapi',
+  idempotency_key   TEXT,
   params_json       TEXT NOT NULL DEFAULT '{}',
   stages_json       TEXT NOT NULL DEFAULT '[]',
   started_at        TEXT,
   finished_at       TEXT,
   duration_ms       INTEGER,
   log_text          TEXT NOT NULL DEFAULT '',
+  log_offset        INTEGER NOT NULL DEFAULT 0,
+  log_start_line    INTEGER NOT NULL DEFAULT 1,
+  log_redacted_count INTEGER NOT NULL DEFAULT 0,
   error_code        TEXT,
   error_message     TEXT,
   error_hint        TEXT,
@@ -79,6 +83,7 @@ CREATE TABLE IF NOT EXISTS jenkins_builds (
 );
 CREATE INDEX IF NOT EXISTS idx_jenkins_builds_job ON jenkins_builds(job_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jenkins_builds_status ON jenkins_builds(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_jenkins_builds_finished ON jenkins_builds(finished_at);
 
 CREATE TABLE IF NOT EXISTS jenkins_artifacts (
   id          TEXT PRIMARY KEY,
@@ -106,6 +111,22 @@ CREATE INDEX IF NOT EXISTS idx_jenkins_audit_created ON jenkins_audit(created_at
 export function ensureJenkinsSchema(): void {
   const db = getDb();
   db.exec(JENKINS_SCHEMA_SQL);
+  // SQLite 的 CREATE TABLE IF NOT EXISTS 不会给旧库补列；这里做一次幂等迁移。
+  const addColumnIfMissing = (table: string, column: string, ddl: string): void => {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: string }>;
+    if (!columns.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+    }
+  };
+  addColumnIfMissing('jenkins_builds', 'log_offset', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('jenkins_builds', 'log_start_line', 'INTEGER NOT NULL DEFAULT 1');
+  addColumnIfMissing('jenkins_builds', 'log_redacted_count', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('jenkins_builds', 'idempotency_key', 'TEXT');
+  // 旧库必须补列后再建唯一索引，否则 CREATE INDEX 会引用不存在的列。
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_jenkins_builds_idem ON jenkins_builds(job_id, idempotency_key) WHERE idempotency_key IS NOT NULL');
+  // FR-10：审计保留 90 天；本地单机无登录体系，actor 明确记为 local，启动时清一次过期流水。
+  const auditCutoff = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
+  db.prepare('DELETE FROM jenkins_audit WHERE created_at < ?').run(auditCutoff);
   db.prepare(`INSERT OR IGNORE INTO jenkins_settings (id, updated_at) VALUES ('default', ?)`)
     .run(new Date().toISOString());
 }

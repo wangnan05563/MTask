@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '../../db/connection.js';
 import { JenkinsApiError, JenkinsClient } from './client.js';
 import { assertJenkinsReady, recordJenkinsAudit } from '../jenkinsSettings.js';
-import { getJobRowById, JenkinsJobValidationError, jobDto, type JobRow } from './jobs.js';
+import { getJobRowById, JenkinsJobValidationError, type JobRow } from './jobs.js';
+import { SERVED_STAGES } from './templates/served.js';
 
 /**
  * T06690~T06696（十一期 PRD-Jenkins CI/CD 集成 §5.2 / FR-8~FR-10）：
@@ -13,7 +14,7 @@ import { getJobRowById, JenkinsJobValidationError, jobDto, type JobRow } from '.
  */
 
 export type BuildStatus = 'idle' | 'queue' | 'running' | 'success' | 'failure' | 'aborted' | 'unknown';
-export type StageSource = 'wfapi' | 'blueocean' | 'log';
+export type StageSource = 'wfapi' | 'blueocean' | 'log' | 'unknown';
 export type StageState = 'pending' | 'running' | 'success' | 'failure' | 'aborted' | 'skipped' | 'unknown';
 
 export interface BuildStage {
@@ -30,12 +31,16 @@ export interface BuildRow {
   build_number: number | null;
   status: BuildStatus;
   stage_source: StageSource;
+  idempotency_key: string | null;
   params_json: string;
   stages_json: string;
   started_at: string | null;
   finished_at: string | null;
   duration_ms: number | null;
   log_text: string;
+  log_offset: number;
+  log_start_line: number;
+  log_redacted_count: number;
   error_code: string | null;
   error_message: string | null;
   error_hint: string | null;
@@ -52,6 +57,7 @@ export interface BuildDto {
   buildNumber: number | null;
   status: BuildStatus;
   stageSource: StageSource;
+  idempotencyKey?: string | null;
   params: Record<string, unknown>;
   stages: BuildStage[];
   startedAt: string | null;
@@ -59,6 +65,10 @@ export interface BuildDto {
   durationMs: number | null;
   logTail: string;
   logLineCount: number;
+  logStartLine: number;
+  logOffset: number;
+  logRedactedCount: number;
+  logStale?: boolean;
   errorCode: string | null;
   errorMessage: string | null;
   errorHint: string | null;
@@ -66,6 +76,15 @@ export interface BuildDto {
   abortConfirmedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BuildArtifactDto {
+  id: string;
+  name: string;
+  path: string;
+  url: string;
+  sizeBytes: number;
+  kind: string;
 }
 
 export class JenkinsBuildError extends Error {
@@ -85,9 +104,6 @@ function parseJson<T>(text: string, fallback: T): T {
 }
 function intOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-function stringOrNull(value: unknown): string | null {
-  return typeof value === 'string' && value ? value : null;
 }
 
 const STAGE_STATUS: Record<string, StageState> = {
@@ -123,26 +139,34 @@ async function resolveStages(client: JenkinsClient, jobName: string, buildNumber
     const stages = mapStages(blue, 'blueocean');
     if (stages.length > 0) return { stages, source: 'blueocean' };
   } catch { /* 无 Blue Ocean，降级 */ }
-  const logTextFinal = logText ?? await client.getBuildLog(jobName, buildNumber)
-    .then((r) => r.text).catch(() => '');
-  const names = [...logTextFinal.matchAll(/\[Pipeline\] \{ \(([^)]+)\)/g)].map((m) => m[1]?.trim() ?? '').filter(Boolean);
-  return { stages: mapStages(names, 'log'), source: 'log' };
+  // 日志来源只使用调用方已缓存的文本；这里不再每次都拉完整 consoleText。
+  if (logText) {
+    const names = [...logText.matchAll(/\[Pipeline\] \{ \(([^)]+)\)/g)].map((m) => m[1]?.trim() ?? '').filter(Boolean);
+    if (names.length > 0) return { stages: mapStages(names, 'log'), source: 'log' };
+  }
+  return {
+    stages: SERVED_STAGES.map((s) => ({ name: s.title, status: 'unknown' as const })),
+    source: 'unknown',
+  };
 }
 
 /** T06694：日志脱敏（Token/密码/Authorization/Bearer 等）并只保留尾 500 行。 */
 export function sanitizeBuildLog(raw: string, keepLines = 500): { text: string; redacted: number } {
   let redacted = 0;
-  const patterns: Array<[RegExp, string]> = [
-    [/(Authorization\s*:\s*Basic\s+)[A-Za-z0-9+/=._-]+/gi, '$1***'],
-    [/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1***'],
-    [/((?:api[_-]?token|access[_-]?token|token|password|passwd|secret|client[_-]?secret|access[_-]?key)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1***'],
-    [/((?:^|\s)--(?:token|password|secret)[=\s]+)[^\s]+/gi, '$1***'],
+  const patterns: RegExp[] = [
+    /(Authorization\s*:\s*Basic\s+)[A-Za-z0-9+/=._-]+/gi,
+    /(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi,
+    /((?:api[_-]?token|access[_-]?token|token|password|passwd|secret|client[_-]?secret|access[_-]?key)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+    /("(?:api[_-]?token|access[_-]?token|token|password|passwd|secret|client[_-]?secret|access[_-]?key)"\s*:\s*)("[^"]*")/gi,
+    /((?:^|\s)--(?:token|password|secret)[=\s]+)[^\s]+/gi,
   ];
   let text = (raw ?? '').replace(/\r\n/g, '\n');
-  for (const [re, replacement] of patterns) {
+  for (const re of patterns) {
     text = text.replace(re, (...args: unknown[]) => {
       redacted += 1;
-      return String(args[0]).replace(/(=\s*|:\s*)(.*)$/s, (_m, sep: string) => `${sep}***`);
+      // 用匹配到的前缀（Authorization: Basic / Bearer / token= / --token 等）原样返回，
+      // 只替换值，避免 Bearer 与 CLI 形式因为缺少 `=`/`:` 而漏遮。
+      return `${String(args[1] ?? '')}***`;
     });
   }
   const lines = text.split('\n');
@@ -158,6 +182,7 @@ function rowToDto(row: BuildRow): BuildDto {
     buildNumber: row.build_number,
     status: row.status,
     stageSource: row.stage_source,
+    idempotencyKey: row.idempotency_key,
     params: parseJson(row.params_json, {}),
     stages: parseJson<BuildStage[]>(row.stages_json, []),
     startedAt: row.started_at,
@@ -165,6 +190,9 @@ function rowToDto(row: BuildRow): BuildDto {
     durationMs: row.duration_ms,
     logTail: row.log_text,
     logLineCount: row.log_text ? row.log_text.split('\n').length : 0,
+    logStartLine: row.log_start_line ?? 1,
+    logOffset: row.log_offset ?? 0,
+    logRedactedCount: row.log_redacted_count ?? 0,
     errorCode: row.error_code,
     errorMessage: row.error_message,
     errorHint: row.error_hint,
@@ -187,8 +215,47 @@ function updateBuild(id: string, patch: Partial<BuildRow>): void {
     .run(...entries.map(([, v]) => v), nowIso(), id);
 }
 
-function setJobStatus(jobId: string, status: BuildStatus, buildId?: string): void {
-  getDb().prepare(`UPDATE jenkins_jobs SET status = ?, last_build_id = COALESCE(?, last_build_id), updated_at = ? WHERE id = ?`)
+/** FR-8：终态构建的产物落库；大小暂缺省 0，UI 明确显示“未知”，不伪造数字。 */
+async function syncBuildArtifacts(client: JenkinsClient, buildId: string, jobName: string, buildNumber: number): Promise<void> {
+  let payload: { baseUrl: string; artifacts: Array<{ fileName: string; relativePath: string }> };
+  try {
+    payload = await client.getBuildArtifacts(jobName, buildNumber);
+  } catch {
+    return; // 产物是增强信息，Jenkins 老版本/代理拦截不应阻断状态轮询
+  }
+  if (payload.artifacts.length === 0) return;
+  const rawBase = payload.baseUrl || `${jobPathFallback(jobName)}/${buildNumber}/`;
+  const base = /^https?:\/\//i.test(rawBase) ? rawBase : `${client.conn.url}${rawBase}`;
+  const db = getDb();
+  db.prepare('DELETE FROM jenkins_artifacts WHERE build_id = ?').run(buildId);
+  const insert = db.prepare(`INSERT INTO jenkins_artifacts (id, build_id, name, path, url, size_bytes, kind, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'artifact', ?)`);
+  const createdAt = nowIso();
+  const rows = payload.artifacts.map((a) => {
+    const encodedPath = a.relativePath.split('/').filter(Boolean).map((s) => encodeURIComponent(s)).join('/');
+    const url = `${base.replace(/\/?$/, '/')}artifact/${encodedPath}`;
+    return { a, url };
+  });
+  const sizes = await Promise.all(rows.map(({ url }) => client.headArtifactSize(url)));
+  rows.forEach(({ a, url }, i) => {
+    insert.run(randomUUID(), buildId, a.fileName, a.relativePath, url, sizes[i] ?? 0, createdAt);
+  });
+}
+
+function jobPathFallback(jobName: string): string {
+  return `/job/${jobName.split('/').filter(Boolean).map((s) => encodeURIComponent(s)).join('/job/')}`;
+}
+
+/** FR-8：读取本地已落库的产物；无记录返回空数组，由 UI 区分“暂无”与“读取失败”。 */
+export function listBuildArtifacts(buildId: string): BuildArtifactDto[] {
+  const rows = getDb().prepare(`SELECT id, name, path, url, size_bytes, kind FROM jenkins_artifacts
+    WHERE build_id = ? ORDER BY created_at ASC, name ASC`).all(buildId) as Array<{
+    id: string; name: string; path: string; url: string; size_bytes: number; kind: string;
+  }>;
+  return rows.map((r) => ({ id: r.id, name: r.name, path: r.path, url: r.url, sizeBytes: r.size_bytes, kind: r.kind }));
+}
+
+function setJobStatus(jobId: string, status: BuildStatus, buildId?: string): void {  getDb().prepare(`UPDATE jenkins_jobs SET status = ?, last_build_id = COALESCE(?, last_build_id), updated_at = ? WHERE id = ?`)
     .run(status, buildId ?? null, nowIso(), jobId);
 }
 
@@ -199,13 +266,33 @@ function getJobRowOrThrow(jobId: string): JobRow {
 }
 
 /** T06691：触发构建。参数来自 Job 配置；每次构建独立 queue/build 记录。 */
-export async function triggerBuild(jobId: string, overrides: { gitBranch?: string; environment?: string } = {}): Promise<BuildDto> {
+export async function triggerBuild(
+  jobId: string,
+  overrides: { gitBranch?: string; environment?: string; idempotencyKey?: string } = {},
+): Promise<BuildDto> {
   const job = getJobRowOrThrow(jobId);
-  if (job.status === 'queue' || job.status === 'running') {
-    throw new JenkinsBuildError('BUILD_ALREADY_RUNNING', '该 Job 正在排队或构建中，请等待结束或先中止', '同一 Job 不并发触发，避免部署互相覆盖');
+  const idempotencyKey = String(overrides.idempotencyKey ?? '').trim().slice(0, 128) || null;
+  if (idempotencyKey) {
+    const existing = getDb().prepare(`SELECT * FROM jenkins_builds WHERE job_id = ? AND idempotency_key = ?`)
+      .get(jobId, idempotencyKey) as BuildRow | undefined;
+    if (existing) return rowToDto(existing);
+  }
+  // M16：Job 记录存在不等于仓库仍有效；无仓库/分支时禁止触发，避免部署空包或拉到错误分支。
+  if (!job.repo_url?.trim() || !job.branch?.trim()) {
+    throw new JenkinsBuildError('JOB_NO_REPOSITORY', '该 Job 未绑定有效仓库或分支，不能触发构建',
+      '请先在项目设置中配置工作空间/仓库，或编辑 Job 补齐仓库地址与分支');
   }
   const conn = assertJenkinsReady();
   const client = new JenkinsClient(conn);
+  const timestamp = nowIso();
+  // 先把 Job 条件更新为 queue，避免两个请求同时通过内存里的状态检查；
+  // 若 Jenkins 触发失败，再恢复原状态并留下可诊断的本地记录。
+  const claimed = getDb().prepare(`UPDATE jenkins_jobs SET status='queue', updated_at=?
+    WHERE id = ? AND status NOT IN ('queue', 'running')`).run(timestamp, jobId);
+  if (claimed.changes === 0) {
+    throw new JenkinsBuildError('BUILD_ALREADY_RUNNING', '该 Job 正在排队或构建中，请等待结束或先中止', '同一 Job 不并发触发，避免部署互相覆盖');
+  }
+  const previousStatus = job.status as BuildStatus;
   const stages = parseJson<Record<string, boolean>>(job.stages_json, {});
   const params: Record<string, string | boolean> = {
     GIT_BRANCH: overrides.gitBranch?.trim() || job.branch,
@@ -218,29 +305,69 @@ export async function triggerBuild(jobId: string, overrides: { gitBranch?: strin
       .replace(/^redis$/, 'REDIS').replace(/^zk$/, 'ZOOKEEPER').replace(/^serve$/, 'BEMP_SERVED')}`;
     params[skipKey] = !enabled;
   }
-  const { queueUrl } = await client.buildWithParameters(job.job_full_name, params);
-  const queueMatch = queueUrl?.match(/\/queue\/item\/(\d+)/);
-  const queueId = queueMatch?.[1] ?? null;
-  const timestamp = nowIso();
   const id = randomUUID();
-  getDb().prepare(`INSERT INTO jenkins_builds (id, job_id, queue_id, build_number, status, stage_source, params_json,
-    stages_json, started_at, finished_at, duration_ms, log_text, created_at, updated_at)
-    VALUES (?, ?, ?, NULL, 'queue', 'wfapi', ?, '[]', NULL, NULL, NULL, '', ?, ?)`).run(
-    id, jobId, queueId, JSON.stringify(params), timestamp, timestamp,
-  );
-  setJobStatus(jobId, 'queue', id);
-  recordJenkinsAudit('build.trigger', job.job_full_name, {
-    buildId: id, queueId, branch: params.GIT_BRANCH, environment: params.DEPLOY_ENVIRONMENT,
-    params: Object.keys(params),
-  });
-  return rowToDto(readBuild(id) as BuildRow);
+  try {
+    getDb().prepare(`INSERT INTO jenkins_builds (id, job_id, queue_id, build_number, status, stage_source, idempotency_key, params_json,
+      stages_json, started_at, finished_at, duration_ms, log_text, created_at, updated_at)
+      VALUES (?, ?, NULL, NULL, 'queue', 'unknown', ?, ?, '[]', NULL, NULL, NULL, '', ?, ?)`).run(
+      id, jobId, idempotencyKey, JSON.stringify(params), timestamp, timestamp,
+    );
+  } catch (e) {
+    // 同一幂等键的并发请求：唯一索引兜底，返回已存在记录而不是 500。
+    if (idempotencyKey) {
+      const existing = getDb().prepare(`SELECT * FROM jenkins_builds WHERE job_id = ? AND idempotency_key = ?`)
+        .get(jobId, idempotencyKey) as BuildRow | undefined;
+      if (existing) {
+        setJobStatus(jobId, existing.status, existing.id);
+        return rowToDto(existing);
+      }
+    }
+    setJobStatus(jobId, job.status as BuildStatus);
+    throw e;
+  }
+  try {
+    const { queueUrl } = await client.buildWithParameters(job.job_full_name, params);
+    const queueMatch = queueUrl?.match(/\/queue\/item\/(\d+)/);
+    const queueId = queueMatch?.[1] ?? null;
+    if (!queueId) {
+      updateBuild(id, {
+        status: 'unknown', finished_at: nowIso(),
+        error_code: 'JENKINS_QUEUE_UNKNOWN', error_message: 'Jenkins 未返回可解析的队列编号',
+        error_hint: '请确认反向代理未剥离 Location 响应头；可到 Jenkins 队列页手工确认本次构建',
+      });
+      setJobStatus(jobId, previousStatus);
+      throw new JenkinsBuildError(
+        'JENKINS_QUEUE_UNKNOWN',
+        'Jenkins 已接受请求但未返回可解析的队列编号',
+        '请确认反向代理未剥离 Location 响应头，或到 Jenkins 队列页确认构建是否已排队',
+      );
+    }
+    updateBuild(id, { queue_id: queueId, status: 'queue' });
+    setJobStatus(jobId, 'queue', id);
+    recordJenkinsAudit('build.trigger', job.job_full_name, {
+      buildId: id, queueId, branch: params.GIT_BRANCH, environment: params.DEPLOY_ENVIRONMENT,
+      params: Object.keys(params),
+    });
+    return rowToDto(readBuild(id) as BuildRow);
+  } catch (e) {
+    if (e instanceof JenkinsBuildError) throw e;
+    const code = e instanceof JenkinsApiError ? e.code : 'JENKINS_TRIGGER_FAILED';
+    const message = e instanceof Error ? e.message : String(e);
+    const hint = e instanceof JenkinsApiError ? e.hint : '请检查 Jenkins 连接与 Job 配置';
+    updateBuild(id, {
+      status: 'unknown', finished_at: nowIso(), error_code: code,
+      error_message: message, error_hint: hint,
+    });
+    setJobStatus(jobId, previousStatus);
+    throw e;
+  }
 }
 
 /** T06691/T06692：轮询一次（幂等；队列→构建号→终态）。 */
 export async function pollBuild(buildId: string): Promise<BuildDto> {
   const row = readBuild(buildId);
   if (!row) throw new JenkinsBuildError('BUILD_NOT_FOUND', '构建记录不存在');
-  if (['success', 'failure', 'aborted', 'unknown'].includes(row.status) && row.log_text) return rowToDto(row);
+  if (['success', 'failure', 'aborted', 'unknown'].includes(row.status)) return rowToDto(row);
   const job = getJobRowById(row.job_id);
   if (!job) throw new JenkinsBuildError('JOB_NOT_FOUND', '关联 Job 不存在');
   const conn = assertJenkinsReady();
@@ -253,10 +380,12 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
     try {
       const q = await client.getQueueItem(queueId);
       if (q.cancelled) {
+        const timestamp = nowIso();
         status = 'aborted';
         updateBuild(row.id, {
-          status, finished_at: nowIso(), error_code: 'JENKINS_QUEUE_CANCELLED',
+          status, finished_at: timestamp, error_code: 'JENKINS_QUEUE_CANCELLED',
           error_message: '排队项已被取消', error_hint: '重新触发构建即可',
+          abort_confirmed_at: row.abort_requested_at ? timestamp : row.abort_confirmed_at,
         });
         setJobStatus(job.id, status, row.id);
         return rowToDto(readBuild(row.id) as BuildRow);
@@ -269,7 +398,7 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
         return rowToDto(row);
       }
     } catch (e) {
-      if (e instanceof JenkinsApiError && e.code === 'JENKINS_HTTP' && e.status === 404) {
+      if (e instanceof JenkinsApiError && e.status === 404) {
         // 队列项 404：可能已丢失，标记 unknown 让用户重试，不无限转圈
         updateBuild(row.id, { status: 'unknown', finished_at: nowIso(), error_code: 'JENKINS_QUEUE_LOST', error_message: 'Jenkins 队列项不存在', error_hint: '请重新触发构建' });
         setJobStatus(job.id, 'unknown', row.id);
@@ -280,52 +409,92 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
   }
 
   if (buildNumber) {
-    const raw = await client.getBuild(job.job_full_name, buildNumber);
+    let raw: Record<string, unknown>;
+    try {
+      raw = await client.getBuild(job.job_full_name, buildNumber);
+    } catch (e) {
+      if (e instanceof JenkinsApiError && e.status === 404) {
+        updateBuild(row.id, {
+          status: 'unknown', finished_at: nowIso(), error_code: 'JENKINS_BUILD_LOST',
+          error_message: 'Jenkins 构建记录不存在', error_hint: '可能已被清理，请重新触发构建',
+        });
+        setJobStatus(job.id, 'unknown', row.id);
+        return rowToDto(readBuild(row.id) as BuildRow);
+      }
+      throw e;
+    }
     const building = raw.building === true;
     const result = String(raw.result ?? '').toUpperCase();
     const mapped: BuildStatus = building || !result ? 'running'
       : result === 'SUCCESS' ? 'success' : result === 'ABORTED' ? 'aborted'
         : (result === 'FAILURE' || result === 'UNSTABLE') ? 'failure' : 'unknown';
     const startedAt = typeof raw.timestamp === 'number' ? new Date(raw.timestamp).toISOString() : row.started_at;
+    const finishedAt = typeof raw.timestamp === 'number' && typeof raw.duration === 'number'
+      ? new Date(raw.timestamp + raw.duration).toISOString()
+      : (row.finished_at ?? nowIso());
     let stages = parseJson<BuildStage[]>(row.stages_json, []);
     let stageSource = row.stage_source;
     if (mapped === 'running' || stages.length === 0) {
-      const resolved = await resolveStages(client, job.job_full_name, buildNumber);
+      const resolved = await resolveStages(client, job.job_full_name, buildNumber, row.log_text || undefined);
       stages = resolved.stages;
       stageSource = resolved.source;
     }
     updateBuild(row.id, {
       build_number: buildNumber, status: mapped,
       started_at: startedAt, duration_ms: intOrNull(raw.duration),
-      finished_at: mapped === 'running' ? null : nowIso(),
+      finished_at: mapped === 'running' ? null : (row.finished_at ?? finishedAt),
       stages_json: JSON.stringify(stages), stage_source: stageSource,
+      abort_confirmed_at: mapped !== 'running' && row.abort_requested_at && !row.abort_confirmed_at
+        ? nowIso() : row.abort_confirmed_at,
     });
+    if (mapped !== 'running') await syncBuildArtifacts(client, row.id, job.job_full_name, buildNumber);
     setJobStatus(job.id, mapped, row.id);
     return rowToDto(readBuild(row.id) as BuildRow);
   }
   return rowToDto(row);
 }
 
-/** T06693/T06694：详情历史从本地读；日志按需拉取并脱敏、截断尾 500 行。 */
-export async function getBuildLog(buildId: string): Promise<BuildDto & { redactedCount: number }> {
+/** T06693/T06694：详情历史从本地读；日志按需增量拉取、脱敏、截断尾 500 行。 */
+export async function getBuildLog(buildId: string, requestedOffset?: number): Promise<BuildDto & { redactedCount: number }> {
   const row = readBuild(buildId);
   if (!row) throw new JenkinsBuildError('BUILD_NOT_FOUND', '构建记录不存在');
+  const job = getJobRowById(row.job_id);
+  if (!row.build_number || !job) {
+    return { ...rowToDto(row), redactedCount: row.log_redacted_count ?? 0 };
+  }
   let redacted = 0;
-  if (row.build_number) {
-    const job = getJobRowById(row.job_id);
-    if (job) {
-      const conn = assertJenkinsReady();
-      const client = new JenkinsClient(conn);
-      try {
-        const raw = (await client.getBuildLog(job.job_full_name, row.build_number)).text;
-        const clean = sanitizeBuildLog(raw, 500);
-        redacted = clean.redacted;
-        updateBuild(row.id, { log_text: clean.text });
-      } catch (e) {
-        if (row.log_text) return { ...rowToDto(row), redactedCount: 0 };
-        throw e;
-      }
+  try {
+    // 健康门禁放在 try 内：Jenkins 故障时仍有本地缓存可看（FR-8）。
+    const conn = assertJenkinsReady();
+    const client = new JenkinsClient(conn);
+    const start = Math.max(0, Math.floor(requestedOffset ?? row.log_offset ?? 0));
+    const raw = await client.getBuildLog(job.job_full_name, row.build_number, start);
+    // progressiveText 返回的是增量；旧版回退 consoleText 时 nextStart=null，按全量处理，避免重复拼接。
+    const append = start > 0 && raw.nextStart !== null && Boolean(row.log_text);
+    const combined = append ? `${row.log_text}${raw.text}` : raw.text;
+    const clean = sanitizeBuildLog(combined, 500);
+    const combinedLines = combined.split('\n').length;
+    const droppedLines = Math.max(0, combinedLines - 500);
+    const startLine = append
+      ? (row.log_start_line ?? 1) + droppedLines
+      : Math.max(1, combinedLines - 500 + 1);
+    const nextOffset = raw.nextStart ?? (start === 0 ? Buffer.byteLength(raw.text, 'utf8') : 0);
+    redacted = clean.redacted;
+    updateBuild(row.id, {
+      log_text: clean.text,
+      log_offset: nextOffset,
+      log_start_line: startLine,
+      log_redacted_count: clean.redacted,
+    });
+  } catch (e) {
+    if (row.log_text) {
+      return {
+        ...rowToDto(row),
+        redactedCount: row.log_redacted_count ?? 0,
+        logStale: true,
+      };
     }
+    throw e;
   }
   return { ...rowToDto(readBuild(row.id) as BuildRow), redactedCount: redacted };
 }
@@ -337,23 +506,55 @@ export async function abortBuild(buildId: string): Promise<BuildDto> {
   if (['success', 'failure', 'aborted', 'unknown'].includes(row.status)) {
     throw new JenkinsBuildError('BUILD_NOT_ACTIVE', '构建已结束，不能中止', '刷新详情查看最终状态');
   }
+  if (row.abort_requested_at) return rowToDto(row);
   const job = getJobRowById(row.job_id);
   if (!job) throw new JenkinsBuildError('JOB_NOT_FOUND', '关联 Job 不存在');
   const conn = assertJenkinsReady();
   const client = new JenkinsClient(conn);
   const timestamp = nowIso();
   if (row.status === 'queue') {
-    if (row.queue_id) await client.cancelQueue(row.queue_id);
-    updateBuild(row.id, { status: 'aborted', finished_at: timestamp, abort_requested_at: timestamp, abort_confirmed_at: timestamp });
+    if (!row.queue_id) {
+      throw new JenkinsBuildError('BUILD_NOT_STARTED', '排队编号缺失，无法向 Jenkins 发送取消请求', '请刷新详情或到 Jenkins 队列页手工取消');
+    }
+    try {
+      await client.cancelQueue(row.queue_id);
+    } catch (e) {
+      // 404 常见于队列项刚好已启动；保留 abort_requested，让下一轮 poll 接管。
+      if (!(e instanceof JenkinsApiError && e.status === 404)) throw e;
+      updateBuild(row.id, { abort_requested_at: timestamp });
+      return rowToDto(readBuild(row.id) as BuildRow);
+    }
+    updateBuild(row.id, {
+      status: 'aborted', finished_at: timestamp,
+      abort_requested_at: timestamp, abort_confirmed_at: timestamp,
+    });
     setJobStatus(job.id, 'aborted', row.id);
     recordJenkinsAudit('build.abort', job.job_full_name, { buildId, queueId: row.queue_id, phase: 'queue', result: 'aborted' });
     return rowToDto(readBuild(row.id) as BuildRow);
   }
   if (!row.build_number) throw new JenkinsBuildError('BUILD_NOT_STARTED', '构建尚未分配构建号，无法中止');
-  await client.stopBuild(job.job_full_name, row.build_number);
-  updateBuild(row.id, { abort_requested_at: row.abort_requested_at ?? timestamp, abort_confirmed_at: timestamp });
+  try {
+    await client.stopBuild(job.job_full_name, row.build_number);
+  } catch (e) {
+    // 构建刚好结束/被清理时，404 不应把本地记录误标成已确认中止；交给 poll 决定终态。
+    if (!(e instanceof JenkinsApiError && e.status === 404)) throw e;
+    updateBuild(row.id, { abort_requested_at: timestamp });
+    return rowToDto(readBuild(row.id) as BuildRow);
+  }
+  updateBuild(row.id, { abort_requested_at: timestamp });
   recordJenkinsAudit('build.abort', job.job_full_name, { buildId, buildNumber: row.build_number, phase: 'running', result: 'requested' });
   return rowToDto(readBuild(row.id) as BuildRow);
+}
+
+/** T06690：每个 Job 的最新构建（列表页不依赖全局 200 条窗口）。 */
+export function listLatestBuilds(): Record<string, BuildDto> {
+  const rows = getDb().prepare(`SELECT b.* FROM jenkins_builds b
+    WHERE NOT EXISTS (
+      SELECT 1 FROM jenkins_builds b2
+      WHERE b2.job_id = b.job_id
+        AND (b2.created_at > b.created_at OR (b2.created_at = b.created_at AND b2.id > b.id))
+    )`).all() as BuildRow[];
+  return Object.fromEntries(rows.map((row) => [row.job_id, rowToDto(row)]));
 }
 
 /** T06690：列表 + KPI（KPI 按当前 job 过滤，不按状态过滤）。 */
@@ -366,16 +567,15 @@ export function listBuilds(filter: { jobId?: string; status?: string; q?: string
   if (filter.status && ['queue', 'running', 'success', 'failure', 'aborted', 'unknown'].includes(filter.status)) {
     clauses.push('b.status = ?'); params.push(filter.status);
   }
+  if (filter.q?.trim()) {
+    const q = `%${filter.q.trim().toLowerCase()}%`;
+    clauses.push(`(CAST(b.build_number AS TEXT) LIKE ? OR LOWER(b.status) LIKE ? OR LOWER(COALESCE(b.error_message, '')) LIKE ?)`);
+    params.push(q, q, q);
+  }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = getDb().prepare(`SELECT b.* FROM jenkins_builds b ${where} ORDER BY b.created_at DESC LIMIT ?`)
     .all(...params, Math.min(Math.max(filter.limit ?? 100, 1), 500)) as BuildRow[];
-  let filtered = rows;
-  if (filter.q?.trim()) {
-    const q = filter.q.trim().toLowerCase();
-    filtered = rows.filter((r) => (
-      String(r.build_number ?? '').includes(q) || r.status.includes(q) || r.error_message?.toLowerCase().includes(q)
-    ));
-  }
+  const filtered = rows;
   const kpi = { total: 0, queue: 0, running: 0, success: 0, failure: 0, aborted: 0, todaySuccess: 0, todayFailure: 0, avgDurationMs: 0 };
   const countRows = getDb().prepare(`SELECT status, COUNT(*) AS n FROM jenkins_builds ${filter.jobId ? 'WHERE job_id = ?' : ''} GROUP BY status`)
     .all(...(filter.jobId ? [filter.jobId] : [])) as Array<{ status: string; n: number }>;
@@ -422,13 +622,4 @@ export function listBuildAudit(filter: { event?: string; target?: string; since?
   }));
 }
 
-/** T06697：Job 配置编辑后的重渲染（复用 createOrUpdateJob 的冲突与审计；这里只做保护校验）。 */
-export function jobToEditDefaults(jobId: string): Record<string, unknown> | null {
-  const job = getJobRowOrThrow(jobId);
-  return {
-    ...jobDto(job),
-    script: String(job.config_xml).match(/<!\[CDATA\[([\s\S]*?)\]\]>/)?.[1] ?? '',
-  };
-}
-
-export { stringOrNull };
+/** T06697：Job 配置编辑后的重渲染已由 `routes/jenkins.ts` 直接读取详情完成，死代码已清理。 */
