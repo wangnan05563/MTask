@@ -14,7 +14,7 @@
  * 与 `KickoffPptPanel` 同构的三点：streamEvents 调用范式、AbortController 登记进 store、
  * 编辑态落 sessionStorage（切页/刷新回来不丢正在进行的大纲）。确认一律走 `askConfirm`。
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { api, type Project } from '../api/client';
 import { useActiveProject, useWorkspaceProjectIds } from '../ui/activeProject';
 import { streamEvents, GATE_BUSY_MSG } from '../api/sse';
@@ -638,13 +638,14 @@ export function SummaryPptPanel({ projectIds: topIds, projects, toolId, onClose,
   const [style, setStyle] = useSessionState<StyleKey>('report.summaryPpt.style', 'standard');
   // T06770：顶栏工作区一切换，本卡片的「另选项目」覆盖即失效并回到跟随当前工作区，
   // 避免覆盖开关仍停留在旧项目、与顶栏显示不一致。
+  // 用会话级「上次同步工作区」而不是 ref：同一工作区内关闭/重开面板要保留用户已做的覆盖选择。
   const [globalProject] = useActiveProject();
-  const syncedWorkspace = useRef<string | null>(null);
+  const [syncedWorkspace, setSyncedWorkspace] = useSessionState<string | null>('report.summaryPpt.workspace', null);
   useLayoutEffect(() => {
-    if (syncedWorkspace.current === globalProject) return;
-    syncedWorkspace.current = globalProject;
+    if (syncedWorkspace === globalProject) return;
+    setSyncedWorkspace(globalProject);
     setOverrideOn(false);
-  }, [globalProject, setOverrideOn]);
+  }, [globalProject, syncedWorkspace, setSyncedWorkspace, setOverrideOn]);
 
   const [pre, setPre] = useState<PreflightResult | null>(null);
   /** 当前 pre 对应的周期/范围签名：异步返回时若用户已改档，这份 pre 不能拿来发起调用 */

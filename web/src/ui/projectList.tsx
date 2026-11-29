@@ -151,6 +151,11 @@ export interface ProjectListView {
   retry: () => void;
 }
 
+export function useProjectListPhase(): ProjectListPhase {
+  // T06770 M4：只订阅就绪/加载/失败相位，不触发取数；供卡片判断「空数组是加载中还是确实没有项目」。
+  return useSyncExternalStore(subscribe, () => snap.phase, () => snap.phase);
+}
+
 export function useProjectList(opts: { readonly excludeInbox?: boolean } = {}): ProjectListView {
   const { excludeInbox = false } = opts;
   const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

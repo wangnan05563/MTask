@@ -7,8 +7,9 @@
  *
  * 顶层顶栏切换器与任务、计划、通用需求、队列等页面共用同一份值。
  */
-import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useLayoutEffect, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { useSessionState } from './session';
+import { useProjectListPhase } from './projectList';
 
 export const ACTIVE_PROJECT_KEY = 'tasks.activeProject';
 /** 任务页沿用的全部项目哨兵；全局 store 对外仍用空串表示全部，入页时再映射。 */
@@ -96,10 +97,39 @@ export function useActiveProject(): readonly [string, (projectId: string) => voi
 }
 
 /** T06770：把顶栏工作区解析成卡片可用的单项目值——空串保持空；项目列表已加载但目标不存在时也按空处理。 */
-export function resolveWorkspaceProject(globalProject: string, projects?: readonly { id: string }[]): string {
+export function resolveWorkspaceProject(
+  globalProject: string,
+  projects?: readonly { id: string }[],
+  projectsReady?: boolean,
+): string {
   if (!globalProject) return '';
-  if (projects && projects.length > 0 && !projects.some((p) => p.id === globalProject)) return '';
+  // M4：projectsReady 用来区分「列表仍在加载」与「列表确实为空」；未显式传入时沿用旧的“有数据即校验”口径。
+  const ready = projectsReady ?? Boolean(projects && projects.length > 0);
+  if (ready && projects && !projects.some((p) => p.id === globalProject)) return '';
   return globalProject;
+}
+
+/** 判断卡片里的项目 id 是否仍有效；列表未加载完（空数组）时先不判死，避免首帧误清空。 */
+export function isWorkspaceProjectValid(
+  projectId: string,
+  projects?: readonly { id: string }[],
+  projectsReady?: boolean,
+): boolean {
+  if (!projectId) return true;
+  const ready = projectsReady ?? Boolean(projects && projects.length > 0);
+  if (!ready) return true;
+  return projects ? projects.some((p) => p.id === projectId) : true;
+}
+
+/** 多选范围的逐项有效性校验。 */
+export function areWorkspaceProjectsValid(
+  ids: readonly string[],
+  projects?: readonly { id: string }[],
+  projectsReady?: boolean,
+): boolean {
+  const ready = projectsReady ?? Boolean(projects && projects.length > 0);
+  if (!ready) return true;
+  return ids.every((id) => isWorkspaceProjectValid(id, projects, ready));
 }
 
 /**
@@ -110,21 +140,30 @@ export function resolveWorkspaceProject(globalProject: string, projects?: readon
  * 首个可见帧就是当前工作区。
  *
  * 卡片内 onChange 仍只写回本卡片的会话键，不反向改顶栏——顶栏是用户显式选择的全局上下文。
+ * 另把「上次同步的工作区」写入会话键：卡片内手动选择在同一个工作区周期内要保留，
+ * 只有顶栏真正切换时才重新跟随；否则关闭/重挂面板会把用户选择误清掉。
  */
 export function useWorkspaceProject(
   key: string,
   projects?: readonly { id: string }[],
+  preferredProjectId?: string,
 ): readonly [string, Dispatch<SetStateAction<string>>] {
-  const [value, setValue] = useSessionState<string>(key, '');
+  const [value, setValue] = useSessionState<string>(key, preferredProjectId ?? '');
+  const [syncedWorkspace, setSyncedWorkspace] = useSessionState<string | null>(`${key}.workspace`, null);
   const [globalProject] = useActiveProject();
-  const target = resolveWorkspaceProject(globalProject, projects);
-  const synced = useRef<string | null>(null);
+  // M4：phase=ready 才把空列表当成“确实没有项目”；加载中/失败仍先保留旧值，避免首帧闪空。
+  const projectsReady = useProjectListPhase() === 'ready';
+  const target = resolveWorkspaceProject(globalProject, projects, projectsReady);
+  const preferred = resolveWorkspaceProject(preferredProjectId ?? '', projects, projectsReady);
 
   useLayoutEffect(() => {
-    if (synced.current === target) return;
-    synced.current = target;
-    setValue((prev) => (prev === target ? prev : target));
-  }, [target, setValue]);
+    // 同一工作区且当前值仍有效：保留用户/显式传入的卡片选择，不再被全局值覆盖
+    if (syncedWorkspace === globalProject && isWorkspaceProjectValid(value, projects, projectsReady)) return;
+    // 首次挂载若有显式目标（如「已上传 PRD 文档」带入的项目），优先用它；顶栏切换仍跟工作区
+    const next = syncedWorkspace === null && preferred ? preferred : target;
+    setSyncedWorkspace(globalProject);
+    setValue((prev) => (prev === next ? prev : next));
+  }, [globalProject, preferred, projects, projectsReady, syncedWorkspace, target, value, setSyncedWorkspace, setValue]);
 
   return [value, setValue] as const;
 }
@@ -138,18 +177,20 @@ export function useWorkspaceProjectIds(
   projects?: readonly { id: string }[],
 ): readonly [string[], Dispatch<SetStateAction<string[]>>] {
   const [value, setValue] = useSessionState<string[]>(key, []);
+  const [syncedWorkspace, setSyncedWorkspace] = useSessionState<string | null>(`${key}.workspace`, null);
   const [globalProject] = useActiveProject();
-  const target = resolveWorkspaceProject(globalProject, projects);
-  const synced = useRef<string | null>(null);
+  const projectsReady = useProjectListPhase() === 'ready';
+  const target = resolveWorkspaceProject(globalProject, projects, projectsReady);
 
   useLayoutEffect(() => {
-    if (synced.current === target) return;
-    synced.current = target;
+    // 同一工作区且旧值仍全部有效时，保留卡片内手动多选；只有顶栏真正切换才恢复到工作区
+    if (syncedWorkspace === globalProject && areWorkspaceProjectsValid(value, projects, projectsReady)) return;
+    setSyncedWorkspace(globalProject);
     setValue((prev) => {
       const next = target ? [target] : [];
       return prev.length === next.length && prev.every((id, i) => id === next[i]) ? prev : next;
     });
-  }, [target, setValue]);
+  }, [globalProject, projects, projectsReady, syncedWorkspace, target, value, setSyncedWorkspace, setValue]);
 
   return [value, setValue] as const;
 }

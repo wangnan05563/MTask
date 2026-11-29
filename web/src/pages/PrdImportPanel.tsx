@@ -745,8 +745,10 @@ const FAIL_REASON_LABEL: Record<PrdFailedChunk['reason'], string> = {
  * 预览确认（需求清单 + 计划草稿，可编辑/勾选）→ 导入（需求进矩阵、计划进甘特、可选同步待办）。
  * 与「AI 项目计划导入」共用控制台日志通道（tab 标题随导入类型切换）。
  */
-export function PrdImportPanel({ toolId, onClose, onSaved }: {
+export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
   readonly toolId: string;
+  /** T06770/T00908：从「已上传 PRD 文档」带入的卡片目标项目；首帧优先于全局工作区，保证文档与导入目标一致 */
+  readonly initialProjectId?: string;
   readonly onClose?: () => void;
   readonly onSaved?: (n: { requirements: number; plans: number; tasks: number }) => void;
 }) {
@@ -754,7 +756,7 @@ export function PrdImportPanel({ toolId, onClose, onSaved }: {
   // T02201：项目列表走统一容错层（加载中/失败可见 + 重试，失败不写缓存）
   const projectList = useProjectList();
   const { projects } = projectList;
-  const [projectId, setProjectId] = useWorkspaceProject('prd-import.project', projects);
+  const [projectId, setProjectId] = useWorkspaceProject('prd-import.project', projects, initialProjectId);
   const [createTasks, setCreateTasks] = useSessionState<boolean>('prd-import.createTasks', true);
   // T02076：同名计划处置开关——缺省新建让号，显式选 'reuse' 走幂等补写（不改原行 status/progress）
   const [onDuplicatePlan, setOnDuplicatePlan] = useSessionState<'rename' | 'reuse'>('prd-import.onDuplicatePlan', 'rename');

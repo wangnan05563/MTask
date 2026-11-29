@@ -363,11 +363,12 @@ function legacyProjectScope(): string[] {
 }
 
 /** 三块 AI 工作面板的条件渲染（S3776：条件块下沉为独立组件） */
-function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange, projects, scopeNote, showKickoffPpt, closeKickoffPpt, showSummaryPpt, closeSummaryPpt, showReviewLecture, closeReviewLecture, showGitExtract, closeGitExtract, gitScope, onGitScopeChange, onGitEnvDown, showSonarScan, closeSonarScan, onSonarEnvDown, showJmeterPerf, closeJmeterPerf, onJmeterEnvDown, showJenkinsPipeline, closeJenkinsPipeline, onFlash, openCard, showPrdGen, closePrdGen, prdGenSaved, showTcGen, closeTcGen, tcImported, showPrdImport, closePrdImport, prdImportSaved, showAiImport, closeAiImport, aiImportSaved, prdImportKey }: {
+function ReportWorkPanels({ aiToolId, cardProjectId, cardProjectIds, onProjectIdsChange, projects, scopeNote, showKickoffPpt, closeKickoffPpt, showSummaryPpt, closeSummaryPpt, showReviewLecture, closeReviewLecture, showGitExtract, closeGitExtract, gitScope, onGitScopeChange, onGitEnvDown, showSonarScan, closeSonarScan, onSonarEnvDown, showJmeterPerf, closeJmeterPerf, onJmeterEnvDown, showJenkinsPipeline, closeJenkinsPipeline, onFlash, openCard, showPrdGen, closePrdGen, prdGenSaved, showTcGen, closeTcGen, tcImported, showPrdImport, closePrdImport, prdImportSaved, showAiImport, closeAiImport, aiImportSaved, prdImportKey }: {
   readonly aiToolId: string;
-  readonly projectId: string;
+  /** T06770：能力卡片单项目范围（取卡片多选的首项）；与顶部报表范围 report.projects 分离。 */
+  readonly cardProjectId: string;
   /** T06770：能力卡片范围默认跟随顶栏当前工作区（空=全部项目）；顶栏切换后同步刷新。 */
-  readonly projectIds: string[];
+  readonly cardProjectIds: string[];
   /** T06770：讲稿卡内改范围只写回能力卡片范围，不再覆盖顶部报表范围，避免把报表聚合范围意外收窄。 */
   readonly onProjectIdsChange: (ids: string[]) => void;
   readonly projects: Project[];
@@ -405,15 +406,15 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
     <>
       {/* T02108（PRD §5.2）：项目启动会 PPT 面板（第 7 张卡）——逐页装配日志走右侧控制台，停止/重置已接进控制台链 */}
       {showKickoffPpt && (
-        <KickoffPptPanel projectId={projectId} toolId={aiToolId} onClose={closeKickoffPpt} openCard={openCard} scopeNote={scopeNote} />
+        <KickoffPptPanel projectId={cardProjectId} toolId={aiToolId} onClose={closeKickoffPpt} openCard={openCard} scopeNote={scopeNote} />
       )}
       {/* T02857（PRD-阶段性项目总结汇报PPT §3.1 FR-1.3）：第 8 张卡——默认跟随顶栏当前工作区（A-6 例外仅限本卡片） */}
       {showSummaryPpt && (
-        <SummaryPptPanel projectIds={projectIds} projects={projects} toolId={aiToolId} onClose={closeSummaryPpt} openCard={openCard} />
+        <SummaryPptPanel projectIds={cardProjectIds} projects={projects} toolId={aiToolId} onClose={closeSummaryPpt} openCard={openCard} />
       )}
       {/* T02872（PRD §6.1）：第 9 张卡——三区布局自带左 diff / 右讲稿，阶段日志同时进右侧控制台 */}
       {showReviewLecture && (
-        <CodeReviewLecturePanel projectIds={projectIds} onProjectIdsChange={onProjectIdsChange} projects={projects} toolId={aiToolId} onClose={closeReviewLecture} />
+        <CodeReviewLecturePanel projectIds={cardProjectIds} onProjectIdsChange={onProjectIdsChange} projects={projects} toolId={aiToolId} onClose={closeReviewLecture} />
       )}
       {/* T03366（八期 §3.3.1）：第 10 张卡——范围/方式/执行三段式；不消耗 AI 额度，日志不进右侧控制台（面板内自带阶段进度） */}
       {showGitExtract && (
@@ -430,7 +431,7 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
       )}
       {/* T06685~T06689（十一期 §5.1 / FR-4~6）：第 13 张卡——Jenkins 流程编排五步向导；模板固定，不消耗 AI 额度 */}
       {showJenkinsPipeline && (
-        <JenkinsPipelinePanel projects={projects} initialProjectId={projectId} onClose={closeJenkinsPipeline} onFlash={onFlash} />
+        <JenkinsPipelinePanel projects={projects} initialProjectId={cardProjectId} onClose={closeJenkinsPipeline} onFlash={onFlash} />
       )}
       {/* T01492：从 PRD 生成测试用例面板（日志/正文同走右侧控制台；停止已接进控制台 stopAll） */}
       {showTcGen && (
@@ -442,7 +443,7 @@ function ReportWorkPanels({ aiToolId, projectId, projectIds, onProjectIdsChange,
       )}
       {/* T00662：从 PRD 导入面板——AI 拆 WBS + 需求跟踪矩阵（日志同走控制台） */}
       {showPrdImport && (
-        <PrdImportPanel key={prdImportKey} toolId={aiToolId} onClose={closePrdImport} onSaved={prdImportSaved} />
+        <PrdImportPanel key={prdImportKey} toolId={aiToolId} initialProjectId={cardProjectId} onClose={closePrdImport} onSaved={prdImportSaved} />
       )}
       {/* T00569 二轮：AI 项目计划导入面板——功能完整迁移至本页内联执行（含控制台滚动输出） */}
       {showAiImport && (
@@ -1238,7 +1239,8 @@ export function ReportPage() {
     scopeInitialized.current = true;
     if (globalProject && projectIds.length === 0) setProjectIds([globalProject]);
   }, [globalProject, projectIds.length, scopeWasStored, setProjectIds]);
-  // 单项目产物的消费方（启动会 PPT / PRD 导入目标 / 已上传 PRD 弹层 / 就绪任务推荐）仍按项目级口径，取首个勾选项目
+  // 顶部报表范围首项（projectId）仅服务就绪任务推荐与离线/AI 周报计时样本；
+  // 能力卡片的单项目目标统一由 cardProjectId 驱动，两者不互相覆盖。
   const projectId = projectIds[0] ?? '';
   // T01058-FR1.3：就绪任务推荐——deps 前置均完成的执行行（跟随工作台项目选择刷新）
   const [readyPlans, setReadyPlans] = useState<ReadyPlanRow[]>([]);
@@ -2059,7 +2061,7 @@ export function ReportPage() {
           )}
         </div>
 
-        <ReportWorkPanels aiToolId={activeToolId} projectId={cardProjectId} projectIds={cardProjectIds} onProjectIdsChange={setCardProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
+        <ReportWorkPanels aiToolId={activeToolId} cardProjectId={cardProjectId} cardProjectIds={cardProjectIds} onProjectIdsChange={setCardProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
           showKickoffPpt={showKickoffPpt} closeKickoffPpt={closeKickoffPpt} openCard={openCard}
           showSummaryPpt={showSummaryPpt} closeSummaryPpt={() => setShowSummaryPpt(false)}
           showReviewLecture={showReviewLecture} closeReviewLecture={() => setShowReviewLecture(false)}

@@ -1,6 +1,7 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, formatApiError, type Project } from '../api/client';
-import { getActiveProject, resolveWorkspaceProject, useActiveProject } from '../ui/activeProject';
+import { resolveWorkspaceProject, useActiveProject, useWorkspaceProject } from '../ui/activeProject';
+import { useProjectListPhase } from '../ui/projectList';
 import './jenkinsPipeline.css';
 
 /**
@@ -95,45 +96,79 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
 }) {
   const draft = useRef(readDraft()).current;
   const [settings, setSettings] = useState<SettingsView | null>(null);
-  const [step, setStep] = useState<number>(Math.min(Math.max(draft.step ?? 1, 1), 2));
-  const [projectId, setProjectId] = useState(resolveWorkspaceProject(getActiveProject(), projects) || draft.projectId || initialProjectId || '');
-  // T06770：卡片默认/跟随顶栏当前工作区；切换后清掉仓库/目录/预览等上一项目的派生状态。
   const [globalProject] = useActiveProject();
-  const workspaceId = resolveWorkspaceProject(globalProject, projects);
-  const syncedGlobal = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (syncedGlobal.current === workspaceId) return;
-    syncedGlobal.current = workspaceId;
-    if (projectId === workspaceId) return;
-    setProjectId(workspaceId);
-    setRepoIndex(0);
-    setRepos(null);
-    setDirs(null);
-    setPreview(null);
-    setScript('');
-    setValidation(null);
-    setConfirmed(false);
-  }, [workspaceId, projectId]);
+  const projectsReady = useProjectListPhase() === 'ready';
+  const workspaceId = resolveWorkspaceProject(globalProject, projects, projectsReady);
+  const [projectId, setProjectId] = useWorkspaceProject('jenkins.project', projects, initialProjectId ?? workspaceId);
+  const draftProject = draft.projectId ?? '';
+  // 草稿只恢复给同一目标项目：顶栏切到 P1 而草稿属于 P2 时，整组派生字段从空态开始，避免跨项目串参数
+  const canRestoreDraft = Boolean(draftProject) && draftProject === projectId;
+  const [step, setStep] = useState<number>(Math.min(Math.max(canRestoreDraft ? draft.step ?? 1 : 1, 1), 2));
   const [repos, setRepos] = useState<RepoResponse | null>(null);
   const [reposLoading, setReposLoading] = useState(false);
-  const [repoIndex, setRepoIndex] = useState(draft.repoIndex ?? 0);
+  const [repoIndex, setRepoIndex] = useState(canRestoreDraft ? draft.repoIndex ?? 0 : 0);
   const [dirs, setDirs] = useState<DirResponse | null>(null);
-  const [branch, setBranch] = useState(draft.branch ?? '');
-  const [installDir, setInstallDir] = useState(draft.installDir ?? '');
-  const [scriptPath, setScriptPath] = useState(draft.scriptPath ?? '');
-  const [nodeLabel, setNodeLabel] = useState(draft.nodeLabel ?? '');
-  const [environment, setEnvironment] = useState<Env>(draft.environment ?? 'dev');
-  const [stageEnabled, setStageEnabled] = useState<StageFlags>(draft.stageEnabled ?? ALL_ON);
-  const [jobName, setJobName] = useState(draft.jobName ?? '');
+  const [branch, setBranch] = useState(canRestoreDraft ? draft.branch ?? '' : '');
+  const [installDir, setInstallDir] = useState(canRestoreDraft ? draft.installDir ?? '' : '');
+  const [scriptPath, setScriptPath] = useState(canRestoreDraft ? draft.scriptPath ?? '' : '');
+  const [nodeLabel, setNodeLabel] = useState(canRestoreDraft ? draft.nodeLabel ?? '' : '');
+  const [environment, setEnvironment] = useState<Env>(canRestoreDraft ? draft.environment ?? 'dev' : 'dev');
+  const [stageEnabled, setStageEnabled] = useState<StageFlags>(canRestoreDraft ? draft.stageEnabled ?? ALL_ON : ALL_ON);
+  const [jobName, setJobName] = useState(canRestoreDraft ? draft.jobName ?? '' : '');
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
-  const [script, setScript] = useState(draft.script ?? '');
+  const [script, setScript] = useState(canRestoreDraft ? draft.script ?? '' : '');
   const [validation, setValidation] = useState<Validation | null>(null);
-  const [confirmed, setConfirmed] = useState(Boolean(draft.confirmed));
+  const [confirmed, setConfirmed] = useState(canRestoreDraft ? Boolean(draft.confirmed) : false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [createResult, setCreateResult] = useState<CreateResponse | null>(null);
   const [existingJobs, setExistingJobs] = useState<Array<{ id: string; productId: string; jobFullName: string }>>([]);
   const [checkOutput, setCheckOutput] = useState('');
+
+  /** 项目切换时让在途的仓库/预览/校验/创建响应失效，避免旧项目结果回填到新项目 */
+  const projectEpoch = useRef(0);
+  const resetProjectDerived = useCallback(() => {
+    projectEpoch.current += 1;
+    setStep(1);
+    setRepoIndex(0);
+    setRepos(null);
+    setReposLoading(false);
+    setDirs(null);
+    setBranch(settings?.defaultBranch ?? '');
+    setInstallDir('');
+    setScriptPath('');
+    setNodeLabel(settings?.nodeLabel ?? '');
+    setEnvironment('dev');
+    setStageEnabled(ALL_ON);
+    setJobName('');
+    setPreview(null);
+    setScript('');
+    setValidation(null);
+    setConfirmed(false);
+    setCreateResult(null);
+    setExistingJobs([]);
+    setError('');
+    setCheckOutput('');
+    setBusy('');
+  }, [settings?.defaultBranch, settings?.nodeLabel]);
+
+  const syncedGlobal = useRef<string | null>(null);
+  const lastProjectId = useRef(projectId);
+  const initialised = useRef(false);
+  useLayoutEffect(() => {
+    // 首次挂载已经按 canRestoreDraft 初始化，不能被“首次同步”误清草稿
+    if (!initialised.current) {
+      initialised.current = true;
+      syncedGlobal.current = workspaceId;
+      lastProjectId.current = projectId;
+      return;
+    }
+    if (lastProjectId.current === projectId && syncedGlobal.current === workspaceId) return;
+    lastProjectId.current = projectId;
+    syncedGlobal.current = workspaceId;
+    resetProjectDerived();
+  }, [projectId, workspaceId, resetProjectDerived]);
+
 
   const project = projects.find((p) => p.id === projectId) ?? null;
   const selectedRepo = repos?.repos[repoIndex] ?? null;
@@ -152,11 +187,11 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     void api.get<SettingsView>('/settings/jenkins')
       .then((v) => {
         setSettings(v);
-        if (!draft.nodeLabel) setNodeLabel(v.nodeLabel);
-        if (!draft.branch) setBranch(v.defaultBranch);
+        if (!canRestoreDraft || !draft.nodeLabel) setNodeLabel(v.nodeLabel);
+        if (!canRestoreDraft || !draft.branch) setBranch(v.defaultBranch);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, [draft.branch, draft.nodeLabel]);
+      .catch((e) => setError(formatApiError(e)));
+  }, [canRestoreDraft, draft.branch, draft.nodeLabel]);
 
   useEffect(() => {
     if (!projectId || repos) return;
@@ -166,43 +201,51 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
 
   useEffect(() => {
     if (step !== 4) return;
+    const epoch = projectEpoch.current;
     void api.get<{ jobs: Array<{ id: string; productId: string; jobFullName: string }> }>('/jenkins/jobs')
-      .then((r) => setExistingJobs(r.jobs))
-      .catch(() => setExistingJobs([]));
+      .then((r) => {
+        if (epoch === projectEpoch.current) setExistingJobs(r.jobs);
+      })
+      .catch(() => {
+        if (epoch === projectEpoch.current) setExistingJobs([]);
+      });
   }, [step]);
 
   useEffect(() => {
+    // 创建成功后停在结果页；不要再把 step5 写回草稿，否则下次打开无可恢复的 preview。
+    if (!projectId || step === 5) return;
     saveDraft({ step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, stageEnabled, jobName, script, confirmed });
   }, [step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, stageEnabled, jobName, script, confirmed]);
 
   async function loadRepos(id: string): Promise<void> {
+    const epoch = projectEpoch.current;
+    const productName = projects.find((p) => p.id === id)?.name || id;
     setReposLoading(true);
     setRepos(null);
     setDirs(null);
     setError('');
     try {
       const r = await api.get<RepoResponse>(`/jenkins/products/${encodeURIComponent(id)}/repos`);
+      if (epoch !== projectEpoch.current) return;
       setRepos(r);
       if (r.repos[0]) {
         setBranch(r.repos[0].branch);
-        if (!installDir) setInstallDir(r.repos[0].workspacePath);
+        setInstallDir((prev) => prev || r.repos[0].workspacePath);
       }
-      const d = await api.get<DirResponse>(`/jenkins/suggest-dirs?product=${encodeURIComponent(project?.name || id)}`);
+      const d = await api.get<DirResponse>(`/jenkins/suggest-dirs?product=${encodeURIComponent(productName)}`);
+      if (epoch !== projectEpoch.current) return;
       setDirs(d);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (epoch !== projectEpoch.current) return;
+      setError(formatApiError(e));
     } finally {
-      setReposLoading(false);
+      if (epoch === projectEpoch.current) setReposLoading(false);
     }
   }
 
   function selectProject(id: string): void {
     setProjectId(id);
-    setRepoIndex(0);
-    setRepos(null);
-    setPreview(null);
-    setScript('');
-    setConfirmed(false);
+    resetProjectDerived();
   }
 
   async function testAgain(): Promise<void> {
@@ -218,11 +261,12 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
       }
       if (!r.allOk) setError(r.probes.filter((p) => !p.ok).map((p) => `${p.label}: ${p.hint || p.value}`).join('；'));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatApiError(e));
     } finally { setBusy(''); }
   }
 
-  async function generatePreview(): Promise<void> {
+  async function generatePreview(): Promise<boolean> {
+    const epoch = projectEpoch.current;
     setBusy('preview');
     setError('');
     setPreview(null);
@@ -234,34 +278,45 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
         repoUrl: selectedRepo?.repoUrl ?? '',
         branch, installDir, scriptPath, nodeLabel, environment, stageEnabled,
       });
+      if (epoch !== projectEpoch.current) return false;
       setPreview(r);
       setScript(r.script);
       setValidation(r.validation);
+      return true;
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      setError(message);
+      if (epoch !== projectEpoch.current) return false;
+      setError(formatApiError(e));
       // 服务端 400 带 validation 时尽量展示行级错误
       const maybe = (e as { body?: { validation?: Validation } })?.body;
       if (maybe?.validation) setValidation(maybe.validation);
-    } finally { setBusy(''); }
+      return false;
+    } finally {
+      if (epoch === projectEpoch.current) setBusy('');
+    }
   }
 
   async function validateEdited(): Promise<void> {
+    const epoch = projectEpoch.current;
     setBusy('validate');
     setError('');
     try {
       const r = await api.post<Validation>('/jenkins/validate', { script });
+      if (epoch !== projectEpoch.current) return;
       setValidation(r);
       if (!r.ok) setConfirmed(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally { setBusy(''); }
+      if (epoch !== projectEpoch.current) return;
+      setError(formatApiError(e));
+    } finally {
+      if (epoch === projectEpoch.current) setBusy('');
+    }
   }
 
   async function create(): Promise<void> {
     if (!preview || !validation?.ok) return;
     if (crossProductConflict) { setError('该 Job 全名已被其他产品占用，禁止跨产品覆盖'); return; }
     if (environment === 'prod' && !globalThis.confirm('当前环境为 prod。请确认分支、安装目录与 Job 全名无误，继续创建/更新？')) return;
+    const epoch = projectEpoch.current;
     setBusy('create');
     setError('');
     try {
@@ -271,12 +326,17 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
         repoUrl: selectedRepo?.repoUrl ?? '', branch, installDir, scriptPath, nodeLabel,
         stageEnabled, script, previewHash: script === preview.script ? preview.configHash : undefined, confirmedPreview: true,
       });
+      if (epoch !== projectEpoch.current) return;
       setCreateResult(r);
       setStep(5);
+      try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
       onFlash?.(r.action === 'created' ? `已创建 ${r.jobFullName}` : `已更新 ${r.jobFullName}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally { setBusy(''); }
+      if (epoch !== projectEpoch.current) return;
+      setError(formatApiError(e));
+    } finally {
+      if (epoch === projectEpoch.current) setBusy('');
+    }
   }
 
   async function buildNow(): Promise<void> {
@@ -288,11 +348,12 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
       onFlash?.('已触发构建');
       window.location.href = '/cicd';
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatApiError(e));
     } finally { setBusy(''); }
   }
 
   function resetWizard(): void {
+    projectEpoch.current += 1;
     setStep(1);
     setJobName('');
     setPreview(null);
@@ -415,9 +476,13 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
               </label>
             ))}
           </div>
+          {Object.values(stageEnabled).every((v) => !v) && (
+            <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>至少启用一个阶段后才能生成脚本。</div>
+          )}
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" style={BTN} onClick={() => setStep(1)}>上一步</button>
-            <button type="button" style={PRIMARY} onClick={() => { setStep(3); void generatePreview(); }}>生成并预览脚本</button>
+            <button type="button" style={PRIMARY} disabled={busy !== '' || Object.values(stageEnabled).every((v) => !v)}
+              onClick={async () => { const ok = await generatePreview(); if (ok) setStep(3); }}>生成并预览脚本</button>
           </div>
         </section>
       )}
@@ -433,11 +498,6 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
                 <span style={{ color: validation?.ok ? '#15803d' : 'var(--danger)' }}>{validation?.ok ? '校验通过' : '校验未通过'}</span>
                 <button type="button" style={{ ...BTN, height: 26, marginLeft: 'auto' }} onClick={() => void generatePreview()} disabled={busy !== ''}>重新生成</button>
               </div>
-              {validation && !validation.ok && (
-                <ul style={{ margin: '8px 0', paddingLeft: 18, color: 'var(--danger)', fontSize: 'var(--fs-xs)' }}>
-                  {validation.errors.map((e) => <li key={`${e.line}-${e.code}`}>第 {e.line} 行：{e.message}</li>)}
-                </ul>
-              )}
               <div style={{ position: 'relative', marginTop: 8 }}>
                 <textarea aria-label="脚本编辑" aria-invalid={validation ? !validation.ok : false} style={{ ...MONO, width: '100%', minHeight: 260, resize: 'vertical' }}
                   value={script} onChange={(e) => { setScript(e.target.value); setValidation(null); setConfirmed(false); }} spellCheck={false} />
@@ -452,6 +512,12 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
               </label>
             </>
           )}
+          {validation && !validation.ok && (
+            <ul role="alert" style={{ margin: '8px 0', paddingLeft: 18, color: 'var(--danger)', fontSize: 'var(--fs-xs)' }}>
+              {validation.errors.map((e) => <li key={`${e.line}-${e.code}`}>第 {e.line} 行：{e.message}</li>)}
+            </ul>
+          )}
+          {!preview && busy !== 'preview' && <div role="alert" style={{ fontSize: 'var(--fs-s)', color: 'var(--danger)' }}>预览未生成，请返回上一步修正参数后重试。</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" style={BTN} onClick={() => setStep(2)}>上一步</button>
             <button type="button" style={PRIMARY} disabled={!preview || !validation?.ok || !confirmed} onClick={() => setStep(4)}>下一步</button>

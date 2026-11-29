@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { AlertTriangle, CheckSquare, ChevronDown, FolderGit2, FolderOpen, GitCommitHorizontal, Loader2, Square } from 'lucide-react';
 import { api, type Project, type Task, type TaskCategory } from '../api/client';
-import { resolveWorkspaceProject, useActiveProject } from './activeProject';
+import { areWorkspaceProjectsValid, resolveWorkspaceProject, useActiveProject } from './activeProject';
+import { useProjectListPhase } from './projectList';
 import { FIELD_QUIET, PILL } from './primitives';
 import { wsBasename } from './WorkspaceSelect';
 import { useSessionState } from './session';
@@ -51,20 +52,28 @@ export const EMPTY_GIT_SCOPE: GitScope = {
  *  T06770：默认/跟随顶栏当前工作区；切换工作区时清空任务与手动提交，避免把上一项目的任务勾选带到新项目。 */
 export function useGitScope(projects?: readonly Project[]): [GitScope, Dispatch<SetStateAction<GitScope>>] {
   const [scope, setScope] = useSessionState<GitScope>('git.scope', EMPTY_GIT_SCOPE);
+  const [syncedWorkspace, setSyncedWorkspace] = useSessionState<string | null>('git.scope.workspace', null);
   const [globalProject] = useActiveProject();
-  const target = resolveWorkspaceProject(globalProject, projects);
-  const synced = useRef<string | null>(null);
+  const projectsReady = useProjectListPhase() === 'ready';
+  const target = resolveWorkspaceProject(globalProject, projects, projectsReady);
 
   useLayoutEffect(() => {
-    if (synced.current === target) return;
-    synced.current = target;
+    // 同一工作区且范围仍有效时保留手动选择 / 已勾选任务；只有顶栏真正切换才回到工作区
+    if (syncedWorkspace === globalProject && areWorkspaceProjectsValid(scope.projectIds, projects, projectsReady)) return;
+    setSyncedWorkspace(globalProject);
     setScope((prev) => {
       const nextIds = target ? [target] : [];
-      // 同一工作区保留用户已勾选的任务/提交；范围真正变化时整组重置，旧任务在新项目下没有意义
       if (prev.projectIds.length === nextIds.length && prev.projectIds.every((id, i) => id === nextIds[i])) return prev;
-      return { ...EMPTY_GIT_SCOPE, projectIds: nextIds };
+      // 只清项目范围相关的任务/提交；筛选与“允许未关联提交”开关属于用户级偏好，切项目时保留
+      return {
+        ...prev,
+        projectIds: nextIds,
+        taskIds: [],
+        commitIdsByProject: {},
+        repoSubByProject: {},
+      };
     });
-  }, [target, setScope]);
+  }, [globalProject, projects, projectsReady, scope.projectIds, syncedWorkspace, target, setSyncedWorkspace, setScope]);
 
   return [scope, setScope];
 }

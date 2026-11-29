@@ -28,13 +28,26 @@ export function setAccessToken(token: string): void {
 export class ApiError extends Error {
   readonly status: number;
   readonly body: unknown;
+  readonly hint: string;
+  readonly code: string;
 
   constructor(message: string, status: number, body: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.body = body;
+    const meta = body && typeof body === 'object' ? body as { hint?: unknown; code?: unknown } : {};
+    this.hint = typeof meta.hint === 'string' ? meta.hint : '';
+    this.code = typeof meta.code === 'string' ? meta.code : '';
   }
+}
+
+/** Jenkins 等模块的可执行错误提示：把后端 hint 一并展示，而不是只显示错误码文案。 */
+export function formatApiError(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.hint ? `${error.message}（${error.hint}）` : error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
