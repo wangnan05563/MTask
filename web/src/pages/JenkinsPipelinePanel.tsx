@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { api, formatApiError, type Project } from '../api/client';
 import { resolveWorkspaceProject, useActiveProject, useWorkspaceProject } from '../ui/activeProject';
 import { useProjectListPhase } from '../ui/projectList';
+import { applyDeepLink } from '../ui/deepLink';
+import { focusSettingsTab } from '../ui/settingsTabs';
 import './jenkinsPipeline.css';
 
 /**
@@ -86,6 +88,18 @@ function stepName(n: number): string {
 
 function productSlug(name: string): string {
   return name.trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
+}
+
+/** 缺环境时的出口：先写 Jenkins 页签再切设置菜单（顺序反了设置页会按上次页签挂载、错过定位）。
+ *  打包态是 app:// 单页应用，不能用 `<a href="/settings">`——整页导航会去找 dist/settings 而报 ENOENT。 */
+function goJenkinsSettings(): void {
+  focusSettingsTab('jenkins');
+  applyDeepLink({ projectId: '', tab: 'settings' });
+}
+
+/** Git 配置不在 Jenkins 页签内，只切设置一级菜单（与原 href 的落点一致）。 */
+function goSettings(): void {
+  applyDeepLink({ projectId: '', tab: 'settings' });
 }
 
 export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFlash }: {
@@ -386,7 +400,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
         {checkOutput && <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>本次检测：{checkOutput}</div>}
         {error && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</div>}
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-          <a href="/settings" style={{ ...PRIMARY, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>去设置</a>
+          <button type="button" onClick={goJenkinsSettings} style={{ ...PRIMARY, display: 'inline-flex', alignItems: 'center' }}>去设置</button>
           <button type="button" style={BTN} onClick={() => void testAgain()} disabled={busy === 'test'}>{busy === 'test' ? '检测中…' : '重新检测'}</button>
           <button type="button" style={BTN} onClick={onClose}>稍后</button>
         </div>
@@ -422,7 +436,9 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
           {repos && repos.repos.length === 0 && (
             <div style={{ marginTop: 8, padding: 10, border: '1px dashed var(--border-strong)', borderRadius: 8, fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>
               未关联仓库：{repos.hint || repos.reason}
-              <div style={{ marginTop: 6 }}><a href="/settings" style={{ color: 'var(--accent)' }}>去 Git 配置</a></div>
+              <div style={{ marginTop: 6 }}>
+                <button type="button" onClick={goSettings} style={{ color: 'var(--accent)', background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'pointer' }}>去 Git 配置</button>
+              </div>
             </div>
           )}
           {repos && repos.repos.length > 0 && (
@@ -558,7 +574,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
             <button type="button" style={PRIMARY} data-t06689="build-now" disabled={busy === 'build'} onClick={() => void buildNow()}>{busy === 'build' ? '触发中…' : '立即构建'}</button>
-            <a href="/cicd" style={{ ...BTN, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>查看 CI/CD 列表</a>
+            <button type="button" style={BTN} onClick={() => applyDeepLink({ projectId: '', tab: 'cicd' })}>查看 CI/CD 列表</button>
             <button type="button" style={BTN} onClick={resetWizard}>再建一条</button>
             <button type="button" style={BTN} onClick={onClose}>关闭</button>
           </div>

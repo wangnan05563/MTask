@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { api, formatApiError } from '../api/client';
 import { useProjectList } from '../ui/projectList';
+import { applyDeepLink } from '../ui/deepLink';
+import { focusSettingsTab } from '../ui/settingsTabs';
 import './cicdPage.css';
 
 /**
@@ -44,6 +46,17 @@ const STATUS_TEXT: Record<string, string> = {
 const STATUS_CLASS: Record<string, string> = {
   idle: 'idle', queue: 'queue', running: 'running', success: 'success', failure: 'failure', aborted: 'aborted', unknown: 'unknown',
 };
+
+/** 打包态是 app:// 单页应用，绝对路径锚点会触发整页导航（dist/settings 不存在 → ENOENT），
+ *  统一改走深链：先写 Jenkins 页签，再切设置一级菜单。 */
+function goJenkinsSettings(): void {
+  focusSettingsTab('jenkins');
+  applyDeepLink({ projectId: '', tab: 'settings' });
+}
+
+function goReportCenter(): void {
+  applyDeepLink({ projectId: '', tab: 'report' });
+}
 
 function fmtDuration(ms: number | null): string {
   if (!ms || ms < 0) return '—';
@@ -285,7 +298,7 @@ export function CicdPage() {
           <p>Job 列表、构建历史、阶段进度与日志；脚本编辑请回能力中心「Jenkins 流程编排」。</p>
         </div>
         <div className="cicd-head-actions">
-          <a className="cicd-btn" href="/report?card=jenkins-pipeline">去能力中心建流水线</a>
+          <button type="button" className="cicd-btn" onClick={goReportCenter}>去能力中心建流水线</button>
           <button type="button" className="cicd-btn" onClick={() => void refresh()}>刷新</button>
         </div>
       </div>
@@ -293,7 +306,7 @@ export function CicdPage() {
       {!canWrite && (
         <div className="cicd-banner" role="status">
           <b>Jenkins 环境未就绪</b>：{settings ? (settings.configured ? '配置已保存但四项检测未全部通过。' : '尚未保存 Jenkins 配置。') : '正在读取配置…'}
-          <a href="/settings">去设置</a>
+          <button type="button" className="cicd-link-btn" onClick={goJenkinsSettings}>去设置</button>
         </div>
       )}
       {error && <div className="cicd-error" role="alert">{error}<button type="button" onClick={() => setError('')}>关闭</button></div>}
@@ -322,7 +335,7 @@ export function CicdPage() {
           <div className="cicd-empty-art" aria-hidden="true">⌁</div>
           <b>{jobs.length === 0 ? '还没有流水线' : '没有符合筛选的 Job'}</b>
           <span>{jobs.length === 0 ? '去能力中心用五步向导创建第一条 Jenkins 流水线。' : '调整产品/环境/状态或清空搜索。'}</span>
-          {jobs.length === 0 && <a className="cicd-btn primary" href="/report?card=jenkins-pipeline">去能力中心建第一条流水线</a>}
+          {jobs.length === 0 && <button type="button" className="cicd-btn primary" onClick={goReportCenter}>去能力中心建第一条流水线</button>}
         </div>
       ) : (
         <div className="cicd-table-wrap">
