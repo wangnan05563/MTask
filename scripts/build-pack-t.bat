@@ -22,6 +22,23 @@ REM Use npmmirror so electron + electron-builder binaries can be downloaded.
 set "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/"
 set "ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/"
 
+REM T0xxxx (2026-12-01): cache env hygiene. `setx VAR "\"D:\path\""` stores the double
+REM quotes literally in HKCU\Environment, so every shell inherits the value as `"D:\path"`.
+REM app-builder.exe (Go) decides absolute-vs-relative with filepath.IsAbs: a leading quote
+REM makes the value RELATIVE, so it is joined onto cwd and packaging dies in [7/7] with
+REM   CreateFile D:\repo\"D:\cache"\winCodeSign\winCodeSign-2.6.0 -> syntax error
+REM   app-builder.exe process failed ERR_ELECTRON_BUILDER_CANNOT_EXECUTE
+REM This entry calls npx electron-builder directly, so it never passes through
+REM scripts/lib/abi-switch.mjs buildChildEnv()/sanitizeCacheEnv() - strip the quotes here.
+REM An empty result unsets the variable on purpose (electron-builder falls back to its
+REM default cache dir instead of receiving an empty/invalid path).
+if defined ELECTRON_BUILDER_CACHE (
+    set "ELECTRON_BUILDER_CACHE=%ELECTRON_BUILDER_CACHE:"=%"
+)
+if defined ELECTRON_CACHE (
+    set "ELECTRON_CACHE=%ELECTRON_CACHE:"=%"
+)
+
 echo ============================================
 echo  MTask Build
 echo ============================================

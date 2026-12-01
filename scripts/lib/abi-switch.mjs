@@ -507,12 +507,38 @@ export function resolveOutputDir(root, { fail, log = (m) => console.log(m) }) {
   return outDir;
 }
 
+/**
+ * T0xxxx（2026-12-01）：缓存路径环境变量去引号。
+ *
+ * 成因：`setx ELECTRON_BUILDER_CACHE "\"D:\code\Data_npm\electron-builder\""` 这种写法会把
+ * 成对的双引号原样存进 HKCU\Environment，之后每个进程读到的值都带字面引号（首字符是 `"`）。
+ * app-builder.exe 是 Go 写的，缓存目录判定走 filepath.IsAbs——首字符不是盘符就算**相对路径**，
+ * 于是被拼到 cwd 后面：
+ *   CreateFile D:\code\otherProjects\MTask\"D:\code\Data_npm\electron-builder"\winCodeSign\winCodeSign-2.6.0
+ *   The filename, directory name, or volume label syntax is incorrect.
+ * signApp 阶段连重试 4 次后整链 ERR_ELECTRON_BUILDER_CANNOT_EXECUTE，打包在 [7/7] 必挂。
+ * 这里统一剥掉首尾引号；剥完为空则删除该键，让 electron-builder 回退默认缓存目录（比塞空串安全）。
+ *
+ * @param {Record<string, string | undefined>} env 待清洗的环境对象（原地修改）
+ * @returns {Record<string, string | undefined>} 同一个对象，便于链式返回
+ */
+export function sanitizeCacheEnv(env) {
+  for (const key of ['ELECTRON_BUILDER_CACHE', 'ELECTRON_CACHE']) {
+    const raw = env[key];
+    if (typeof raw !== 'string') continue;
+    const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+    if (cleaned) env[key] = cleaned;
+    else delete env[key];
+  }
+  return env;
+}
+
 /** T02079：构建子进程环境变量——安全删除开关 + Electron/electron-builder 镜像。 */
 export function buildChildEnv() {
-  return {
+  return sanitizeCacheEnv({
     ...process.env,
     CODEBUDDY_SAFE_DELETE_ENABLED: '0',
     ELECTRON_MIRROR: process.env.ELECTRON_MIRROR ?? 'https://npmmirror.com/mirrors/electron/',
     ELECTRON_BUILDER_BINARIES_MIRROR: process.env.ELECTRON_BUILDER_BINARIES_MIRROR ?? 'https://npmmirror.com/mirrors/electron-builder-binaries/',
-  };
+  });
 }
