@@ -151,6 +151,7 @@ export function JenkinsSettingsTab() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState('');
 
   function apply(next: JenkinsConfigView) {
@@ -169,12 +170,18 @@ export function JenkinsSettingsTab() {
     setLoading(true);
     try {
       apply(await api.get<JenkinsConfigView>('/settings/jenkins'));
+      setLoadError('');
       setError('');
     } catch (e) {
-      setError(`配置读取失败：${e instanceof Error ? e.message : String(e)}`);
+      setLoadError(`配置读取失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setLoading(false);
     }
+  }
+
+  /** 连接字段出现草稿变更时，旧的探针结果立即作废，避免显示过期健康态。 */
+  function invalidateProbes(): void {
+    if (probes.length || probeNote) { setProbes([]); setProbeNote(''); }
   }
 
   async function refreshAudit() {
@@ -284,9 +291,11 @@ export function JenkinsSettingsTab() {
       const next = await api.put<JenkinsConfigView>('/settings/jenkins', body);
       apply(next);
       setTokenDraft('');
+      invalidateProbes();
       setNotice(next.configured
         ? '已保存；健康状态需通过四项探针后才会变为「已连接」'
         : '已保存；补全地址、用户名、API Token、节点标签与工作目录后才算已配置');
+      await refreshAudit();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -308,7 +317,10 @@ export function JenkinsSettingsTab() {
         .jenkins-config-grid { width: 100%; }
         .jenkins-config-left { box-sizing: border-box; border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--card-bg); overflow-x: hidden; }
         .jenkins-config-left input { max-width: 100%; box-sizing: border-box; }
-        @media (max-width: 1024px) { .jenkins-config-grid { grid-template-columns: minmax(0, 1fr) !important; } }
+        @media (max-width: 1024px) {
+          [data-t06676="jenkins-tab"] { grid-template-columns: minmax(0, 1fr) !important; }
+          .jenkins-config-grid { grid-template-columns: minmax(0, 1fr) !important; }
+        }
       `}</style>
       <div className="jenkins-config-grid" style={{ gridColumn: '1 / -1', display: 'contents' }}>
         <section className="jenkins-config-left" aria-busy={loading}
@@ -322,7 +334,7 @@ export function JenkinsSettingsTab() {
             />
             <span data-t06676="status" title={view.healthCheckedAt ? `最近探测：${view.healthCheckedAt}` : undefined}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 'var(--fs-xs)', color: status.color, background: status.bg }}>
-              <span aria-hidden="true">{view.healthy ? '●' : view.configured ? '◐' : '○'}</span>
+              <span aria-hidden="true">{effectiveView.healthy ? '●' : effectiveView.configured ? '◐' : '○'}</span>
               {status.label}
             </span>
             {formDirty && (
@@ -332,10 +344,16 @@ export function JenkinsSettingsTab() {
             )}
           </div>
 
+          {loadError && (
+            <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 10px', border: '1px solid var(--danger, #b91c1c)', borderRadius: 8, background: 'rgba(185,28,28,.08)', color: 'var(--danger, #b91c1c)', fontSize: 'var(--fs-xs)' }}>
+              <span>{loadError}</span>
+              <button type="button" style={BTN} onClick={() => void load()}>重试读取配置</button>
+            </div>
+          )}
           <div>
             <label style={LABEL} htmlFor="jenkins-url">Jenkins 地址</label>
             <input id="jenkins-url" data-t06676="url" style={FIELD} value={url}
-              onChange={(e) => setUrl(e.target.value)} placeholder="http://127.0.0.1:8080" autoComplete="off" />
+              onChange={(e) => { setUrl(e.target.value); invalidateProbes(); }} placeholder="http://127.0.0.1:8080" autoComplete="off" />
             <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 4 }}>
               仅允许 http/https；保存时自动去掉结尾斜杠；凭据不要写进地址。
             </div>
@@ -344,7 +362,7 @@ export function JenkinsSettingsTab() {
           <div>
             <label style={LABEL} htmlFor="jenkins-username">用户名</label>
             <input id="jenkins-username" data-t06676="username" style={FIELD} value={username}
-              onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
+              onChange={(e) => { setUsername(e.target.value); invalidateProbes(); }} autoComplete="username" />
           </div>
 
           <div>
@@ -381,7 +399,7 @@ export function JenkinsSettingsTab() {
             <div>
               <label style={LABEL} htmlFor="jenkins-node-label">节点标签</label>
               <input id="jenkins-node-label" data-t06676="node-label" style={FIELD} value={nodeLabel}
-                onChange={(e) => setNodeLabel(e.target.value)} placeholder="例如：windows" />
+                onChange={(e) => { setNodeLabel(e.target.value); invalidateProbes(); }} placeholder="例如：windows" />
             </div>
             <div>
               <label style={LABEL} htmlFor="jenkins-job-prefix">Job 前缀</label>
@@ -466,7 +484,7 @@ export function JenkinsSettingsTab() {
             <div style={{ fontSize: 'var(--fs-s)', fontWeight: 600, marginBottom: 8 }}>当前状态</div>
             <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '5px 10px', fontSize: 'var(--fs-xs)' }}>
               <dt style={{ color: 'var(--text-muted)' }}>配置</dt><dd style={{ margin: 0 }}>{view.configured ? '已配置' : '未配置'}</dd>
-              <dt style={{ color: 'var(--text-muted)' }}>健康</dt><dd style={{ margin: 0 }}>{view.healthy ? '已连接' : '未通过探针'}</dd>
+              <dt style={{ color: 'var(--text-muted)' }}>健康</dt><dd style={{ margin: 0 }}>{effectiveView.healthy ? '已连接' : '未通过探针'}</dd>
               <dt style={{ color: 'var(--text-muted)' }}>最近探测</dt><dd style={{ margin: 0 }}>{view.healthCheckedAt || '—'}</dd>
               <dt style={{ color: 'var(--text-muted)' }}>更新时间</dt><dd style={{ margin: 0 }}>{view.updatedAt || '—'}</dd>
             </dl>
