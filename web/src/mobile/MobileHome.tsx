@@ -131,9 +131,9 @@ export function MobileHome({ onQuickNote, notify, focus }: Props) {
     }
     try {
       const [list, failed, unread, dash] = await Promise.all([
-        api.get<Task[]>(`/tasks?projectId=${pid}&status=todo&limit=${PAGE}`),
-        api.get<Task[]>(`/tasks?projectId=${pid}&attention=failed`),
-        api.get<Task[]>(`/tasks?projectId=${pid}&attention=unread`),
+        api.get<Task[]>(`/tasks?projectId=${pid}&status=todo&limit=${PAGE}&compact=1`),
+        api.get<Task[]>(`/tasks?projectId=${pid}&attention=failed&compact=1`),
+        api.get<Task[]>(`/tasks?projectId=${pid}&attention=unread&compact=1`),
         api.get<{ totals: { todo: number } }>(`/stats/dashboard?projectId=${pid}`),
       ]);
       setTasks(list);
@@ -156,7 +156,7 @@ export function MobileHome({ onQuickNote, notify, focus }: Props) {
     if (!hasMore || loadingMore || !projectId) return;
     setLoadingMore(true);
     try {
-      const list = await api.get<Task[]>(`/tasks?projectId=${projectId}&status=todo&limit=${PAGE}&offset=${offset}`);
+      const list = await api.get<Task[]>(`/tasks?projectId=${projectId}&status=todo&limit=${PAGE}&offset=${offset}&compact=1`);
       setTasks((cur) => [...cur, ...list]);
       setOffset((o) => o + list.length);
       setHasMore(list.length === PAGE);

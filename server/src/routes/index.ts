@@ -1361,6 +1361,19 @@ function omitListColumns<T extends object>(row: T): T {
   return copy;
 }
 
+/**
+ * T06871（P2 性能）：移动首页列表的字段投影。
+ * 列表只渲染标题/状态/优先级/时间，但整行携带 description（均值 0.3KB）与 handle_result
+ * （均值 2.4KB、最大 160KB），是 tasks 列表载荷的主要构成。`compact=1` 时裁掉这两个大字段，
+ * 详情页按 task_no 拉全量（GET /tasks/by-no/:taskNo），不改变其余调用方的裸数组契约。
+ */
+function omitCompactColumns<T extends object>(row: T): T {
+  const copy = { ...row };
+  delete (copy as Record<string, unknown>).description;
+  delete (copy as Record<string, unknown>).handle_result;
+  return copy;
+}
+
 /** T06478：列表/详情加性字段 tags——一次 IN 查询覆盖整页，不逐行查。 */
 function attachTaskTags<T extends { id: string }>(rows: T[]): Array<T & { tags: string[] }> {
   if (rows.length === 0) return [];
@@ -1383,7 +1396,10 @@ api.get('/tasks', (req, res) => {
   const items = TaskService.list(opts);
   // T03361（八期 §3.1.6）：行内加性字段 gitLinks（各任务最新一条）+ gitLinkCount（「+N」角标的数据源）。
   // 一次查询覆盖本页，零逐行 SQL；裸数组契约与分页信封不变。
-  const withLinks = attachTaskTags(attachGitLinks(items)).map(omitListColumns);
+  const compact = req.query.compact === '1' || req.query.compact === 'true';
+  const withLinks = attachTaskTags(attachGitLinks(items))
+    .map(omitListColumns)
+    .map((row) => (compact ? omitCompactColumns(row) : row));
   // T02284：`total=1` 加性通道——带该参数时响应体换成 `{items,total}` 信封（归档页服务端分页要「共 N 条」）。
   // 不带时逐字返回裸数组：/tasks 的既有契约（桌面任务页、移动端、CommandPalette、QueuePage、
   // scripts/verify-*.mjs 与 perf jmx 直取数组）不受任何影响，故本端点不改参数、不把裸数组变成对象。

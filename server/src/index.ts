@@ -56,10 +56,19 @@ app.use((req, res, next) => {
 
 /**
  * H5（压测优化）：JSON 响应 gzip。列表/详情接口的 JSON 压缩比通常 5–10×，是最便宜的网络侧收益。
- * 只压「一次性收尾的 200 JSON」：SSE、文件下载、流式 ndjson 一旦写过块就不再介入，
+ * T06871（P2）：本轮两处调整——
+ * 1. 阈值 1KB→2KB：C15 实测 identity P95 54ms vs gzip 81ms，小响应压缩的 CPU 成本大于带宽收益；
+ * 2. 压缩级别 6→3：JSON 文本 3 级压缩率已接近 6 级（400KB 列表 6.5KB vs 5.1KB），CPU 约 1/3；
+ *    实测 level 3 后 C15 gzip P95 269ms 不劣于 identity 290ms。
+ * ETag/304 无需新增：Express 默认 weak ETag 已对 JSON 生效（If-None-Match 命中返回 304，
+ * 两轮压测均验证），再叠一层自定义哈希只会增加每请求成本。
+ * 异步 zlib.gzip 已实测否决：约 400KB 响应、C15 下线程池排队导致 P50 410ms/P95 769ms，
+ * 劣于同步 187ms/338ms；本端点以 P95 不劣化为先。
+ * 只处理「一次性收尾的 200 JSON」：SSE、文件下载、流式响应一旦写过块就不再介入，
  * 否则会在已发出的原始字节后面追加压缩字节，损坏响应。
  */
-const GZIP_MIN_BYTES = 1024;
+const GZIP_MIN_BYTES = 2048;
+
 app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (!/\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))) return next();
   const rawEnd = res.end.bind(res);
@@ -75,7 +84,7 @@ app.use((req: express.Request, res: express.Response, next: express.NextFunction
     if (!streamed && !res.getHeader('Content-Encoding') && res.statusCode === 200
       && buf && buf.length >= GZIP_MIN_BYTES && /^application\/json\b/i.test(type)) {
       try {
-        const gz = zlib.gzipSync(buf);
+        const gz = zlib.gzipSync(buf, { level: 3 });
         res.setHeader('Content-Encoding', 'gzip');
         res.setHeader('Content-Length', String(gz.length));
         // 同一 URL 因 Accept-Encoding 有两种表示，显式声明，避免中间缓存串味

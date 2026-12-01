@@ -5,7 +5,7 @@
  * 与桌面端 TaskDetailDrawer（T01562）功能对齐——移动端用 HalfSheet 半屏承载（T01563 增强）。
  * 基于 ui.tsx 的 HalfSheet 基元（T01422 组件规范化基础层）。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronRight, Pin } from 'lucide-react'; // T03654：折叠箭头/置顶徽标统一 lucide（.hs-caret 旋转 90° 后即为下箭头）
 import { api, imageUrl, type Task, type TaskCategory, type TaskImage } from '../api/client';
 import { MarkdownContent } from '../ui/Markdown';
@@ -225,10 +225,24 @@ export function MobileTaskDetail({ task, categories, onClose, onChanged, notify 
   const [saveBusy, setSaveBusy] = useState(false);
   // T01572：附件点击放大态（与桌面 TaskDetailDrawer 同口径——previewId 记录当前放大的图，点同图收起）
   const [previewId, setPreviewId] = useState('');
+  // T06871：移动首页列表走 compact=1（不带 description/handle_result）；详情按 task_no 回拉全量。
+  // 不回拉会让编辑框从空串起步，保存时把既有描述/处理结果覆盖为空。
+  const [full, setFull] = useState<Task | null>(null);
+  const taskId = task?.id ?? '';
+  const taskNo = task?.task_no ?? '';
+  useEffect(() => {
+    setFull(null);
+    if (!taskNo) return undefined;
+    let alive = true;
+    void api.get<Task>(`/tasks/by-no/${encodeURIComponent(taskNo)}`)
+      .then((t) => { if (alive) setFull(t); })
+      .catch(() => { /* 回拉失败退回列表行：只影响详情正文，操作仍可用 */ });
+    return () => { alive = false; };
+  }, [taskId, taskNo]);
   if (!task) return null;
 
   // 参数窄化不穿透到下方闭包，闭包内统一用这个已窄化的引用
-  const current = task;
+  const current = full && full.id === task.id ? full : task;
   const catName = categories.find((c) => c.id === current.category_id)?.name ?? '';
   const done = current.status === 'done';
 

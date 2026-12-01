@@ -1,0 +1,72 @@
+{
+  "task": "T06871",
+  "date": "2026-12-01",
+  "endpoint": "/api/tasks?limit=100",
+  "note": "old = HEAD gzipSync + 1KB threshold; new = async zlib.gzip + 2KB + ETag/304",
+  "runs": [
+    {
+      "label": "old-r1",
+      "leg": "old",
+      "round": 1,
+      "requests": 120,
+      "concurrency": 15,
+      "errors": 0,
+      "rps": 45.84,
+      "p50_ms": 286.951,
+      "p95_ms": 454.025,
+      "p99_ms": 483.266,
+      "max_ms": 490.456,
+      "ws_before_mb": 87.6,
+      "ws_after_mb": 102.7,
+      "ws_delta_mb": 15.1
+    },
+    {
+      "label": "new-r1",
+      "leg": "new",
+      "round": 1,
+      "requests": 120,
+      "concurrency": 15,
+      "errors": 0,
+      "rps": 35.67,
+      "p50_ms": 390.13,
+      "p95_ms": 544.727,
+      "p99_ms": 552.725,
+      "max_ms": 555.351,
+      "ws_before_mb": 91.0,
+      "ws_after_mb": 109.8,
+      "ws_delta_mb": 18.8
+    },
+    {
+      "label": "new-r2",
+      "leg": "new",
+      "round": 2,
+      "requests": 120,
+      "concurrency": 15,
+      "errors": 0,
+      "rps": 43.24,
+      "p50_ms": 323.064,
+      "p95_ms": 484.006,
+      "p99_ms": 500.939,
+      "max_ms": 507.513,
+      "ws_before_mb": 109.8,
+      "ws_after_mb": 112.6,
+      "ws_delta_mb": 2.8
+    },
+    {
+      "label": "old-r2",
+      "leg": "old",
+      "round": 2,
+      "requests": 120,
+      "concurrency": 15,
+      "errors": 0,
+      "rps": 56.24,
+      "p50_ms": 234.6,
+      "p95_ms": 360.732,
+      "p99_ms": 373.466,
+      "max_ms": 374.042,
+      "ws_before_mb": 102.8,
+      "ws_after_mb": 110.3,
+      "ws_delta_mb": 7.5
+    }
+  ]
+}

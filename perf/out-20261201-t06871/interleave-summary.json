@@ -1,0 +1,81 @@
+{
+  "task": "T06871",
+  "mode": "interleaved",
+  "rounds": 3,
+  "runs": [
+    {
+      "label": "old-r1",
+      "leg": "old",
+      "round": 1,
+      "requests": 60,
+      "errors": 0,
+      "rps": 53.76,
+      "p50_ms": 261.539,
+      "p95_ms": 303.935,
+      "max_ms": 310.425
+    },
+    {
+      "label": "new-r1",
+      "leg": "new",
+      "round": 1,
+      "requests": 60,
+      "errors": 0,
+      "rps": 69.25,
+      "p50_ms": 191.363,
+      "p95_ms": 271.345,
+      "max_ms": 279.97
+    },
+    {
+      "label": "new-r2",
+      "leg": "new",
+      "round": 2,
+      "requests": 60,
+      "errors": 0,
+      "rps": 47.68,
+      "p50_ms": 292.164,
+      "p95_ms": 351.097,
+      "max_ms": 353.908
+    },
+    {
+      "label": "old-r2",
+      "leg": "old",
+      "round": 2,
+      "requests": 60,
+      "errors": 0,
+      "rps": 29.49,
+      "p50_ms": 405.571,
+      "p95_ms": 657.842,
+      "max_ms": 665.541
+    },
+    {
+      "label": "old-r3",
+      "leg": "old",
+      "round": 3,
+      "requests": 60,
+      "errors": 0,
+      "rps": 38.86,
+      "p50_ms": 325.344,
+      "p95_ms": 540.573,
+      "max_ms": 571.956
+    },
+    {
+      "label": "new-r3",
+      "leg": "new",
+      "round": 3,
+      "requests": 60,
+      "errors": 0,
+      "rps": 64.35,
+      "p50_ms": 225.217,
+      "p95_ms": 255.034,
+      "max_ms": 257.202
+    }
+  ],
+  "old_median": {
+    "p95_ms": 540.6,
+    "rps": 38.9
+  },
+  "new_median": {
+    "p95_ms": 271.3,
+    "rps": 64.3
+  }
+}
