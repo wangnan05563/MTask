@@ -322,6 +322,81 @@ jenkinsApi.get('/jenkins/builds/:id/log', async (req, res) => {
   } catch (e) { fail(res, e); }
 });
 
+/**
+ * T06857（P1）：构建日志 SSE 增量流。
+ * 原链路是「状态轮询 → updatedAt 变化 → 抽屉整段重取」，日志新鲜度被 pollSec 钳住；
+ * 这里以固定 2s 拉增量并推送，终态推 end 后主动断开，前端不必再等状态变化。
+ * 拉取仍复用 getBuildLog：脱敏、尾 500 行截断、Jenkins 不可达时回本地缓存的口径与 REST 完全一致。
+ */
+jenkinsApi.get('/jenkins/builds/:id/log/stream', async (req, res) => {
+  const buildId = req.params.id;
+  if (!getBuildById(buildId)) {
+    res.status(404).json({ error: '构建不存在', message: '构建不存在', code: 'BUILD_NOT_FOUND' });
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    // 隧道/反向代理可能缓冲 SSE；声明禁用，避免日志帧被攒到连接结束才到浏览器
+    'X-Accel-Buffering': 'no',
+  });
+  res.write(': connected\n\n');
+
+  let closed = false;
+  let busy = false;
+  let offset: number | undefined;
+  const heartbeat = setInterval(() => {
+    if (!closed) { try { res.write(': hb\n\n'); } catch { /* 客户端已断开 */ } }
+  }, 25000);
+  const stop = (): void => {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    clearInterval(timer);
+    try { res.end(); } catch { /* 已断开 */ }
+  };
+  const send = (event: string, payload: unknown): void => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  const tick = async (): Promise<void> => {
+    // getBuildLog 会同步访问 Jenkins，慢于 2s 时跳过本拍，防止并发重叠把同一 offset 拉两遍
+    if (closed || busy) return;
+    busy = true;
+    try {
+      const dto = await getBuildLog(buildId, offset);
+      offset = dto.logOffset;
+      send('jenkins.log', {
+        logTail: dto.logTail,
+        logStartLine: dto.logStartLine,
+        logLineCount: dto.logLineCount,
+        logRedactedCount: dto.logRedactedCount,
+        redactedCount: dto.redactedCount,
+        logStale: dto.logStale === true,
+        status: dto.status,
+        updatedAt: dto.updatedAt,
+      });
+      if (['success', 'failure', 'aborted', 'unknown'].includes(dto.status)) {
+        send('jenkins.log.end', { status: dto.status });
+        stop();
+      }
+    } catch (e) {
+      const code = e instanceof JenkinsBuildError ? e.code : 'LOG_STREAM_FAILED';
+      send('jenkins.log.error', { error: e instanceof Error ? e.message : String(e), code });
+      stop();
+    } finally {
+      busy = false;
+    }
+  };
+
+  const timer = setInterval(() => { void tick(); }, 2000);
+  req.on('close', stop);
+  res.on('close', stop);
+  await tick();
+});
+
 /** T06696：中止；queue 取消排队，running 发 stop；已终态拒绝。 */
 jenkinsApi.post('/jenkins/builds/:id/abort', async (req, res) => {
   try { res.json(await abortBuild(req.params.id)); } catch (e) { fail(res, e); }

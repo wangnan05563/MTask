@@ -223,15 +223,39 @@ export function CicdPage() {
   }, [drawer?.build?.id, drawer?.build?.status, pollMs, refresh]);
 
   // T06693/T06694：日志按需读取；构建每次更新（updatedAt/构建号/状态）都重取增量。
+  // T06857（P1）：运行中改由 SSE 增量推送，这里只负责非活跃构建的首帧/终态完整尾 500 行。
+  const buildActive = Boolean(drawer?.build && ['queue', 'running'].includes(drawer.build.status));
   useEffect(() => {
-    if (!drawer || drawerTab !== 'log' || !drawer.build?.id) return;
+    if (!drawer || drawerTab !== 'log' || !drawer.build?.id || buildActive) return;
     let alive = true;
     setDrawerLogError('');
     void api.get<BuildDto & { redactedCount: number }>(`/jenkins/builds/${drawer.build.id}/log`)
       .then((r) => { if (alive) setDrawerLog({ text: r.logTail, redacted: r.redactedCount, startLine: r.logStartLine ?? 1 }); })
       .catch((e) => { if (alive) setDrawerLogError(formatApiError(e)); });
     return () => { alive = false; };
-  }, [drawer?.build?.id, drawer?.build?.buildNumber, drawer?.build?.status, drawer?.build?.updatedAt, drawerTab, logRetry]);
+  }, [drawer?.build?.id, drawer?.build?.buildNumber, drawer?.build?.status, drawer?.build?.updatedAt, drawerTab, logRetry, buildActive]);
+
+  // T06857（P1）：运行中构建订阅日志 SSE；服务端 2s 推送一次，终态推 end 后关闭。
+  // end 时主动 poll 一次把抽屉状态收口（日志先到、状态后到是常态，不能等 5s 的轮询拍）。
+  useEffect(() => {
+    if (!drawer?.build?.id || drawerTab !== 'log' || !buildActive) return undefined;
+    const buildId = drawer.build.id;
+    return api.openJenkinsLogStream(buildId, {
+      onLog: (p) => {
+        setDrawerLogError('');
+        setDrawerLog({ text: p.logTail, redacted: p.redactedCount ?? p.logRedactedCount ?? 0, startLine: p.logStartLine ?? 1 });
+      },
+      onEnd: () => {
+        void api.post<BuildDto>(`/jenkins/builds/${buildId}/poll`, {})
+          .then((next) => {
+            setDrawer((prev) => (prev ? { ...prev, build: next } : prev));
+            void refresh();
+          })
+          .catch(() => { void refresh(); });
+      },
+      onError: (p) => setDrawerLogError(p.error ?? '日志流中断，可重新打开详情重试'),
+    });
+  }, [drawer?.build?.id, drawerTab, buildActive, refresh]);
 
   useEffect(() => {
     if (!drawer || drawerTab !== 'artifacts' || !drawer.build?.id) return;

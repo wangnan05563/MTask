@@ -212,6 +212,37 @@ export const api = {
     es.onerror = () => handlers.onDisconnect?.();
     return () => es.close();
   },
+  /**
+   * T06857（P1）：订阅构建日志 SSE（jenkins.log / jenkins.log.end / jenkins.log.error）。
+   * token 经 query 传递（EventSource 无法自定义请求头）；服务端终态会推 end 并断开。
+   */
+  openJenkinsLogStream(buildId: string, handlers: {
+    onLog: (payload: {
+      logTail: string; logStartLine?: number; logLineCount?: number; logRedactedCount?: number;
+      redactedCount?: number; logStale?: boolean; status: string; updatedAt?: string;
+    }) => void;
+    onEnd?: (payload: { status: string }) => void;
+    onError?: (payload: { error?: string; code?: string }) => void;
+  }): () => void {
+    const tokenQuery = accessToken ? `?token=${encodeURIComponent(accessToken)}` : '';
+    const es = new EventSource(`${apiBase}/jenkins/builds/${encodeURIComponent(buildId)}/log/stream${tokenQuery}`);
+    es.addEventListener('jenkins.log', (ev) => {
+      try { handlers.onLog(JSON.parse((ev as MessageEvent).data)); } catch { /* 坏帧忽略，等下一条 */ }
+    });
+    if (handlers.onEnd) {
+      es.addEventListener('jenkins.log.end', (ev) => {
+        try { handlers.onEnd!(JSON.parse((ev as MessageEvent).data)); } catch { /* 坏帧忽略 */ }
+        es.close(); // 服务端已结束，避免 EventSource 自动重连把终态构建再拉一遍
+      });
+    }
+    if (handlers.onError) {
+      es.addEventListener('jenkins.log.error', (ev) => {
+        try { handlers.onError!(JSON.parse((ev as MessageEvent).data)); } catch { /* 坏帧忽略 */ }
+        es.close();
+      });
+    }
+    return () => es.close();
+  },
   /** 生成类接口的二进制下载：POST 返回文件流，附带 Content-Disposition 文件名 */
   async download(path: string, data: unknown): Promise<{ blob: Blob; filename: string }> {
     const res = await fetch(`${apiBase}${path}`, {

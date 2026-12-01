@@ -131,6 +131,13 @@ function accessTokenGuard(req: express.Request, res: express.Response, next: exp
     next();
     return;
   }
+  // T06857：Jenkins 构建日志 SSE 同样由 EventSource 发起（无法自定义头），
+  // 只对该 GET 订阅路径接受 query token；其余 /api/jenkins/* 仍只认 X-Access-Token。
+  if (token && req.query.token === token
+    && /^\/api\/jenkins\/builds\/[^/]+\/log\/stream$/.test(req.originalUrl.split('?')[0])) {
+    next();
+    return;
+  }
   // T00580：图片直链支持 query token——<img src> 无法自定义请求头，前端以 ?token= 携带
   // （与 X-Access-Token 同值）；图片 id 为 uuid 不可枚举，仅此路径接受 query 形式
   if (req.path.startsWith('/images/') && token && req.query.token === token) {
