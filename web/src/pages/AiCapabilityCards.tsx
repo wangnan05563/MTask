@@ -1,5 +1,41 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePersistentState } from '../ui/session';
+import { registerDict, t, useLang } from '../i18n';
+
+// T06856（PRD §12）：能力卡文案的中英词条单源；未接入的语言回退中文，不阻断现有界面。
+registerDict('en', {
+  'AI 分析能力': 'AI Analysis',
+  '默认顺序': 'Default order',
+  '最近使用': 'Recent',
+  '项': 'items',
+  '报告洞察': 'Report Insights',
+  '数据治理': 'Data Governance',
+  '自由提问': 'Free-form',
+  '周报生成': 'Report generation',
+  '周期要点汇总': 'Period Summary',
+  '汇总本周期进展、完成情况与重点待办': 'Summarize progress, completions and key to-dos',
+  '风险与阻塞分析': 'Risk & Blockers',
+  '按严重程度列出风险、阻塞与积压': 'List risks, blockers and backlog by severity',
+  '改进建议与优先级': 'Suggestions & Priority',
+  '给出下周期改进项与资源投入建议': 'Next-cycle improvements and resource suggestions',
+  '经验教训提炼': 'Lessons Learned',
+  '归纳根因与解法，沉淀可复用经验': 'Capture root causes and reusable practices',
+  '提炼通用需求': 'Generalize Requirements',
+  '剥离项目细节，提炼跨项目可复用需求': 'Extract reusable requirements across projects',
+  '数据清洗（去重合并）': 'Data Cleanup (dedupe & merge)',
+  '同项目内识别重复任务，确认后合并': 'Find duplicate tasks and merge after confirmation',
+  '自定义提问…': 'Custom question…',
+  '用自己的问题直接对话，不套模板': 'Ask your own question without a template',
+  '待命': 'Ready',
+  '运行中': 'Running',
+  '已完成': 'Done',
+  '失败 · 点击重试': 'Failed · click to retry',
+  '待确认 · 清洗方案': 'Confirm cleanup plan',
+  '运行 →': 'Run →',
+  '功能入口已保留': 'Entry preserved',
+  '离线周报生成': 'Offline report',
+  'AI 周报生成': 'AI report',
+});
 import { AlertTriangle, BarChart3, BookOpen, FileSpreadsheet, Filter, Info, Layers, Lightbulb, MessageSquare, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -69,9 +105,11 @@ function CapabilityCard({
   readonly hotkey?: number;
 }) {
   const Icon = ICONS[capability.icon] ?? BarChart3;
+  const label = t(capability.label);
+  const subtitle = t(capability.subtitle);
   const periodLabel = capability.usesPeriod && period ? PERIOD_LABEL[period] : '';
   const scopeHint = capability.usesPeriod ? ` · 范围：${scopeLabel || '全部项目'}` : '';
-  const stateText = capabilityStateText(state, now);
+  const stateText = t(capabilityStateText(state, now));
   return (
     <button
       type="button"
@@ -81,8 +119,8 @@ function CapabilityCard({
       data-state={state.status}
       data-active={active ? 'true' : 'false'}
       disabled={disabled}
-      title={`${capability.label} — ${capability.subtitle}${scopeHint}`}
-      aria-label={`${capability.label}：${capability.subtitle}`}
+      title={`${label} — ${subtitle}${scopeHint}`}
+      aria-label={`${label}：${subtitle}`}
       aria-keyshortcuts={hotkey && !disabled ? `Alt+${hotkey}` : undefined}
       onClick={() => onRun(capability.key)}
     >
@@ -91,17 +129,17 @@ function CapabilityCard({
       </span>
       <span className="ai-cap-body">
         <span className="ai-cap-name">
-          <span className="ai-cap-name-text">{capability.label}</span>
+          <span className="ai-cap-name-text">{label}</span>
           {periodLabel && <span className="ai-period-badge" data-period-badge>{periodLabel}</span>}
         </span>
-        <span className="ai-cap-sub">{capability.subtitle}</span>
+        <span className="ai-cap-sub">{subtitle}</span>
       </span>
       <span className="ai-cap-foot" data-state={state.status}>
         <span className="ai-state-dot" aria-hidden="true">
           {state.status === 'done' ? '✓' : state.status === 'error' ? '!' : ''}
         </span>
         <span className="ai-cap-state-text">{stateText}</span>
-        {state.status === 'idle' && <span className="ai-cap-run">运行 →</span>}
+        {state.status === 'idle' && <span className="ai-cap-run">{t('运行 →')}</span>}
       </span>
       <span className="ai-cap-progress" aria-hidden="true" />
       {hotkey && !disabled && <span className="ai-cap-hotkey" aria-hidden="true">Alt+{hotkey}</span>}
@@ -134,17 +172,17 @@ function ReportShortcutCard({ shortcut, icon }: {
       data-report-card
       data-active={shortcut.active ? 'true' : 'false'}
       disabled={shortcut.disabled}
-      title={`${shortcut.label} — ${shortcut.subtitle}`}
-      aria-label={`${shortcut.label}：${shortcut.subtitle}`}
+      title={`${t(shortcut.label)} — ${t(shortcut.subtitle)}`}
+      aria-label={`${t(shortcut.label)}：${t(shortcut.subtitle)}`}
       onClick={shortcut.onClick}
     >
       <span className="ai-cap-icon" data-group="governance" aria-hidden="true">{icon}</span>
       <span className="ai-cap-body">
-        <span className="ai-cap-name"><span className="ai-cap-name-text">{shortcut.label}</span></span>
-        <span className="ai-cap-sub">{shortcut.subtitle}</span>
+        <span className="ai-cap-name"><span className="ai-cap-name-text">{t(shortcut.label)}</span></span>
+        <span className="ai-cap-sub">{t(shortcut.subtitle)}</span>
       </span>
       <span className="ai-cap-foot" data-state="done">
-        <span className="ai-cap-state-text">功能入口已保留</span>
+        <span className="ai-cap-state-text">{t('功能入口已保留')}</span>
       </span>
     </button>
   );
@@ -155,7 +193,7 @@ function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
   return (
     <div className="ai-cap-group" data-group="reports">
       <div className="ai-cap-group-head">
-        <span className="ai-cap-group-name">周报生成</span>
+        <span className="ai-cap-group-name">{t('周报生成')}</span>
         <span className="ai-cap-group-count">2</span>
         <span className="ai-cap-group-line" aria-hidden="true" />
       </div>
@@ -173,6 +211,8 @@ function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
  * 布局由 CSS 断点控制（≥1281 三列、801-1280 两列、≤800 单列，最小宽 220px）。
  */
 export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavailableReason = '', reportCards, snapshot, onRun }: AiCapabilityCardsProps) {
+  // T06856（PRD §12）：订阅语言变化，切换中英后本卡区立即重渲染。
+  useLang();
   // T06588（FR-08）：AI 不可用时 7 张分析卡整体禁用；离线周报卡不在此列，保持可用。
   const cardsDisabled = disabled || Boolean(unavailableReason);
   // T06856（PRD §12）：最近使用排序与 Alt+1..7 快捷键；只在本组件自持，跨会话保留。
@@ -227,8 +267,8 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
     <section className="ai-capabilities" aria-label="AI 分析能力" ref={sectionRef}>
       <div className="ai-cap-head">
         <Sparkles size={14} className="ai-cap-head-icon" aria-hidden="true" />
-        <h3 className="ai-cap-head-title">AI 分析能力</h3>
-        <span className="ai-cap-count">{AI_CAPABILITIES.length} 项</span>
+        <h3 className="ai-cap-head-title">{t('AI 分析能力')}</h3>
+        <span className="ai-cap-count">{AI_CAPABILITIES.length} {t('项')}</span>
         <button
           type="button"
           className="ai-cap-sort"
@@ -237,7 +277,7 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
           title={sortMode === 'recent' ? '当前按最近使用排序，点击恢复默认顺序' : '当前按默认顺序，点击按最近使用排序'}
           onClick={() => setSortMode(sortMode === 'recent' ? 'default' : 'recent')}
         >
-          {sortMode === 'recent' ? '最近使用' : '默认顺序'}
+          {t(sortMode === 'recent' ? '最近使用' : '默认顺序')}
         </button>
         <span
           className="ai-cap-help-wrap"
@@ -263,7 +303,7 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
         return (
           <div className="ai-cap-group" data-group={group.key} key={group.key}>
             <div className="ai-cap-group-head">
-              <span className="ai-cap-group-name">{group.name}</span>
+              <span className="ai-cap-group-name">{t(group.name)}</span>
               <span className="ai-cap-group-count">{items.length}</span>
               <span className="ai-cap-group-line" aria-hidden="true" />
             </div>
