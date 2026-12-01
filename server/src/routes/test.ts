@@ -24,6 +24,7 @@ import {
   addManualNode,
   listTombstones,
   patchMapNode,
+  writeTestAudit,
   type NodeEditAction,
 } from '../services/TestMapService';
 import { attachPerfHealthToNodes } from '../services/PerfNodeLinkService'; // T06656：性能地图节点「性能体检」数据源
@@ -70,7 +71,7 @@ import {
   type SplitGranularity,
 } from '../services/TestDraftService';
 import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../services/TestTaskTemplateService';
-import { listProductScopes, resolveScope } from '../services/TestScopeService';
+import { listProductScopes, resolveScope, setProductLabel } from '../services/TestScopeService';
 import { getTaskMonitor, listRuns, TestMonitorError } from '../services/TestMonitorService';
 import { listTestNotifications } from '../services/TestNotificationService'; // T06486：测试通知按类型隔离
 import { actorOf, can, listTestAudits, rbacEnabled, roleOf, TestPermissionError, writePermissionAudit, type TestAction } from '../services/TestPermissionService'; // T06487：RBAC 与审计
@@ -178,7 +179,7 @@ function testActionOf(method: string, path: string): TestAction | null {
   if (p.includes('/reports') && m === 'POST') return 'report.retry';
   if (p.includes('/baselines')) return 'config.scenario';
   if (p.includes('/purge')) return 'archive.purge';
-  if (p.includes('/settings')) return 'audit.change';
+  if (p.includes('/settings') || p.startsWith('/scopes/product-label')) return 'audit.change';
   return null;
 }
 
@@ -379,7 +380,9 @@ testApi.post('/maps/rollup', (req, res) => {
     const productKey = String(body.productKey ?? '').trim();
     if (!productKey) return fail(res, 400, 'TEST_422_PRODUCT_REQUIRED', '必须指定 productKey');
     const testType = requestTestType(req, true, 'ui');
-    const result = rollupProductMap({ productKey, testType, actor: actorOf(req).id });
+    // T06855 P2：draft=true 只生成草稿版本，供人工校正后再走 /maps/:id/publish
+    const publish = body.draft !== true;
+    const result = rollupProductMap({ productKey, testType, actor: actorOf(req).id, publish });
     notifyChange('projects');
     res.status(201).json({ data: result });
   } catch (e) {
@@ -544,6 +547,20 @@ testApi.get('/scopes', (req, res) => {
     res.json({ data: { products: listProductScopes(testType) } });
   } catch (e) {
     handleError(res, e, 'TEST_500_SCOPES');
+  }
+});
+
+/** T06855（R-09）：产品显示名映射——只改展示 label，不改作用域键 product_key。 */
+testApi.post('/scopes/product-label', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const productKey = String(body.productKey ?? '').trim();
+    const label = String(body.label ?? '');
+    const next = setProductLabel(productKey, label);
+    writeTestAudit('ui', 'scopes.product_label', 'product', productKey, { label: next }, actorOf(req).id, 'user');
+    res.json({ data: { productKey, label: next } });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_PRODUCT_LABEL');
   }
 });
 

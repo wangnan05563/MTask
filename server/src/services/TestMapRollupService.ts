@@ -169,8 +169,8 @@ export interface RollupResult {
   variantCount: number;
 }
 
-/** 构建并发布产品地图。同步执行：输入是已落库的项目地图，无代码扫描。 */
-export function rollupProductMap(input: { productKey: string; testType: TestType; actor?: string }): RollupResult {
+/** 构建产品地图；`publish=false` 时保留 draft（供产品地图人工校正后再发布，T06855 P2）。 */
+export function rollupProductMap(input: { productKey: string; testType: TestType; actor?: string; publish?: boolean }): RollupResult {
   const db = getDb();
   const productKey = String(input.productKey ?? '').trim();
   if (!productKey) throw new TestRollupError('TEST_422_PRODUCT_REQUIRED', 422, '必须指定 productKey');
@@ -303,9 +303,10 @@ export function rollupProductMap(input: { productKey: string; testType: TestType
   });
   tx();
 
-  const published = publishMap(mapId, actor);
+  const published = input.publish === false ? null : publishMap(mapId, actor);
   writeTestAudit(testType, 'map.product_rollup', 'map', mapId, {
     productKey, version, sources: sources.map((s) => s.id), nodeCount: merged.size, variantCount,
+    published: published !== null,
   }, actor, 'system');
   emitTestChange('maps', testType, { kind: 'map', id: mapId }, { dimension: 'product', productKey });
 
@@ -314,7 +315,7 @@ export function rollupProductMap(input: { productKey: string; testType: TestType
     productKey,
     testType,
     version,
-    status: String(published.status ?? 'published'),
+    status: published ? String(published.status ?? 'published') : 'draft',
     sourceMaps: sources.map((s) => ({ mapId: s.id, projectId: s.project_id, projectName: s.project_name, version: s.version })),
     nodeCount: merged.size,
     variantCount,

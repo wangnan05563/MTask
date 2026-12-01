@@ -399,14 +399,16 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
     try { variants = JSON.parse(variantNode.variants_json) as VariantRow[]; } catch { variants = []; }
   }
 
-  const rollup = async () => {
+  const rollup = async (draft = false) => {
     setBusy(true);
     setMsg('');
     try {
-      const r = await api.post<{ data: { version: string; nodeCount: number; variantCount: number } }>('/test/maps/rollup', {
-        productKey, testType: 'ui',
+      const r = await api.post<{ data: { version: string; nodeCount: number; variantCount: number; status: string } }>('/test/maps/rollup', {
+        productKey, testType: 'ui', ...(draft ? { draft: true } : {}),
       });
-      setMsg(`已重建 ${r.data.version}：${r.data.nodeCount} 节点 / ${r.data.variantCount} 变体`);
+      setMsg(draft
+        ? `已生成草稿版本 ${r.data.version}（${r.data.nodeCount} 节点）：可人工校正节点后发布`
+        : `已重建 ${r.data.version}：${r.data.nodeCount} 节点 / ${r.data.variantCount} 变体`);
       setTick((n) => n + 1);
     } catch (e) {
       setMsg(`重建失败：${e instanceof Error ? e.message : String(e)}`);
@@ -422,6 +424,8 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
         </select>
         <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{active ? `来源项目 ${sourceCount} 个` : ''}</span>
         <button disabled={busy} onClick={() => void rollup()} style={btn('#8a5a00')} data-t06854="rollup">{busy ? '重建中…' : (active ? '立即重建' : '生成产品地图')}</button>
+        {/* T06855 P2：先出草稿版本，人工校正节点（PATCH /maps/:id/nodes）后再发布 */}
+        <button disabled={busy} onClick={() => void rollup(true)} style={btn('#475467')} data-t06855="rollup-draft">草稿版本</button>
         {msg ? <span role="status" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{msg}</span> : null}
       </div>
       {stale ? <div role="alert" style={{ fontSize: 12, color: 'var(--warning)' }}>产品地图已过期：源项目地图已更新。点击「立即重建」生成新版本；重建期间当前版本仍可读。</div> : null}

@@ -11,6 +11,8 @@ import { useActiveProject } from '../activeProject';
 
 interface ProductRow {
   productKey: string;
+  /** T06855（R-09）：显示名映射；缺省回退 productKey */
+  label?: string;
   activeProjectCount: number;
   hasProductMap: boolean;
   readOnly: boolean;
@@ -105,7 +107,7 @@ export function ScopeSwitcher({ testGroupActive }: { testGroupActive: boolean })
           <option value="">全部产品</option>
           {products.map((p) => (
             <option key={p.productKey} value={p.productKey}>
-              {`${p.productKey}（${p.activeProjectCount} 个项目${p.hasProductMap ? ' · 产品地图' : ''}）`}
+              {`${p.label || p.productKey}（${p.activeProjectCount} 个项目${p.hasProductMap ? ' · 产品地图' : ''}）`}
             </option>
           ))}
         </select>

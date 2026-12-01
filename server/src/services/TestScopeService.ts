@@ -8,6 +8,7 @@
  *  - 任务/运行的产品归属按所属项目**当前** projects.product_key，不读 test_task_meta 快照。
  */
 import { getDb } from '../db/connection';
+import { getSetting, setSetting } from './AppSettings';
 import type { TestType } from '../domain/testEnums';
 import { resolveTestType } from './TestProtocolService';
 
@@ -22,6 +23,8 @@ export interface ScopeInput {
 
 export interface ProductScopeView {
   productKey: string;
+  /** T06855（R-09）：显示名映射（app_settings 的 test.productLabel.<productKey>），缺省回退 product_key 原文 */
+  label: string;
   activeProjectIds: string[];
   activeProjectCount: number;
   hasProductMap: boolean;
@@ -34,11 +37,30 @@ export interface ScopeResolution {
   testType: TestType;
   projectId: string;
   productKey: string;
+  /** T06855：产品显示名（仅产品维度有值，缺省=productKey） */
+  productLabel?: string;
   scopeKey: string;
   aggregate: boolean;
   readOnly: boolean;
   projectIds: string[];
   reason?: string;
+}
+
+/** T06855（R-09）：产品显示名映射；空值回退 product_key 原文，映射键不参与作用域计算。 */
+export function productLabelOf(productKey: string): string {
+  const key = productKey.trim();
+  if (!key) return '';
+  const raw = getSetting(`test.productLabel.${key}`);
+  return String(raw ?? '').trim() || key;
+}
+
+/** 设置产品显示名（空串=清除映射，回退原文）。 */
+export function setProductLabel(productKey: string, label: string): string {
+  const key = productKey.trim();
+  if (!key) throw Object.assign(new Error('productKey 不能为空'), { code: 'TEST_422_PRODUCT_REQUIRED', status: 422 });
+  const value = label.trim().slice(0, 60);
+  setSetting(`test.productLabel.${key}`, value);
+  return value || key;
 }
 
 const ACTIVE_PROJECT_SQL = 'COALESCE(history_at, \'\') = \'\' AND archived = 0';
@@ -88,6 +110,7 @@ export function listProductScopes(testType: TestType): ProductScopeView[] {
       const hasMap = hasProductMap(productKey, testType);
       return {
         productKey,
+        label: productLabelOf(productKey),
         activeProjectIds: ids,
         activeProjectCount: ids.length,
         hasProductMap: hasMap,
@@ -126,6 +149,7 @@ export function resolveScope(input: ScopeInput = {}): ScopeResolution {
       testType,
       projectId: '',
       productKey,
+      productLabel: productLabelOf(productKey),
       scopeKey: `product:${productKey}`,
       aggregate: false,
       // T06854（P1）：具体产品可发布 rollup 地图、创建产品级草稿；无活跃项目时仍只读（只有历史地图）

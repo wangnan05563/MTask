@@ -249,6 +249,19 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
         runId, ts, passRate, Number(input.optimizeRounds ?? 0), taskHealth ?? String(meta.health ?? 'untested'),
         qualityGatePassed ? 1 : 0, ts, run.task_id, input.testType,
       );
+      // T06855（L-11 P2）：任务挂接手选用例（test_task_meta.case_ids）时，运行收口回写用例 last_result。
+      // 未关联用例（大多数由地图节点生成的测试任务）天然无回写对象，不造空关联。
+      const caseIds = (() => {
+        try {
+          const arr = JSON.parse(String(meta.case_ids ?? '[]'));
+          return Array.isArray(arr) ? arr.map(String).filter(Boolean) : [];
+        } catch { return []; }
+      })();
+      if (caseIds.length > 0) {
+        const lastResult = input.status === 'passed' ? 'passed' : input.status === 'failed' ? 'failed' : 'blocked';
+        const ph = caseIds.map(() => '?').join(',');
+        db.prepare(`UPDATE test_cases SET last_result=?, updated_at=? WHERE id IN (${ph})`).run(lastResult, ts, ...caseIds);
+      }
     }
     db.prepare(
       `INSERT INTO test_audit_logs (id,test_type,at,actor_type,actor_id,action,target_type,target_id,detail_json,result,created_at)
