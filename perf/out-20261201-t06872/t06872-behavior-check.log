@@ -1,0 +1,17 @@
+﻿== 1) log miss -> hit -> refresh miss ==
+miss: True cached= None 1549.7ms commits= 2
+hit : True cached= True 3.9ms commits= 2
+refresh: True cached= None 1002.0ms
+== 2) new commit invalidates cache ==
+after commit: cached= None 948.8ms has third= True
+== 3) new branch head is a different key ==
+branch first: cached= None ok= True second cached= True
+== 4) authors miss -> hit -> refresh ==
+miss: True cached= None 437.5ms ['Tester']
+hit : True cached= True 3.9ms
+refresh: True cached= None 340.9ms
+== 5) failure result is not cached ==
+bad head ok= False error= bad-revision
+after create ok= True cached= None commits= 3
+== 6) concurrent same-key requests (single-flight) ==
+6 concurrent total: 794.0ms each: [785.3, 776.7, 773.6, 776.1, 766.6, 760.9]
