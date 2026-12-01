@@ -68,6 +68,22 @@ export function SettingsHelpIcon({
           opacity: 1; visibility: visible; transform: translateY(-50%);
           transition: opacity .16s ease, transform .16s ease, visibility 0s;
         }
+        @media (max-width: 700px) {
+          /* 隐藏态绝对定位气泡仍计入文档横向溢出；改为行内展开后既不产生溢出，
+             也不会被子页里带 overflow 的配置容器裁切。窄屏不以 hover 触发展开，避免内容跳动。 */
+          .settings-help-wrap { display: block; }
+          .settings-help-tip {
+            position: static; left: auto; top: auto; visibility: visible; opacity: 1;
+            transform: none; width: auto; max-width: 100%; max-height: 0; overflow: hidden;
+            padding-block: 0; border-width: 0; box-shadow: none;
+          }
+          .settings-help-wrap:focus-within .settings-help-tip,
+          .settings-help-tip.is-open {
+            max-height: 60vh; padding-block: 8px; border-width: 1px; margin-top: 6px;
+            box-shadow: 0 10px 24px rgba(15,23,42,.16);
+          }
+          .settings-help-wrap:hover .settings-help-tip { transform: none; }
+        }
         @media (prefers-reduced-motion: reduce) {
           .settings-help-btn, .settings-help-tip { transition: none; }
           button.settings-help-btn:hover:not(:disabled) { transform: none !important; }
