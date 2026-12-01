@@ -346,8 +346,16 @@ function collectLineHits(memo: SearchMemo, needle: string, collected: SearchHit[
 }
 /** 索引/换绑后必须失效（工作空间内容已变），由 refreshSymbols / clearSymbols 调用 */
 function invalidateSearchMemo(projectId?: string): void {
-  if (projectId) searchMemo.delete(projectId);
-  else searchMemo.clear();
+  if (projectId) {
+    searchMemo.delete(projectId);
+    // T06861：结果缓存与 memo 同生命周期失效（所有调用点自动覆盖）
+    for (const [key, entry] of searchResults) {
+      if (entry.projectId === projectId) searchResults.delete(key);
+    }
+  } else {
+    searchMemo.clear();
+    searchResults.clear();
+  }
 }
 
 /**
@@ -359,7 +367,46 @@ export type SearchHits = Array<{ path: string; line: number; snippet: string }> 
   partial?: boolean;
   /** 本次实际扫描（读取正文）的文件数 */
   scannedFiles?: number;
+  /** T06861：分段计时（仅 searchAsync 填充），供压测归因缓存/合并命中来源 */
+  timing?: SearchTiming;
 };
+
+/**
+ * T06861：/api/workspace/search 延迟热点的分段计时。
+ * 实测（perf 战役 2026-11-30）同参数请求在 C30 下占扩展读服务时间 72.8%，
+ * 耗时几乎全在磁盘 walk；故 phase 划分为 prepare（入参校验+workspace 解析）/
+ * walk（树扫描）/ finish（结果组装），total 为服务端总耗时。
+ */
+export interface SearchTiming {
+  /** scan=本请求实际执行扫描；flight=合并进在途同参扫描；cache=命中短 TTL 结果缓存 */
+  source: 'scan' | 'flight' | 'cache';
+  prepareMs: number;
+  walkMs: number;
+  finishMs: number;
+  totalMs: number;
+}
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/** T06861：HTTP 搜索结果短 TTL 缓存（写路径经 invalidateSearchMemo 统一失效） */
+const SEARCH_RESULT_TTL_MS = 15_000;
+const SEARCH_RESULT_MAX = 64;
+interface SearchResultEntry {
+  projectId: string;
+  at: number;
+  hits: SearchHits;
+  timing: SearchTiming;
+}
+const searchResults = new Map<string, SearchResultEntry>();
+const searchFlights = new Map<string, Promise<{ hits: SearchHits; timing: SearchTiming }>>();
+
+/** 命中数组按请求浅拷贝，附加属性各自独立，避免缓存对象被调用方改写 */
+function cloneSearchHits(src: SearchHits): SearchHits {
+  const out = src.slice() as SearchHits;
+  out.partial = src.partial;
+  out.scannedFiles = src.scannedFiles;
+  return out;
+}
 
 /** T03441：检索增强结果 + 覆盖度元信息（PRD 生成侧据此区分「没有相关代码」与「预算内没扫到」） */
 export interface RetrieveContext {
@@ -1208,11 +1255,56 @@ export const WorkspaceService = {
    * H3：`search` 的让路版——遍历逻辑同一份，差别只在驱动。
    * 正文读取交给 libuv 线程池，每满 SEARCH_SLICE_MS 交还一次事件循环，
    * 因此一轮最坏 2~3s 的有界扫描不再把同窗口内的其它接口全部挂住。
+   * T06861：同参数并发合并为一次扫描（single-flight，仿 memoBuilds），
+   * 结果进短 TTL 缓存并随 invalidateSearchMemo 失效；返回附带分段计时 timing。
    */
   async searchAsync(projectId: string, q: string, glob?: string): Promise<SearchHits> {
-    const { ctx, gen } = startSearch(projectId, q, glob);
-    await driveSearchAsync(gen);
-    return finishSearch(ctx);
+    const t0 = Date.now();
+    const query = q?.trim();
+    if (!query || query.length < 2) throw new Error('q 必填且至少 2 个字符');
+    // 长度前缀拼接，避免任意分隔符被 glob/q 内容穿透造成键碰撞
+    const g = glob ?? '';
+    const n = query.toLowerCase();
+    const key = projectId + ':' + g.length + ':' + g + ':' + n.length + ':' + n;
+    const cached = searchResults.get(key);
+    if (cached && Date.now() - cached.at < SEARCH_RESULT_TTL_MS) {
+      const out = cloneSearchHits(cached.hits);
+      out.timing = { source: 'cache', prepareMs: 0, walkMs: 0, finishMs: 0, totalMs: round1(Date.now() - t0) };
+      return out;
+    }
+    const flight = searchFlights.get(key);
+    if (flight) {
+      const done = await flight;
+      const out = cloneSearchHits(done.hits);
+      out.timing = { source: 'flight', prepareMs: done.timing.prepareMs, walkMs: done.timing.walkMs, finishMs: done.timing.finishMs, totalMs: round1(Date.now() - t0) };
+      return out;
+    }
+    const promise = (async (): Promise<{ hits: SearchHits; timing: SearchTiming }> => {
+      const tp = Date.now();
+      const { ctx, gen } = startSearch(projectId, query, glob);
+      const prepareMs = round1(Date.now() - tp);
+      const tw = Date.now();
+      await driveSearchAsync(gen);
+      const walkMs = round1(Date.now() - tw);
+      const tf = Date.now();
+      const hits = finishSearch(ctx);
+      const finishMs = round1(Date.now() - tf);
+      return { hits, timing: { source: 'scan', prepareMs, walkMs, finishMs, totalMs: prepareMs + walkMs + finishMs } };
+    })();
+    searchFlights.set(key, promise);
+    try {
+      const done = await promise;
+      if (searchResults.size >= SEARCH_RESULT_MAX) {
+        const oldest = searchResults.keys().next().value;
+        if (oldest !== undefined) searchResults.delete(oldest);
+      }
+      searchResults.set(key, { projectId, at: Date.now(), hits: done.hits, timing: done.timing });
+      const out = cloneSearchHits(done.hits);
+      out.timing = done.timing;
+      return out;
+    } finally {
+      if (searchFlights.get(key) === promise) searchFlights.delete(key);
+    }
   },
 
   /**

@@ -462,6 +462,8 @@ api.get('/workspace/search', (req, res) => {
       count: hits.length,
       partial: hits.partial === true,
       scannedFiles: hits.scannedFiles ?? 0,
+      // T06861：分段计时回传（source=scan|flight|cache），压测归因用；前端忽略即无影响
+      timing: hits.timing ?? null,
     };
   });
 });
