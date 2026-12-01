@@ -1,0 +1,99 @@
+{
+  "pass": 11,
+  "fail": 0,
+  "checks": [
+    {
+      "name": "P0 生产 API 可用（projects）",
+      "ok": true,
+      "extra": {
+        "count": 17
+      }
+    },
+    {
+      "name": "P1 注入访问令牌到 localStorage",
+      "ok": true,
+      "extra": {
+        "value": true
+      }
+    },
+    {
+      "name": "P2 应用外壳渲染",
+      "ok": true
+    },
+    {
+      "name": "P4-dashboard 页面渲染无错误",
+      "ok": true,
+      "extra": {
+        "len": 1706,
+        "errHints": [],
+        "title": "MTask · AI 任务开发管理工具",
+        "hasNav": true
+      }
+    },
+    {
+      "name": "P4-tasks 页面渲染无错误",
+      "ok": true,
+      "extra": {
+        "len": 8375,
+        "errHints": [],
+        "title": "MTask · AI 任务开发管理工具",
+        "hasNav": true
+      }
+    },
+    {
+      "name": "P4-plan 页面渲染无错误",
+      "ok": true,
+      "extra": {
+        "len": 1553,
+        "errHints": [],
+        "title": "MTask · AI 任务开发管理工具",
+        "hasNav": true
+      }
+    },
+    {
+      "name": "P4-test-map 页面渲染无错误",
+      "ok": true,
+      "extra": {
+        "len": 540,
+        "errHints": [],
+        "title": "MTask · AI 任务开发管理工具",
+        "hasNav": true
+      }
+    },
+    {
+      "name": "P4-report 页面渲染无错误",
+      "ok": true,
+      "extra": {
+        "len": 1135,
+        "errHints": [],
+        "title": "MTask · AI 任务开发管理工具",
+        "hasNav": true
+      }
+    },
+    {
+      "name": "P4-cicd 页面渲染无错误",
+      "ok": true,
+      "extra": {
+        "len": 541,
+        "errHints": [],
+        "title": "MTask · AI 任务开发管理工具",
+        "hasNav": true
+      }
+    },
+    {
+      "name": "P4-settings 页面渲染无错误",
+      "ok": true,
+      "extra": {
+        "len": 685,
+        "errHints": [],
+        "title": "MTask · AI 任务开发管理工具",
+        "hasNav": true
+      }
+    },
+    {
+      "name": "P5 控制台无未捕获异常",
+      "ok": true,
+      "extra": []
+    }
+  ]
+}
