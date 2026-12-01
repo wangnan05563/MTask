@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Gauge, RefreshCw, Save } from 'lucide-react';
 import { api, type PerfEnvSettings, type PerfEnvView, type PerfSettingsView, type Project } from '../api/client';
 import { SettingsHelpIcon } from '../ui/settingsHelp';
+import './jmeterSettingsTab.css';
 
 /**
  * T06649（PRD §5.4 FR-1.7 / AC-29）：设置 → JMeter 独立菜单。
@@ -118,7 +119,8 @@ export function JmeterSettingsTab({
     } catch (e) {
       setError(`配置读取失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setBusy('');
+      // busy 是单槽：先返回的请求不能清掉仍在进行的探测态（否则按钮过早解禁、进度消失）
+      setBusy((cur) => (cur === 'load' ? '' : cur));
     }
   }
 
@@ -131,7 +133,7 @@ export function JmeterSettingsTab({
     } catch (e) {
       setError(`环境探测失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setBusy('');
+      setBusy((cur) => (cur === 'probe' ? '' : cur));
     }
   }
 
@@ -190,8 +192,8 @@ export function JmeterSettingsTab({
 
       {error && <div role="alert" style={{ marginBottom: 10, padding: '8px 10px', border: '1px solid #fca5a5', borderRadius: 8, color: '#991b1b', fontSize: 'var(--fs-s)' }}>{error}</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(320px, .9fr)', gap: 14, alignItems: 'start' }}>
-        <div style={{ display: 'grid', gap: 12 }}>
+      <div className="jmeter-settings-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(320px, .9fr)', gap: 14, alignItems: 'start' }}>
+        <div className="jmeter-settings-col" style={{ display: 'grid', gap: 12 }}>
           <Card title="环境类配置（保存到 app_settings）" extra={<span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>不修改 yml</span>}>
             {projects.length > 0 && (
               <label style={{ display: 'block', marginBottom: 10 }}>
@@ -273,7 +275,7 @@ export function JmeterSettingsTab({
           </Card>
         </div>
 
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div className="jmeter-settings-col" style={{ display: 'grid', gap: 12 }}>
           <Card title="右侧探测结果" extra={<span data-t06649="probe-busy" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{busy === 'probe' ? '探测中…' : env ? (env.ok ? '可用' : '需处理') : '未探测'}</span>}>
             {env ? (
               <div data-t06649="probe" style={{ display: 'grid', gap: 8 }}>

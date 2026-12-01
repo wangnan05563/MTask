@@ -10,6 +10,7 @@ import { PerfResultPanel } from './PerfResultPanel';
 import { PerfHistoryList } from './PerfHistoryList';
 import { PerfRuntimeBar } from './PerfRuntimeBar';
 import { buildPerfTuningPayload, DEFAULT_RESOURCE, NO_BASELINE, type BaselineChoice, type ResourceChoice } from './perfTuning';
+import './jmeterPerfPanel.css';
 
 /**
  * T06641（PRD-JMeter性能测试卡片 T06418 §5.1 / AC-01）：「JMeter 性能测试」三段式面板。
@@ -327,8 +328,8 @@ export function JmeterPerfPanel({
         : '开始即执行阶段②脚本自检；实际压测发起将在后续步骤接入';
 
   return (
-    <div data-t06641="jmeter-perf-panel" style={{ marginTop: 12, border: '1px solid var(--accent)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
-      <header style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+    <div data-t06641="jmeter-perf-panel" className="jmeter-perf-panel" style={{ marginTop: 12, border: '1px solid var(--accent)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
+      <header className="jmpp-header" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
         <Gauge size={16} style={{ color: 'var(--accent)' }} aria-hidden="true" />
         <strong style={{ fontSize: 'var(--fs-l)' }}>{JMETER_TITLE}</strong>
         <span style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>分阶段压测，不消耗 AI 额度；运行级参数不写回 jmeter-config.yml</span>
@@ -369,7 +370,7 @@ export function JmeterPerfPanel({
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', minWidth: 260, flex: 1 }}>
+          <label className="jmpp-field" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)', minWidth: 260, flex: 1 }}>
             目标地址
             <input aria-label="压测目标地址" value={targetUrl} onChange={(e) => setTargetUrl(e.target.value)} placeholder="http://127.0.0.1:{port}"
               style={{ ...FIELD_QUIET, flex: 1, minWidth: 200 }} />
@@ -386,9 +387,9 @@ export function JmeterPerfPanel({
           {sandboxIsOverride && <span data-t06645="sandbox-override" style={{ ...PILL, color: '#b45309', borderColor: '#f59e0b' }}>已覆盖配置默认值</span>}
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontSize: 'var(--fs-xs)' }}>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 360 }}>
+          <label className="jmpp-field" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 360 }}>
             脚本
-            <select aria-label="选择 JMX 脚本" data-t06643="jmx-select"
+            <select aria-label="选择 JMX 脚本" data-t06643="jmx-select" className="jmpp-jmx-select"
               value={selectedFile?.path ?? ''}
               onChange={(e) => selectScript(e.target.value)}
               disabled={!envReady || files.length === 0}
@@ -571,7 +572,7 @@ export function JmeterPerfPanel({
                 </>}
           </div>
         )}
-        <div style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6 }} aria-label="压测阶段">
+        <div className="jmpp-stage-grid" style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6 }} aria-label="压测阶段">
           {['预检', '自检', '沙箱', '冒烟', '全量', '聚合', '报告'].map((label, i) => {
             const stageFailed = !selftest.result?.ok && !!selftest.result && i === 1;
             const stageDone = selftest.result?.ok && i <= 1;

@@ -1,0 +1,14 @@
+/* T06641（十一期）：JMeter 性能测试面板窄屏收口 —— 面板大量使用行内 minWidth，
+   在 390px 下「脚本」标签（minWidth:360）会撑出横向滚动；此处仅在窄屏用
+   !important 覆盖行内值，≥601px 的桌面排版不受影响。 */
+@media (max-width: 600px) {
+  .jmeter-perf-panel .jmpp-field { flex: 1 1 100%; min-width: 0 !important; }
+  .jmeter-perf-panel :is(input, select, button) { min-width: 0 !important; max-width: 100%; }
+  .jmeter-perf-panel .jmpp-jmx-select { width: 100%; }
+  .jmeter-perf-panel .jmpp-header { flex-wrap: wrap; }
+  .jmeter-perf-panel .jmpp-header [data-t06642='env-summary'] { margin-left: 0; flex: 1 1 100%; }
+  .jmeter-perf-panel .jmpp-stage-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 460px) {
+  .jmeter-perf-panel .jmpp-stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

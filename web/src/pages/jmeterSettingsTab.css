@@ -1,0 +1,17 @@
+/* T06649：「设置 → JMeter」窄屏收口。
+   双栏栅格的右列写了 minmax(320px, .9fr)，在 390px 下无法收缩会撑出横向滚动，
+   故窄屏改为单栏堆叠，并让卡片头部（标题 + 探测态）允许换行。 */
+@media (max-width: 860px) {
+  .jmeter-settings-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  /* 单栏堆叠后，列内隐式 auto 轨道会按卡片的 min-content 定宽（长路径不可断行时会顶到 306px），
+     显式写成 minmax(0,1fr) 才允许被容器宽度压缩。 */
+  .jmeter-settings-col { grid-template-columns: minmax(0, 1fr); }
+  .jmeter-settings-col code { overflow-wrap: anywhere; }
+}
+@media (max-width: 600px) {
+  .jmeter-settings-grid { gap: 10px !important; }
+  .jmeter-settings-col > section { padding: 10px !important; }
+  .jmeter-settings-col section > header { flex-wrap: wrap; }
+  .jmeter-settings-col section > header [data-t06649='probe-busy'] { margin-left: 0; }
+  .jmeter-settings-col :is(input, select) { max-width: 100%; }
+}
