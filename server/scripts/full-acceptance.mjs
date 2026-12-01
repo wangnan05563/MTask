@@ -246,7 +246,7 @@ function aggregate(allAssertions) {
     else if (p > 0 && s === 0) verdict = '✅ 通过';
     else if (p > 0) verdict = '🟡 部分（含 SKIP）';
     else verdict = '⏭ 全 SKIP 未判定';
-    const sources = [...new Set(items.map((x) => srcOf(x.k, x)))];
+    const sources = [...new Set(items.map((x) => srcOf(x.k)))];
     rows.push({ id, what: A_DEF[id], p, f, s, verdict, sources, total: items.length });
   }
   return { rows, byA, others };
