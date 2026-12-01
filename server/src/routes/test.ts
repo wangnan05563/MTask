@@ -11,7 +11,7 @@ import {
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
 import { deletePerformanceBaseline, listPerformanceBaselines, assertValidMetrics, TestMetricsError } from '../services/TestPerformanceMetricsService';
 import { getTestStats } from '../services/TestStatsService';
-import { ensureRegressionDraft, regressionDraftOfIssue } from '../services/TestRegressionService';
+import { ensureRegressionDraft, regressionDraftOfIssue, TestRegressionError } from '../services/TestRegressionService';
 import {
   createRunReport, generateRunReport, retryRunReport, listRunReports, getRunReport, auditReportExport, exportRunReportBundle, TestReportError,
 } from '../services/TestRunReportService';
@@ -142,6 +142,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
     return;
   }
   if (e instanceof TestReportError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestRegressionError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestMapError) {
     const status = e.code.startsWith('TEST_404') ? 404 : e.code.startsWith('TEST_409') ? 409 : 422;
     return fail(res, status, e.code, e.message);

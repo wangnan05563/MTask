@@ -240,6 +240,10 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   if (payloadErr?.type === 'entity.too.large' || payloadErr?.status === 413 || payloadErr?.statusCode === 413) {
     return res.status(413).json({ error: '文件超过服务器允许的上传上限，请压缩或拆分后再上传' });
   }
+  if (payloadErr?.type === 'entity.parse.failed'
+    || (payloadErr instanceof SyntaxError && (payloadErr.status === 400 || payloadErr.statusCode === 400))) {
+    return res.status(400).json({ error: '请求体不是合法 JSON', code: 'INVALID_JSON' });
+  }
   console.error('[mtask] unhandled error:', err);
   res.status(500).json({ error: err.message ?? 'internal error' });
 });
