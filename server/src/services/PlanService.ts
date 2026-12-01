@@ -4818,18 +4818,28 @@ export const PlanService = {
    */
   rescheduleFromDate(sinceDate?: string): void {
     const db = getDb();
+    // T06862：sinceDate 之前已结束的行不受影响（原实现收了参数却没用，节假日每次新增都全表重算）
+    const since = sinceDate && isDate(sinceDate) ? sinceDate : '';
     const ids = (db.prepare('SELECT DISTINCT project_id FROM plan_tasks WHERE archived = 0').all() as Array<{ project_id: string }>)
       .map((r) => r.project_id);
+    const cal = loadCalendar();
+    const upd = db.prepare('UPDATE plan_tasks SET end_date = ?, updated_at = ? WHERE id = ?');
+    const selectSql = `SELECT id, start_date, duration_days, end_date FROM plan_tasks WHERE project_id = ? AND archived = 0`
+      + (since ? ' AND (end_date IS NULL OR end_date >= ?)' : '');
+    const t = now();
     for (const pid of ids) {
       // T00561：新排期模型下任务日期独立——节假日变更只刷新各行 end（start 不动），不触发串行顺延
-      const rows = db.prepare('SELECT id, start_date, duration_days FROM plan_tasks WHERE project_id = ? AND archived = 0').all(pid) as Array<{ id: string; start_date: string; duration_days: number }>;
-      const cal = loadCalendar();
-      const upd = db.prepare('UPDATE plan_tasks SET end_date = ?, updated_at = ? WHERE id = ?');
-      const t = now();
+      const rows = (since ? db.prepare(selectSql).all(pid, since) : db.prepare(selectSql).all(pid)) as Array<{
+        id: string; start_date: string; duration_days: number; end_date: string | null;
+      }>;
+      if (rows.length === 0) continue;
       db.transaction(() => {
         for (const r of rows) {
           if (!isDate(r.start_date)) continue;
-          upd.run(calcEndDate(r.start_date, Math.max(1, r.duration_days), cal), t, r.id);
+          const next = calcEndDate(r.start_date, Math.max(1, r.duration_days), cal);
+          // T06862：节假日重复 upsert 时结果大多不变，跳过相同值可避免整表无谓 UPDATE 与其 WAL 放大
+          if (r.end_date === next) continue;
+          upd.run(next, t, r.id);
         }
       })();
     }
