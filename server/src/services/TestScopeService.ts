@@ -4,7 +4,7 @@
  * 口径：
  *  - dimension 同一时刻仅一个生效；projectId 为空 = 全部项目；productKey 为空 = 全部产品；
  *  - 活跃项目 = `history_at IS NULL AND archived=0`；产品列表 = 活跃项目 product_key ∪ 已有产品地图的 product_key；
- *  - P0 产品维度只读（不建产品地图、不建草稿、不发布），聚合态同样只读；
+ *  - 产品维度 P1 起可写（产品地图 rollup 发布、产品级草稿）；无活跃项目或聚合态仍只读；
  *  - 任务/运行的产品归属按所属项目**当前** projects.product_key，不读 test_task_meta 快照。
  */
 import { getDb } from '../db/connection';
@@ -128,10 +128,10 @@ export function resolveScope(input: ScopeInput = {}): ScopeResolution {
       productKey,
       scopeKey: `product:${productKey}`,
       aggregate: false,
-      // P0：具体产品也只读预览（P1 才允许产品地图发布/产品级草稿）
-      readOnly: true,
+      // T06854（P1）：具体产品可发布 rollup 地图、创建产品级草稿；无活跃项目时仍只读（只有历史地图）
+      readOnly: ids.length === 0,
       projectIds: ids,
-      reason: ids.length === 0 ? '该产品下暂无活跃项目，仅展示历史产品地图（只读）' : '产品维度 P0 只读预览；产品地图发布与产品级草稿在 P1 开放',
+      reason: ids.length === 0 ? '该产品下暂无活跃项目，仅展示历史产品地图（只读）' : '',
     };
   }
 

@@ -1202,8 +1202,8 @@ export function subscribeJob(jobId: string, listener: (view: AnalysisJobView) =>
   return () => job.listeners.delete(listener);
 }
 
-/** 读取地图列表（按项目/状态/类型过滤；默认同项目）。 */
-export function listMaps(filter: { projectId?: string; testType?: TestType; status?: string; limit?: number; includeHidden?: boolean }): unknown[] {
+/** 读取地图列表（按项目/产品/状态/类型过滤；默认同项目）。 */
+export function listMaps(filter: { projectId?: string; productKey?: string; mapScope?: string; testType?: TestType; status?: string; limit?: number; includeHidden?: boolean }): unknown[] {
   const db = getDb();
   const where: string[] = [];
   const args: unknown[] = [];
@@ -1214,6 +1214,15 @@ export function listMaps(filter: { projectId?: string; testType?: TestType; stat
   if (filter.projectId) {
     where.push('m.project_id = ?');
     args.push(filter.projectId);
+  }
+  // T06854：产品维度按 product_key 拉产品地图（map_scope='product'），与项目维度互斥
+  if (filter.productKey) {
+    where.push("m.map_scope = 'product' AND m.product_key = ?");
+    args.push(filter.productKey);
+  }
+  if (filter.mapScope === 'project' || filter.mapScope === 'product') {
+    where.push('m.map_scope = ?');
+    args.push(filter.mapScope);
   }
   if (filter.testType) {
     where.push('m.test_type = ?');

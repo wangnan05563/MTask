@@ -80,6 +80,12 @@ import { analyzeIncremental, getIncrementalFeedbackStats, TestIncrementalError }
 import { attachmentHeader, exportDraft, exportMap } from '../services/TestExportService'; // T06497：地图/草稿导出
 import { budgetUsage, getTestBudget, TestBudgetError, updateTestBudget } from '../services/TestBudgetService'; // T06503：预算/熔断
 import { buildWeeklyReport } from '../services/TestWeeklyReportService'; // T06504：质量周报
+import {
+  markProductMapStale,
+  refreshProductMapFreshness,
+  rollupProductMap,
+  TestRollupError,
+} from '../services/TestMapRollupService'; // T06854：产品地图 rollup 与 stale 联动
 
 /**
  * T06470（十一期 M1.1）：测试菜单模块 REST。
@@ -127,6 +133,7 @@ function handleError(res: import('express').Response, e: unknown, fallbackCode: 
   if (e instanceof TestMonitorError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestPermissionError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestScopeError) return fail(res, e.status, e.code, e.message);
+  if (e instanceof TestRollupError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestAgentError) return fail(res, e.status, e.code, e.message);
   if (e instanceof TestBudgetError) {
     res.status(e.status).json({ error: e.message, code: e.code, ...(e.detail ? { details: e.detail } : {}) });
@@ -156,6 +163,7 @@ function testActionOf(method: string, path: string): TestAction | null {
   const p = path.replace(/\/+$/, '') || '/';
   if (m === 'GET') return 'view';
   if (p.startsWith('/budget')) return 'config.budget';
+  if (p.startsWith('/maps/rollup')) return 'map.publish';
   if (p.startsWith('/maps/analyze')) return 'map.analyze';
   if (p.includes('/incremental')) return 'map.analyze';
   if (p.includes('/publish') || p.includes('/rollback')) return 'map.publish';
@@ -265,22 +273,25 @@ testApi.get('/maps/analyze/:jobId', (req, res) => {
   }
 });
 
-/** 地图版本列表：test_type 下推 SQL，缺省只返回 ui。 */
+/** 地图版本列表：test_type 下推 SQL，缺省只返回 ui；T06854 支持产品维度 productKey。 */
 testApi.get('/maps', (req, res) => {
   try {
     const projectId = String(req.query.projectId ?? '').trim() || undefined;
+    const productKey = String(req.query.productKey ?? '').trim() || undefined;
+    const mapScope = String(req.query.mapScope ?? '').trim() || undefined;
     const testType = requestTestType(req, false, 'ui');
     const status = String(req.query.status ?? '').trim() || undefined;
     const limit = Number(req.query.limit ?? 50) || 50;
-    res.json({ data: listMaps({ projectId, testType, status, limit, includeHidden: String(req.query.includeHidden ?? '') === '1' }) });
+    res.json({ data: listMaps({ projectId, productKey, mapScope, testType, status, limit, includeHidden: String(req.query.includeHidden ?? '') === '1' }) });
   } catch (e) {
     handleError(res, e, 'TEST_500_MAP_LIST');
   }
 });
 
-/** 地图详情（跨类型 404）。 */
+/** 地图详情（跨类型 404）；产品地图读取前做惰性 stale 校验（AC-37）。 */
 testApi.get('/maps/:id', (req, res) => {
   try {
+    refreshProductMapFreshness(req.params.id);
     const { map, testType } = loadMapOfType(req, req.params.id, false);
     const nodes = getMapNodes(req.params.id, testType);
     const projectId = typeof map.project_id === 'string' && map.project_id ? map.project_id : null;
@@ -345,11 +356,34 @@ testApi.post('/maps/:id/publish', (req, res) => {
   try {
     const { map, testType } = loadMapOfType(req, req.params.id, true);
     const published = publishMap(req.params.id, String((req.body as Record<string, unknown>)?.actor ?? 'local'));
+    // T06854（AC-37）：项目地图发布新版本 → 同产品 active 产品地图转 stale，等待重建
+    if (String(map.map_scope) === 'project' && map.project_id) {
+      markProductMapStale(String(map.project_id), testType);
+    }
     notifyChange('projects');
     emitTestChange('maps', testType, { kind: 'map', id: req.params.id }, scopeOfMap(map));
     res.json({ data: published });
   } catch (e) {
     handleError(res, e, 'TEST_500_PUBLISH');
+  }
+});
+
+/**
+ * T06854（P1 / PRD §4.11.2、AC-37）：产品地图 rollup 发布。
+ * 输入是同 product_key 下活跃项目的 active 项目地图，按 node_code 合并并立即发布；
+ * 不扫描代码，重建期间旧 active 版本仍可读（发布事务内才归档）。
+ */
+testApi.post('/maps/rollup', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const productKey = String(body.productKey ?? '').trim();
+    if (!productKey) return fail(res, 400, 'TEST_422_PRODUCT_REQUIRED', '必须指定 productKey');
+    const testType = requestTestType(req, true, 'ui');
+    const result = rollupProductMap({ productKey, testType, actor: actorOf(req).id });
+    notifyChange('projects');
+    res.status(201).json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_ROLLUP');
   }
 });
 
@@ -554,6 +588,7 @@ testApi.get('/drafts', (req, res) => {
         testType,
         mapId: String(req.query.mapId ?? '').trim() || undefined,
         projectId: String(req.query.projectId ?? '').trim() || undefined,
+        productKey: String(req.query.productKey ?? '').trim() || undefined,
         status: String(req.query.status ?? '').trim() || undefined,
         limit: Number(req.query.limit ?? 50) || 50,
         includeHidden: String(req.query.includeHidden ?? '') === '1',

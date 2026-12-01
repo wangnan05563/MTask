@@ -353,6 +353,116 @@ const mapMsgTone = (msg: string): string => {
 };
 
 /** T06493（M3.6）：性能地图（service/api/transaction）与场景配置入口。 */
+/** T06854（P1 / AC-37）：产品地图面板——rollup 状态、立即重建、节点与变体抽屉。 */
+function ProductMapPanel({ productKey }: { readonly productKey: string }) {
+  interface ProductMapRow { id: string; version: string; status: string; is_active: number; node_count: number; source_json: string }
+  interface ProductNode { id: string; level: string; code: string; title: string; health: string; variants_json: string }
+  interface VariantRow { projectId: string; projectName: string; title: string; route: string; health: string }
+  const [maps, setMaps] = useState<ProductMapRow[]>([]);
+  const [activeId, setActiveId] = useState('');
+  const [nodes, setNodes] = useState<ProductNode[]>([]);
+  const [variantNode, setVariantNode] = useState<ProductNode | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [tick, setTick] = useState(0);
+  useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:maps'] });
+
+  useEffect(() => {
+    let alive = true;
+    void api.get<{ data: ProductMapRow[] }>(`/test/maps?testType=ui&productKey=${encodeURIComponent(productKey)}&mapScope=product&limit=50`)
+      .then((r) => {
+        if (!alive) return;
+        const list = Array.isArray(r?.data) ? r.data : [];
+        setMaps(list);
+        setActiveId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? '')));
+      })
+      .catch((e) => { if (alive) setMsg(`产品地图加载失败：${e instanceof Error ? e.message : String(e)}`); });
+    return () => { alive = false; };
+  }, [productKey, tick]);
+
+  useEffect(() => {
+    if (!activeId) { setNodes([]); return undefined; }
+    let alive = true;
+    // 读取详情会触发服务端惰性 stale 校验（AC-37：源项目地图发布后产品地图自动标 stale）
+    void api.get<{ data: { nodes?: ProductNode[] } }>(`/test/maps/${activeId}?testType=ui`)
+      .then((r) => { if (alive) setNodes(Array.isArray(r?.data?.nodes) ? r.data.nodes : []); })
+      .catch(() => { if (alive) setNodes([]); });
+    return () => { alive = false; };
+  }, [activeId, tick]);
+
+  const active = maps.find((m) => m.id === activeId);
+  let sourceCount = 0;
+  try { sourceCount = (JSON.parse(active?.source_json ?? '{}') as { maps?: unknown[] }).maps?.length ?? 0; } catch { sourceCount = 0; }
+  const stale = active?.status === 'stale';
+  let variants: VariantRow[] = [];
+  if (variantNode) {
+    try { variants = JSON.parse(variantNode.variants_json) as VariantRow[]; } catch { variants = []; }
+  }
+
+  const rollup = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await api.post<{ data: { version: string; nodeCount: number; variantCount: number } }>('/test/maps/rollup', {
+        productKey, testType: 'ui',
+      });
+      setMsg(`已重建 ${r.data.version}：${r.data.nodeCount} 节点 / ${r.data.variantCount} 变体`);
+      setTick((n) => n + 1);
+    } catch (e) {
+      setMsg(`重建失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ ...card, display: 'grid', gap: 8 }} data-t06854="product-map">
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <strong>{`产品地图 · ${productKey}`}</strong>
+        <select aria-label="产品地图版本" value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+          {maps.length === 0 ? <option value="">暂无产品地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
+        </select>
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{active ? `来源项目 ${sourceCount} 个` : ''}</span>
+        <button disabled={busy} onClick={() => void rollup()} style={btn('#8a5a00')} data-t06854="rollup">{busy ? '重建中…' : (active ? '立即重建' : '生成产品地图')}</button>
+        {msg ? <span role="status" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{msg}</span> : null}
+      </div>
+      {stale ? <div role="alert" style={{ fontSize: 12, color: 'var(--warning)' }}>产品地图已过期：源项目地图已更新。点击「立即重建」生成新版本；重建期间当前版本仍可读。</div> : null}
+      {nodes.length > 0 ? (
+        <div style={{ maxHeight: 320, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 8 }} data-t06854="product-nodes">
+          {nodes.map((n) => {
+            let count = 0;
+            try { count = (JSON.parse(n.variants_json) as unknown[]).length; } catch { count = 0; }
+            return (
+              <button key={n.id} type="button" onClick={() => setVariantNode(n)} style={{ display: 'flex', gap: 8, width: '100%', textAlign: 'left', padding: '5px 8px', background: 'none', border: 0, borderBottom: '1px solid var(--border)', cursor: 'pointer', color: 'inherit', fontSize: 12 }}>
+                <span style={{ color: 'var(--text-secondary)', width: 78 }}>{n.level}</span>
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
+                <span style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'flaky' ? 'var(--warning)' : 'var(--text-secondary)' }}>{n.health}</span>
+                <span style={{ color: 'var(--text-secondary)' }}>{`${count} 变体`}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {variantNode ? (
+        <div role="dialog" aria-label="变体抽屉" data-t06854="variant-drawer" onClick={() => setVariantNode(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', zIndex: 50, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(720px, 100%)', maxHeight: '60vh', overflow: 'auto', background: 'var(--surface)', borderTopLeftRadius: 12, borderTopRightRadius: 12, padding: 16 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <strong>{`变体：${variantNode.title}`}</strong>
+              <button onClick={() => setVariantNode(null)} style={{ ...issueBtn, marginLeft: 'auto' }}>关闭</button>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '6px 0' }}>{`${variantNode.code} · ${variants.length} 个来源`}</div>
+            {variants.map((v, i) => (
+              <div key={`${v.projectName}-${i}`} style={{ borderTop: '1px solid var(--border)', padding: '6px 0', fontSize: 12 }}>
+                <div><strong>{v.projectName || '(未知项目)'}</strong> <span style={{ color: 'var(--text-secondary)' }}>{v.health}</span></div>
+                <div>{v.title}</div>
+                {v.route ? <div style={{ color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{v.route}</div> : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function TestMapPage() {
   const [scope] = useActiveScope();
   const [uiCount, setUiCount] = useState<number | null>(null);
@@ -611,6 +721,9 @@ export function TestMapPage() {
         )}
       </div>
 
+      {/* T06854（P1）：产品维度展示 rollup 产品地图（状态/重建/节点/变体抽屉） */}
+      {scope.dimension === 'product' && scope.lastProductKey ? <ProductMapPanel productKey={scope.lastProductKey} /> : null}
+
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="perf-map-bar">
         <strong>性能地图</strong>
         <select aria-label="性能地图版本" value={activeId} onChange={(e) => chooseMap(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
@@ -812,9 +925,30 @@ export function TestTasksPage() {
   const [batchProjectId, setBatchProjectId] = useState('');
   const { projects } = useProjectList({ excludeInbox: true });
   const [scope] = useActiveScope();
-  const canWrite = scope.dimension === 'project' && Boolean(scope.lastProjectId);
+  // T06854（P1）：产品维度可写——产品地图 rollup 与产品级草稿；聚合态（全部产品/全部项目）仍只读
   const scopeProjectId = scope.dimension === 'project' ? scope.lastProjectId : '';
-  const scopeQs = scopeProjectId ? `&projectId=${encodeURIComponent(scopeProjectId)}` : '';
+  const scopeProductKey = scope.dimension === 'product' ? scope.lastProductKey : '';
+  const scopeQs = scopeProjectId
+    ? `&projectId=${encodeURIComponent(scopeProjectId)}`
+    : (scopeProductKey ? `&productKey=${encodeURIComponent(scopeProductKey as string)}` : '');
+  const canWrite = Boolean(scopeProjectId) || Boolean(scopeProductKey);
+  // 产品级草稿必须落到具体项目：目标项目由产品下活跃项目选择，缺省不猜
+  const [targetProjectId, setTargetProjectId] = useState('');
+  const [productProjects, setProductProjects] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    if (!scopeProductKey) { setProductProjects([]); setTargetProjectId(''); return undefined; }
+    let alive = true;
+    void api.get<{ data: { projectIds?: string[] } }>(`/test/scopes/resolve?dimension=product&testType=ui&productKey=${encodeURIComponent(scopeProductKey as string)}`)
+      .then((r) => {
+        if (!alive) return;
+        const ids = Array.isArray(r?.data?.projectIds) ? r.data.projectIds : [];
+        const list = ids.map((id) => ({ id, name: projects.find((p) => p.id === id)?.name ?? id }));
+        setProductProjects(list);
+        setTargetProjectId((cur) => (cur && list.some((p) => p.id === cur) ? cur : (list[0]?.id ?? '')));
+      })
+      .catch(() => { if (alive) { setProductProjects([]); } });
+    return () => { alive = false; };
+  }, [scopeProductKey, projects]);
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:drafts', 'test:maps', 'test:archive'] });
 
   const notify = (text: string, tone: 'ok' | 'warn' | 'error' = 'ok') => {
@@ -884,9 +1018,28 @@ export function TestTasksPage() {
       notify(`增量分析失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
+  /** T06854：产品地图 rollup——由产品下活跃项目的 active 地图合并发布，不扫描代码。 */
+  const rollupProduct = async () => {
+    if (!scopeProductKey) return;
+    setBusy(true);
+    try {
+      const r = await api.post<{ data: { mapId: string; nodeCount: number; variantCount: number; version: string } }>('/test/maps/rollup', {
+        productKey: scopeProductKey, testType: 'ui',
+      });
+      notify(`产品地图已重建：${r.data.version} · ${r.data.nodeCount} 节点 / ${r.data.variantCount} 变体`);
+      setTick((n) => n + 1);
+    } catch (e) {
+      notify(`重建失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally { setBusy(false); }
+  };
+
   const create = async () => {
     if (!mapId) return;
-    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
+    if (!canWrite) { notify('聚合维度只读：请先在顶栏选择具体项目或产品', 'error'); return; }
+    if (scopeProductKey && !targetProjectId) {
+      notify('产品级草稿必须选择目标项目：请先在「目标项目」中选择产品下的活跃项目', 'error');
+      return;
+    }
     if (coverageMode === 'incremental' && analysis?.available === false) {
       notify(`增量不可用：${analysis.reason}`, 'error');
       return;
@@ -899,6 +1052,8 @@ export function TestTasksPage() {
     try {
       const r = await api.post<{ data: { draft: DraftRow; analysis?: IncrementalAnalysis } }>('/test/drafts', {
         testType: 'ui', mapId, granularity, coverageMode,
+        // T06854：产品地图没有 project_id，必须显式指定草稿落到哪个活跃项目
+        ...(scopeProductKey && targetProjectId ? { targetProjectId } : {}),
         ...(coverageMode === 'incremental' ? {
           incremental: { changedFiles: changedFiles(), force: forceIncremental, reason: forceReason },
         } : {}),
@@ -1048,8 +1203,17 @@ export function TestTasksPage() {
             <option value="full">全量</option><option value="incremental">增量</option>
           </select>
           {coverageMode === 'incremental' ? <button disabled={busy || !mapId || !canWrite} onClick={() => void analyze()} style={btn('#475467')}>影响面分析</button> : null}
-          <button disabled={busy || !mapId || !canWrite || (coverageMode === 'incremental' && analysis?.available === false)} onClick={() => void create()} style={btn('#2f6fed')}>生成草稿</button>
-          {!canWrite ? <span data-t06495="split-hint" style={{ fontSize: 12, color: 'var(--warning)' }}>{scope.dimension === 'product' ? '产品维度只读' : '聚合只读'}：请先在顶栏选择具体项目后可生成草稿</span> : null}
+          {/* T06854：产品级草稿必须落到具体项目——目标项目来自产品下活跃项目 */}
+          {scopeProductKey ? (
+            <select aria-label="目标项目" value={targetProjectId} onChange={(e) => setTargetProjectId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+              {productProjects.length === 0 ? <option value="">产品下无活跃项目</option> : productProjects.map((p) => <option key={p.id} value={p.id}>{`目标项目：${p.name}`}</option>)}
+            </select>
+          ) : null}
+          <button disabled={busy || !mapId || !canWrite || (scopeProductKey !== '' && !targetProjectId) || (coverageMode === 'incremental' && analysis?.available === false)} onClick={() => void create()} style={btn('#2f6fed')}>生成草稿</button>
+          {scopeProductKey && maps.length === 0 ? (
+            <button data-t06854="rollup" disabled={busy} onClick={() => void rollupProduct()} style={btn('#8a5a00')}>重建产品地图</button>
+          ) : null}
+          {!canWrite ? <span data-t06495="split-hint" style={{ fontSize: 12, color: 'var(--warning)' }}>{scope.dimension === 'product' ? '全部产品为只读聚合' : '聚合只读'}：请先在顶栏选择具体项目或产品后可生成草稿</span> : null}
         </div>
         {mapsError ? (
           <div data-t06495="maps-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: 'var(--danger)' }}>
