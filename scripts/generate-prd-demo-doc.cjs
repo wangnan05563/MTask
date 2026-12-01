@@ -2,9 +2,9 @@
 const fs = require('fs');
 const path = require('path');
 
-const DOCS = 'D:\\code\\otherProjects\\MTask\\docs';
+const DOCS = path.resolve(__dirname, '..', 'docs');
 const prdMd = fs.readFileSync(path.join(DOCS, 'PRD-测试菜单模块-T06393.md'), 'utf8');
-const demoHtml = fs.readFileSync(path.join(DOCS, '测试菜单模块-DEMO.html'), 'utf8');
+const demoHtml = fs.readFileSync(path.join(DOCS, '测试菜单模块-DEMO-T06393.html'), 'utf8');
 
 /* ---------- lightweight markdown renderer ---------- */
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -277,7 +277,7 @@ body{font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var
 
 <div class="pane" id="pane-demo" style="position:relative">
   <div class="demo-pane"><iframe id="demoFrame" title="测试菜单模块交互 DEMO v1.3"></iframe></div>
-  <div class="demo-note">内嵌 DEMO v1.3 · 数据为模拟 · 独立文件：<a href="测试菜单模块-DEMO.html" target="_blank">测试菜单模块-DEMO.html</a></div>
+  <div class="demo-note">内嵌 DEMO v1.3 · 数据为模拟 · 独立文件：<a href="测试菜单模块-DEMO-T06393.html" target="_blank">测试菜单模块-DEMO-T06393.html</a></div>
 </div>
 
 <div class="pane" id="pane-link">

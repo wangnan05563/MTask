@@ -6,7 +6,7 @@
 >
 > 关联技能：`jmeter-performance-test`（`C:\Users\hspcadmin\Doubao\skills\jmeter-performance-test`，类型 4）
 >
-> 交付物：本 PRD + `docs/JMeter_Performance_Demo.html`（单文件交互 DEMO）
+> 交付物：本 PRD + `docs/JMeter性能测试卡片-DEMO-T06418.html`（单文件交互 DEMO）
 
 ---
 
@@ -724,7 +724,7 @@ queued ──▶ running ──┬──▶ passed   （全阶段 ok 且门禁 p
 |---|---|
 | `skills/.../jmeter-performance-test/config/jmeter-config.yml` | 卡片默认值的唯一真值；卡片只读展示生效默认值，运行级 override 仅存 run/localStorage，不写回本文件 |
 | `docs/PRD-JMeter性能测试卡片-T06418.md` | 本文件 |
-| `docs/JMeter_Performance_Demo.html` | 单文件 DEMO |
+| `docs/JMeter性能测试卡片-DEMO-T06418.html` | 单文件 DEMO |
 | `web/tests/perf-panel.spec.ts` | 新增：AC-01~AC-18 关键路径 |
 
 ### 12.5 关键实现约束

@@ -8,7 +8,7 @@
 | 日期 | 2026-11-28 |
 | 技术依据 | `D:\code\QJ\BEMP5.0DEV\.trae\skills\bemp-jenkins-deploy`（v6.0.0） |
 | UI 参照 | `web/src/pages/SonarSettingsTab.tsx`（设置 · SonarQube 页签） |
-| 配套 DEMO | `docs/Jenkins_CICD_Demo.html` |
+| 配套 DEMO | `docs/Jenkins-CICD集成-DEMO-T06419.html` |
 
 ---
 
@@ -670,7 +670,7 @@ hover 120ms；面板展开 200ms `ease-out`；步骤切换 180ms 淡入；阶段
 
 ### E. DEMO 说明
 
-**文件**：`docs/Jenkins_CICD_Demo.html` — 单文件，CSS/JS 全内联、零外部依赖，双击即开；1680×1050 设计基准，兼容 1024/768/390。
+**文件**：`docs/Jenkins-CICD集成-DEMO-T06419.html` — 单文件，CSS/JS 全内联、零外部依赖，双击即开；1680×1050 设计基准，兼容 1024/768/390。
 
 **主线（可完整点通）**
 
@@ -683,7 +683,7 @@ hover 120ms；面板展开 200ms `ease-out`；步骤切换 180ms 淡入；阶段
 
 **覆盖验收**：AC-02~AC-26 可在 DEMO 直接复现；AC-01、AC-27、AC-28 以及真实 Jenkins 写入、DTO、审计分页与孤儿对账需产品实现后验证。
 
-**复测证据**：`docs/evidence/T06419-review/05-390-list-fixed.png`、`06-390-wizard-fixed.png`；浏览器回归覆盖配置/探针/门禁、五步向导、无仓库、9 开关、脚本行级错误、前缀保护、创建、成功/失败/中止、queue 中止、目录编辑、日志脱敏、焦点与 390px 布局，控制台无错误。
+**复测证据**：已随评审记录归档；浏览器回归覆盖配置/探针/门禁、五步向导、无仓库、9 开关、脚本行级错误、前缀保护、创建、成功/失败/中止、queue 中止、目录编辑、日志脱敏、焦点与 390px 布局，控制台无错误。
 
 **与真实实现的差异（开发注意）**
 

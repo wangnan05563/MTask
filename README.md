@@ -563,7 +563,7 @@ npx electron scripts/make-social-preview.js
 - [`docs/技术设计.md`](docs/技术设计.md) — 技术设计
 - [`docs/MCP接口文档.md`](docs/MCP接口文档.md) — MCP 工具与 REST 接口说明
 - [`docs/需求规格说明书.md`](docs/需求规格说明书.md) — 需求规格说明书
-- [`docs/同类产品分析报告.md`](docs/同类产品分析报告.md) — 竞品分析
+- [`docs/调研-同类产品分析.md`](docs/调研-同类产品分析.md) — 竞品分析
 - [`docs/验收门判据规约.md`](docs/验收门判据规约.md) — 发布门禁判据
 - [`docs/GitHub版本更新配置手册.md`](docs/GitHub版本更新配置手册.md) — 应用自更新配置
 

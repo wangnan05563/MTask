@@ -8,7 +8,7 @@
 | 日期 | 2026-11-27 |
 | 关联页面 | 能力中心（`web/src/pages/ReportPage.tsx`） |
 | 关联组件 | AI 控制台（`web/src/pages/ReportConsole.tsx`） |
-| 配套 DEMO | `docs/AI_Console_Cards_Demo.html` |
+| 配套 DEMO | `docs/AI控制台能力卡片-DEMO-T06423.html` |
 
 ---
 
@@ -597,7 +597,7 @@ useEffect(() => {
 
 ### E. DEMO 说明
 
-`docs/AI_Console_Cards_Demo.html` 为单文件演示（内联 CSS/JS、无 CDN、无外部字体），覆盖：
+`docs/AI控制台能力卡片-DEMO-T06423.html` 为单文件演示（内联 CSS/JS、无 CDN、无外部字体），覆盖：
 
 1. 「AI 分析能力 / 功能卡片」两个 Sheet 的默认选中、点击与键盘切换、面板显隐和状态保持。
 2. AI Sheet 顶部的周期/范围工具条，以及「离线周报生成」「AI 周报生成」两张周报卡的归属与交互。
