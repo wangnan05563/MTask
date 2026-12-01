@@ -15,6 +15,8 @@ import './cicdPage.css';
 interface JobDto {
   id: string; productId: string; productName: string; environment: string;
   jobName: string; jobFullName: string; repoUrl: string; branch: string;
+  /** T06857（P1）：模板升级提示字段 */
+  templateVersion?: string; currentTemplateVersion?: string; templateUpgradeAvailable?: boolean;
   installDir: string; scriptPath: string; nodeLabel: string; template: string;
   stages: Record<string, boolean>; status: string; lastBuildId: string | null;
   latestBuild?: BuildDto | null;
@@ -380,7 +382,19 @@ export function CicdPage() {
                 const st = statusOf(j, l);
                 return (
                   <tr key={j.id} data-t06690="job-row" data-status={st}>
-                    <td className="cicd-job"><b>{j.jobFullName}</b><span title={j.repoUrl}>{j.branch}</span></td>
+                    <td className="cicd-job">
+                      <b>{j.jobFullName}</b>
+                      <span title={j.repoUrl}>{j.branch}</span>
+                      {j.templateUpgradeAvailable && (
+                        <span
+                          data-t06857="template-upgrade"
+                          title={`创建时模板 ${j.templateVersion}，当前模板 ${j.currentTemplateVersion}；重新编辑并保存即可升级`}
+                          style={{ marginLeft: 6, padding: '0 6px', borderRadius: 999, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: 'var(--fs-xs)', whiteSpace: 'nowrap' }}
+                        >
+                          模板可升级
+                        </span>
+                      )}
+                    </td>
                     <td>{j.productName}</td><td>{j.environment}</td>
                     <td>{l?.buildNumber ? `#${l.buildNumber}` : (j.status === 'idle' ? '—' : `#${j.lastBuildId ? '…' : '—'}`)}</td>
                     <td><StatusPill status={st} /></td>

@@ -38,6 +38,7 @@ export interface JobRow {
   script_path: string;
   node_label: string;
   template: string;
+  template_version: string;
   stages_json: string;
   config_xml: string;
   status: string;
@@ -61,6 +62,10 @@ export interface JobDto {
   scriptPath: string;
   nodeLabel: string;
   template: string;
+  /** T06857（P1）：创建时的模板版本与当前模板版本；不一致时前端显示「模板可升级」。 */
+  templateVersion: string;
+  currentTemplateVersion: string;
+  templateUpgradeAvailable: boolean;
   stages: Record<string, boolean>;
   status: string;
   lastBuildId: string | null;
@@ -191,6 +196,10 @@ function rowToDto(row: JobRow): JobDto {
     environment: row.environment, jobName: row.job_name, jobFullName: row.job_full_name,
     repoUrl: row.repo_url, branch: row.branch, installDir: row.install_dir,
     scriptPath: row.script_path, nodeLabel: row.node_label, template: row.template,
+    templateVersion: row.template_version,
+    currentTemplateVersion: TEMPLATE_NAME,
+    // 旧行没有版本记录（空串）时不误报升级；只有明确记录过旧版本才提示
+    templateUpgradeAvailable: Boolean(row.template_version) && row.template_version !== TEMPLATE_NAME,
     stages, status: row.status, lastBuildId: row.last_build_id,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
@@ -295,20 +304,20 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
     if (local) {
       db.prepare(`UPDATE jenkins_jobs SET
       product_id=?, product_name=?, environment=?, job_name=?, job_full_name=?, repo_url=?, branch=?, install_dir=?,
-      script_path=?, node_label=?, template=?, stages_json=?, config_xml=?, status=CASE WHEN status='deleted' THEN 'idle' ELSE status END,
+      script_path=?, node_label=?, template=?, template_version=?, stages_json=?, config_xml=?, status=CASE WHEN status='deleted' THEN 'idle' ELSE status END,
       updated_at=?, deleted_at=NULL, archived=0
       WHERE id=?`).run(
         input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
         input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
-        'served', stagesJson, configXml, timestamp, id,
+        'served', TEMPLATE_NAME, stagesJson, configXml, timestamp, id,
       );
     } else {
       db.prepare(`INSERT INTO jenkins_jobs (id, product_id, product_name, environment, job_name, job_full_name, repo_url, branch,
-      install_dir, script_path, node_label, template, stages_json, config_xml, status, last_build_id, created_at, updated_at, archived)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'served', ?, ?, 'idle', NULL, ?, ?, 0)`).run(
+      install_dir, script_path, node_label, template, template_version, stages_json, config_xml, status, last_build_id, created_at, updated_at, archived)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'served', ?, ?, ?, 'idle', NULL, ?, ?, 0)`).run(
         id, input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
         input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
-        stagesJson, configXml, timestamp, timestamp,
+        TEMPLATE_NAME, stagesJson, configXml, timestamp, timestamp,
       );
     }
   } catch (e) {

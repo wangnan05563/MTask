@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS jenkins_jobs (
   script_path    TEXT NOT NULL DEFAULT '',
   node_label     TEXT NOT NULL DEFAULT '',
   template       TEXT NOT NULL DEFAULT 'served',
+  /** T06857（PRD §10 P1）：创建/更新时的模板版本；与当前 TEMPLATE_NAME 不同即提示「模板可升级」。 */
+  template_version TEXT NOT NULL DEFAULT '',
   stages_json    TEXT NOT NULL DEFAULT '{}',
   config_xml     TEXT NOT NULL DEFAULT '',
   status         TEXT NOT NULL DEFAULT 'idle',
@@ -122,6 +124,7 @@ export function ensureJenkinsSchema(): void {
   addColumnIfMissing('jenkins_builds', 'log_start_line', 'INTEGER NOT NULL DEFAULT 1');
   addColumnIfMissing('jenkins_builds', 'log_redacted_count', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('jenkins_builds', 'idempotency_key', 'TEXT');
+  addColumnIfMissing('jenkins_jobs', 'template_version', "TEXT NOT NULL DEFAULT ''");
   // 旧库必须补列后再建唯一索引，否则 CREATE INDEX 会引用不存在的列。
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_jenkins_builds_idem ON jenkins_builds(job_id, idempotency_key) WHERE idempotency_key IS NOT NULL');
   // FR-10：审计保留 90 天；本地单机无登录体系，actor 明确记为 local，启动时清一次过期流水。
