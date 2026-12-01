@@ -62,6 +62,19 @@
   display: none;
 }
 
+/* 窄屏：工作台页签条在让出侧栏图标栏后仍可能略宽于视口，令其内部横向滚动，避免撑出页面级横向溢出。 */
+@media (max-width: 600px) {
+  [data-t06580="workbench-sheet-header"] {
+    flex-wrap: wrap;
+  }
+
+  [data-t06580="workbench-sheet-header"] [role="tablist"] {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+}
+
 .ai-analysis-toolbar {
   display: flex;
   align-items: center;
@@ -181,6 +194,36 @@
 
 .ai-cap-help {
   color: var(--text-muted);
+}
+
+/* T06856（PRD §12）：默认顺序 / 最近使用排序切换 */
+.ai-cap-sort {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card-bg);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 17px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-cap-sort[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* T06856（PRD §12）：卡面右下角 Alt+1..7 提示（不拦截点击） */
+.ai-cap-hotkey {
+  position: absolute;
+  right: 9px;
+  bottom: 6px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-muted);
+  opacity: .75;
+  pointer-events: none;
 }
 
 /* T06588（FR-08）：AI 不可用原因条——原文复用，占满卡区宽度 */

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { usePersistentState } from '../ui/session';
 import { AlertTriangle, BarChart3, BookOpen, FileSpreadsheet, Filter, Info, Layers, Lightbulb, MessageSquare, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -53,6 +54,7 @@ function CapabilityCard({
   state,
   now,
   active,
+  hotkey,
 }: {
   readonly capability: AiCapability;
   readonly period?: 'day' | 'week' | 'month';
@@ -63,6 +65,8 @@ function CapabilityCard({
   readonly now: number;
   /** T06587（FR-03）：当前激活结果 tab 对应的能力卡高亮 */
   readonly active?: boolean;
+  /** T06856（PRD §12）：Alt+1..7 快捷键序号；禁用时不显示也不响应 */
+  readonly hotkey?: number;
 }) {
   const Icon = ICONS[capability.icon] ?? BarChart3;
   const periodLabel = capability.usesPeriod && period ? PERIOD_LABEL[period] : '';
@@ -79,6 +83,7 @@ function CapabilityCard({
       disabled={disabled}
       title={`${capability.label} — ${capability.subtitle}${scopeHint}`}
       aria-label={`${capability.label}：${capability.subtitle}`}
+      aria-keyshortcuts={hotkey && !disabled ? `Alt+${hotkey}` : undefined}
       onClick={() => onRun(capability.key)}
     >
       <span className="ai-cap-icon" data-group={capability.group} aria-hidden="true">
@@ -99,6 +104,7 @@ function CapabilityCard({
         {state.status === 'idle' && <span className="ai-cap-run">运行 →</span>}
       </span>
       <span className="ai-cap-progress" aria-hidden="true" />
+      {hotkey && !disabled && <span className="ai-cap-hotkey" aria-hidden="true">Alt+{hotkey}</span>}
     </button>
   );
 }
@@ -169,6 +175,33 @@ function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
 export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavailableReason = '', reportCards, snapshot, onRun }: AiCapabilityCardsProps) {
   // T06588（FR-08）：AI 不可用时 7 张分析卡整体禁用；离线周报卡不在此列，保持可用。
   const cardsDisabled = disabled || Boolean(unavailableReason);
+  // T06856（PRD §12）：最近使用排序与 Alt+1..7 快捷键；只在本组件自持，跨会话保留。
+  const [sortMode, setSortMode] = usePersistentState<'default' | 'recent'>('mtask.report.caps.sort', 'default');
+  const [lastUsed, setLastUsed] = usePersistentState<Record<string, number>>('mtask.report.caps.lastUsed', {});
+  // onRun 每次渲染都可能是新函数；用 ref 固定引用，快捷键监听只绑定一次，避免反复解绑。
+  const onRunRef = useRef(onRun);
+  onRunRef.current = onRun;
+  const runCapability = (key: AiCapabilityKey) => {
+    setLastUsed((prev) => ({ ...prev, [key]: Date.now() }));
+    onRunRef.current(key);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (cardsDisabled) return;
+      // 能力卡 Sheet 被隐藏时（功能卡片页签）快捷键不生效，避免用户看不见却触发
+      const panel = document.getElementById('workbench-sheet-capabilities');
+      if (panel?.hidden) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      const n = Number(e.key);
+      if (!Number.isInteger(n) || n < 1 || n > AI_CAPABILITIES.length) return;
+      e.preventDefault();
+      runCapability(AI_CAPABILITIES[n - 1].key);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [cardsDisabled, setLastUsed]);
   // T06586（FR-03）：只在存在运行中任务时启动 1s ticker，避免空转；完成态相对时间也随 ticker 更新。
   const hasBusy = snapshot?.tasks.some((task) => task.status === 'busy') ?? false;
   const [now, setNow] = useState(() => Date.now());
@@ -196,10 +229,20 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
         <Sparkles size={14} className="ai-cap-head-icon" aria-hidden="true" />
         <h3 className="ai-cap-head-title">AI 分析能力</h3>
         <span className="ai-cap-count">{AI_CAPABILITIES.length} 项</span>
+        <button
+          type="button"
+          className="ai-cap-sort"
+          data-t06856="caps-sort"
+          aria-pressed={sortMode === 'recent'}
+          title={sortMode === 'recent' ? '当前按最近使用排序，点击恢复默认顺序' : '当前按默认顺序，点击按最近使用排序'}
+          onClick={() => setSortMode(sortMode === 'recent' ? 'default' : 'recent')}
+        >
+          {sortMode === 'recent' ? '最近使用' : '默认顺序'}
+        </button>
         <span
           className="ai-cap-help-wrap"
-          title="点击能力卡即可发起分析；运行状态与结果都回显在卡片和右侧控制台"
-          aria-label="说明：点击能力卡即可发起分析；运行状态与结果回显在卡片和右侧控制台"
+          title="点击能力卡即可发起分析；Alt+1..7 可直接触发；运行状态与结果都回显在卡片和右侧控制台"
+          aria-label="说明：点击能力卡即可发起分析；Alt+1 到 Alt+7 可直接触发；运行状态与结果回显在卡片和右侧控制台"
         >
           <Info size={13} className="ai-cap-help" aria-hidden="true" />
         </span>
@@ -213,6 +256,10 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
       {reportCards && <ReportShortcutGroup cards={reportCards} />}
       {AI_CAPABILITY_GROUPS.map((group) => {
         const items = AI_CAPABILITIES.filter((capability) => capability.group === group.key);
+        // 最近使用排序只在组内重排，保留「报告洞察 / 数据治理 / 自由提问」的分组语义
+        const orderedItems = sortMode === 'recent'
+          ? [...items].sort((a, b) => (lastUsed[b.key] ?? 0) - (lastUsed[a.key] ?? 0))
+          : items;
         return (
           <div className="ai-cap-group" data-group={group.key} key={group.key}>
             <div className="ai-cap-group-head">
@@ -221,17 +268,18 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
               <span className="ai-cap-group-line" aria-hidden="true" />
             </div>
             <div className="ai-cap-grid" role="group" aria-label={group.name}>
-              {items.map((capability) => (
+              {orderedItems.map((capability) => (
                 <CapabilityCard
                   key={capability.key}
                   capability={capability}
                   period={period}
                   scopeLabel={scopeLabel}
                   disabled={cardsDisabled}
-                  onRun={onRun}
+                  onRun={runCapability}
                   state={deriveCapabilityState(snapshot?.tasks ?? [], capability.key, snapshot?.cleanConfirmTaskId)}
                   now={now}
                   active={capability.key === activeCategory}
+                  hotkey={AI_CAPABILITIES.findIndex((c) => c.key === capability.key) + 1}
                 />
               ))}
             </div>
