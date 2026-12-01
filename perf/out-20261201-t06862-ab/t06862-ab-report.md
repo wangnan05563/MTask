@@ -39,6 +39,13 @@ better-sqlite3 原型上挂钩 `prepare/run/all/get/transaction`，统计单次
 该端点在写入矩阵中单端点耗时占比 2.7–3.2%（与 patch_project / patch_plan / create_task 同档），
 因此修复后整体吞吐应有一个可观测的台阶，而不是只改善单端点。
 
+### 2.3 关于 SQLITE_BUSY / 锁等待
+
+本服务是单进程、单 better-sqlite3 连接（`getDb()` 单例 + 同步 API），写事务在主线程串行执行，
+不存在第二个写者，因此 profiling 的 `SQLITE_BUSY/LOCKED` 计数恒为 0；锁等待的实际表现是
+「事件循环被同步写阻塞」，已由端点 P95/P99 与分时吞吐曲线体现。真正的写放大来自**事务次数与
+无效 UPDATE**，而非锁竞争——与探针结果一致（8 事务 × 200 UPDATE/请求）。
+
 ## 3. 修复方案（提交见本单 commit）
 
 `server/src/services/PlanService.ts` → `rescheduleFromDate`：
