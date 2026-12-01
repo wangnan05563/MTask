@@ -15,6 +15,7 @@
 const Database = require('better-sqlite3');
 const path = require('node:path');
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 
 const DATA_DIR = path.join(__dirname, '..', 'sandbox', 'data3');
 const WS_DIR = path.join(__dirname, '..', 'sandbox', 'ws');
@@ -223,6 +224,15 @@ db.transaction(() => {
     }
   }
 
+  // ---------------- 迭代与成员事件（覆盖 /api/iterations/* 与项目燃尽） ----------------
+  db.prepare('INSERT INTO project_iterations (id,project_id,name,goal,dod,start_date,end_date,status,archived,archived_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run('iter-perf-001', 'proj-main', '压测迭代-1', '验证迭代查询与燃尽', '全部计划行完成', dayStr(-14), dayStr(14), 'active', 0, null, t, t);
+  db.prepare('INSERT INTO project_iterations (id,project_id,name,goal,dod,start_date,end_date,status,archived,archived_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run('iter-perf-002', 'proj-main', '压测迭代-已归档', '', '', dayStr(-60), dayStr(-31), 'done', 1, dayAgo(30), dayAgo(60), dayAgo(30));
+  db.prepare("UPDATE plan_tasks SET iteration_id = 'iter-perf-001' WHERE id IN ('plan-0001','plan-0002','plan-0003')").run();
+  db.prepare('INSERT INTO iteration_events (id,iteration_id,project_id,plan_task_id,kind,detail,created_at) VALUES (?,?,?,?,?,?,?)')
+    .run('iter-event-001', 'iter-perf-001', 'proj-main', 'plan-0001', 'attach', 'perf seed', t);
+
   // ---------------- 节假日 ----------------
   insHoliday.run('2026-01-01', '元旦');
   insHoliday.run('2026-02-17', '春节');
@@ -280,14 +290,146 @@ db.transaction(() => {
     }
   }
 
+  // ---------------- 本地状态型端点夹具（全部仅在 perf/sandbox/data3） ----------------
+  const insCase = db.prepare(`INSERT INTO test_cases
+    (id,project_id,req_id,case_no,module,title,preconditions,expected,test_data,postconditions,priority,type,method,status,last_result,tags,source_key,source_hash,sort_order,created_at,updated_at,archived,archived_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  for (let i = 1; i <= 5; i++) {
+    insCase.run(`testcase-perf-${P(i)}`, 'proj-main', i === 5 ? null : `prq-${P(i)}`, `TC-PERF-${P(i)}`,
+      '压测模块', `压测用例-${i}`, '系统已启动', '操作成功', '{}', '无残留', 'P1', 'functional', 'manual',
+      'draft', 'untested', 'perf', '', '', i, t, t, 0, null);
+  }
+  db.prepare('INSERT INTO case_steps (id,case_id,step_no,action,expected,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+    .run('case-step-perf-001', 'testcase-perf-001', 1, '打开页面', '页面可见', t, t);
+
+  db.prepare('INSERT INTO project_fields (id,project_id,name,type,options,sort_weight,archived,archived_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('field-perf-001', 'proj-main', '压测自定义字段', 'text', '[]', 1, 0, null, t, t);
+  db.prepare('INSERT INTO recurring_rules (id,project_id,title,description,priority,freq,next_run_at,enabled,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run('recurring-perf-001', 'proj-main', '压测循环任务', '隔离沙箱', 'normal', 'weekly', dayStr(30), 1, t);
+  db.prepare('INSERT INTO recurring_rules (id,project_id,title,description,priority,freq,next_run_at,enabled,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run('recurring-perf-002', 'proj-main', '压测循环任务-删除', '', 'low', 'weekly', dayStr(31), 1, t);
+  db.prepare('INSERT INTO api_tokens (id,name,token,scope,enabled,created_at) VALUES (?,?,?,?,?,?)')
+    .run('token-perf-001', 'perf-token-update', 'perf-token-seed-001', 'read', 1, t);
+  db.prepare('INSERT INTO api_tokens (id,name,token,scope,enabled,created_at) VALUES (?,?,?,?,?,?)')
+    .run('token-perf-002', 'perf-token-delete', 'perf-token-seed-002', 'read', 1, t);
+
+  const insView = db.prepare('INSERT INTO saved_views (id,project_id,name,type,config,visibility,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)');
+  for (let i = 1; i <= 3; i++) {
+    insView.run(`saved-view-perf-${P(i)}`, 'proj-main', `压测视图-${i}`, 'list', '{"filters":{},"sort":"manual"}', 'private', 'local', t, t);
+  }
+  db.prepare('INSERT INTO templates (id,type,name,description,schema_json,version,builtin,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run('template-perf-001', 'task', '压测自定义模板', '隔离沙箱', JSON.stringify({ title: '模板任务', priority: 'normal' }), 1, 0, t, t);
+  db.prepare('INSERT INTO templates (id,type,name,description,schema_json,version,builtin,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run('template-perf-002', 'task', '压测删除模板', '', JSON.stringify({ title: '待删模板任务' }), 1, 0, t, t);
+  db.prepare("INSERT INTO tasks (id,task_no,project_id,title,description,priority,status,verified,archived,created_at,updated_at) VALUES (?,?,?,?,?,?,'todo',0,0,?,?)")
+    .run('task-template-001', 'T-PERF-TEMPLATE', 'proj-main', '模板实例专用任务', '', 'normal', t, t);
+  db.prepare('INSERT INTO template_instances (id,template_id,template_type,project_id,task_ids,created_at,undone_at) VALUES (?,?,?,?,?,?,?)')
+    .run('template-instance-perf-001', 'template-perf-001', 'task', 'proj-main', JSON.stringify(['task-template-001']), t, null);
+  db.prepare('INSERT INTO template_instances (id,template_id,template_type,project_id,task_ids,created_at,undone_at) VALUES (?,?,?,?,?,?,?)')
+    .run('template-instance-perf-002', 'template-perf-001', 'task', 'proj-main', '[]', t, null);
+
+  db.prepare(`INSERT INTO jenkins_jobs
+    (id,product_id,product_name,environment,job_name,job_full_name,repo_url,branch,install_dir,script_path,node_label,template,stages_json,config_xml,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('jenkins-job-perf-001', 'perf-product', '压测产品', 'dev', 'perf-job', 'MTask-perf-job',
+      'https://example.invalid/perf.git', 'main', 'D:/perf/sandbox/install', 'Jenkinsfile', 'perf', 'served', '{}', '<project/>', 'idle', t, t);
+  db.prepare(`INSERT INTO jenkins_builds
+    (id,job_id,build_number,status,stage_source,params_json,stages_json,started_at,finished_at,duration_ms,log_text,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('jenkins-build-perf-001', 'jenkins-job-perf-001', 1, 'success', 'wfapi', '{}', '[]', dayAgo(1), dayAgo(1), 1000, '[perf] build succeeded\n', t, t);
+  db.prepare('INSERT INTO jenkins_artifacts (id,build_id,name,path,url,size_bytes,kind,created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run('jenkins-artifact-perf-001', 'jenkins-build-perf-001', 'result.txt', 'result.txt', '', 12, 'artifact', t);
+
+  const insInbox = db.prepare(`INSERT INTO inbox_items
+    (id,type,source,task_id,run_id,project_id,title,body,severity,status,assignee,event_key,event_version,unread,resolution,created_at,updated_at,claimed_at,claim_expires_at,resolved_at,last_seen_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const inboxSpecs = [
+    ['audit', 'open', ''], ['claim', 'open', ''], ['convert', 'open', ''], ['force', 'open', '我'],
+    ['ignore', 'open', ''], ['reopen', 'ignored', ''], ['unclaim', 'open', '我'],
+  ];
+  for (const [suffix, status, assignee] of inboxSpecs) {
+    insInbox.run(`inbox-perf-${suffix}`, 'system', 'manual', null, '', 'proj-main', `压测收件箱-${suffix}`,
+      '隔离沙箱夹具', 'warning', status, assignee, `perf-inbox-${suffix}`, '1', 1, '', t, t,
+      assignee ? t : null, assignee ? dayStr(1) : null, status === 'ignored' ? t : null, t);
+  }
+
+  db.prepare('INSERT INTO exec_sessions (id,platform,session_id,task_ids,status,progress,phase,last_heartbeat,started_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run('exec-perf-001', 'perf', 'session-perf-001', JSON.stringify(['task-0001']), 'completed', 100, 'done', t, dayAgo(1));
+  db.prepare(`INSERT INTO agent_runs
+    (id,task_id,project_id,status,trigger_type,executor,started_at,ended_at,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .run('run-perf-001', 'task-0001', 'proj-main', 'succeeded', 'manual', 'perf', dayAgo(1), dayAgo(1), t, t);
+  db.prepare(`INSERT INTO agent_runs
+    (id,task_id,project_id,status,trigger_type,executor,started_at,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run('run-perf-gate-001', 'task-0002', 'proj-main', 'running', 'manual', 'perf', t, t, t);
+  db.prepare('INSERT INTO agent_run_steps (id,run_id,seq,type,status,input,output,risk_level,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('run-step-perf-001', 'run-perf-001', 0, 'prompt', 'succeeded', 'perf', 'ok', 'R0', t, t);
+  db.prepare('INSERT INTO agent_run_steps (id,run_id,seq,type,status,input,output,risk_level,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('run-step-perf-gate-001', 'run-perf-gate-001', 0, 'tool', 'pending', '{}', '', 'R0', t, t);
+  db.prepare(`INSERT INTO agent_run_approvals
+    (id,run_id,step_id,approval_step_id,project_id,risk_level,action,impact,diff,preview,requester,status,reason,expires_at,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('approval-perf-001', 'run-perf-001', 'run-step-perf-001', 'run-step-perf-001', 'proj-main', 'R2',
+      'perf action', 'sandbox', '', '', 'perf', 'pending', '', dayStr(1), t, t);
+
+  db.prepare('INSERT INTO task_result_history (id,task_id,prev_result,replaced_at) VALUES (?,?,?,?)')
+    .run('result-history-perf-001', 'task-0003', 'previous result', t);
+  db.prepare(`INSERT INTO prd_parse_failures
+    (id,project_id,doc_hash,filename,chunk_index,chunk_total,chunk_start,chunk_end,reason,message,chars,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('prd-failure-perf-001', 'proj-main', 'perf-hash', 'perf.md', 0, 1, 0, 10, 'parse', 'perf failure', 10, t, t);
+  db.prepare(`INSERT INTO estimate_items
+    (id,project_id,plan_id,phase,unit,optimistic,likely,pessimistic,source,note,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('estimate-detached-perf-001', 'proj-main', 'plan-missing-perf', 'dev', 'man_day', 1, 2, 3, 'manual', '', t, t);
+
+  // 真实 Git 夹具：仅初始化沙箱工作空间，不读取或改写用户仓库。
+  if (!fs.existsSync(path.join(WS_DIR, '.git'))) {
+    execFileSync('git', ['init', '-q'], { cwd: WS_DIR });
+    execFileSync('git', ['config', 'user.name', 'MTask Perf Sandbox'], { cwd: WS_DIR });
+    execFileSync('git', ['config', 'user.email', 'perf@example.invalid'], { cwd: WS_DIR });
+    fs.writeFileSync(path.join(WS_DIR, 'perf-fixture.txt'), 'MTask isolated performance fixture\n');
+    execFileSync('git', ['add', 'perf-fixture.txt'], { cwd: WS_DIR });
+    execFileSync('git', ['commit', '-q', '-m', 'perf fixture'], { cwd: WS_DIR });
+  }
+  const gitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: WS_DIR, encoding: 'utf8' }).trim();
+  db.prepare('INSERT INTO task_git_links (id,task_id,sha,repo_sub,workspace_path,source,created_at) VALUES (?,?,?,?,?,?,?)')
+    .run('git-link-perf-001', 'task-0001', gitSha, '', WS_DIR, 'agent', t);
+  db.prepare('INSERT INTO task_git_links (id,task_id,sha,repo_sub,workspace_path,source,created_at) VALUES (?,?,?,?,?,?,?)')
+    .run('git-link-perf-002', 'task-0002', gitSha, '', WS_DIR, 'manual', t);
+
   // ---------------- 应用设置 ----------------
   db.prepare('INSERT OR REPLACE INTO app_settings (key,value) VALUES (?,?)').run('defaultNoteProjectId', 'proj-main');
+
+  // ---------------- 本地 memory / perf 结果探针夹具 ----------------
+  db.prepare('INSERT INTO projects (id,name,description,sort_weight,product_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+    .run('proj-memory', '压测记忆项目', '隔离 memory CRUD 夹具', 900, 'perf-product', t, t);
+  db.prepare('INSERT INTO projects (id,name,description,sort_weight,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+    .run('proj-reattach', '压测标签挂回项目', '隔离孤儿标签夹具', 901, t, t);
+  const insMemory = db.prepare(`INSERT INTO memories
+    (id,product_key,project_id,type,title,content,tags,source_kind,memory_kind,scope,authority,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  insMemory.run('mem-perf-001', 'perf-product', 'proj-memory', 'reference', '压测记忆',
+    '用于隔离沙箱的单发更新与删除探针', '["perf"]', 'manual', 'semantic', 'project', 'user', t, t);
+  insMemory.run('mem-perf-orphan', 'perf-orphan', null, 'reference', '压测孤儿记忆',
+    '用于隔离沙箱的标签挂回探针', '["perf"]', 'manual', 'semantic', 'product', 'user', t, t);
+  const perfSnapshot = JSON.stringify({ mode: 'jmeter', target: { baseUrl: 'http://127.0.0.1:39899' }, threads: 1, durationSec: 1 });
+  db.prepare(`INSERT INTO perf_runs
+    (id,project_id,mode,target_base_url,sandbox_enabled,sandbox_port,scenario,jmx_path,jmx_sha256,
+     threads,ramp_sec,duration_sec,config_snapshot,status,stage,started_at,finished_at,samples,
+     err_rate_assert,err_rate_http,err_rate_defect,p50_ms,p95_ms,p99_ms,avg_ms,tps_avg,gate_result,
+     created_by,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run('perf-run-completed', 'proj-main', 'jmeter', 'http://127.0.0.1:39899', 1, 39899, 'read',
+      'perf/smoke.jmx', 'perf-fixture-sha256', 1, 0, 1, perfSnapshot, 'succeeded', 'done', dayAgo(1), dayAgo(1),
+      10, 0, 0, 0, 5, 10, 15, 6, 10, 'pass', 'perf', t);
 })();
 
 const counts = {};
 for (const tbl of ['projects', 'tasks', 'task_categories', 'ai_tools', 'queues', 'queue_jobs', 'prompt_categories',
   'prompts', 'req_categories', 'req_entries', 'plan_tasks', 'holidays', 'console_jobs', 'ai_usage', 'task_images',
-  'prd_docs', 'prd_requirements', 'prd_issues', 'workspace_symbols']) {
+  'prd_docs', 'prd_requirements', 'prd_issues', 'workspace_symbols', 'memories', 'perf_runs']) {
   try { counts[tbl] = db.prepare(`SELECT COUNT(*) c FROM ${tbl}`).get().c; } catch { counts[tbl] = 'n/a'; }
 }
 console.log('[seed-v3] 完成:', JSON.stringify(counts));

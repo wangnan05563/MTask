@@ -19,6 +19,8 @@ import { AIService } from './AIService';
 import { ConfigService } from './ConfigService';
 import { TEST_TYPES, normalizeNodeKey, type TestType } from '../domain/testEnums';
 import { assertAnalysisBudget, withAnalysisDeadline } from './TestBudgetService'; // T06503：分析预算/超时熔断
+import { discoverPerformanceNodes } from './TestPerformanceAnalyzeService'; // §4.14.2：性能地图服务/API 发现
+import { buildPerformanceMap } from './TestPerformanceService'; // 性能地图持久化（循环引用仅发生在函数体内调用，模块初始化期无求值）
 import {
   loadManualSnapshot,
   writeTestAudit,
@@ -1023,12 +1025,65 @@ function persistMap(
 }
 
 /** 启动分析：先建 job 与 mapId 占位，异步跑解析。返回 job 视图（立即可用于订阅）。 */
+/**
+ * 性能地图分析（§4.14.2 / FR-PERF-01）：静态发现服务与 API，再由 buildPerformanceMap 落 draft 版本。
+ * 不复用 UI 地图的 persistMap（层级/字段语义不同）；事务节点暂不自动生成，由人工/APM 证据补录。
+ */
+function startPerformanceAnalyze(opts: AnalyzeMapOptions, project: ProjectRow): AnalysisJobView {
+  const job: JobInternal = {
+    jobId: uuidv4(),
+    mapId: '', // 地图行由 buildPerformanceMap 创建后回填，避免像 UI 分析那样预插一条空版本
+    projectId: project.id,
+    productKey: project.product_key ?? '',
+    testType: 'performance',
+    status: 'running',
+    phase: '排队',
+    progress: 0,
+    nodeCount: 0,
+    error: '',
+    startedAt: now(),
+    endedAt: '',
+    listeners: new Set(),
+  };
+  jobs.set(job.jobId, job);
+  void runPerformanceAnalyze(job, opts, project).catch((e) => {
+    job.status = 'failed';
+    job.error = e instanceof Error ? e.message : String(e);
+    job.endedAt = now();
+    emitJob(job);
+  });
+  return job;
+}
+
+async function runPerformanceAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: ProjectRow): Promise<void> {
+  progress(job, '发现服务与 API', 15);
+  const found = await withAnalysisDeadline(discoverPerformanceNodes(project.id), project.id, opts.createdBy ?? 'agent');
+  if (found.nodes.length === 0) {
+    throw new Error('未发现可分析的性能节点：工作空间需包含 OpenAPI/Swagger 文档，或使用 express/koa/fastify 的后端路由文件');
+  }
+  progress(job, '生成性能地图版本', 70);
+  const built = buildPerformanceMap({
+    projectId: project.id,
+    productKey: project.product_key ?? '',
+    createdBy: opts.createdBy ?? 'agent',
+    nodes: found.nodes,
+  });
+  job.mapId = built.mapId;
+  job.nodeCount = built.nodeCount;
+  job.status = 'done';
+  job.phase = JOB_PHASES.done;
+  job.progress = 100;
+  job.endedAt = now();
+  emitJob(job);
+}
+
 export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
   const db = getDb();
   const testType: TestType = (TEST_TYPES as readonly string[]).includes(opts.testType ?? 'ui')
     ? ((opts.testType ?? 'ui') as TestType)
     : 'ui';
   const project = loadProject(opts.projectId);
+  if (testType === 'performance') return startPerformanceAnalyze(opts, project);
   const jobId = uuidv4();
   const mapId = uuidv4();
   // 先落 building 行：分析失败时仍能在列表里看到 failed 版本与错误原因（PRD 状态机）
