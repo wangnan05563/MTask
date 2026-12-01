@@ -1,6 +1,6 @@
 # PRD：AI 控制台「项目启动会 PPT 生成」（MTask）
 
-> 来源任务：T01844 ｜ 版本：**v1.1（已批准）** ｜ 日期：2026-10-12 ｜ 状态：**已批准，等待实施**（本文件只定义需求与设计，不含实现）
+> 来源任务：T01844 ｜ 版本：**v1.1（已批准）** ｜ 日期：2026-10-12 ｜ 状态：**已实现**（kickoffService / kickoffBuilder / kickoff-layout / KickoffPptPanel 已落地；本文件保留需求与设计基线）
 > 影响项目：mtask四期（工作空间 `D:\code\otherProjects\26_MTask`）
 > 关联既有 PRD：`docs/PRD-估算视图与工作量评估导出.md`（T01839/T01842，v2.5，**已实现**）、`docs/PRD-项目计划.md`（T00431，已实现）、`docs/PRD-测试用例管理.md`（已实现）
 > 质量参照技能：`D:\code\Data_Trae\.trae-cn\skills\pptx-skill-for-trae`（本机已存在，见 §6.4 的可用性实测）

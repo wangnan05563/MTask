@@ -1,6 +1,6 @@
 # PRD：AI 编排大脑 —— 监控外部 AI 平台持续执行
 
-> 版本：v1.0 ｜ 日期：2026-09-28 ｜ 状态：待研发评审
+> 版本：v1.0 ｜ 日期：2026-09-28 ｜ 状态：**核心能力已实现**（SupervisorService / ExecSessionService / RelayDispatchService 与 MCP report_progress、claim_task 已落地）
 > 设计依据：`docs/方案设计-AI监控外部AI平台持续执行.md`
 > 关联既有方案：`docs/MTask发送任务到WorkBuddy-可行性评估.md`（2026-09-13，单次派发可行性）
 

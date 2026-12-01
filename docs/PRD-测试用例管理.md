@@ -1,6 +1,6 @@
 # PRD：测试用例管理（MTask · 需求跟踪矩阵关联 + AI 生成）
 
-> 版本：v1.0 ｜ 日期：2026-10-01 ｜ 状态：待评审 ｜ 作者：产品（AI 辅助）
+> 版本：v1.0 ｜ 日期：2026-10-01 ｜ 状态：**已实现**（T01482~T01493、T01534；TestCaseService / TestCaseGenService / TestCasePanel 已落地）｜ 作者：产品（AI 辅助）
 >
 > 关联模块：项目管理（PlanPage / ReqMatrixPanel）、AI 工作台（ReportPage）、需求跟踪矩阵（T00662）、PRD 管理（T00770）
 
