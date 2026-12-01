@@ -702,7 +702,8 @@ export function MemoryTab() {
       </div>
 
       {/* T06073：评审看板 + 变更审计——产品层治理入口，均可审计 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12, marginBottom: 14 }}>
+      {/* minmax 的下限用 min(320px,100%)：否则窄屏（<320px 可用宽）轨道撑到 320 会把整页顶出横向滚动 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 12, marginBottom: 14 }}>
         <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, background: 'var(--card-bg)' }}>
           <div style={{ fontSize: 'var(--fs-m)', fontWeight: 600, marginBottom: 2 }}>评审看板</div>
           <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 8 }}>
