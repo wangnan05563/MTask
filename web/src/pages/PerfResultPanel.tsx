@@ -19,6 +19,61 @@ function StatusLine({ children, tone = 'muted' }: { readonly children: React.Rea
   return <div style={{ fontSize: 'var(--fs-xs)', color }}>{children}</div>;
 }
 
+type ResourcePoint = PerfRunResultView['resource']['series'][number];
+
+/**
+ * T06858（PRD FR-6.3 / P1 曲线图）：资源 CSV 时序曲线。
+ * 纯 SVG，不引图表库；左轴内存 MB（RSS/私有），右轴 CPU %，max_rss_mb 以虚线标出。
+ */
+function ResourceCurve({ series, maxRssMb }: { readonly series: ResourcePoint[]; readonly maxRssMb: number | null }) {
+  if (series.length < 2) return <StatusLine>样本不足，无法绘制资源曲线</StatusLine>;
+  const W = 640; const H = 150; const L = 48; const R = 34; const T = 10; const B = 20;
+  const iw = W - L - R; const ih = H - T - B;
+  const memVals = series.flatMap((p) => [p.rssMb, p.privateMb]).filter((v): v is number => v !== null);
+  if (!memVals.length) return <StatusLine>资源 CSV 无内存列，无法绘制曲线</StatusLine>;
+  const memMax = Math.max(...memVals, 1) * 1.05;
+  const tMin = series[0].t; const tMax = series[series.length - 1].t;
+  const tx = (t: number) => L + (tMax === tMin ? 0.5 : (t - tMin) / (tMax - tMin)) * iw;
+  const my = (v: number) => T + ih - (v / memMax) * ih;
+  const cy = (v: number) => T + ih - (Math.min(v, 100) / 100) * ih;
+  const path = (get: (p: ResourcePoint) => number | null, y: (v: number) => number) => {
+    const d: string[] = []; let started = false;
+    for (const p of series) {
+      const v = get(p);
+      if (v === null) { started = false; continue; }
+      d.push(`${started ? 'L' : 'M'}${tx(p.t).toFixed(1)},${y(v).toFixed(1)}`);
+      started = true;
+    }
+    return d.join(' ');
+  };
+  const grid = [0, 0.5, 1].map((r) => T + ih * r);
+  return (
+    <div style={{ marginTop: 4 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="资源曲线：RSS、私有内存与 CPU 时序"
+        style={{ width: '100%', maxWidth: W, height: 'auto', display: 'block' }}>
+        {grid.map((y, i) => <line key={i} x1={L} y1={y} x2={W - R} y2={y} stroke="var(--border)" strokeDasharray="2 3" />)}
+        <text x={4} y={T + 4} fontSize={9} fill="var(--text-muted)">{Math.round(memMax)}MB</text>
+        <text x={4} y={T + ih} fontSize={9} fill="var(--text-muted)">0</text>
+        <text x={W - R + 4} y={T + 4} fontSize={9} fill="var(--text-muted)">100%</text>
+        <text x={W - R + 4} y={T + ih} fontSize={9} fill="var(--text-muted)">0</text>
+        {maxRssMb !== null && maxRssMb <= memMax && (
+          <line data-t06858="max-rss-line" x1={L} y1={my(maxRssMb)} x2={W - R} y2={my(maxRssMb)}
+            stroke="var(--warning)" strokeDasharray="4 3" />
+        )}
+        <path data-t06858="rss-line" d={path((p) => p.rssMb, my)} fill="none" stroke="var(--accent)" strokeWidth={1.6} />
+        <path data-t06858="private-line" d={path((p) => p.privateMb, my)} fill="none" stroke="var(--text-muted)" strokeWidth={1.2} strokeDasharray="3 2" />
+        <path data-t06858="cpu-line" d={path((p) => p.cpuPct, cy)} fill="none" stroke="var(--warning)" strokeWidth={1.4} />
+      </svg>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+        <span><span style={{ color: 'var(--accent)' }}>━</span> RSS</span>
+        <span><span style={{ color: 'var(--text-muted)' }}>┅</span> 私有内存</span>
+        <span><span style={{ color: 'var(--warning)' }}>━</span> CPU（右轴）</span>
+        {maxRssMb !== null && <span>虚线 = max_rss_mb {maxRssMb}MB</span>}
+      </div>
+    </div>
+  );
+}
+
 function EndpointTable({ endpoints }: { readonly endpoints: PerfReportEndpoint[] }) {
   if (!endpoints.length) return <StatusLine>无端点数据</StatusLine>;
   return (
@@ -216,6 +271,11 @@ export function PerfResultPanel({ runId, initialView = null }: { readonly runId:
             <span>样本 {view.resource.samples}</span>
             <span>{view.resource.message}</span>
           </div>
+          {view.resource.series.length > 1 && (
+            <div data-t06858="resource-curve" style={{ marginTop: 6 }}>
+              <ResourceCurve series={view.resource.series} maxRssMb={view.resource.maxRssMb} />
+            </div>
+          )}
         </section>
       )}
 

@@ -474,6 +474,8 @@ export interface PerfRunResultView {
   resource: {
     available: boolean; rssMb: number | null; privateMb: number | null; cpuPct: number | null;
     samples: number; maxRssMb: number | null; warn: boolean; message: string;
+    /** T06858：CSV 时序（最多 240 点），用于结果页资源曲线。 */
+    series: Array<{ t: number; rssMb: number | null; privateMb: number | null; cpuPct: number | null }>;
   };
   baseline: null | {
     runId: string; comparable: boolean; missingInCurrent: string[]; missingInBaseline: string[]; note: string;
