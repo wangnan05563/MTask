@@ -78,6 +78,15 @@ export interface AiCapabilityCardsProps {
   readonly snapshot?: AiConsoleSnapshot;
   /** 卡片点击：由页面把 category 交给控制台（不在卡区直接造 job） */
   readonly onRun: (key: AiCapabilityKey) => void;
+  /** T06856（PRD §12 P3）：自定义能力模板——带 prompt 直接发起 custom 分析 */
+  readonly onRunCustom?: (prompt: string) => void;
+}
+
+/** T06856（PRD §12 P3）：用户保存的常用提问模板（localStorage，单机自用）。 */
+interface CustomRecipe {
+  readonly id: string;
+  readonly name: string;
+  readonly prompt: string;
 }
 
 /** T06586（FR-03）：五态文案由纯函数派生，便于门禁直接断言。 */
@@ -228,7 +237,7 @@ function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
  * 7 张能力卡按「报告洞察 5 / 数据治理 1 / 自由提问 1」固定顺序渲染；
  * 布局由 CSS 断点控制（≥1281 三列、801-1280 两列、≤800 单列，最小宽 220px）。
  */
-export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavailableReason = '', reportCards, snapshot, onRun }: AiCapabilityCardsProps) {
+export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavailableReason = '', reportCards, snapshot, onRun, onRunCustom }: AiCapabilityCardsProps) {
   // T06856（PRD §12）：订阅语言变化，切换中英后本卡区立即重渲染。
   useLang();
   // T06588（FR-08）：AI 不可用时 7 张分析卡整体禁用；离线周报卡不在此列，保持可用。
@@ -293,6 +302,24 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
   const runCard = (key: AiCapabilityKey) => {
     if (suppressClickRef.current === key) { suppressClickRef.current = null; return; }
     runCapability(key);
+  };
+  // T06856（PRD §12 P3）：自定义能力——把常用提问保存为卡，点击直接带 prompt 发起
+  const [recipes, setRecipes] = usePersistentState<CustomRecipe[]>('mtask.report.caps.customRecipes', []);
+  const [recipeOpen, setRecipeOpen] = useState(false);
+  const [recipeName, setRecipeName] = useState('');
+  const [recipePrompt, setRecipePrompt] = useState('');
+  const saveRecipe = () => {
+    const name = recipeName.trim();
+    const prompt = recipePrompt.trim();
+    if (!name || !prompt) return;
+    setRecipes((prev) => [...prev, { id: `r${Date.now()}`, name, prompt }]);
+    setRecipeName('');
+    setRecipePrompt('');
+  };
+  const runRecipe = (prompt: string) => {
+    setLastUsed((prev) => ({ ...prev, custom: Date.now() }));
+    setRecipeOpen(false);
+    onRunCustom?.(prompt);
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -394,7 +421,43 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
                   onCardDragEnd={() => { setDraggingKey(null); setDragOverKey(null); }}
                 />
               ))}
+              {group.key === 'free' && onRunCustom && (
+                <button
+                  type="button"
+                  className="ai-cap-card ai-recipe-card"
+                  data-t06856="custom-recipe"
+                  disabled={cardsDisabled}
+                  aria-expanded={recipeOpen}
+                  title="自定义能力 — 把常用提问保存为模板，点击即可直接分析"
+                  onClick={() => setRecipeOpen((v) => !v)}
+                >
+                  <span className="ai-cap-icon" data-group="free" aria-hidden="true"><Sparkles size={16} /></span>
+                  <span className="ai-cap-body">
+                    <span className="ai-cap-name"><span className="ai-cap-name-text">自定义能力</span></span>
+                    <span className="ai-cap-sub">{recipes.length ? `已保存 ${recipes.length} 个模板` : '保存常用提问为一张卡'}</span>
+                  </span>
+                  <span className="ai-cap-foot" data-state="idle">
+                    <span className="ai-cap-state-text">{recipeOpen ? '收起模板' : '管理模板'}</span>
+                  </span>
+                </button>
+              )}
             </div>
+            {group.key === 'free' && onRunCustom && recipeOpen && (
+              <div className="ai-recipe-panel" data-t06856="custom-recipe-panel">
+                {recipes.map((r) => (
+                  <div className="ai-recipe-row" key={r.id}>
+                    <span className="ai-recipe-name" title={r.prompt}>{r.name}</span>
+                    <button type="button" className="ai-recipe-action" onClick={() => runRecipe(r.prompt)}>运行</button>
+                    <button type="button" className="ai-recipe-action" onClick={() => setRecipes((prev) => prev.filter((x) => x.id !== r.id))}>删除</button>
+                  </div>
+                ))}
+                <div className="ai-recipe-form">
+                  <input value={recipeName} onChange={(e) => setRecipeName(e.target.value)} placeholder="模板名称，如：发布前风险清单" aria-label="自定义能力模板名称" />
+                  <textarea value={recipePrompt} onChange={(e) => setRecipePrompt(e.target.value)} placeholder="提问内容（会原样作为 custom 分析 prompt）" aria-label="自定义能力提问内容" rows={2} />
+                  <button type="button" className="ai-recipe-action" disabled={!recipeName.trim() || !recipePrompt.trim()} onClick={saveRecipe}>保存模板</button>
+                </div>
+              </div>
+            )}
           </div>
         );
       })}

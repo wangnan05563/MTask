@@ -214,6 +214,72 @@
   border-color: var(--accent);
 }
 
+/* T06856（PRD §12 P3）：自定义能力模板卡与面板 */
+.ai-recipe-card {
+  border-style: dashed;
+}
+
+.ai-recipe-panel {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-recipe-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+
+.ai-recipe-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.ai-recipe-action {
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.ai-recipe-action:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.ai-recipe-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.ai-recipe-form input,
+.ai-recipe-form textarea {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-family: inherit;
+}
+
 /* T06856（PRD §12）：组内拖拽排序的抓取光标与落点反馈 */
 .ai-cap-card[draggable="true"] {
   cursor: grab;

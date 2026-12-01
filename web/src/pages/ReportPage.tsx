@@ -1337,7 +1337,7 @@ export function ReportPage() {
   // T06593：记录待恢复的 Sheet，等 React 提交后再按新面板高度恢复，避免 rAF 读到旧 DOM
   const pendingSheetScrollRef = useRef<WorkbenchSheet | null>(null);
   // T06581/T06592：能力卡只向控制台递「点击意图」，job 的构造/防重留在 ReportConsole
-  const [capabilityTrigger, setCapabilityTrigger] = useState<{ key: AiCapabilityKey; nonce: number } | null>(null);
+  const [capabilityTrigger, setCapabilityTrigger] = useState<{ key: AiCapabilityKey; nonce: number; text?: string } | null>(null);
   // T06592：nonce 用单调递增计数器，避免 Date.now() 同毫秒连点得到相同值而被误判为重复
   const capabilityTriggerNonceRef = useRef(0);
   // T06581/T06586：控制台任务快照回传；卡区只读该快照派生状态，不另发轮询
@@ -1975,6 +1975,7 @@ export function ReportPage() {
             },
           }}
           onRun={(key) => setCapabilityTrigger({ key, nonce: ++capabilityTriggerNonceRef.current })}
+          onRunCustom={(prompt) => setCapabilityTrigger({ key: 'custom', text: prompt, nonce: ++capabilityTriggerNonceRef.current })}
         />
 
         {/* T00621：周报生成工作面板区——由 AI Sheet 的两张周报卡展开（互斥，默认收起） */}

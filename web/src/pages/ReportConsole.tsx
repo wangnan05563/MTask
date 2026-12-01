@@ -1203,6 +1203,11 @@ export function ReportConsole({
     const key = trigger.key;
     // custom 的展开/聚焦在 T06583 接线；clean 的确认弹窗在 T06582 接线
     if (key === 'custom') {
+      // T06856（PRD §12 P3）：自定义能力模板直接带 prompt 发起，不再要求用户二次输入
+      if (trigger.text?.trim()) {
+        void newAnalysis({ key: 'custom', text: trigger.text });
+        return;
+      }
       focusCustomComposer();
       return;
     }
