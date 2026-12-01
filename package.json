@@ -1,6 +1,6 @@
 {
   "name": "mtask",
-  "version": "0.1.1128.293",
+  "version": "0.1.1201.295",
   "private": true,
   "main": "electron/main.js",
   "description": "AI 任务开发管理工具：项目维度任务管理 + AI 梳理 + 队列分发（Electron + React + Express + SQLite）",
@@ -23,6 +23,7 @@
     "verify:t06325-ui": "node scripts/tests/verify-t06325-ui.mjs",
     "verify:t06414": "node scripts/tests/run-tsx-abi.mjs scripts/tests/verify-t06414-doubao-cli.mts",
     "verify:t06414-ui": "node scripts/tests/verify-t06414-ui.mjs",
+    "verify:dispatch-policy-ui": "node scripts/tests/verify-dispatch-policy-ui.mjs",
     "verify:t06415": "node scripts/tests/verify-t06415-new-project-required.mjs",
     "verify:t06415-ui": "node scripts/tests/verify-t06415-new-project-required-ui.mjs",
     "verify:t06309": "node scripts/tests/run-esbuild-gate.mjs scripts/tests/verify-t06309-global-error.mts",
