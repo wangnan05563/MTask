@@ -1,6 +1,6 @@
 {
   "formal_run_count": 26,
-  "generated_at": "2026-12-01T04:21:46.703200+00:00",
+  "generated_at": "2026-12-01T04:30:49.988364+00:00",
   "large_raw_files": [
     {
       "path": "perf/out-20261130/electron-heavy-gzip-v1.jtl",
@@ -293,6 +293,14 @@
       "size": 2401517
     }
   ],
+  "post_fix_validation": {
+    "artifact_prefix": "probe_results-negative-fix-v1",
+    "commit": "25e517a",
+    "guard_probe": "PASS=3 FAIL=0",
+    "http_gate": "PASS=6 FAIL=0",
+    "regression_trigger_gate": "PASS=20 FAIL=0",
+    "typecheck": "exit 0"
+  },
   "runs": {
     "electron-heavy-gzip-v1": {
       "files": {
@@ -2449,8 +2457,8 @@
       "status": "other"
     }
   },
-  "schema_version": 1,
-  "source_commit": "25e517add9eebe81841aea2a5401235a143ffc03",
+  "schema_version": 2,
+  "source_commit": "dd20ebf3517b83b6e0333aae2a500224b94bb44c",
   "total_samples": 1067402,
   "tracked_files": [
     {
@@ -2902,6 +2910,16 @@
       "path": "perf/out-20261130/electron-stability-identity-v1.trend.json",
       "sha256": "236e451475fcf1e642a550a8721889d5a02f934e481f7408ec6ddfb2be6c292d",
       "size": 1727
+    },
+    {
+      "path": "perf/out-20261130/evidence-manifest-2026-11-30.json",
+      "sha256": "8f8eba96cb3e2ae868857eefac69933a314d149e7441705ab8ba03e03e7be1c1",
+      "size": 201529
+    },
+    {
+      "path": "perf/out-20261130/evidence-manifest-2026-11-30.md",
+      "sha256": "d869bcedc8a8e813375ced6491c8ed5407d40bd555c6c7e2886e9d956b2d6d02",
+      "size": 413
     },
     {
       "path": "perf/out-20261130/execution-audit-v1.json",
@@ -3865,8 +3883,8 @@
     },
     {
       "path": "perf/out-20261130/performance-summary-2026-11-30.md",
-      "sha256": "86445684b2f002fb7772aa43b3a17efc698984a788790c6f429eacff4e45eec7",
-      "size": 9888
+      "sha256": "2cb2ee086adc3c23da6d0a02b6dcedf85bc7a3dd55849c739e8262b801e157c6",
+      "size": 10809
     },
     {
       "path": "perf/out-20261130/probe-electron-smoke.config.yml",
@@ -3927,6 +3945,11 @@
       "path": "perf/out-20261130/probe-guards-v2.sandbox.stdout.log",
       "sha256": "0fcdfcd4ae08f01e6b6fd4ace81b78ab8e722e8b5ddf4045bf5fed774336ecbc",
       "size": 1816
+    },
+    {
+      "path": "perf/out-20261130/probe-negative-fix-v1.config.yml",
+      "sha256": "b489bb2b2de673889c98d322500f8167e548292a05d4d9868b0f31e03a65908c",
+      "size": 59222
     },
     {
       "path": "perf/out-20261130/probe-secret-redaction.json",
@@ -4067,6 +4090,16 @@
       "path": "perf/out-20261130/probe_results-local-state-v4.md",
       "sha256": "919e8b51f9cd4aee1b639c44f56a1d7451a31978a8d1c6bf72cd6b26bc171521",
       "size": 8600
+    },
+    {
+      "path": "perf/out-20261130/probe_results-negative-fix-v1.json",
+      "sha256": "e066bb6bcafe09be48363d96194f5c43b2d44b3d09a8adc5489abd18e638a3df",
+      "size": 1297
+    },
+    {
+      "path": "perf/out-20261130/probe_results-negative-fix-v1.md",
+      "sha256": "bdb718fe4023be9c19e6cd8c9737102a2d014c3dd23c587aa2f509344219c852",
+      "size": 547
     },
     {
       "path": "perf/out-20261130/probe_results-supplemental-v1.json",

@@ -154,3 +154,13 @@
 - 覆盖矩阵：`coverage-v3/api-coverage.md` / `coverage-v3/api-coverage.csv`
 - 300 条探针：`probe_results-final-v1.md` / `probe-final-v1.manifest.json`
 - 旧稿 `draft-detailed-2026-11-30.md` 及其 CSV 已被本文件与正式详细报告取代，不再作为结论依据。
+
+## 8. 2026-12-01 修复回执
+
+本节记录原测试时点之后的状态，不改写上文第 3 节中的历史现象。
+
+- P0-3 三条负向路径已在源码提交 `25e517a` 修复：MCP 畸形 JSON 返回 `400 INVALID_JSON`，GET/POST 缺失 issue 的回归草稿均返回 `404 TEST_404_ISSUE`。
+- 隔离 HTTP 回归门禁 `scripts/tests/verify-api-negative-paths.mts` 复跑 6/6，同时验证响应体、状态码和草稿/运行记录无写入副作用。
+- 原有 `verify-t06502-regression-trigger.mts` 复跑 20/20；`npm run typecheck` 退出 0。
+- 修复后 guard 单发复测 3/3：GET `404` 789.7ms、MCP `400` 42.5ms、POST `404` 11.1ms，证据为 `probe_results-negative-fix-v1.md` / `probe_results-negative-fix-v1.json`。
+- 版本化证据及 SHA-256 清单位于 `evidence-manifest-2026-11-30.json` / `evidence-manifest-2026-11-30.md`；58 个原始 JTL 合计约 198.5MB，保留本地未入库。

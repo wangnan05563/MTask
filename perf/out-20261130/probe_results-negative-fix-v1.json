@@ -1,0 +1,41 @@
+[
+  {
+    "name": "guard_test_issue_regression_missing",
+    "method": "GET",
+    "url": "http://127.0.0.1:39881/api/test/issues/perf-missing/regression-draft?testType=ui",
+    "code": "404",
+    "expected_codes": [
+      "404"
+    ],
+    "ok": true,
+    "ms": 789.73,
+    "note": "issue 不存在，TestRegressionError 映射为 404",
+    "resp": "{\"error\":\"缺陷不存在：perf-missing\",\"code\":\"TEST_404_ISSUE\"}"
+  },
+  {
+    "name": "guard_mcp_post_bad_json",
+    "method": "POST",
+    "url": "http://127.0.0.1:39881/api/mcp",
+    "code": "400",
+    "expected_codes": [
+      "400"
+    ],
+    "ok": true,
+    "ms": 42.54,
+    "note": "express.json 语法错误由全局错误兜底映射为 400 + INVALID_JSON",
+    "resp": "{\"error\":\"请求体不是合法 JSON\",\"code\":\"INVALID_JSON\"}"
+  },
+  {
+    "name": "guard_test_regression_issue_missing",
+    "method": "POST",
+    "url": "http://127.0.0.1:39881/api/test/issues/perf-missing/regression-draft?testType=ui",
+    "code": "404",
+    "expected_codes": [
+      "404"
+    ],
+    "ok": true,
+    "ms": 11.08,
+    "note": "issue 不存在，TestRegressionError 映射为 404 且不写草稿",
+    "resp": "{\"error\":\"缺陷不存在：perf-missing\",\"code\":\"TEST_404_ISSUE\"}"
+  }
+]
