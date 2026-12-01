@@ -316,6 +316,14 @@ export function CicdPage() {
     finally { setBusy(''); }
   }
 
+  async function copyWebhook(): Promise<void> {
+    if (!drawer?.detail.job.id) return;
+    try {
+      await navigator.clipboard.writeText(`${globalThis.location.origin}/api/jenkins/webhook/${drawer.detail.job.id}`);
+      setToast('Webhook 地址已复制');
+    } catch { setToast('复制失败，请手动选择地址'); }
+  }
+
   async function copyLog(): Promise<void> {
     try { await navigator.clipboard.writeText(drawerLog.text); setToast('日志已复制'); }
     catch { setError('复制失败，请手动选择日志文本'); }
@@ -512,6 +520,11 @@ export function CicdPage() {
               <button type="button" className="cicd-btn danger" data-t06696="abort" disabled={!canWrite || !['queue', 'running'].includes(drawer.build?.status ?? '') || busy === 'abort'} onClick={() => void abortBuild()}>{busy === 'abort' ? '中止中…' : '中止'}</button>
               <button type="button" className="cicd-btn" onClick={() => void copyLog()}>复制日志</button>
               <a className="cicd-btn" href={settings?.url ? `${settings.url}/job/${drawer.detail.job.jobFullName.split('/').filter(Boolean).map((s) => encodeURIComponent(s)).join('/job/')}` : '#'} target="_blank" rel="noreferrer">打开 Jenkins</a>
+            </div>
+            <div data-t06857="webhook-hint" className="cicd-muted" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span>Webhook：<code>POST /api/jenkins/webhook/{drawer.detail.job.id}</code></span>
+              <button type="button" className="cicd-btn sm" onClick={() => void copyWebhook()}>复制地址</button>
+              <span>请求头 <code>x-mtask-webhook-secret</code>；secret 由环境变量 <code>MTASK_JENKINS_WEBHOOK_SECRET</code> 配置</span>
             </div>
           </div>
         </div>, document.body)}

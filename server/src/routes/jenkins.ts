@@ -269,6 +269,30 @@ jenkinsApi.post('/jenkins/jobs/:id/builds', triggerBuildHandler);
 // PRD M14 契约使用 /build；保留 /builds 兼容现有 UI 与外部脚本。
 jenkinsApi.post('/jenkins/jobs/:id/build', triggerBuildHandler);
 
+/**
+ * T06857（PRD §10 P1）：GitLab/GitHub Webhook 自动触发。
+ * 单机场景用共享 secret（环境变量 MTASK_JENKINS_WEBHOOK_SECRET）校验；未配置时禁用，
+ * 避免端点默认敞开。支持 x-mtask-idempotency-key 防重复投递。
+ */
+jenkinsApi.post('/jenkins/webhook/:jobId', async (req, res) => {
+  const expected = (process.env.MTASK_JENKINS_WEBHOOK_SECRET ?? '').trim();
+  if (!expected) {
+    res.status(503).json({ error: 'Webhook 未启用：请设置环境变量 MTASK_JENKINS_WEBHOOK_SECRET', code: 'WEBHOOK_DISABLED' });
+    return;
+  }
+  const provided = String(req.header('x-mtask-webhook-secret') ?? '').trim();
+  if (!provided || provided !== expected) {
+    res.status(401).json({ error: 'Webhook secret 无效', code: 'WEBHOOK_UNAUTHORIZED' });
+    return;
+  }
+  try {
+    const idempotencyKey = String(req.header('x-mtask-idempotency-key') ?? (req.body as { idempotencyKey?: unknown } | undefined)?.idempotencyKey ?? '')
+      .trim().slice(0, 128) || undefined;
+    const build = await triggerBuild(req.params.jobId, { idempotencyKey });
+    res.status(202).json({ ok: true, build });
+  } catch (e) { fail(res, e); }
+});
+
 jenkinsApi.get('/jenkins/builds/:id', (req, res) => {
   try {
     const build = getBuildById(req.params.id);
