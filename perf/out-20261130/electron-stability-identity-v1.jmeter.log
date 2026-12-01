@@ -1,0 +1,76 @@
+2026-11-30 18:13:59,837 INFO o.a.j.u.JMeterUtils: Setting Locale to zh_CN
+2026-11-30 18:13:59,872 INFO o.a.j.JMeter: Setting JMeter property: host=127.0.0.1
+2026-11-30 18:13:59,873 INFO o.a.j.JMeter: Setting JMeter property: port=39899
+2026-11-30 18:13:59,873 INFO o.a.j.JMeter: Setting JMeter property: threads=10
+2026-11-30 18:13:59,873 INFO o.a.j.JMeter: Setting JMeter property: ramp=10
+2026-11-30 18:13:59,873 INFO o.a.j.JMeter: Setting JMeter property: duration=1200
+2026-11-30 18:13:59,881 INFO o.a.j.JMeter: Copyright (c) 1998-2024 The Apache Software Foundation
+2026-11-30 18:13:59,882 INFO o.a.j.JMeter: Version 5.6.3
+2026-11-30 18:13:59,882 INFO o.a.j.JMeter: java.version=25.0.1
+2026-11-30 18:13:59,882 INFO o.a.j.JMeter: java.vm.name=Java HotSpot(TM) 64-Bit Server VM
+2026-11-30 18:13:59,882 INFO o.a.j.JMeter: os.name=Windows 10
+2026-11-30 18:13:59,882 INFO o.a.j.JMeter: os.arch=amd64
+2026-11-30 18:13:59,882 INFO o.a.j.JMeter: os.version=10.0
+2026-11-30 18:13:59,883 INFO o.a.j.JMeter: file.encoding=UTF-8
+2026-11-30 18:13:59,883 INFO o.a.j.JMeter: java.awt.headless=true
+2026-11-30 18:13:59,883 INFO o.a.j.JMeter: Max memory     =2147483648
+2026-11-30 18:13:59,883 INFO o.a.j.JMeter: Available Processors =8
+2026-11-30 18:13:59,904 INFO o.a.j.JMeter: Default Locale=中文 (中国)
+2026-11-30 18:13:59,904 INFO o.a.j.JMeter: JMeter  Locale=中文 (中国)
+2026-11-30 18:13:59,904 INFO o.a.j.JMeter: JMeterHome=D:\code\otherProjects\MTask\perf\tools\apache-jmeter-5.6.3
+2026-11-30 18:13:59,904 INFO o.a.j.JMeter: user.dir  =D:\code\otherProjects\MTask
+2026-11-30 18:13:59,905 INFO o.a.j.JMeter: PWD       =D:\code\otherProjects\MTask
+2026-11-30 18:13:59,906 INFO o.a.j.JMeter: IP: 10.146.233.113 Name: DESKTOP-G10O4NL FullName: DESKTOP-G10O4NL
+2026-11-30 18:13:59,923 INFO o.a.j.s.FileServer: Default base='D:\code\otherProjects\MTask'
+2026-11-30 18:13:59,924 INFO o.a.j.s.FileServer: Set new base='D:\code\otherProjects\MTask\perf\config\jmeter-identity'
+2026-11-30 18:14:00,681 INFO o.a.j.s.SaveService: Testplan (JMX) version: 2.2. Testlog (JTL) version: 2.2
+2026-11-30 18:14:00,749 INFO o.a.j.s.SaveService: Using SaveService properties version 5.0
+2026-11-30 18:14:00,765 INFO o.a.j.s.SaveService: Using SaveService properties file encoding UTF-8
+2026-11-30 18:14:00,776 INFO o.a.j.s.SaveService: Loading file: D:\code\otherProjects\MTask\perf\config\jmeter-identity\mixed.jmx
+2026-11-30 18:14:00,938 INFO o.a.j.e.StandardJMeterEngine: Running the test!
+2026-11-30 18:14:00,939 INFO o.a.j.s.SampleEvent: List of sample_variables: []
+2026-11-30 18:14:00,939 INFO o.a.j.s.SampleEvent: List of sample_variables: []
+2026-11-30 18:14:01,076 INFO o.a.j.JMeter: 正在运行的测试 (1796033641076)
+2026-11-30 18:14:01,097 INFO o.a.j.e.StandardJMeterEngine: Starting ThreadGroup: 1 : mixed
+2026-11-30 18:14:01,098 INFO o.a.j.e.StandardJMeterEngine: Starting 10 threads for group mixed.
+2026-11-30 18:14:01,098 INFO o.a.j.e.StandardJMeterEngine: Thread will continue on error
+2026-11-30 18:14:01,098 INFO o.a.j.t.ThreadGroup: Starting thread group... number=1 threads=10 ramp-up=10 delayedStart=false
+2026-11-30 18:14:01,120 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-1
+2026-11-30 18:14:01,123 INFO o.a.j.t.ThreadGroup: Started thread group number 1
+2026-11-30 18:14:01,123 INFO o.a.j.e.StandardJMeterEngine: All thread groups have been started
+2026-11-30 18:14:01,159 INFO o.a.j.p.h.s.HTTPHCAbstractImpl: Local host = DESKTOP-G10O4NL
+2026-11-30 18:14:01,168 INFO o.a.j.p.h.s.HTTPHC4Impl: HTTP request retry count = 0
+2026-11-30 18:14:01,169 INFO o.a.j.s.SampleResult: Note: Sample TimeStamps are END times
+2026-11-30 18:14:01,169 INFO o.a.j.s.SampleResult: sampleresult.default.encoding is set to UTF-8
+2026-11-30 18:14:01,169 INFO o.a.j.s.SampleResult: sampleresult.useNanoTime=true
+2026-11-30 18:14:01,170 INFO o.a.j.s.SampleResult: sampleresult.nanoThreadSleep=5000
+2026-11-30 18:14:02,127 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-2
+2026-11-30 18:14:03,128 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-3
+2026-11-30 18:14:04,124 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-4
+2026-11-30 18:14:05,121 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-5
+2026-11-30 18:14:06,125 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-6
+2026-11-30 18:14:07,123 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-7
+2026-11-30 18:14:08,120 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-8
+2026-11-30 18:14:09,117 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-9
+2026-11-30 18:14:10,114 INFO o.a.j.t.JMeterThread: Thread started: mixed 1-10
+2026-11-30 18:34:01,111 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-2
+2026-11-30 18:34:01,111 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-2
+2026-11-30 18:34:01,118 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-1
+2026-11-30 18:34:01,118 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-1
+2026-11-30 18:34:01,120 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-3
+2026-11-30 18:34:01,120 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-3
+2026-11-30 18:34:01,136 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-7
+2026-11-30 18:34:01,136 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-7
+2026-11-30 18:34:01,137 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-4
+2026-11-30 18:34:01,137 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-4
+2026-11-30 18:34:01,144 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-8
+2026-11-30 18:34:01,144 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-8
+2026-11-30 18:34:01,144 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-5
+2026-11-30 18:34:01,144 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-5
+2026-11-30 18:34:01,145 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-6
+2026-11-30 18:34:01,145 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-6
+2026-11-30 18:34:01,148 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-9
+2026-11-30 18:34:01,148 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-9
+2026-11-30 18:34:01,164 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: mixed 1-10
+2026-11-30 18:34:01,164 INFO o.a.j.t.JMeterThread: Thread finished: mixed 1-10
+2026-11-30 18:34:01,164 INFO o.a.j.e.StandardJMeterEngine: Notifying test listeners of end of test

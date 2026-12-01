@@ -1,0 +1,58 @@
+{
+  "tag": "stability-v1",
+  "sample_window_sec": [
+    0,
+    1200
+  ],
+  "sut_samples": 399,
+  "first_half_avg_rss_mb": 158.2615,
+  "second_half_avg_rss_mb": 160.91658291457287,
+  "delta_mb": 2.6550829145728585,
+  "linear_slope_mb_per_min": 0.2538156620916406,
+  "resets": [
+    {
+      "rel_sec": 306.443,
+      "label": "tasks_archived",
+      "message": "Non HTTP response message: Connection reset"
+    },
+    {
+      "rel_sec": 306.443,
+      "label": "health",
+      "message": "Non HTTP response message: Connection reset"
+    },
+    {
+      "rel_sec": 306.443,
+      "label": "aitools",
+      "message": "Non HTTP response message: Connection reset"
+    },
+    {
+      "rel_sec": 313.263,
+      "label": "tasks_archived",
+      "message": "Non HTTP response message: Connection reset"
+    },
+    {
+      "rel_sec": 313.265,
+      "label": "db_rows",
+      "message": "Non HTTP response message: Connection reset"
+    },
+    {
+      "rel_sec": 313.265,
+      "label": "queue_detail",
+      "message": "Non HTTP response message: Connection reset"
+    },
+    {
+      "rel_sec": 313.267,
+      "label": "prompts",
+      "message": "Non HTTP response message: Connection reset"
+    },
+    {
+      "rel_sec": 313.267,
+      "label": "create_task",
+      "message": "Non HTTP response message: Connection reset"
+    }
+  ],
+  "max_sampler_gap_sec": 3.976,
+  "host_samples": 391,
+  "host_max_gap_sec": 6.759999999999991,
+  "host_disk_write_mb": 10227.931
+}

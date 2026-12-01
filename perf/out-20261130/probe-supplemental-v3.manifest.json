@@ -1,0 +1,11 @@
+{
+  "config": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe-supplemental-v3.config.yml",
+  "config_sha256": "5a6d1d4090a54dc8dbeb9b5a85df7a1689eda511a461b9d6f7706f18b14dd1d6",
+  "result": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe_results-supplemental-v3.json",
+  "result_sha256": "d97b255bc995d7a462b11eda6be158619cf764d42b4277b183986aeb4378c84d",
+  "sandbox_stdout": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe-supplemental-v3.sandbox.stdout.log",
+  "sandbox_stdout_sha256": "5a23eac8012ab6d405e7b6f48afc3405fc55a8ba4679188d5f008950add37c07",
+  "probe_count": 11,
+  "failures": 0,
+  "exit_code": 0
+}

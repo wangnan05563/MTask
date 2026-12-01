@@ -1,0 +1,11 @@
+{
+  "config": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe-guards-v2-fix4.config.yml",
+  "config_sha256": "53129d36d2ee8582e4eb9aebc9b1d3a463a8d6960627478a6fb47f87438aad69",
+  "result": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe_results-guards-v2-fix4.json",
+  "result_sha256": "360ca1586fcc9e764a83ef4c072bdc4c35c484e2b32edc2e9f7986df029aa7bd",
+  "sandbox_stdout": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe-guards-v2-fix4.sandbox.stdout.log",
+  "sandbox_stdout_sha256": "211bff4fbc84369b4d851e4a90b68a734b94ef80b699a722b4536dea8ded6308",
+  "probe_count": 4,
+  "failures": 0,
+  "exit_code": 0
+}

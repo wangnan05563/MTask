@@ -1,0 +1,15 @@
+[
+  {
+    "name": "guard_test_map_get_missing",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/test/maps/perf-missing",
+    "code": "404",
+    "expected_codes": [
+      "404"
+    ],
+    "ok": true,
+    "ms": 145.42,
+    "note": "地图不存在",
+    "resp": "{\"error\":\"地图不存在：perf-missing\",\"code\":\"TEST_404_MAP\"}"
+  }
+]

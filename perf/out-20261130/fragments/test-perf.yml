@@ -1,0 +1,202 @@
+# Scope: uncovered routes from api-coverage.csv whose source is
+# server/src/routes/{test,perf,perfSettings}.ts.
+# Fixtures are limited to IDs actually created by perf/seed/seed-v3.js.
+# No dynamic response IDs are invented; the generic load/probe tools cannot
+# prepare maps, drafts, runs, reports, evidence, archive batches or perf runs.
+fixtures:
+  project_id: "proj-main"
+
+samplers:
+  - name: "test_agent_ready"
+    path: "/api/test/agent/ready"
+    method: "GET"
+    params: { testType: "ui", projectId: "{{project_id}}", limit: 50 }
+
+  - name: "test_archive_batches"
+    path: "/api/test/archive-batches"
+    method: "GET"
+    params: { testType: "ui", limit: 50 }
+
+  - name: "test_audits"
+    path: "/api/test/audits"
+    method: "GET"
+    params: { testType: "ui", limit: 100 }
+
+  - name: "test_budget_usage"
+    path: "/api/test/budget"
+    method: "GET"
+    params: { testType: "ui", projectId: "{{project_id}}" }
+
+  - name: "test_drafts"
+    path: "/api/test/drafts"
+    method: "GET"
+    params: { testType: "ui", projectId: "{{project_id}}", limit: 50 }
+
+  - name: "test_incremental_stats"
+    path: "/api/test/incremental/stats"
+    method: "GET"
+    params: { testType: "ui", projectId: "{{project_id}}" }
+
+  - name: "test_maps"
+    path: "/api/test/maps"
+    method: "GET"
+    params: { testType: "ui", projectId: "{{project_id}}", limit: 50 }
+
+  - name: "test_notifications"
+    path: "/api/test/notifications"
+    method: "GET"
+    params: { testType: "ui", projectId: "{{project_id}}", limit: 50 }
+
+  - name: "test_overview"
+    path: "/api/test/overview"
+    method: "GET"
+    params: { testType: "ui", dimension: "project", projectId: "{{project_id}}", windowDays: 7, trendDays: 14 }
+
+  - name: "test_performance_baselines"
+    path: "/api/test/performance/baselines"
+    method: "GET"
+
+  - name: "test_performance_scenarios"
+    path: "/api/test/performance/scenarios"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+  - name: "test_project_assets"
+    path: "/api/test/project-assets/{{project_id}}"
+    method: "GET"
+
+  - name: "test_runs"
+    path: "/api/test/runs"
+    method: "GET"
+    params: { testType: "ui", projectId: "{{project_id}}", limit: 100 }
+
+  - name: "test_scopes"
+    path: "/api/test/scopes"
+    method: "GET"
+    params: { testType: "ui" }
+
+  - name: "test_scopes_resolve"
+    path: "/api/test/scopes/resolve"
+    method: "GET"
+    params: { dimension: "project", testType: "ui", projectId: "{{project_id}}" }
+
+  - name: "test_rbac_settings"
+    path: "/api/test/settings/rbac"
+    method: "GET"
+
+  - name: "test_task_templates"
+    path: "/api/test/task-templates"
+    method: "GET"
+
+  # Pure, deterministic rendering: no DB/file writes and no dynamic ID.
+  - name: "test_task_template_render"
+    path: "/api/test/task-templates/ui:function/render"
+    method: "POST"
+    body: |-
+      {"vars":{"产品":"MTask","项目":"压测主项目","地图版本":"seed-v3","测试类型":"UI","验收阈值":95,"证据要求":"截图 + 断言实际值","菜单路径":"测试","页面":"任务","功能点":"任务列表","前置条件":"已进入任务页面","步骤 1":"打开任务列表","预期 1":"列表加载成功","步骤 2":"再次打开任务列表","预期 2":"结果保持一致","反向操作":"使用非法筛选条件","边界值":"空值与最大长度"}}
+
+  - name: "perf_config"
+    path: "/api/perf/config"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+  - name: "perf_jmx_list"
+    path: "/api/perf/jmx"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+  - name: "perf_running_run"
+    path: "/api/perf/run/running"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+  - name: "perf_run_history"
+    path: "/api/perf/runs"
+    method: "GET"
+    params: { projectId: "{{project_id}}", limit: 10 }
+
+  - name: "perf_settings"
+    path: "/api/settings/perf"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+probes:
+  # Read-only, but the first call executes local Java/JMeter/Python version
+  # probes and later calls hit a 60-second cache; keep it out of steady load.
+  - name: "perf_environment_probe"
+    path: "/api/perf/env"
+    method: "GET"
+    query: "?projectId={{project_id}}"
+
+excluded:
+  - { method: "POST", path: "/api/perf/jmx/selftest", reason: "需要项目工作空间内真实存在的 JMX；seed-v3 的 perf/sandbox/ws 没有 JMX，且会触发本地环境探测。" }
+  - { method: "POST", path: "/api/perf/run", reason: "非 dryRun 会落 queued run 并由 worker 执行；dryRun 仍需真实 JMX、工作空间及有效运行配置，seed-v3 均未提供。" }
+  - { method: "GET", path: "/api/perf/run/:id", reason: "需要真实 perf_runs.id；seed-v3 未播种 perf_runs，通用工具无法抽取动态 runId。" }
+  - { method: "GET", path: "/api/perf/run/:id/config", reason: "需要真实 perf_runs.id 读取配置快照；seed-v3 无 perf run 夹具。" }
+  - { method: "GET", path: "/api/perf/run/:id/report", reason: "需要真实 perf run，并会生成报告文件、写 output/results 且回填 report_path，不是纯读。" }
+  - { method: "POST", path: "/api/perf/run/:id/writeback", reason: "需要真实 perf run，并会把缺陷写回任务；缺少夹具且为业务状态写。" }
+  - { method: "POST", path: "/api/perf/run/stop", reason: "需要真实活跃 perf runId 才能命中正常路径；会写 abort_requested_at 并触发执行器控制。" }
+  - { method: "GET", path: "/api/perf/run/stream", reason: "SSE 长连接且需要真实 runId；当前通用 HTTP 采样器无法可靠测量订阅、补帧与断线语义。" }
+  - { method: "PUT", path: "/api/settings/perf", reason: "修改共享 app_settings 并使环境探测缓存失效；不是只读负载。" }
+
+  - { method: "POST", path: "/api/test/agent/claim", reason: "需要已确认 test_task_meta 的 todo 测试任务；seed-v3 普通任务不满足前置，且会创建 run 并改任务 AI 状态。" }
+  - { method: "GET", path: "/api/test/agent/context", reason: "需要带 test_task_meta 的测试任务；seed-v3 未创建测试任务元数据，task-0001/T00001 不能作为正常夹具。" }
+  - { method: "POST", path: "/api/test/agent/evidence", reason: "需要真实 run 和证据上传前置；属于文件/证据写入，通用采样器无法可靠准备。" }
+  - { method: "POST", path: "/api/test/agent/finish", reason: "需要真实 runId 并写终态、质量统计及节点健康度；seed-v3 无 test_runs。" }
+  - { method: "POST", path: "/api/test/agent/report", reason: "需要真实 runId，回写进度、心跳、计数或指标并发送变更事件；属于运行态写操作。" }
+  - { method: "GET", path: "/api/test/agent/runs/:runId/timeline", reason: "需要真实 test runId 才能读取时间线；seed-v3 未播种 test_runs，通用工具无响应 ID 抽取。" }
+  - { method: "POST", path: "/api/test/agent/steps", reason: "需要真实 runId 并追加执行步骤、断言和指标；属于有状态写操作且无 run 夹具。" }
+  - { method: "DELETE", path: "/api/test/archive-batches/:id", reason: "破坏性清理测试资产，且需要 snapshotted/archived 的真实批次；seed-v3 无 test_archive_batches。" }
+  - { method: "GET", path: "/api/test/archive-batches/:id/preview", reason: "需要真实归档批次 ID 并读取快照统计；seed-v3 无批次夹具，不能猜 ID。" }
+  - { method: "PUT", path: "/api/test/budget", reason: "修改共享预算设置并写审计；不是只读，也不适合重复负载。" }
+  - { method: "POST", path: "/api/test/drafts", reason: "需要真实已发布/active 地图及节点来生成草稿；seed-v3 无地图，且会写草稿、条目和占用记录。" }
+  - { method: "GET", path: "/api/test/drafts/:id", reason: "需要真实草稿 ID；seed-v3 未播种 test_drafts，通用工具无法抽取动态 ID。" }
+  - { method: "PATCH", path: "/api/test/drafts/:id", reason: "需要真实草稿及条目 ID，并修改草稿状态、选择或驳回信息；无夹具且为状态写。" }
+  - { method: "POST", path: "/api/test/drafts/:id/confirm", reason: "需要真实草稿及预检通过的地图节点，事务创建任务、test_task_meta 和去重占用；seed-v3 无前置。" }
+  - { method: "GET", path: "/api/test/drafts/:id/export", reason: "需要真实草稿 ID；导出会读取实体并执行文件/审计相关导出逻辑，不适合无夹具重复读。" }
+  - { method: "POST", path: "/api/test/drafts/:id/items/batch", reason: "需要真实草稿及条目 ID，并批量修改条目状态或目标项目；无夹具且为写操作。" }
+  - { method: "GET", path: "/api/test/drafts/:id/preflight", reason: "需要真实草稿及其地图、节点、产品归属和占用数据；seed-v3 无草稿夹具。" }
+  - { method: "GET", path: "/api/test/evidence/:id/file", reason: "需要已登记的真实证据 ID 和对应文件；seed-v3 无 test_evidence，且属于文件读取。" }
+  - { method: "PATCH", path: "/api/test/issues/:issueId", reason: "需要真实缺陷 ID，verified 状态还需 passed 回归 run；seed-v3 无缺陷夹具且会写状态。" }
+  - { method: "GET", path: "/api/test/issues/:issueId/regression-draft", reason: "需要真实 fixed 缺陷 ID 才能查询回归草稿；seed-v3 无 test_issues。" }
+  - { method: "POST", path: "/api/test/issues/:issueId/regression-draft", reason: "需要真实 fixed 缺陷及地图节点，可能补建回归草稿；seed-v3 无前置且为写操作。" }
+
+  - { method: "GET", path: "/api/test/maps/:id", reason: "需要真实地图 ID；seed-v3 未播种 test_maps，通用工具无动态 ID 抽取。" }
+  - { method: "GET", path: "/api/test/maps/:id/diff/:baseId", reason: "需要两个真实且同类型的地图版本 ID；seed-v3 无地图或基线版本夹具。" }
+  - { method: "GET", path: "/api/test/maps/:id/export", reason: "需要真实地图 ID；导出会生成文件并写审计，不是纯读且无地图夹具。" }
+  - { method: "POST", path: "/api/test/maps/:id/incremental/analyze", reason: "需要真实 active 地图和基线版本，可能执行 git diff、写审计并发事件；seed-v3 无地图。" }
+  - { method: "GET", path: "/api/test/maps/:id/nodes", reason: "需要真实地图 ID 才能读取节点；seed-v3 未播种 test_maps/test_map_nodes。" }
+  - { method: "POST", path: "/api/test/maps/:id/publish", reason: "需要真实地图 ID 并事务改变发布状态、发送事件；无地图夹具且为状态写。" }
+  - { method: "POST", path: "/api/test/maps/:id/reanalyze", reason: "需要真实地图 ID，会启动异步分析、写新地图并触发文件系统/AI/git 相关流程；不适合当前通用负载。" }
+  - { method: "POST", path: "/api/test/maps/:mapId/nodes", reason: "需要真实草稿地图 ID 并写节点；seed-v3 无地图夹具且属于业务写操作。" }
+  - { method: "PATCH", path: "/api/test/maps/:mapId/nodes/:nodeId", reason: "需要真实草稿地图和节点 ID 并修改节点；seed-v3 无地图/节点夹具。" }
+  - { method: "GET", path: "/api/test/maps/:mapId/tombstones", reason: "需要真实地图 ID 查询墓碑节点；seed-v3 无地图夹具，不能猜动态 ID。" }
+  - { method: "POST", path: "/api/test/maps/analyze", reason: "会立即创建地图并启动异步分析任务，可能调用 AI、文件系统和 git；不是幂等只读操作。" }
+  - { method: "GET", path: "/api/test/maps/analyze/:jobId", reason: "jobId 仅存在于内存分析任务中，seed-v3 无法提供稳定 ID，通用工具也无法抽取。" }
+  - { method: "GET", path: "/api/test/maps/analyze/:jobId/stream", reason: "SSE 长连接且依赖内存分析 jobId；当前通用 HTTP 采样器无法可靠测量事件流与断线语义。" }
+
+  - { method: "DELETE", path: "/api/test/performance/baselines/:scenarioId", reason: "需要真实 scenario/environment/fingerprint 基线并删除之；seed-v3 无场景或基线夹具。" }
+  - { method: "POST", path: "/api/test/performance/maps", reason: "生成随机 UUID 地图和节点并写库、发事件，非幂等；seed-v3 没有可复用的性能地图前置。" }
+  - { method: "POST", path: "/api/test/performance/maps/:id/publish", reason: "需要真实性能地图 ID 并改变发布状态；seed-v3 无地图夹具且为状态写。" }
+  - { method: "GET", path: "/api/test/performance/maps/:id/validate", reason: "需要真实性能地图 ID 验证节点；seed-v3 未播种 test_maps，无法获得正常成功路径。" }
+  - { method: "POST", path: "/api/test/performance/scenarios", reason: "需要真实性能地图、节点和有效场景配置，并写场景及可选任务；seed-v3 无前置。" }
+  - { method: "POST", path: "/api/test/performance/scenarios/:id/create-task", reason: "需要真实已发布场景 ID，并创建任务、标签和 test_task_meta；seed-v3 无场景夹具。" }
+  - { method: "POST", path: "/api/test/performance/scenarios/:id/publish", reason: "需要真实场景 ID，校验指纹后更新发布状态并可创建任务；无夹具且为状态写。" }
+  - { method: "POST", path: "/api/test/performance/scenarios/validate", reason: "正常成功路径要求真实性能地图及节点配置；seed-v3 无地图，只能得到校验失败，不能作为有效覆盖。" }
+
+  - { method: "GET", path: "/api/test/reports/:id", reason: "需要真实报告 ID；seed-v3 无 test_run_reports，通用工具不能猜动态 ID。" }
+  - { method: "GET", path: "/api/test/reports/:id/content", reason: "需要真实报告 ID 和报告文件，可能触发生成/读取；无报告夹具且属于文件 IO。" }
+  - { method: "GET", path: "/api/test/reports/:id/download", reason: "需要真实报告及文件，并写报告导出审计；不是纯读且 seed-v3 无报告夹具。" }
+  - { method: "POST", path: "/api/test/reports/:id/retry", reason: "需要真实失败报告 ID，并重排异步报告生成；无报告夹具且会触发 worker/文件 IO。" }
+  - { method: "POST", path: "/api/test/runs/:runId/abort", reason: "需要真实活跃 runId 并改变运行状态；seed-v3 无 test_runs，属于运行控制写。" }
+  - { method: "POST", path: "/api/test/runs/:runId/finish", reason: "虽然终态收口设计为幂等，但需要真实 runId；seed-v3 未播种 test_runs，不能构造正常重放。" }
+  - { method: "POST", path: "/api/test/runs/:runId/issues", reason: "需要真实 run/step，创建缺陷并可选创建任务；seed-v3 无运行夹具且为业务写。" }
+  - { method: "POST", path: "/api/test/runs/:runId/mark-passed", reason: "需要真实 failed/aborted run 和原因，覆盖结论并重算质量门；无运行夹具且为状态写。" }
+  - { method: "POST", path: "/api/test/runs/:runId/redispatch", reason: "需要真实非终态 run，终止当前运行并重派；seed-v3 无 run 夹具且会触发 worker 控制。" }
+  - { method: "GET", path: "/api/test/runs/:runId/reports", reason: "需要真实 test runId 列出报告；seed-v3 无 test_runs/test_run_reports。" }
+  - { method: "POST", path: "/api/test/runs/:runId/reports", reason: "需要真实 runId，创建报告并安排异步生成；无运行夹具且涉及队列与文件 IO。" }
+  - { method: "GET", path: "/api/test/runs/:runId/reports/export", reason: "需要真实 run，可能自动生成报告、写文件并记录导出审计；不是纯读且无夹具。" }
+  - { method: "GET", path: "/api/test/runs/:runId/timeline", reason: "需要真实 runId 聚合步骤、证据和指标；seed-v3 无运行夹具。" }
+  - { method: "PUT", path: "/api/test/settings/rbac", reason: "修改共享 RBAC 设置并写审计，会影响后续请求授权；不是只读负载。" }
+  - { method: "GET", path: "/api/test/tasks/:taskNo/monitor", reason: "seed-v3 的 T00001 是普通任务，缺少 test_task_meta；正常监控前置不满足，不能把稳定 404 当作覆盖。" }
+  - { method: "GET", path: "/api/test/weekly-report", reason: "会聚合并渲染周报，同时写 test.weekly_report.export 审计；不是纯读，PDF 还有额外渲染成本。" }

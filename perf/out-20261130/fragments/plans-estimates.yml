@@ -1,0 +1,449 @@
+# Scope: covered=False rows in perf/out-20261130/api-coverage.csv whose source is
+# server/src/routes/plans.ts or server/src/routes/estimates.ts.
+# Existing fixtures project_id/project_id2/plan_id/plan_id2/task_id are inherited from
+# perf/config/jmeter-config-2026-11-30.yml; only additions are declared here.
+# No service was started and no HTTP request was made while preparing this fragment.
+fixtures:
+  # seed-v3.js PRD documents
+  prd_id: "prd-001"
+  prd_demo_id: "prd-002"
+  # Used only by the ordered DELETE -> restore -> purge probe chain.
+  prd_probe_id: "prd-006"
+  # seed-v3.js PRD issues
+  prd_issue_id: "pri-001"
+  prd_issue_writeback_id: "pri-004"
+  prd_issue_batch_writeback_id: "pri-008"
+  prd_issue_delete_id: "pri-080"
+  prd_issue_batch_delete_id1: "pri-079"
+  prd_issue_batch_delete_id2: "pri-078"
+  # seed-v3.js PRD requirements; prq-400 is used only by the ordered probe chain.
+  prd_req_id: "prq-001"
+  prd_req_probe_id: "prq-400"
+  existing_plan_title: "计划任务-1"
+  lecture_card_key: "ai.code_review_lecture"
+  # Stable originHash makes repeated PRD creation overwrite one row instead of growing.
+  perf_prd_origin_hash: "perf-plans-estimates-prd-v1"
+  summary_period: "week"
+  # Exact 1x1 PNG dataURL from seed-v3.js.
+  kickoff_png_data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+
+samplers:
+  # ---------- plans.ts: local reads / aggregates ----------
+  - name: plan_purge_impact
+    path: /api/plans/{{plan_id}}/purge-impact
+    method: GET
+    category: aggregate
+  - name: plan_ai_card_provenance
+    path: /api/plans/ai-card-provenance
+    method: GET
+    category: query
+    params: { cardKey: "{{lecture_card_key}}", projectId: "{{project_id}}" }
+  - name: plan_lecture_jobs_latest
+    path: /api/plans/code-review-lecture/jobs/latest
+    method: GET
+    category: query
+    params: { projectIds: "{{project_id}}", hours: "24" }
+  - name: plan_lecture_projects
+    path: /api/plans/code-review-lecture/projects
+    method: GET
+    category: query
+  - name: plan_complexity_missing
+    path: /api/plans/complexity/missing
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_kickoff_preflight
+    path: /api/plans/kickoff-preflight
+    method: GET
+    category: aggregate
+    params: { projectId: "{{project_id}}" }
+  - name: plan_milestone_forecast
+    path: /api/plans/milestone-forecast
+    method: GET
+    category: aggregate
+    params: { projectId: "{{project_id}}" }
+  - name: plan_ready
+    path: /api/plans/ready
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}", limit: "3" }
+  - name: plan_summary_preflight
+    path: /api/plans/summary-preflight
+    method: GET
+    category: aggregate
+    params: { period: "{{summary_period}}", projectId: "{{project_id}}" }
+
+  # ---------- plans.ts: local file/Git/CPU IO ----------
+  - name: plan_lecture_preflight
+    path: /api/plans/code-review-lecture/preflight
+    method: POST
+    category: io
+    body: '{"projects":[{"projectId":"{{project_id}}","patch":"diff --git a/perf.txt b/perf.txt\n--- a/perf.txt\n+++ b/perf.txt\n@@ -0,0 +1 @@\n+perf"}]}'
+  - name: plan_lecture_diff
+    path: /api/plans/code-review-lecture/diff
+    method: POST
+    category: io
+    body: '{"projects":[{"projectId":"{{project_id}}","patch":"diff --git a/perf.txt b/perf.txt\n--- a/perf.txt\n+++ b/perf.txt\n@@ -0,0 +1 @@\n+perf"}]}'
+  - name: plan_lecture_git_log
+    path: /api/plans/code-review-lecture/git-log
+    method: POST
+    category: io
+    body: '{"projectId":"{{project_id}}","limit":1}'
+  - name: plan_lecture_git_authors
+    path: /api/plans/code-review-lecture/git-authors
+    method: POST
+    category: io
+    body: '{"projectId":"{{project_id}}","limit":1}'
+  - name: plan_export_md
+    path: /api/plans/export-md
+    method: GET
+    category: io
+    params: { projectId: "{{project_id}}" }
+  - name: plan_prd_requirements_export
+    path: /api/plans/prd-requirements/export
+    method: GET
+    category: io
+    params: { projectId: "{{project_id}}" }
+  - name: plan_share_snapshot
+    path: /api/plans/share-snapshot
+    method: GET
+    category: io
+    params: { projectId: "{{project_id}}" }
+
+  # ---------- plans.ts: repeat-safe local CRUD / preview ----------
+  - name: plan_import_prd_preview
+    path: /api/plans/import-prd/preview
+    method: POST
+    category: dry_run
+    body: '{"projectId":"{{project_id}}","plans":[{"title":"{{existing_plan_title}}"}],"onDuplicatePlan":"reuse"}'
+  - name: plan_import_prd
+    path: /api/plans/import-prd
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","plans":[{"title":"{{existing_plan_title}}"}],"onDuplicatePlan":"reuse"}'
+  - name: plan_prd_docs_list
+    path: /api/plans/prd-docs
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_prd_docs_create
+    path: /api/plans/prd-docs
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","filename":"perf-prd.md","contentMd":"# perf","originHash":"{{perf_prd_origin_hash}}"}'
+  - name: plan_prd_docs_get
+    path: /api/plans/prd-docs/{{prd_id}}
+    method: GET
+    category: query
+  - name: plan_prd_docs_update
+    path: /api/plans/prd-docs/{{prd_id}}
+    method: PUT
+    category: crud
+    body: '{"contentMd":"# perf"}'
+  - name: plan_prd_docs_status
+    path: /api/plans/prd-docs/{{prd_id}}/status
+    method: PATCH
+    category: crud
+    body: '{"status":"confirmed"}'
+  - name: plan_prd_docs_archived
+    path: /api/plans/prd-docs/archived
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_prd_parse_failures_list
+    path: /api/plans/prd-parse-failures
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_prd_issues_list
+    path: /api/plans/prd-issues
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_prd_issues_create
+    path: /api/plans/prd-issues
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","question":"perf issue"}'
+  - name: plan_prd_issues_update
+    path: /api/plans/prd-issues/{{prd_issue_id}}
+    method: PATCH
+    category: crud
+    body: '{"answer":"perf answer","status":"resolved"}'
+  - name: plan_prd_issues_batch_create
+    path: /api/plans/prd-issues/batch
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","items":[{"question":"perf batch issue"}]}'
+  - name: plan_prd_requirements_list
+    path: /api/plans/prd-requirements
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_prd_requirements_create
+    path: /api/plans/prd-requirements
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","title":"perf requirement"}'
+  - name: plan_prd_requirements_update
+    path: /api/plans/prd-requirements/{{prd_req_id}}
+    method: PATCH
+    category: crud
+    body: '{"status":"doing"}'
+  - name: plan_prd_requirements_link
+    path: /api/plans/prd-requirements/{{prd_req_id}}/link
+    method: POST
+    category: crud
+    body: '{"kind":"plan","targetId":"{{plan_id}}","linked":true}'
+  - name: plan_prd_requirements_archived
+    path: /api/plans/prd-requirements/archived
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_prd_requirements_duplicates
+    path: /api/plans/prd-requirements/duplicates
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_test_cases_list
+    path: /api/plans/test-cases
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}", limit: "20" }
+  - name: plan_test_cases_create
+    path: /api/plans/test-cases
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","title":"perf test case"}'
+  - name: plan_test_cases_archived
+    path: /api/plans/test-cases/archived
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_test_cases_coverage
+    path: /api/plans/test-cases/coverage
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_test_cases_import_draft
+    path: /api/plans/test-cases/import-draft
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","cases":[{"title":"perf-import-case"}]}'
+  - name: plan_test_cases_meta
+    path: /api/plans/test-cases/meta
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: plan_test_cases_stats
+    path: /api/plans/test-cases/stats
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+
+  # ---------- estimates.ts ----------
+  - name: estimates_list
+    path: /api/estimates/
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: estimates_batch_set
+    path: /api/estimates/batch
+    method: POST
+    category: crud
+    body: '{"projectId":"{{project_id}}","items":[{"planId":"{{plan_id}}","optimistic":1,"likely":2,"pessimistic":3}]}'
+  - name: estimates_derive_preview
+    path: /api/estimates/derive
+    method: POST
+    category: dry_run
+    body: '{"projectId":"{{project_id}}"}'
+  - name: estimates_detach_list
+    path: /api/estimates/detach
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: estimates_export_pdf
+    path: /api/estimates/export-pdf
+    method: GET
+    category: io
+    params: { projectId: "{{project_id}}" }
+  - name: estimates_export_xlsx
+    path: /api/estimates/export-xlsx
+    method: GET
+    category: io
+    params: { projectId: "{{project_id}}" }
+  - name: estimates_meta
+    path: /api/estimates/meta
+    method: GET
+    category: query
+  - name: estimates_params_get
+    path: /api/estimates/params
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: estimates_params_put
+    path: /api/estimates/params
+    method: PUT
+    category: crud
+    body: '{"projectId":"{{project_id}}","settings":{"estimate.manDaysPerManMonth":"20.83"}}'
+  - name: estimates_snapshots
+    path: /api/estimates/snapshots
+    method: GET
+    category: query
+    params: { projectId: "{{project_id}}" }
+  - name: estimates_what_if
+    path: /api/estimates/what-if
+    method: POST
+    category: dry_run
+    body: '{"projectId":"{{project_id}}"}'
+
+probes:
+  # Probes run once, in list order. Artifact/token-producing calls stay here rather
+  # than in repeated samplers. The three DELETE -> restore -> purge chains below
+  # each consume one real seed row and leave it physically purged.
+  - name: plan_lecture_export
+    path: /api/plans/code-review-lecture/export
+    method: POST
+    category: artifact
+    body: '{"format":"md","title":"perf-lecture","markdown":"perf"}'
+  - name: plan_kickoff_image
+    path: /api/plans/kickoff-image
+    method: POST
+    category: artifact
+    body: '{"dataUrl":"{{kickoff_png_data_url}}"}'
+  - name: plan_prd_demo_upload
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo
+    method: POST
+    category: one_time
+    body: '{"filename":"perf-demo.html","contentHtml":"<html><body>perf</body></html>"}'
+  - name: plan_prd_demo_get
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo
+    method: GET
+    category: one_time
+  - name: plan_prd_demo_meta
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo/meta
+    method: GET
+    category: one_time
+  - name: plan_prd_demo_delete
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo
+    method: DELETE
+    category: one_time
+  - name: plan_prd_docs_export
+    path: /api/plans/prd-docs/{{prd_id}}/export
+    method: GET
+    category: artifact
+    params: { format: "md" }
+  - name: plan_prd_issue_writeback
+    path: /api/plans/prd-issues/{{prd_issue_writeback_id}}/writeback
+    method: POST
+    category: one_time
+    body: '{}'
+  - name: plan_prd_issue_batch_writeback
+    path: /api/plans/prd-issues/batch-writeback
+    method: POST
+    category: one_time
+    body: '{"ids":["{{prd_issue_batch_writeback_id}}"]}'
+  - name: plan_prd_issue_delete
+    path: /api/plans/prd-issues/{{prd_issue_delete_id}}
+    method: DELETE
+    category: one_time
+  - name: plan_prd_issue_batch_delete
+    path: /api/plans/prd-issues/batch-delete
+    method: POST
+    category: one_time
+    body: '{"ids":["{{prd_issue_batch_delete_id1}}","{{prd_issue_batch_delete_id2}}"]}'
+  - name: plan_prd_docs_delete
+    path: /api/plans/prd-docs/{{prd_probe_id}}
+    method: DELETE
+    category: one_time
+  - name: plan_prd_docs_restore
+    path: /api/plans/prd-docs/{{prd_probe_id}}/restore
+    method: POST
+    category: one_time
+    body: '{}'
+  - name: plan_prd_docs_purge
+    path: /api/plans/prd-docs/{{prd_probe_id}}/purge
+    method: POST
+    category: one_time
+    body: '{}'
+  - name: plan_prd_requirements_delete
+    path: /api/plans/prd-requirements/{{prd_req_probe_id}}
+    method: DELETE
+    category: one_time
+  - name: plan_prd_requirements_restore
+    path: /api/plans/prd-requirements/{{prd_req_probe_id}}/restore
+    method: POST
+    category: one_time
+    body: '{}'
+  - name: plan_prd_requirements_purge
+    path: /api/plans/prd-requirements/{{prd_req_probe_id}}/purge
+    method: POST
+    category: one_time
+    body: '{}'
+  - name: plan_test_cases_export
+    path: /api/plans/test-cases/export
+    method: POST
+    category: artifact
+    body: '{"projectId":"{{project_id}}","format":"md"}'
+  - name: plan_summary_ppt_stream
+    path: /api/plans/summary-ppt-stream
+    method: POST
+    category: artifact
+    # Local-only second stage: no AI call, but it creates PPT/HTML download tokens
+    # and artifact/job records. Single-project merged mode requires 12-16 pages,
+    # cover/toc first, and all nine required dataKeys.
+    body: |-
+      {
+        "period": "{{summary_period}}",
+        "projectId": "{{project_id}}",
+        "mode": "merged",
+        "outline": [
+          {"section":"封面","title":"压测项目总结","bullets":[],"dataKeys":[],"layout":"cover"},
+          {"section":"目录","title":"目录","bullets":[],"dataKeys":[],"layout":"toc"},
+          {"section":"总体进展","title":"总体进展","bullets":[],"dataKeys":["kpi","highlights"],"layout":"chart"},
+          {"section":"里程碑与阶段进展","title":"里程碑进展","bullets":[],"dataKeys":["milestones"],"layout":"timeline"},
+          {"section":"计划执行情况","title":"计划执行","bullets":[],"dataKeys":["planRows"],"layout":"table"},
+          {"section":"问题与风险","title":"问题与风险","bullets":[],"dataKeys":["risks"],"layout":"list"},
+          {"section":"工作量与质量","title":"工作量与质量","bullets":[],"dataKeys":["workload"],"layout":"chart"},
+          {"section":"交付物清单","title":"交付物","bullets":[],"dataKeys":["deliverables"],"layout":"list"},
+          {"section":"下阶段计划","title":"下阶段计划","bullets":[],"dataKeys":["nextSteps"],"layout":"list"},
+          {"section":"本期总结与展望","title":"本期总结","bullets":[],"dataKeys":[],"layout":"section"},
+          {"section":"附录","title":"附录","bullets":[],"dataKeys":["appendix"],"layout":"list"},
+          {"section":"本期总结与展望","title":"总结与展望","bullets":[],"dataKeys":["summary"],"layout":"list"}
+        ]
+      }
+  - name: estimates_delete
+    path: /api/estimates/{{plan_id}}
+    method: DELETE
+    category: one_time
+    query: "?projectId={{project_id}}"
+
+excluded:
+  # External AI/network dependencies: no deterministic local fixture.
+  - { method: POST, path: /api/plans/ai-evaluate, category: external, reason: "逐条调用外部 AI 模型，成本和结果不可控" }
+  - { method: POST, path: /api/plans/ai-parse, category: external, reason: "上传 xlsx 后调用外部 AI 解析，需模型与二进制夹具" }
+  - { method: POST, path: /api/plans/ai-parse-doc, category: external, reason: "上传文档后调用外部 AI 拆分，需模型与二进制夹具" }
+  - { method: POST, path: /api/plans/ai-parse-prd, category: external, reason: "上传 PRD 后调用外部 AI 解析，需模型与二进制夹具" }
+  - { method: POST, path: /api/plans/code-review-lecture-stream, category: external, reason: "SSE 编排多次外部 AI 调用并写任务台账，不适合本地重复采样" }
+  - { method: POST, path: /api/plans/complexity/backfill, category: external, reason: "按批调用外部 AI 补算复杂度并回写计划" }
+  - { method: POST, path: /api/plans/holidays/import-national, category: external, reason: "服务端访问 timor.tech 法定节假日数据源" }
+  - { method: POST, path: /api/plans/kickoff-ppt-outline, category: external, reason: "调用外部 AI 生成启动会 PPT 大纲" }
+  - { method: POST, path: /api/plans/kickoff-ppt-stream, category: external, reason: "第二阶段仍调用 AI polishWording，且生成下载令牌与产物" }
+  - { method: POST, path: /api/plans/summary-ppt-outline, category: external, reason: "调用外部 AI 生成总结汇报 PPT 大纲" }
+
+  # Binary upload unsupported by the current JSON/python_replay configuration.
+  - { method: POST, path: /api/plans/import, category: unsupported_payload, reason: "必须提交 xlsx 二进制，当前回放配置无真实 xlsx 上传夹具" }
+
+  # No real runtime/seed ID is available; do not invent one.
+  - { method: GET, path: /api/plans/code-review-lecture/jobs/:id, category: missing_fixture, reason: "seed-v3.js 未创建讲稿 job，当前探针引擎也不能从响应抽取 job ID" }
+  - { method: DELETE, path: /api/plans/prd-parse-failures, category: missing_fixture, reason: "seed-v3.js 未创建 prd_parse_failures 行，无真实失败片 ID" }
+  - { method: POST, path: /api/estimates/detach/cleanup, category: missing_fixture, reason: "seed-v3.js 未创建脱离计划的 estimate_items，无真实 detached estimate ID" }
+  - { method: DELETE, path: /api/plans/test-cases/:id, category: missing_seed_id, reason: "seed-v3.js 未创建 test_cases，无真实用例 ID" }
+  - { method: GET, path: /api/plans/test-cases/:id, category: missing_seed_id, reason: "seed-v3.js 未创建 test_cases，无真实用例 ID" }
+  - { method: PATCH, path: /api/plans/test-cases/:id, category: missing_seed_id, reason: "seed-v3.js 未创建 test_cases，无真实用例 ID" }
+  - { method: POST, path: /api/plans/test-cases/:id/purge, category: missing_seed_id, reason: "seed-v3.js 未创建 test_cases，无真实用例 ID" }
+  - { method: POST, path: /api/plans/test-cases/:id/restore, category: missing_seed_id, reason: "seed-v3.js 未创建 test_cases，无真实用例 ID" }
+  - { method: DELETE, path: /api/plans/test-cases/batch, category: missing_seed_id, reason: "批量删除要求非空真实用例 ID 数组，seed-v3.js 无用例数据" }
+  - { method: PATCH, path: /api/plans/test-cases/batch, category: missing_seed_id, reason: "批量修改要求非空真实用例 ID 数组，seed-v3.js 无用例数据" }
+  - { method: POST, path: /api/plans/test-cases/duplicate, category: missing_seed_id, reason: "复制要求非空真实用例 ID 数组，seed-v3.js 无用例数据" }
+  - { method: POST, path: /api/plans/test-cases/reorder, category: missing_seed_id, reason: "排序要求非空真实用例 ID 数组，seed-v3.js 无用例数据" }

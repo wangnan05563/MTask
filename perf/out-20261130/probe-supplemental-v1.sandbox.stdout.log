@@ -1,0 +1,5 @@
+[mtask] web 静态已伺服: D:\code\otherProjects\MTask\web\dist
+[mtask] server ready at http://127.0.0.1:39899 (boot 32ms)
+[mtask] health: http://127.0.0.1:39899/api/health
+[mtask] tunnel auto-start: skipped (未勾选「后端启动时自动开启隧道」)
+[startup] maintenance skipped by MTASK_SKIP_STARTUP_MAINTENANCE=1

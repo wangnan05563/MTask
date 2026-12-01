@@ -1,0 +1,55 @@
+{
+  "generated_at": "2026-11-30T10:04:54.502281+00:00",
+  "result": "perf\\out-20261130\\probe_results-guards-final.json",
+  "result_sha256": "15f193ede2599c1e0e2b5b95ef75fff2eb720bb012ef7b5ea4c80226fde868ca",
+  "markdown": "perf\\out-20261130\\probe_results-guards-final.md",
+  "markdown_sha256": "03aa0790e7b959f64cee8a1f625861c72235fb99fb93336d5c17f0b71b8fc8db",
+  "probe_count": 289,
+  "matched_expectations": 289,
+  "failures": 0,
+  "known_5xx": [
+    {
+      "name": "guard_test_issue_regression_missing",
+      "code": "500",
+      "url": "http://127.0.0.1:39899/api/test/issues/perf-missing/regression-draft?testType=ui"
+    },
+    {
+      "name": "guard_mcp_post_bad_json",
+      "code": "500",
+      "url": "http://127.0.0.1:39899/api/mcp"
+    },
+    {
+      "name": "guard_test_regression_issue_missing",
+      "code": "500",
+      "url": "http://127.0.0.1:39899/api/test/issues/perf-missing/regression-draft?testType=ui"
+    }
+  ],
+  "sources": [
+    {
+      "path": "perf\\out-20261130\\probe_results-guards-v2.json",
+      "sha256": "a064c8063aab98246a6cb7542212588ef006afe47f8f041ad1058c2a498904f0",
+      "sha256_before_redaction": "99a1b2b580603efd0c00ae1c2c83b0e527cc2a2ce10aaa2736c41fe8fee9261b"
+    },
+    {
+      "path": "perf\\out-20261130\\probe_results-guards-v2-fix4.json",
+      "sha256": "360ca1586fcc9e764a83ef4c072bdc4c35c484e2b32edc2e9f7986df029aa7bd"
+    },
+    {
+      "path": "perf\\out-20261130\\probe-guards-v2.config.yml",
+      "sha256": "2d3eec7402ee986d9acefa4337cc2d10c177e11ef2bb64d25d841c7e4bcf9ef0"
+    },
+    {
+      "path": "perf\\out-20261130\\probe-guards-v2-fix4.config.yml",
+      "sha256": "53129d36d2ee8582e4eb9aebc9b1d3a463a8d6960627478a6fb47f87438aad69"
+    }
+  ],
+  "sha256_before_redaction": {
+    "result": "ec5ac13ac9b60314a83e913df8816b0891a4fdab3d8cea2e5aeb64375df4a2e1"
+  },
+  "redactions": [
+    "plan_kickoff_image",
+    "plan_lecture_export",
+    "token_create"
+  ],
+  "redacted_at": "2026-11-30T10:44:30.540572+00:00"
+}

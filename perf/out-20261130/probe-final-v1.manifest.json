@@ -1,0 +1,53 @@
+{
+  "generated_at": "2026-11-30T12:17:02.262704+00:00",
+  "result": "perf\\out-20261130\\probe_results-final-v1.json",
+  "result_sha256": "4ef42dd600c64fc58405533c025c4d618bd64c17bd01cc68d6eab09a3812dffb",
+  "markdown": "perf\\out-20261130\\probe_results-final-v1.md",
+  "markdown_sha256": "30ba67c9ead305a4c4766e5f6da5b47310f2d3ef62d03ba4ed6b29e532be58f9",
+  "probe_count": 300,
+  "matched_expectations": 300,
+  "failures": 0,
+  "known_5xx": [
+    {
+      "name": "guard_mcp_post_bad_json",
+      "code": "500",
+      "url": "http://127.0.0.1:39899/api/mcp"
+    },
+    {
+      "name": "guard_test_issue_regression_missing",
+      "code": "500",
+      "url": "http://127.0.0.1:39899/api/test/issues/perf-missing/regression-draft?testType=ui"
+    },
+    {
+      "name": "guard_test_regression_issue_missing",
+      "code": "500",
+      "url": "http://127.0.0.1:39899/api/test/issues/perf-missing/regression-draft?testType=ui"
+    }
+  ],
+  "semantic_boundaries": [
+    "SSE 仅验证握手与 hello 首帧后关闭，未做长连接压力测试",
+    "Cloudflare login 使用配置指定的无害二进制，未触发真实授权",
+    "update/check 仅 auto=true，不 force、不下载、不安装",
+    "ok=true 仅表示符合配置期望，不表示全部业务成功"
+  ],
+  "sources": [
+    {
+      "path": "perf\\out-20261130\\probe_results-guards-final.json",
+      "sha256": "15f193ede2599c1e0e2b5b95ef75fff2eb720bb012ef7b5ea4c80226fde868ca"
+    },
+    {
+      "path": "perf\\out-20261130\\probe_results-supplemental-v3.json",
+      "sha256": "d97b255bc995d7a462b11eda6be158619cf764d42b4277b183986aeb4378c84d"
+    },
+    {
+      "path": "perf\\out-20261130\\probe-guards-final-v3.config.yml",
+      "sha256": "5a6d1d4090a54dc8dbeb9b5a85df7a1689eda511a461b9d6f7706f18b14dd1d6"
+    },
+    {
+      "path": "perf\\out-20261130\\probe-supplemental-v3.manifest.json",
+      "sha256": "d2a46e83bc90d0b841cb2001e2fa1e910623f0f4845f1ea9bae3c6ea22786521"
+    }
+  ],
+  "secret_field_scan_hits": [],
+  "redaction_source": "perf/out-20261130/probe-secret-redaction.json"
+}

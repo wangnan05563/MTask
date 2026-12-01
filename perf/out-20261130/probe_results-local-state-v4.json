@@ -1,0 +1,1325 @@
+[
+  {
+    "name": "estimates_patch_probe",
+    "method": "PATCH",
+    "url": "http://127.0.0.1:39899/api/estimates/plan-001?projectId=proj-main",
+    "code": "200",
+    "ok": true,
+    "ms": 176.34,
+    "note": "",
+    "resp": "{\"projectId\":\"proj-main\",\"planId\":\"plan-001\",\"item\":{\"id\":\"30c283b4-63aa-4696-9f7a-db24ea715e8e\",\"project_id\":\"proj-main\",\"plan_id\":\"plan-001\",\"phase\":\"dev\",\"un"
+  },
+  {
+    "name": "create_project",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/projects",
+    "code": "201",
+    "ok": true,
+    "ms": 2.75,
+    "note": "运行期生成唯一项目名（避免唯一约束冲突伪缺陷）",
+    "resp": "{\"id\":\"b382e886-0a8e-41d5-b0f0-f74a764ec489\",\"name\":\"perf-project-6180ce64\",\"description\":\"perf one-shot probe\",\"sort_weight\":0,\"wip_limit\":10,\"created_at\":\"202"
+  },
+  {
+    "name": "task_category_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/task-categories/cat-del-001",
+    "code": "204",
+    "ok": true,
+    "ms": 3.22,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "prompt_category_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/prompt-categories/cat-prompt-del-001",
+    "code": "204",
+    "ok": true,
+    "ms": 2.71,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "prompt_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/prompts/prompt-del-001",
+    "code": "204",
+    "ok": true,
+    "ms": 2.18,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "req_category_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/req-categories/req-cat-del-001",
+    "code": "204",
+    "ok": true,
+    "ms": 1.9,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "req_entry_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/req-entries/req-del-001",
+    "code": "204",
+    "ok": true,
+    "ms": 1.96,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "aitool_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/aitools/tool-del-001",
+    "code": "204",
+    "ok": true,
+    "ms": 1.72,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "project_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/projects/proj-del-001",
+    "code": "204",
+    "ok": true,
+    "ms": 4.17,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "plan_del_archive",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/plan-del-001/archive",
+    "code": "200",
+    "ok": true,
+    "ms": 4.98,
+    "note": "",
+    "resp": "true"
+  },
+  {
+    "name": "plan_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/plan-del-001",
+    "code": "200",
+    "ok": true,
+    "ms": 3.36,
+    "note": "",
+    "resp": "{\"deleted\":true,\"strippedTasksArchived\":0,\"strippedReqLinks\":0}"
+  },
+  {
+    "name": "plan_archive",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/plan-002/archive",
+    "code": "200",
+    "ok": true,
+    "ms": 21.1,
+    "note": "",
+    "resp": "true"
+  },
+  {
+    "name": "plan_restore",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/plan-002/restore",
+    "code": "200",
+    "ok": true,
+    "ms": 3.74,
+    "note": "",
+    "resp": "true"
+  },
+  {
+    "name": "plan_create_todo",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/plan-001/create-todo",
+    "code": "200",
+    "ok": true,
+    "ms": 6.7,
+    "note": "",
+    "resp": "{\"plan\":{\"id\":\"plan-001\",\"project_id\":\"proj-main\",\"title\":\"计划任务-1\",\"description\":\"计划描述-1\",\"start_date\":\"2026-11-30\",\"end_date\":\"2026-12-01\",\"duration_days\":2,\"p"
+  },
+  {
+    "name": "holiday_add",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/holidays",
+    "code": "200",
+    "ok": true,
+    "ms": 9.45,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "holiday_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/holidays/2026-12-25",
+    "code": "200",
+    "ok": true,
+    "ms": 6.14,
+    "note": "",
+    "resp": "true"
+  },
+  {
+    "name": "queue_job_delete_050",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/queues/queue-perf/jobs/job-perf-050",
+    "code": "204",
+    "ok": true,
+    "ms": 2.33,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "console_job_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/console-jobs/console-001",
+    "code": "204",
+    "ok": true,
+    "ms": 1.94,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "archive_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/archive",
+    "code": "200",
+    "ok": true,
+    "ms": 3.72,
+    "note": "",
+    "resp": "{\"removed\":1}"
+  },
+  {
+    "name": "image_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/images/img-0001",
+    "code": "204",
+    "ok": true,
+    "ms": 1.82,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "task_reuse",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/task-0002/reuse",
+    "code": "201",
+    "ok": true,
+    "ms": 5.54,
+    "note": "",
+    "resp": "{\"id\":\"a97cf441-c7e7-4638-942c-90c8a0fc6ce6\",\"task_no\":\"T96062\",\"project_id\":\"proj-tri\",\"title\":\"压测任务-2\",\"description\":\"描述-2描述-2描述-2\",\"priority\":\"normal\",\"statu"
+  },
+  {
+    "name": "csv_import_preview",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/import-csv/preview?projectId=proj-main",
+    "code": "200",
+    "ok": true,
+    "ms": 2.71,
+    "note": "",
+    "resp": "{\"source\":\"generic\",\"headers\":[],\"mapping\":{},\"items\":[],\"errors\":[{\"row\":1,\"message\":\"CSV 至少需要表头与一行数据\"}]}"
+  },
+  {
+    "name": "csv_import_confirm",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/import-csv/confirm",
+    "code": "201",
+    "ok": true,
+    "ms": 5.28,
+    "note": "",
+    "resp": "{\"ok\":true,\"count\":2,\"skipped\":0}"
+  },
+  {
+    "name": "plans_reorder",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/reorder",
+    "code": "200",
+    "ok": true,
+    "ms": 13.89,
+    "note": "前置拉取活跃计划 40 条",
+    "resp": "{\"reordered\":40}"
+  },
+  {
+    "name": "plans_from_req",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/from-req",
+    "code": "200",
+    "ok": true,
+    "ms": 5.96,
+    "note": "",
+    "resp": "{\"plan\":{\"id\":\"286fa8af-e45f-4ec6-ada3-046a8255169f\",\"project_id\":\"proj-main\",\"title\":\"[需求] 压测需求\",\"description\":\"来源：通用需求「压测需求」\\n\\n# 压测通用需求\\n内容\",\"start_date\":\"20"
+  },
+  {
+    "name": "db_insert_row",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/dbadmin/tables/task_categories/rows",
+    "code": "200",
+    "ok": true,
+    "ms": 22.41,
+    "note": "运行期生成唯一主键（避免 PK 冲突伪缺陷）",
+    "resp": ""
+  },
+  {
+    "name": "db_patch_row",
+    "method": "PATCH",
+    "url": "http://127.0.0.1:39899/api/dbadmin/tables/task_categories/rows/cat-extra-001",
+    "code": "200",
+    "ok": true,
+    "ms": 2.4,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "db_delete_row",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/dbadmin/tables/task_categories/rows/cat-del-002",
+    "code": "200",
+    "ok": true,
+    "ms": 62.67,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "db_batch_delete",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/dbadmin/tables/task_categories/batch-delete",
+    "code": "200",
+    "ok": true,
+    "ms": 26.26,
+    "note": "",
+    "resp": "{\"affected\":2,\"requested\":2}"
+  },
+  {
+    "name": "console_jobs_clear",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/console-jobs",
+    "code": "204",
+    "ok": true,
+    "ms": 13.8,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "settings_import",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/settings/import",
+    "code": "200",
+    "ok": true,
+    "ms": 10.5,
+    "note": "前置导出(873107 字节) 再以 keep 模式回导（幂等）",
+    "resp": "{\"imported\":0,\"skippedDuplicateNames\":0,\"skippedDependents\":963,\"nameConflicts\":[],\"snapshot\":null}"
+  },
+  {
+    "name": "memory_review_log",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/memories/review-log",
+    "code": "201",
+    "ok": true,
+    "ms": 17.47,
+    "note": "写入一条评审日志；不校验 memory 存在，仅验证写路径",
+    "resp": "{\"ok\":true,\"id\":\"rv-31e1cac3-2761-4f8e-b3ec-b17c93e8ae4f\"}"
+  },
+  {
+    "name": "product_tag_rename_noop",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/memories/product-tags/rename",
+    "code": "200",
+    "ok": true,
+    "ms": 13.62,
+    "note": "同 key no-op 分支，不验证真实重命名",
+    "resp": "{\"ok\":true,\"projectsUpdated\":0,\"memoriesUpdated\":0,\"pendingUpdated\":0,\"mergedIntoExisting\":false}"
+  },
+  {
+    "name": "product_tag_delete_missing",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/memories/product-tags/perf-missing-20261130",
+    "code": "200",
+    "ok": true,
+    "ms": 2.06,
+    "note": "不存在且无引用 key 的 deleted:0 分支",
+    "resp": "{\"ok\":true,\"deleted\":0}"
+  },
+  {
+    "name": "weekly_report_json",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/test/weekly-report?projectId=proj-main&testType=ui&dimension=project&format=json",
+    "code": "200",
+    "ok": true,
+    "ms": 6.16,
+    "note": "本地空数据 JSON 聚合；会写一条导出审计",
+    "resp": "{   \"week\": {     \"start\": \"2026-11-23T00:00:00.000Z\",     \"end\": \"2026-11-29\",     \"label\": \"2026-11-23 ~ 2026-11-29\"   },   \"generatedAt\": \"2026-11-30T08:31:5"
+  },
+  {
+    "name": "exec_redispatch_completed",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/exec-sessions/exec-perf-001/redispatch",
+    "code": "200",
+    "ok": true,
+    "ms": 2.29,
+    "note": "completed 会话拒绝分支；HTTP 200 但业务 status_not_redispatchable",
+    "resp": "{\"ok\":false,\"reason\":\"status_not_redispatchable\",\"platform\":\"perf\",\"entries\":[]}"
+  },
+  {
+    "name": "perf_scenario_validate_missing",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/test/performance/scenarios/validate",
+    "code": "200",
+    "ok": true,
+    "ms": 14.65,
+    "note": "缺 map 的校验失败分支；HTTP 200 但业务 not_found",
+    "resp": "{\"data\":{\"ok\":false,\"errors\":[{\"field\":\"mapId\",\"code\":\"not_found\",\"message\":\"性能地图不存在\"}],\"fingerprint\":\"0a8b69e612136ae3f27ec2b5d3030a292d4c1921\"}}"
+  },
+  {
+    "name": "queue_empty_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/queues/queue-3",
+    "code": "204",
+    "ok": true,
+    "ms": 2.56,
+    "note": "删除 done 空队列；一次性消耗夹具，复跑前需重建种子",
+    "resp": ""
+  },
+  {
+    "name": "memory_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/memories/",
+    "code": "201",
+    "ok": true,
+    "ms": 3.09,
+    "note": "真实创建路径；沙箱内保留生成行，复跑前重建种子",
+    "resp": "{\"ok\":true,\"id\":\"mem-a8857c7f-1f07-4cb0-9fb9-23e97e797fcd\"}"
+  },
+  {
+    "name": "memory_patch",
+    "method": "PATCH",
+    "url": "http://127.0.0.1:39899/api/memories/mem-perf-001",
+    "code": "200",
+    "ok": true,
+    "ms": 3.0,
+    "note": "真实更新固定 memory 夹具",
+    "resp": "{\"ok\":true,\"id\":\"mem-perf-001\"}"
+  },
+  {
+    "name": "memory_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/memories/mem-perf-001?productKey=perf-product",
+    "code": "200",
+    "ok": true,
+    "ms": 2.49,
+    "note": "真实删除固定 memory 夹具；一次性消耗",
+    "resp": "{\"ok\":true,\"id\":\"mem-perf-001\"}"
+  },
+  {
+    "name": "memory_project_toggle",
+    "method": "PATCH",
+    "url": "http://127.0.0.1:39899/api/memories/projects/proj-memory",
+    "code": "200",
+    "ok": true,
+    "ms": 2.12,
+    "note": "切换隔离项目的自动抽取开关",
+    "resp": "{\"ok\":true,\"id\":\"proj-memory\",\"enabled\":false}"
+  },
+  {
+    "name": "memory_tag_reattach",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/memories/product-tags/perf-orphan/reattach",
+    "code": "200",
+    "ok": true,
+    "ms": 1.92,
+    "note": "把孤儿产品标签挂回隔离项目；一次性消耗孤儿状态",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "perf_run_result",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/perf/run/perf-run-completed",
+    "code": "200",
+    "ok": true,
+    "ms": 5.44,
+    "note": "已完成 perf run 的结果聚合读取",
+    "resp": "{\"run\":{\"id\":\"perf-run-completed\",\"projectId\":\"proj-main\",\"taskId\":null,\"linkedTaskId\":null,\"nodeCode\":null,\"mode\":\"jmeter\",\"scenario\":\"read\",\"targetBaseUrl\":\"h"
+  },
+  {
+    "name": "perf_run_config",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/perf/run/perf-run-completed/config",
+    "code": "200",
+    "ok": true,
+    "ms": 3.38,
+    "note": "已完成 perf run 的脱敏配置快照读取",
+    "resp": "{\"runId\":\"perf-run-completed\",\"config\":{\"mode\":\"jmeter\",\"target\":{\"baseUrl\":\"http://127.0.0.1:39899\"},\"threads\":1,\"durationSec\":1}}"
+  },
+  {
+    "name": "perf_run_report",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/perf/run/perf-run-completed/report?format=json",
+    "code": "200",
+    "ok": true,
+    "ms": 7.93,
+    "note": "导出沙箱 perf run 的 JSON 报告并回填 report_path",
+    "resp": "{   \"run\": {     \"id\": \"perf-run-completed\",     \"projectId\": \"proj-main\",     \"taskId\": null,     \"linkedTaskId\": null,     \"nodeCode\": null,     \"mode\": \"jmet"
+  },
+  {
+    "name": "perf_run_stop_finished",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/perf/run/stop",
+    "code": "200",
+    "ok": true,
+    "ms": 2.52,
+    "note": "已完成 run 的停止分支；不验证真实运行中进程回收",
+    "resp": "{\"runId\":\"perf-run-completed\",\"requested\":false,\"alreadyFinished\":true,\"status\":\"succeeded\",\"stage\":\"done\",\"sandboxStarted\":false,\"sandboxPort\":39899,\"abortRequ"
+  },
+  {
+    "name": "field_archive",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/fields/field-perf-001/archive",
+    "code": "200",
+    "ok": true,
+    "ms": 3.32,
+    "note": "",
+    "resp": "{\"id\":\"field-perf-001\",\"project_id\":\"proj-main\",\"name\":\"压测自定义字段\",\"type\":\"text\",\"options\":[],\"sort_weight\":1,\"archived\":true,\"archived_at\":\"2026-11-30T08:31:56.2"
+  },
+  {
+    "name": "field_restore",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/fields/field-perf-001/restore",
+    "code": "200",
+    "ok": true,
+    "ms": 26.25,
+    "note": "",
+    "resp": "{\"id\":\"field-perf-001\",\"project_id\":\"proj-main\",\"name\":\"压测自定义字段\",\"type\":\"text\",\"options\":[],\"sort_weight\":1,\"archived\":false,\"archived_at\":null,\"created_at\":\"20"
+  },
+  {
+    "name": "testcase_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/test-cases",
+    "code": "200",
+    "ok": true,
+    "ms": 4.46,
+    "note": "",
+    "resp": "{\"id\":\"046be607-1de4-4425-9542-8331042a28b5\",\"project_id\":\"proj-main\",\"req_id\":null,\"case_no\":\"TC-001\",\"module\":\"\",\"title\":\"压测用例-待删除\",\"preconditions\":\"\",\"expect"
+  },
+  {
+    "name": "testcase_delete",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/test-cases/testcase-perf-003/purge",
+    "code": "200",
+    "ok": true,
+    "ms": 1.93,
+    "note": "",
+    "resp": "{\"deleted\":0}"
+  },
+  {
+    "name": "testcase_batch_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/test-cases/batch",
+    "code": "200",
+    "ok": true,
+    "ms": 2.17,
+    "note": "",
+    "resp": "{\"deleted\":2}"
+  },
+  {
+    "name": "saved_view_copy",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/saved-views/saved-view-perf-001/copy",
+    "code": "201",
+    "ok": true,
+    "ms": 17.23,
+    "note": "",
+    "resp": "{\"id\":\"ecede82a-f34a-434d-9cef-5abac4096bc5\",\"projectId\":\"proj-main\",\"name\":\"压测视图-1（副本）\",\"type\":\"list\",\"config\":{\"filters\":{},\"sort\":\"manual\"},\"visibility\":\"pri"
+  },
+  {
+    "name": "recurring_run_now",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/recurring/recurring-perf-001/run-now",
+    "code": "200",
+    "ok": true,
+    "ms": 15.7,
+    "note": "",
+    "resp": "{\"taskNo\":\"T96065\",\"nextRunAt\":\"2026-12-07 08:31:56\"}"
+  },
+  {
+    "name": "recurring_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/recurring/recurring-perf-001",
+    "code": "204",
+    "ok": true,
+    "ms": 12.44,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "token_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/tokens/token-perf-001",
+    "code": "204",
+    "ok": true,
+    "ms": 14.68,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "saved_view_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/saved-views/saved-view-perf-003",
+    "code": "200",
+    "ok": true,
+    "ms": 14.31,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "template_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/templates/template-perf-002",
+    "code": "200",
+    "ok": true,
+    "ms": 14.09,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "template_instance_undo",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/templates/instances/template-instance-perf-001/undo",
+    "code": "200",
+    "ok": true,
+    "ms": 14.68,
+    "note": "",
+    "resp": "{\"ok\":true,\"undoneTaskIds\":[\"task-template-001\"],\"deletedProjectId\":null}"
+  },
+  {
+    "name": "template_instantiate",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/templates/template-perf-001/instantiate",
+    "code": "201",
+    "ok": true,
+    "ms": 3.61,
+    "note": "",
+    "resp": "{\"instanceId\":\"4b424f2f-274f-44c4-8957-2ce65b23bbbd\",\"templateId\":\"template-perf-001\",\"type\":\"task\",\"projectId\":\"proj-main\",\"projectName\":\"压测主项目\",\"tasks\":[{\"id\""
+  },
+  {
+    "name": "inbox_audit",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/inbox/inbox-perf-audit/audit",
+    "code": "200",
+    "ok": true,
+    "ms": 1.89,
+    "note": "",
+    "resp": "{\"items\":[]}"
+  },
+  {
+    "name": "inbox_claim",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/inbox/inbox-perf-claim/claim",
+    "code": "200",
+    "ok": true,
+    "ms": 20.11,
+    "note": "",
+    "resp": "{\"item\":{\"id\":\"inbox-perf-claim\",\"type\":\"system\",\"source\":\"manual\",\"task_id\":null,\"run_id\":\"\",\"project_id\":\"proj-main\",\"title\":\"压测收件箱-claim\",\"body\":\"隔离沙箱夹具\",\"se"
+  },
+  {
+    "name": "inbox_unclaim",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/inbox/inbox-perf-unclaim/unclaim",
+    "code": "200",
+    "ok": true,
+    "ms": 2.14,
+    "note": "",
+    "resp": "{\"item\":{\"id\":\"inbox-perf-unclaim\",\"type\":\"system\",\"source\":\"manual\",\"task_id\":null,\"run_id\":\"\",\"project_id\":\"proj-main\",\"title\":\"压测收件箱-unclaim\",\"body\":\"隔离沙箱夹具\""
+  },
+  {
+    "name": "inbox_force_unclaim",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/inbox/inbox-perf-force/force-unclaim",
+    "code": "200",
+    "ok": true,
+    "ms": 25.84,
+    "note": "",
+    "resp": "{\"item\":{\"id\":\"inbox-perf-force\",\"type\":\"system\",\"source\":\"manual\",\"task_id\":null,\"run_id\":\"\",\"project_id\":\"proj-main\",\"title\":\"压测收件箱-force\",\"body\":\"隔离沙箱夹具\",\"se"
+  },
+  {
+    "name": "inbox_ignore",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/inbox/inbox-perf-ignore/ignore",
+    "code": "200",
+    "ok": true,
+    "ms": 2.51,
+    "note": "",
+    "resp": "{\"item\":{\"id\":\"inbox-perf-ignore\",\"type\":\"system\",\"source\":\"manual\",\"task_id\":null,\"run_id\":\"\",\"project_id\":\"proj-main\",\"title\":\"压测收件箱-ignore\",\"body\":\"隔离沙箱夹具\",\""
+  },
+  {
+    "name": "inbox_reopen",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/inbox/inbox-perf-reopen/reopen",
+    "code": "200",
+    "ok": true,
+    "ms": 2.14,
+    "note": "",
+    "resp": "{\"item\":{\"id\":\"inbox-perf-reopen\",\"type\":\"system\",\"source\":\"manual\",\"task_id\":null,\"run_id\":\"\",\"project_id\":\"proj-main\",\"title\":\"压测收件箱-reopen\",\"body\":\"隔离沙箱夹具\",\""
+  },
+  {
+    "name": "inbox_convert",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/inbox/inbox-perf-convert/convert",
+    "code": "200",
+    "ok": true,
+    "ms": 4.28,
+    "note": "",
+    "resp": "{\"item\":{\"id\":\"inbox-perf-convert\",\"type\":\"system\",\"source\":\"manual\",\"task_id\":\"f71df14e-a018-48f7-8389-3e2c81596dc3\",\"run_id\":\"\",\"project_id\":\"proj-main\",\"titl"
+  },
+  {
+    "name": "approval_decide",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/run-risk/approvals/approval-perf-001/decision",
+    "code": "200",
+    "ok": true,
+    "ms": 3.43,
+    "note": "",
+    "resp": "{\"id\":\"approval-perf-001\",\"runId\":\"run-perf-001\",\"stepId\":\"run-step-perf-001\",\"approvalStepId\":\"run-step-perf-001\",\"projectId\":\"proj-main\",\"riskLevel\":\"R2\",\"act"
+  },
+  {
+    "name": "run_risk_gate",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/run-risk/gate",
+    "code": "200",
+    "ok": true,
+    "ms": 3.65,
+    "note": "",
+    "resp": "{\"level\":\"R1\",\"source\":\"classifier\",\"reasons\":[\"未知动作，按可逆写保守处理\"],\"decision\":\"allow\",\"auditId\":\"f8b02ccc-8118-461e-b6f6-0168d2850fc1\",\"approval\":null}"
+  },
+  {
+    "name": "task_result_rollback",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/by-no/T00003/result-rollback",
+    "code": "200",
+    "ok": true,
+    "ms": 3.64,
+    "note": "",
+    "resp": "{\"id\":\"task-0003\",\"task_no\":\"T00003\",\"project_id\":\"proj-main\",\"title\":\"压测任务-3\",\"description\":\"描述-3描述-3描述-3描述-3\",\"priority\":\"normal\",\"status\":\"done\",\"verified\":f"
+  },
+  {
+    "name": "prd_parse_failure_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/prd-parse-failures?projectId=proj-main",
+    "code": "200",
+    "ok": true,
+    "ms": 2.08,
+    "note": "",
+    "resp": "{\"deleted\":1}"
+  },
+  {
+    "name": "estimate_detached_cleanup",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/estimates/detach/cleanup?projectId=proj-main",
+    "code": "200",
+    "ok": true,
+    "ms": 2.08,
+    "note": "",
+    "resp": "{\"projectId\":\"proj-main\",\"removed\":1}"
+  },
+  {
+    "name": "git_manual_link",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/task-0001/git/links",
+    "code": "200",
+    "ok": true,
+    "ms": 76.86,
+    "note": "",
+    "resp": "{\"ok\":true,\"link\":{\"id\":\"git-link-perf-001\",\"taskId\":\"task-0001\",\"sha\":\"0b88e96db0f6f6928dfd0085350d6bb59d0823fb\",\"shortSha\":\"0b88e96\",\"repoSub\":\"\",\"workspacePa"
+  },
+  {
+    "name": "git_unlink",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/tasks/task-0002/git/links/0b88e96db0f6f6928dfd0085350d6bb59d0823fb",
+    "code": "200",
+    "ok": true,
+    "ms": 3.48,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "git_extract_plan",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/git-extract/plan",
+    "code": "200",
+    "ok": true,
+    "ms": 284.29,
+    "note": "",
+    "resp": "{\"workspacePath\":\"D:\\\\code\\\\otherProjects\\\\MTask\\\\perf\\\\sandbox\\\\ws\",\"projects\":1,\"tasks\":1,\"manualCommits\":0,\"commits\":1,\"files\":1,\"manifestRows\":1,\"unlinked\":"
+  },
+  {
+    "name": "backups_now",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/backups/now",
+    "code": "200",
+    "ok": true,
+    "ms": 42.15,
+    "note": "",
+    "resp": "{\"ok\":true,\"name\":\"mtask-backup-20261130-163156.db\",\"size\":3301376,\"backups\":[{\"name\":\"mtask-backup-20261130-163156.db\",\"size\":3301376,\"mtime\":\"2026-11-30T08:31"
+  },
+  {
+    "name": "project_field_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/projects/proj-main/fields",
+    "code": "200",
+    "ok": true,
+    "ms": 3.05,
+    "note": "",
+    "resp": "{\"id\":\"4c02f02b-c86c-46e7-a29e-54213d5e5310\",\"project_id\":\"proj-main\",\"name\":\"perf-probe-field\",\"type\":\"text\",\"options\":[],\"sort_weight\":2,\"archived\":false,\"arc"
+  },
+  {
+    "name": "task_image_upload",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/task-0001/images",
+    "code": "201",
+    "ok": true,
+    "ms": 2.66,
+    "note": "",
+    "resp": "{\"id\":\"fe56d872-5543-476e-8ff5-bfea97447c47\",\"task_id\":\"task-0001\",\"mime_type\":\"image/png\",\"size\":68,\"created_at\":\"2026-11-30T08:31:56.970Z\"}"
+  },
+  {
+    "name": "tasks_import_json_confirm",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/import-json/confirm",
+    "code": "201",
+    "ok": true,
+    "ms": 15.44,
+    "note": "",
+    "resp": "{\"ok\":true,\"count\":1,\"skipped\":0}"
+  },
+  {
+    "name": "token_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tokens",
+    "code": "201",
+    "ok": true,
+    "ms": 2.58,
+    "note": "",
+    "resp": "{\"redacted\": \"sensitive response omitted\"}",
+    "resp_redacted": true
+  },
+  {
+    "name": "aitool_archive",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/aitools/tool-del-002/archive",
+    "code": "200",
+    "ok": true,
+    "ms": 2.22,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "aitool_restore",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/aitools/tool-perf2/restore",
+    "code": "200",
+    "ok": true,
+    "ms": 2.37,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "recurring_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/recurring",
+    "code": "201",
+    "ok": true,
+    "ms": 14.05,
+    "note": "",
+    "resp": "{\"id\":\"16238a1893ff53e0cc8edaedf7731352\",\"project_id\":\"proj-main\",\"title\":\"perf-probe-recurring\",\"description\":\"\",\"priority\":\"normal\",\"category_id\":null,\"freq\":"
+  },
+  {
+    "name": "events_purge",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/events/purge",
+    "code": "200",
+    "ok": true,
+    "ms": 13.58,
+    "note": "",
+    "resp": "{\"deleted\":0,\"total\":2}"
+  },
+  {
+    "name": "runtime_running_tasks_cleanup",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/runtime/running-tasks/cleanup",
+    "code": "200",
+    "ok": true,
+    "ms": 2.15,
+    "note": "",
+    "resp": "{\"clearedConsole\":0,\"requeuedQueue\":37}"
+  },
+  {
+    "name": "task_blocked_by_add",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/tasks/task-0053/blocked-by",
+    "code": "200",
+    "ok": true,
+    "ms": 2.99,
+    "note": "",
+    "resp": "{\"id\":\"f095ac88-5e2e-41db-9b09-b101de6fcbeb\",\"blocked_id\":\"task-0053\",\"blocker_id\":\"task-0002\",\"blocker_no\":\"T00002\",\"blocker_title\":\"压测任务-2\",\"blocker_status\":\""
+  },
+  {
+    "name": "task_blocked_by_remove",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/tasks/task-0053/blocked-by/task-0002",
+    "code": "200",
+    "ok": true,
+    "ms": 21.19,
+    "note": "",
+    "resp": "{\"blocked_id\":\"task-0053\",\"blocker_id\":\"task-0002\",\"released_at\":\"2026-11-30T08:31:57.067Z\"}"
+  },
+  {
+    "name": "queue_job_retry",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/queues/queue-perf/jobs/job-perf-004/retry",
+    "code": "204",
+    "ok": true,
+    "ms": 13.51,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "queue_job_delete_049",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/queues/queue-perf/jobs/job-perf-049",
+    "code": "204",
+    "ok": true,
+    "ms": 2.26,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "ai_clean_tasks",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/ai/clean-tasks",
+    "code": "201",
+    "ok": true,
+    "ms": 25.01,
+    "note": "",
+    "resp": "{\"ok\":true,\"merged\":1,\"archived\":1,\"missing\":[],\"details\":[{\"keep\":\"T00051\",\"keepTitle\":\"压测任务-51\",\"archived\":[\"T00052\"],\"reason\":\"perf probe\"}]}"
+  },
+  {
+    "name": "ai_generalize_manual",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/ai/generalize-to-req",
+    "code": "201",
+    "ok": true,
+    "ms": 2.51,
+    "note": "",
+    "resp": "{\"ok\":true,\"count\":1,\"skipped\":[],\"entries\":[{\"title\":\"perf-probe-generalized-req\",\"content\":\"perf\",\"categoryId\":\"req-cat-perf\",\"categoryName\":\"压测需求分类\"}]}"
+  },
+  {
+    "name": "run_risk_policy_put",
+    "method": "PUT",
+    "url": "http://127.0.0.1:39899/api/run-risk/policy/proj-main",
+    "code": "200",
+    "ok": true,
+    "ms": 2.86,
+    "note": "",
+    "resp": "{\"projectId\":\"proj-main\",\"levels\":{\"R0\":\"allow\",\"R1\":\"allow\",\"R2\":\"ask\",\"R3\":\"block\"},\"source\":\"project\",\"updatedBy\":\"api\",\"updatedAt\":\"2026-11-30T08:31:57.125Z"
+  },
+  {
+    "name": "project_iteration_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/projects/proj-main/iterations",
+    "code": "200",
+    "ok": true,
+    "ms": 3.19,
+    "note": "",
+    "resp": "{\"id\":\"6ee59f11-daf5-4b8b-afca-201912c24a0c\",\"project_id\":\"proj-main\",\"name\":\"perf-iteration\",\"goal\":\"\",\"dod\":\"\",\"start_date\":\"2026-11-02\",\"end_date\":\"2026-11-3"
+  },
+  {
+    "name": "iteration_archive",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/iterations/iter-perf-001/archive",
+    "code": "200",
+    "ok": true,
+    "ms": 2.97,
+    "note": "",
+    "resp": "{\"archived\":true}"
+  },
+  {
+    "name": "iteration_unarchive",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/iterations/iter-perf-001/unarchive",
+    "code": "200",
+    "ok": true,
+    "ms": 3.03,
+    "note": "",
+    "resp": "{\"archived\":false}"
+  },
+  {
+    "name": "iteration_attach",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/iterations/iter-perf-001/attach",
+    "code": "200",
+    "ok": true,
+    "ms": 2.83,
+    "note": "",
+    "resp": "{\"attached\":[],\"moved\":[],\"skipped\":[{\"planTaskId\":\"plan-0001\",\"reason\":\"计划行不存在（可能已被彻底删除）\"}],\"outsideWindow\":[]}"
+  },
+  {
+    "name": "iteration_detach",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/iterations/iter-perf-001/detach",
+    "code": "200",
+    "ok": true,
+    "ms": 2.57,
+    "note": "",
+    "resp": "{\"detached\":[],\"skipped\":[{\"planTaskId\":\"plan-0001\",\"reason\":\"计划行不存在（可能已被彻底删除）\"}]}"
+  },
+  {
+    "name": "iteration_weekly_card_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/iterations/iter-perf-001/weekly-card",
+    "code": "200",
+    "ok": true,
+    "ms": 2.98,
+    "note": "",
+    "resp": "{\"card\":{\"cardId\":\"e18c55d5-1526-44f9-94a2-8013ce7eb984\",\"iterationId\":\"iter-perf-001\",\"projectId\":\"proj-main\",\"name\":\"压测迭代-1\",\"period\":{\"start\":\"2026-11-16\",\"e"
+  },
+  {
+    "name": "iteration_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/iterations/iter-perf-001",
+    "code": "200",
+    "ok": true,
+    "ms": 2.61,
+    "note": "",
+    "resp": "{\"detached\":0}"
+  },
+  {
+    "name": "iteration_backfill_weekly_cards",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/iterations/backfill-weekly-cards",
+    "code": "200",
+    "ok": true,
+    "ms": 2.18,
+    "note": "",
+    "resp": "{\"generated\":[],\"scanned\":1}"
+  },
+  {
+    "name": "history_transfer",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/history/transfer",
+    "code": "200",
+    "ok": true,
+    "ms": 4.65,
+    "note": "",
+    "resp": "{\"ok\":true,\"projects\":1,\"tasks\":0,\"plans\":0,\"projectName\":\"删除夹具项目-10\"}"
+  },
+  {
+    "name": "history_restore",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/history/restore",
+    "code": "200",
+    "ok": true,
+    "ms": 5.02,
+    "note": "",
+    "resp": "{\"ok\":true,\"projects\":1}"
+  },
+  {
+    "name": "history_to_archive",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/history/to-archive",
+    "code": "200",
+    "ok": true,
+    "ms": 5.43,
+    "note": "",
+    "resp": "{\"ok\":true,\"tasks\":0,\"plans\":0,\"prds\":0,\"requirements\":0,\"cases\":0}"
+  },
+  {
+    "name": "history_restore_archived",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/history/restore-archived",
+    "code": "200",
+    "ok": true,
+    "ms": 4.83,
+    "note": "",
+    "resp": "{\"ok\":true,\"projects\":1,\"tasks\":0,\"plans\":0,\"prds\":0,\"requirements\":0,\"cases\":0}"
+  },
+  {
+    "name": "dbadmin_delete_row",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/dbadmin/tables/task_categories/rows/cat-del-060",
+    "code": "200",
+    "ok": true,
+    "ms": 3.56,
+    "note": "",
+    "resp": ""
+  },
+  {
+    "name": "dbadmin_import_row",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/dbadmin/tables/task_categories/import",
+    "code": "200",
+    "ok": true,
+    "ms": 4.38,
+    "note": "",
+    "resp": "{\"inserted\":1,\"skipped\":0,\"errors\":[]}"
+  },
+  {
+    "name": "material_timing_start",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/report/material-timing/start",
+    "code": "200",
+    "ok": true,
+    "ms": 3.86,
+    "note": "",
+    "resp": "{\"id\":\"abc9296b-040a-4b4d-ab6e-33d9f655032f\"}"
+  },
+  {
+    "name": "material_timing_finish",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/report/material-timing/finish",
+    "code": "200",
+    "ok": true,
+    "ms": 3.73,
+    "note": "",
+    "resp": "{\"id\":\"abc9296b-040a-4b4d-ab6e-33d9f655032f\",\"durationMs\":8}"
+  },
+  {
+    "name": "saved_view_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/saved-views/",
+    "code": "201",
+    "ok": true,
+    "ms": 3.84,
+    "note": "",
+    "resp": "{\"id\":\"f1f0e7f8-4bcc-47e7-9fce-01708daf41f8\",\"projectId\":\"proj-main\",\"name\":\"perf-saved-view\",\"type\":\"list\",\"config\":{},\"visibility\":\"private\",\"createdBy\":\"loca"
+  },
+  {
+    "name": "template_create",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/templates/",
+    "code": "201",
+    "ok": true,
+    "ms": 4.38,
+    "note": "",
+    "resp": "{\"id\":\"ac5eadcc-f469-46ba-a771-55ba6f4a6287\",\"type\":\"task\",\"name\":\"perf-template\",\"description\":\"\",\"schema\":{\"title\":\"perf-task\",\"description\":\"\",\"priority\":\"no"
+  },
+  {
+    "name": "metrics_day_snapshot_capture",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/metrics/day-snapshots/capture",
+    "code": "200",
+    "ok": true,
+    "ms": 19.76,
+    "note": "",
+    "resp": "{\"at\":\"2026-11-30\",\"tz\":\"Asia/Hong_Kong\",\"projects\":72,\"cycleSamples\":28,\"capturedAt\":\"2026-11-30T08:31:57.261Z\"}"
+  },
+  {
+    "name": "plan_lecture_export",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/code-review-lecture/export",
+    "code": "200",
+    "ok": true,
+    "ms": 16.41,
+    "note": "",
+    "resp": "{\"redacted\": \"sensitive response omitted\"}",
+    "resp_redacted": true
+  },
+  {
+    "name": "plan_kickoff_image",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/kickoff-image",
+    "code": "200",
+    "ok": true,
+    "ms": 5.44,
+    "note": "",
+    "resp": "{\"redacted\": \"sensitive response omitted\"}",
+    "resp_redacted": true
+  },
+  {
+    "name": "plan_prd_demo_upload",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-002/demo",
+    "code": "200",
+    "ok": true,
+    "ms": 11.01,
+    "note": "",
+    "resp": "{\"prdId\":\"prd-002\",\"filename\":\"perf-demo.html\",\"size\":30,\"mime\":\"text/html; charset=utf-8\",\"updatedAt\":\"2026-11-30T08:31:57.322Z\",\"url\":\"/api/plans/prd-docs/prd"
+  },
+  {
+    "name": "plan_prd_demo_get",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-002/demo",
+    "code": "200",
+    "ok": true,
+    "ms": 4.99,
+    "note": "",
+    "resp": "<html><body>perf</body></html>"
+  },
+  {
+    "name": "plan_prd_demo_meta",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-002/demo/meta",
+    "code": "200",
+    "ok": true,
+    "ms": 4.53,
+    "note": "",
+    "resp": "{\"prdId\":\"prd-002\",\"demo\":{\"prdId\":\"prd-002\",\"filename\":\"perf-demo.html\",\"size\":30,\"mime\":\"text/html; charset=utf-8\",\"updatedAt\":\"2026-11-30T08:31:57.322Z\",\"url"
+  },
+  {
+    "name": "plan_prd_demo_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-002/demo",
+    "code": "200",
+    "ok": true,
+    "ms": 7.45,
+    "note": "",
+    "resp": "{\"removed\":true}"
+  },
+  {
+    "name": "plan_prd_docs_export",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-001/export",
+    "code": "200",
+    "ok": true,
+    "ms": 7.7,
+    "note": "",
+    "resp": "# PRD 1 压测文档 - 第 1 节：需求背景与目标描述 1-1 - 第 2 节：需求背景与目标描述 1-2 - 第 3 节：需求背景与目标描述 1-3 - 第 4 节：需求背景与目标描述 1-4 - 第 5 节：需求背景与目标描述 1-5 - 第 6 节：需求背景与目标描述 1-6 - 第 7 节：需求背景与目标"
+  },
+  {
+    "name": "plan_prd_issue_writeback",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-issues/pri-004/writeback",
+    "code": "200",
+    "ok": true,
+    "ms": 5.35,
+    "note": "",
+    "resp": "{\"doc\":{\"id\":\"prd-005\",\"project_id\":\"proj-main\",\"filename\":\"压测PRD-5.md\",\"content_md\":\"# PRD 5 压测文档\\n- 第 1 节：需求背景与目标描述 5-1\\n- 第 2 节：需求背景与目标描述 5-2\\n- 第 3 节：需求背景与目"
+  },
+  {
+    "name": "plan_prd_issue_batch_writeback",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-issues/batch-writeback",
+    "code": "200",
+    "ok": true,
+    "ms": 4.96,
+    "note": "",
+    "resp": "{\"succeeded\":[{\"id\":\"pri-008\",\"question\":\"待确认问题-8：该功能的边界如何处理？\",\"prdId\":\"prd-003\",\"filename\":\"压测PRD-3.md\"}],\"failed\":[]}"
+  },
+  {
+    "name": "plan_prd_issue_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/prd-issues/pri-080",
+    "code": "200",
+    "ok": true,
+    "ms": 3.65,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "plan_prd_issue_batch_delete",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-issues/batch-delete",
+    "code": "200",
+    "ok": true,
+    "ms": 4.43,
+    "note": "",
+    "resp": "{\"succeeded\":[{\"id\":\"pri-079\",\"question\":\"待确认问题-79：该功能的边界如何处理？\"},{\"id\":\"pri-078\",\"question\":\"待确认问题-78：该功能的边界如何处理？\"}],\"failed\":[]}"
+  },
+  {
+    "name": "plan_prd_docs_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-006",
+    "code": "200",
+    "ok": true,
+    "ms": 4.14,
+    "note": "",
+    "resp": "{\"ok\":true}"
+  },
+  {
+    "name": "plan_prd_docs_restore",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-006/restore",
+    "code": "200",
+    "ok": true,
+    "ms": 4.32,
+    "note": "",
+    "resp": "true"
+  },
+  {
+    "name": "plan_prd_docs_purge",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-docs/prd-006/purge",
+    "code": "200",
+    "ok": true,
+    "ms": 3.72,
+    "note": "",
+    "resp": "{\"deleted\":0}"
+  },
+  {
+    "name": "plan_prd_requirements_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/plans/prd-requirements/prq-400",
+    "code": "200",
+    "ok": true,
+    "ms": 4.71,
+    "note": "",
+    "resp": "{\"strippedPlans\":0,\"strippedTasks\":0,\"deletedCases\":0}"
+  },
+  {
+    "name": "plan_prd_requirements_restore",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-requirements/prq-400/restore",
+    "code": "200",
+    "ok": true,
+    "ms": 3.9,
+    "note": "",
+    "resp": "true"
+  },
+  {
+    "name": "plan_prd_requirements_purge",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/prd-requirements/prq-400/purge",
+    "code": "200",
+    "ok": true,
+    "ms": 3.91,
+    "note": "",
+    "resp": "{\"deleted\":0}"
+  },
+  {
+    "name": "plan_test_cases_export",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/test-cases/export",
+    "code": "200",
+    "ok": true,
+    "ms": 19.66,
+    "note": "",
+    "resp": "# 测试用例 - 压测主项目  > 项目：压测主项目 ｜ 本次导出 4 条 ｜ 项目需求覆盖 4/400（1%）｜ 导出时间：2026/11/30 16:31:57  ## R-001 需求项-1  ### TC-PERF-001 压测用例-1  - **用例编号**：TC-PERF-001 - **所属模块**：压测"
+  },
+  {
+    "name": "plan_summary_ppt_stream",
+    "method": "POST",
+    "url": "http://127.0.0.1:39899/api/plans/summary-ppt-stream",
+    "code": "200",
+    "ok": true,
+    "ms": 237.03,
+    "note": "",
+    "resp": "event: stage data: {\"msg\":\"开始逐页装配 12 页…\"}  event: stage data: {\"msg\":\"页 1/12 已装配：封面\"}  event: stage data: {\"msg\":\"页 2/12 已装配：目录\"}  event: stage data: {\"msg\":\"页 "
+  },
+  {
+    "name": "estimates_delete",
+    "method": "DELETE",
+    "url": "http://127.0.0.1:39899/api/estimates/plan-001?projectId=proj-main",
+    "code": "200",
+    "ok": true,
+    "ms": 3.24,
+    "note": "",
+    "resp": "{\"projectId\":\"proj-main\",\"planId\":\"plan-001\",\"removed\":true}"
+  },
+  {
+    "name": "perf_environment_probe",
+    "method": "GET",
+    "url": "http://127.0.0.1:39899/api/perf/env?projectId=proj-main",
+    "code": "200",
+    "ok": true,
+    "ms": 226.22,
+    "note": "",
+    "resp": "{\"ok\":true,\"java\":{\"available\":true,\"path\":\"java\",\"version\":\"25.0.1\",\"hint\":\"\"},\"jmeter\":{\"available\":false,\"path\":\"\",\"version\":\"\",\"hint\":\"未检测到 JMeter；可在「设置 → J"
+  }
+]

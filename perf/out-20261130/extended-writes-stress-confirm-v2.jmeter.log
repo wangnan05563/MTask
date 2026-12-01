@@ -1,0 +1,106 @@
+2026-11-30 16:46:06,913 INFO o.a.j.u.JMeterUtils: Setting Locale to zh_CN
+2026-11-30 16:46:06,940 INFO o.a.j.JMeter: Setting JMeter property: host=127.0.0.1
+2026-11-30 16:46:06,941 INFO o.a.j.JMeter: Setting JMeter property: port=39899
+2026-11-30 16:46:06,941 INFO o.a.j.JMeter: Setting JMeter property: threads=20
+2026-11-30 16:46:06,941 INFO o.a.j.JMeter: Setting JMeter property: ramp=10
+2026-11-30 16:46:06,941 INFO o.a.j.JMeter: Setting JMeter property: duration=45
+2026-11-30 16:46:06,948 INFO o.a.j.JMeter: Copyright (c) 1998-2024 The Apache Software Foundation
+2026-11-30 16:46:06,948 INFO o.a.j.JMeter: Version 5.6.3
+2026-11-30 16:46:06,948 INFO o.a.j.JMeter: java.version=25.0.1
+2026-11-30 16:46:06,953 INFO o.a.j.JMeter: java.vm.name=Java HotSpot(TM) 64-Bit Server VM
+2026-11-30 16:46:06,953 INFO o.a.j.JMeter: os.name=Windows 10
+2026-11-30 16:46:06,953 INFO o.a.j.JMeter: os.arch=amd64
+2026-11-30 16:46:06,953 INFO o.a.j.JMeter: os.version=10.0
+2026-11-30 16:46:06,954 INFO o.a.j.JMeter: file.encoding=UTF-8
+2026-11-30 16:46:06,954 INFO o.a.j.JMeter: java.awt.headless=true
+2026-11-30 16:46:06,954 INFO o.a.j.JMeter: Max memory     =2147483648
+2026-11-30 16:46:06,954 INFO o.a.j.JMeter: Available Processors =8
+2026-11-30 16:46:06,975 INFO o.a.j.JMeter: Default Locale=中文 (中国)
+2026-11-30 16:46:06,975 INFO o.a.j.JMeter: JMeter  Locale=中文 (中国)
+2026-11-30 16:46:06,975 INFO o.a.j.JMeter: JMeterHome=D:\code\otherProjects\MTask\perf\tools\apache-jmeter-5.6.3
+2026-11-30 16:46:06,976 INFO o.a.j.JMeter: user.dir  =D:\code\otherProjects\MTask
+2026-11-30 16:46:06,977 INFO o.a.j.JMeter: PWD       =D:\code\otherProjects\MTask
+2026-11-30 16:46:06,993 INFO o.a.j.JMeter: IP: 10.146.233.113 Name: DESKTOP-G10O4NL FullName: DESKTOP-G10O4NL
+2026-11-30 16:46:07,011 INFO o.a.j.s.FileServer: Default base='D:\code\otherProjects\MTask'
+2026-11-30 16:46:07,012 INFO o.a.j.s.FileServer: Set new base='D:\code\otherProjects\MTask\perf\config\jmeter'
+2026-11-30 16:46:07,391 INFO o.a.j.s.SaveService: Testplan (JMX) version: 2.2. Testlog (JTL) version: 2.2
+2026-11-30 16:46:07,415 INFO o.a.j.s.SaveService: Using SaveService properties version 5.0
+2026-11-30 16:46:07,418 INFO o.a.j.s.SaveService: Using SaveService properties file encoding UTF-8
+2026-11-30 16:46:07,423 INFO o.a.j.s.SaveService: Loading file: D:\code\otherProjects\MTask\perf\config\jmeter\extended_writes.jmx
+2026-11-30 16:46:07,610 INFO o.a.j.e.StandardJMeterEngine: Running the test!
+2026-11-30 16:46:07,611 INFO o.a.j.s.SampleEvent: List of sample_variables: []
+2026-11-30 16:46:07,611 INFO o.a.j.s.SampleEvent: List of sample_variables: []
+2026-11-30 16:46:07,735 INFO o.a.j.JMeter: 正在运行的测试 (1796028367735)
+2026-11-30 16:46:07,760 INFO o.a.j.e.StandardJMeterEngine: Starting ThreadGroup: 1 : extended_writes
+2026-11-30 16:46:07,761 INFO o.a.j.e.StandardJMeterEngine: Starting 20 threads for group extended_writes.
+2026-11-30 16:46:07,761 INFO o.a.j.e.StandardJMeterEngine: Thread will continue on error
+2026-11-30 16:46:07,761 INFO o.a.j.t.ThreadGroup: Starting thread group... number=1 threads=20 ramp-up=10 delayedStart=false
+2026-11-30 16:46:07,814 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-1
+2026-11-30 16:46:07,852 INFO o.a.j.t.ThreadGroup: Started thread group number 1
+2026-11-30 16:46:07,852 INFO o.a.j.e.StandardJMeterEngine: All thread groups have been started
+2026-11-30 16:46:07,863 INFO o.a.j.p.h.s.HTTPHCAbstractImpl: Local host = DESKTOP-G10O4NL
+2026-11-30 16:46:07,873 INFO o.a.j.p.h.s.HTTPHC4Impl: HTTP request retry count = 0
+2026-11-30 16:46:07,876 INFO o.a.j.s.SampleResult: Note: Sample TimeStamps are END times
+2026-11-30 16:46:07,876 INFO o.a.j.s.SampleResult: sampleresult.default.encoding is set to UTF-8
+2026-11-30 16:46:07,876 INFO o.a.j.s.SampleResult: sampleresult.useNanoTime=true
+2026-11-30 16:46:07,876 INFO o.a.j.s.SampleResult: sampleresult.nanoThreadSleep=5000
+2026-11-30 16:46:08,294 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-2
+2026-11-30 16:46:08,774 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-3
+2026-11-30 16:46:09,275 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-4
+2026-11-30 16:46:09,814 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-5
+2026-11-30 16:46:10,300 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-6
+2026-11-30 16:46:10,780 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-7
+2026-11-30 16:46:11,272 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-8
+2026-11-30 16:46:11,808 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-9
+2026-11-30 16:46:12,296 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-10
+2026-11-30 16:46:12,768 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-11
+2026-11-30 16:46:13,283 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-12
+2026-11-30 16:46:13,774 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-13
+2026-11-30 16:46:14,283 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-14
+2026-11-30 16:46:14,820 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-15
+2026-11-30 16:46:15,276 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-16
+2026-11-30 16:46:15,786 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-17
+2026-11-30 16:46:16,282 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-18
+2026-11-30 16:46:16,768 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-19
+2026-11-30 16:46:17,268 INFO o.a.j.t.JMeterThread: Thread started: extended_writes 1-20
+2026-11-30 16:46:52,790 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-6
+2026-11-30 16:46:52,790 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-6
+2026-11-30 16:46:52,809 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-9
+2026-11-30 16:46:52,809 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-9
+2026-11-30 16:46:52,826 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-15
+2026-11-30 16:46:52,826 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-15
+2026-11-30 16:46:52,833 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-13
+2026-11-30 16:46:52,833 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-13
+2026-11-30 16:46:52,836 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-14
+2026-11-30 16:46:52,836 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-14
+2026-11-30 16:46:52,837 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-16
+2026-11-30 16:46:52,837 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-16
+2026-11-30 16:46:52,848 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-17
+2026-11-30 16:46:52,848 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-17
+2026-11-30 16:46:52,850 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-20
+2026-11-30 16:46:52,850 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-20
+2026-11-30 16:46:52,850 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-3
+2026-11-30 16:46:52,850 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-3
+2026-11-30 16:46:53,042 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-4
+2026-11-30 16:46:53,042 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-7
+2026-11-30 16:46:53,042 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-18
+2026-11-30 16:46:53,042 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-7
+2026-11-30 16:46:53,042 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-18
+2026-11-30 16:46:53,043 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-8
+2026-11-30 16:46:53,043 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-8
+2026-11-30 16:46:53,043 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-19
+2026-11-30 16:46:53,043 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-19
+2026-11-30 16:46:53,042 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-4
+2026-11-30 16:46:53,043 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-11
+2026-11-30 16:46:53,044 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-11
+2026-11-30 16:46:53,044 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-12
+2026-11-30 16:46:53,044 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-12
+2026-11-30 16:46:53,045 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-1
+2026-11-30 16:46:53,045 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-1
+2026-11-30 16:46:53,046 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-5
+2026-11-30 16:46:53,046 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-5
+2026-11-30 16:46:53,046 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-10
+2026-11-30 16:46:53,046 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-10
+2026-11-30 16:46:53,046 INFO o.a.j.t.JMeterThread: Stopping because end time detected by thread: extended_writes 1-2
+2026-11-30 16:46:53,046 INFO o.a.j.t.JMeterThread: Thread finished: extended_writes 1-2
+2026-11-30 16:46:53,046 INFO o.a.j.e.StandardJMeterEngine: Notifying test listeners of end of test

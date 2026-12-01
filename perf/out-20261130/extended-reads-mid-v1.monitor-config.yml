@@ -1,0 +1,2392 @@
+mode: jmeter
+jmeter:
+  bin: D:/code/otherProjects/MTask/perf/tools/apache-jmeter-5.6.3/bin/ApacheJMeter.jar
+  java_home: D:/code/Java/jdk-25.0.1
+  jvm_args:
+  - -Xms512m
+  - -Xmx2048m
+  properties_file: D:/code/otherProjects/MTask/perf/tools/apache-jmeter-5.6.3/bin/user.properties
+  cli_extra_args: ''
+sandbox:
+  enabled: true
+  cwd: D:/code/otherProjects/MTask/perf/sandbox
+  startup_cmd: C:/Users/hspcadmin/.workbuddy/binaries/node/versions/22.22.2-6/node.exe
+    D:/code/otherProjects/MTask/server/dist/index.js
+  pkg: ''
+  port: 39899
+  health_path: /api/health
+  health_retries: 200
+  port_kill_retries: 3
+  port_kill_wait_ms: 500
+  require_new_instance: true
+  env_overrides:
+    MTask_PORT: '39899'
+    MTask_DATA_DIR: D:/code/otherProjects/MTask/perf/sandbox/data3
+    MTASK_SKIP_STARTUP_MAINTENANCE: '1'
+    MTASK_STARTUP_DELAY_MS: '0'
+    NODE_PATH: D:/code/otherProjects/MTask/node_modules/.pnpm/zod@4.6.7/node_modules
+  preflight:
+    enabled: true
+    rate_limit_burst: 20
+    burst_path: /api/health
+    abort_on_rate_limit: true
+    login_warmup: false
+  min_output_lines: 10
+  process_match:
+    mode: cmd_substr
+    cmd_substr: server/dist/index.js
+  lifecycle:
+    never_global_kill: true
+    kill_tree: true
+    kill_retries: 5
+    kill_wait_ms: 500
+resource_monitor:
+  enabled: true
+  match:
+    mode: pid_file
+    pid_file: D:\code\otherProjects\MTask\perf\out-20261130\extended-reads-mid-v1.sut.pid
+  sample_interval_sec: 3
+  duration_samples: 25
+  metrics:
+  - rss_mb
+  - private_mb
+  - cpu_percent
+  - handles
+  - threads
+  output_csv: D:\code\otherProjects\MTask\perf\out-20261130\extended-reads-mid-v1.sut_resource.csv
+  alert:
+    enabled: true
+    max_rss_mb: 600
+    on_exceed: warn
+target:
+  base_url: http://127.0.0.1:39899
+  default_timeout_sec: 60
+  ramp_stagger: true
+  fixed_headers:
+    Accept: application/json
+  auth:
+    type: none
+phases:
+- name: smoke_reads
+  jmx: jmeter/reads.jmx
+  enabled: true
+  threads_override: 1
+  duration_override: 20
+- name: smoke_writes
+  jmx: jmeter/writes.jmx
+  enabled: true
+  threads_override: 1
+  duration_override: 12
+- name: reads_baseline
+  jmx: jmeter/reads.jmx
+  enabled: true
+  threads_override: 5
+  duration_override: 60
+- name: reads_mid
+  jmx: jmeter/reads.jmx
+  enabled: true
+  threads_override: 15
+  duration_override: 60
+- name: reads_stress
+  jmx: jmeter/reads.jmx
+  enabled: true
+  threads_override: 30
+  duration_override: 60
+- name: reads_stress_high
+  jmx: jmeter/reads.jmx
+  enabled: false
+  threads_override: 60
+  duration_override: 60
+- name: writes_baseline
+  jmx: jmeter/writes.jmx
+  enabled: true
+  threads_override: 5
+  duration_override: 45
+- name: writes_mid
+  jmx: jmeter/writes.jmx
+  enabled: true
+  threads_override: 10
+  duration_override: 45
+- name: writes_stress
+  jmx: jmeter/writes.jmx
+  enabled: true
+  threads_override: 20
+  duration_override: 45
+- name: writes_stress_high
+  jmx: jmeter/writes.jmx
+  enabled: false
+  threads_override: 40
+  duration_override: 45
+- name: heavy
+  jmx: jmeter/heavy.jmx
+  enabled: true
+  threads_override: 1
+  duration_override: 45
+- name: stability
+  jmx: jmeter/mixed.jmx
+  enabled: true
+  threads_override: 10
+  duration_override: 1200
+- name: smoke_extended_reads
+  jmx: jmeter/extended_reads.jmx
+  enabled: true
+  threads_override: 1
+  duration_override: 30
+- name: smoke_extended_writes
+  jmx: jmeter/extended_writes.jmx
+  enabled: true
+  threads_override: 1
+  duration_override: 30
+- name: extended_reads_baseline
+  jmx: jmeter/extended_reads.jmx
+  enabled: false
+  threads_override: 5
+  duration_override: 60
+- name: extended_reads_mid
+  jmx: jmeter/extended_reads.jmx
+  enabled: false
+  threads_override: 15
+  duration_override: 60
+- name: extended_reads_stress
+  jmx: jmeter/extended_reads.jmx
+  enabled: false
+  threads_override: 30
+  duration_override: 60
+- name: extended_writes_baseline
+  jmx: jmeter/extended_writes.jmx
+  enabled: false
+  threads_override: 5
+  duration_override: 45
+- name: extended_writes_mid
+  jmx: jmeter/extended_writes.jmx
+  enabled: false
+  threads_override: 10
+  duration_override: 45
+- name: extended_writes_stress
+  jmx: jmeter/extended_writes.jmx
+  enabled: false
+  threads_override: 20
+  duration_override: 45
+scenarios:
+  enabled: true
+  output_jmx_dir: jmeter
+  default_protocol: http
+  default_method: GET
+  fixtures:
+    project_id: proj-main
+    project_id2: proj-secondary
+    project_id3: proj-tri
+    project_del: proj-del-001
+    task_id: task-0001
+    task_id2: task-0002
+    task_id3: task-0003
+    task_arch: task-0004
+    task_restore: task-a001
+    task_no: T00001
+    keyword_q: '%E5%8E%8B%E6%B5%8B'
+    category_id: cat-perf
+    category_extra: cat-extra-001
+    category_del: cat-del-001
+    tool_id: tool-perf
+    tool_id2: tool-claude
+    tool_id3: tool-ollama
+    tool_del: tool-del-001
+    queue_id: queue-perf
+    queue_id2: queue-2
+    prompt_cat_id: cat-prompt-perf
+    prompt_cat_del: cat-prompt-del-001
+    prompt_id: prompt-perf
+    prompt_del: prompt-del-001
+    req_cat_id: req-cat-perf
+    req_cat_del: req-cat-del-001
+    req_id: req-perf
+    req_del: req-del-001
+    plan_id: plan-001
+    plan_id2: plan-002
+    plan_del: plan-del-001
+    console_job_id: console-001
+    image_id: img-0001
+    table: tasks
+    table2: task_categories
+    holiday_date: '2026-12-25'
+    testcase_id: testcase-perf-001
+    testcase_delete_id: testcase-perf-003
+    testcase_cycle_id: testcase-perf-004
+    case_step_id: case-step-perf-001
+    inbox_audit: inbox-perf-audit
+    inbox_claim: inbox-perf-claim
+    inbox_unclaim: inbox-perf-unclaim
+    inbox_force: inbox-perf-force
+    inbox_ignore: inbox-perf-ignore
+    inbox_reopen: inbox-perf-reopen
+    inbox_convert: inbox-perf-convert
+    result_task_id: task-0003
+    result_task_no: T00003
+    git_unlink_task_id: task-0002
+    field_id: field-perf-001
+    recurring_id: recurring-perf-001
+    token_id: token-perf-001
+    saved_view_id: saved-view-perf-001
+    saved_view_delete_id: saved-view-perf-003
+    template_id: template-perf-001
+    template_delete_id: template-perf-002
+    template_instance_id: template-instance-perf-001
+    template_task_id: task-template-001
+    jenkins_job_id: jenkins-job-perf-001
+    jenkins_build_id: jenkins-build-perf-001
+    jenkins_artifact_id: jenkins-artifact-perf-001
+    exec_session_id: exec-perf-001
+    run_id: run-perf-001
+    run_gate_id: run-perf-gate-001
+    run_step_id: run-step-perf-001
+    run_gate_step_id: run-step-perf-gate-001
+    approval_id: approval-perf-001
+    result_history_id: result-history-perf-001
+    prd_failure_id: prd-failure-perf-001
+    estimate_detached_id: estimate-detached-perf-001
+    git_task_id: task-0001
+    git_sha: 0b88e96db0f6f6928dfd0085350d6bb59d0823fb
+    workspace_path: D:/code/otherProjects/MTask/perf/sandbox/ws
+    workspace_file: src/mod1/handler_0.ts
+    queue_job_id: job-perf-001
+    queue_job_retry_id: job-perf-004
+    queue_job_delete_id: job-perf-049
+    tool_archive_id: tool-del-002
+    tool_restore_id: tool-perf2
+    task_blocked_id: task-0053
+    task_blocker_id: task-0002
+    task_clean_keep_no: T00051
+    task_clean_merge_no: T00052
+    report_card_key: ai.prd_gen
+    history_transfer_project: proj-del-010
+    history_archive_project: proj-del-011
+    dbadmin_row_pk: cat-del-060
+    material_card_key: perf-material-card
+    iteration_id: iter-perf-001
+    iteration_task_id: plan-0001
+    prd_id: prd-001
+    prd_demo_id: prd-002
+    prd_probe_id: prd-006
+    prd_issue_id: pri-001
+    prd_issue_writeback_id: pri-004
+    prd_issue_batch_writeback_id: pri-008
+    prd_issue_delete_id: pri-080
+    prd_issue_batch_delete_id1: pri-079
+    prd_issue_batch_delete_id2: pri-078
+    prd_req_id: prq-001
+    prd_req_probe_id: prq-400
+    existing_plan_title: 计划任务-1
+    lecture_card_key: ai.code_review_lecture
+    perf_prd_origin_hash: perf-plans-estimates-prd-v1
+    summary_period: week
+    kickoff_png_data_url: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=
+  thread_profiles:
+    smoke:
+      threads: 1
+      ramp: 1
+      duration: 30
+    load10:
+      threads: 10
+      ramp: 10
+      duration: 120
+    load50:
+      threads: 50
+      ramp: 10
+      duration: 60
+    load100:
+      threads: 100
+      ramp: 10
+      duration: 60
+  list:
+  - name: reads
+    profile: smoke
+    samplers:
+    - name: health
+      path: /api/health
+      method: GET
+    - name: logs
+      path: /api/logs
+      method: GET
+      params:
+        since: '0'
+    - name: projects
+      path: /api/projects
+      method: GET
+    - name: tasks_page
+      path: /api/tasks
+      method: GET
+      params:
+        limit: '200'
+    - name: tasks_archived
+      path: /api/tasks
+      method: GET
+      params:
+        archived: '1'
+    - name: tasks_by_project
+      path: /api/tasks
+      method: GET
+      params:
+        projectId: '{{project_id}}'
+    - name: tasks_keyword
+      path: /api/tasks
+      method: GET
+      params:
+        keyword: '{{keyword_q}}'
+        limit: '100'
+    - name: tasks_by_category
+      path: /api/tasks
+      method: GET
+      params:
+        categoryId: '{{category_id}}'
+        limit: '100'
+    - name: tasks_sort_manual
+      path: /api/tasks
+      method: GET
+      params:
+        sort: manual
+        limit: '100'
+    - name: tasks_by_no
+      path: /api/tasks/by-no/{{task_no}}
+      method: GET
+    - name: task_categories
+      path: /api/task-categories
+      method: GET
+    - name: task_images
+      path: /api/tasks/{{task_id}}/images
+      method: GET
+    - name: image_by_id
+      path: /api/images/{{image_id}}
+      method: GET
+    - name: aitools
+      path: /api/aitools
+      method: GET
+    - name: aitools_types
+      path: /api/aitools/types
+      method: GET
+    - name: aitools_defaults
+      path: /api/aitools/defaults
+      method: GET
+    - name: aitools_apikey
+      path: /api/aitools/{{tool_id}}/api-key
+      method: GET
+    - name: queues
+      path: /api/queues
+      method: GET
+    - name: queue_detail
+      path: /api/queues/{{queue_id}}
+      method: GET
+    - name: report_templates
+      path: /api/report/templates
+      method: GET
+    - name: console_jobs
+      path: /api/console-jobs
+      method: GET
+    - name: ai_usage
+      path: /api/ai/usage
+      method: GET
+      params:
+        days: '7'
+    - name: prompt_categories
+      path: /api/prompt-categories
+      method: GET
+    - name: prompts
+      path: /api/prompts
+      method: GET
+    - name: prompts_by_cat
+      path: /api/prompts
+      method: GET
+      params:
+        categoryId: '{{prompt_cat_id}}'
+    - name: req_categories
+      path: /api/req-categories
+      method: GET
+    - name: req_entries
+      path: /api/req-entries
+      method: GET
+    - name: req_entries_by_cat
+      path: /api/req-entries
+      method: GET
+      params:
+        categoryId: '{{req_cat_id}}'
+    - name: plans
+      path: /api/plans
+      method: GET
+      params:
+        projectId: '{{project_id}}'
+    - name: plans_archived
+      path: /api/plans/archived
+      method: GET
+    - name: plans_holidays
+      path: /api/plans/holidays
+      method: GET
+    - name: settings_note_proj
+      path: /api/settings/note-project
+      method: GET
+    - name: update_version
+      path: /api/update/version
+      method: GET
+    - name: update_config
+      path: /api/update/config
+      method: GET
+    - name: tunnel_status
+      path: /api/tunnel/status
+      method: GET
+    - name: tunnel_config
+      path: /api/tunnel/config
+      method: GET
+    - name: tunnel_cf_status
+      path: /api/tunnel/cloudflare/login/status
+      method: GET
+    - name: db_tables
+      path: /api/dbadmin/tables
+      method: GET
+    - name: db_schema
+      path: /api/dbadmin/tables/{{table}}/schema
+      method: GET
+    - name: db_rows
+      path: /api/dbadmin/tables/{{table}}/rows
+      method: GET
+      params:
+        limit: '50'
+  - name: writes
+    profile: smoke
+    samplers:
+    - name: patch_project
+      path: /api/projects/{{project_id}}
+      method: PATCH
+      body: '{"description":"perf write load updated"}'
+    - name: create_task
+      path: /api/tasks
+      method: POST
+      body: '{"projectId":"{{project_id}}","title":"perf-task","description":"perf
+        write load","priority":"high","status":"todo"}'
+    - name: patch_task
+      path: /api/tasks/{{task_id}}
+      method: PATCH
+      body: '{"priority":"normal","verified":true}'
+    - name: move_tasks
+      path: /api/tasks/move
+      method: POST
+      body: '{"taskIds":["{{task_id3}}"],"projectId":"{{project_id2}}"}'
+    - name: reorder_tasks
+      path: /api/tasks/reorder
+      method: POST
+      body: '{"orderedIds":["{{task_id}}","{{task_id2}}","{{task_id3}}"]}'
+    - name: batch_tasks
+      path: /api/tasks/batch
+      method: POST
+      body: '{"ids":["{{task_id2}}"],"action":"status","value":"done"}'
+    - name: adopt_task
+      path: /api/tasks/{{task_id2}}/adopt
+      method: POST
+      body: '{"content":"perf-adopted-content"}'
+    - name: task_to_prompt
+      path: /api/tasks/{{task_id2}}/to-prompt
+      method: POST
+      body: '{"categoryId":"{{prompt_cat_id}}"}'
+    - name: task_to_req
+      path: /api/tasks/{{task_id3}}/to-req
+      method: POST
+      body: '{"categoryId":"{{req_cat_id}}"}'
+    - name: archive_task
+      path: /api/archive
+      method: POST
+      body: '{"taskIds":["{{task_arch}}"]}'
+    - name: restore_task
+      path: /api/archive/restore
+      method: POST
+      body: '{"taskIds":["{{task_restore}}"]}'
+    - name: create_category
+      path: /api/task-categories
+      method: POST
+      body: '{"name":"perf-cat"}'
+    - name: patch_category
+      path: /api/task-categories/{{category_id}}
+      method: PATCH
+      body: '{"name":"压测分类"}'
+    - name: create_aitool
+      path: /api/aitools
+      method: POST
+      body: '{"name":"perf-tool","type":"openaiCompat","purpose":"develop","endpoint":"http://127.0.0.1:9","model":"gpt-4o"}'
+    - name: patch_aitool
+      path: /api/aitools/{{tool_id}}
+      method: PATCH
+      body: '{"model":"gpt-4o","enabled":true}'
+    - name: reorder_aitools
+      path: /api/aitools/reorder
+      method: POST
+      body: '{"orderedIds":["{{tool_id}}","{{tool_id2}}","{{tool_id3}}"]}'
+    - name: set_default_tool
+      path: /api/aitools/{{tool_id}}/set-default
+      method: POST
+      body: '{"kind":"develop"}'
+    - name: create_queue
+      path: /api/queues
+      method: POST
+      body: '{"name":"perf-queue","date":"2026-09-13"}'
+    - name: add_queue_jobs
+      path: /api/queues/{{queue_id}}/jobs
+      method: POST
+      body: '{"items":[{"taskId":"{{task_id}}","toolId":"{{tool_id}}"}]}'
+    - name: reset_queue
+      path: /api/queues/{{queue_id}}/reset
+      method: POST
+      body: '{}'
+    - name: create_prompt
+      path: /api/prompts
+      method: POST
+      body: '{"categoryId":"{{prompt_cat_id}}","title":"perf-prompt","content":"perf
+        content"}'
+    - name: patch_prompt
+      path: /api/prompts/{{prompt_id}}
+      method: PATCH
+      body: '{"content":"perf content updated"}'
+    - name: prompt_to_task
+      path: /api/prompts/{{prompt_id}}/to-task
+      method: POST
+      body: '{}'
+    - name: create_prompt_cat
+      path: /api/prompt-categories
+      method: POST
+      body: '{"name":"perf-prompt-cat"}'
+    - name: patch_prompt_cat
+      path: /api/prompt-categories/{{prompt_cat_id}}
+      method: PATCH
+      body: '{"name":"压测提示词分类"}'
+    - name: create_req_cat
+      path: /api/req-categories
+      method: POST
+      body: '{"name":"perf-req-cat"}'
+    - name: patch_req_cat
+      path: /api/req-categories/{{req_cat_id}}
+      method: PATCH
+      body: '{"name":"压测需求分类"}'
+    - name: create_req_entry
+      path: /api/req-entries
+      method: POST
+      body: '{"categoryId":"{{req_cat_id}}","title":"perf-req","content":"perf req
+        content"}'
+    - name: patch_req_entry
+      path: /api/req-entries/{{req_id}}
+      method: PATCH
+      body: '{"content":"perf req content updated"}'
+    - name: req_to_task
+      path: /api/req-entries/{{req_id}}/to-task
+      method: POST
+      body: '{}'
+    - name: note_project
+      path: /api/settings/note-project
+      method: POST
+      body: '{"projectId":"{{project_id}}"}'
+    - name: update_config
+      path: /api/update/config
+      method: POST
+      body: '{"repo":"owner/repo"}'
+    - name: create_plan
+      path: /api/plans
+      method: POST
+      body: '{"projectId":"{{project_id}}","title":"perf-plan","durationDays":2}'
+    - name: patch_plan
+      path: /api/plans/{{plan_id}}
+      method: PATCH
+      body: '{"progress":50}'
+    - name: batch_plans
+      path: /api/plans/batch
+      method: POST
+      body: '{"projectId":"{{project_id}}","items":[{"title":"perf-batch-plan","durationDays":1}]}'
+    - name: plan_insert_after
+      path: /api/plans/{{plan_id}}/insert-after
+      method: POST
+      body: '{"title":"perf-inserted-plan","description":"inserted"}'
+    - name: plan_link
+      path: /api/plans/{{plan_id2}}/link
+      method: POST
+      body: '{"taskId":"{{task_id2}}"}'
+    - name: add_holiday
+      path: /api/plans/holidays
+      method: POST
+      body: '{"date":"2026-11-11","name":"perf-holiday"}'
+  - name: heavy
+    profile: smoke
+    samplers:
+    - name: report_generate_xlsx
+      path: /api/report/generate
+      method: POST
+      body: '{"period":"week","format":"xlsx","projectId":"{{project_id}}"}'
+    - name: report_generate_pdf
+      path: /api/report/generate
+      method: POST
+      body: '{"period":"week","format":"pdf","projectId":"{{project_id}}"}'
+    - name: plans_export
+      path: /api/plans/export
+      method: GET
+      params:
+        projectId: '{{project_id}}'
+    - name: plans_template
+      path: /api/plans/template
+      method: GET
+    - name: settings_export
+      path: /api/settings/export
+      method: GET
+    - name: db_export
+      path: /api/dbadmin/tables/{{table}}/export
+      method: GET
+    - name: tasks_large_project
+      path: /api/tasks
+      method: GET
+      params:
+        projectId: '{{project_id}}'
+    - name: queue_detail_grown
+      path: /api/queues/{{queue_id}}
+      method: GET
+    - name: ai_usage_90d
+      path: /api/ai/usage
+      method: GET
+      params:
+        days: '90'
+  - name: mixed
+    profile: smoke
+    samplers:
+    - name: health
+      path: /api/health
+      method: GET
+    - name: tasks_page
+      path: /api/tasks
+      method: GET
+      params:
+        limit: '200'
+    - name: tasks_archived
+      path: /api/tasks
+      method: GET
+      params:
+        archived: '1'
+    - name: projects
+      path: /api/projects
+      method: GET
+    - name: queue_detail
+      path: /api/queues/{{queue_id}}
+      method: GET
+    - name: aitools
+      path: /api/aitools
+      method: GET
+    - name: plans
+      path: /api/plans
+      method: GET
+      params:
+        projectId: '{{project_id}}'
+    - name: prompts
+      path: /api/prompts
+      method: GET
+    - name: console_jobs
+      path: /api/console-jobs
+      method: GET
+    - name: db_rows
+      path: /api/dbadmin/tables/{{table}}/rows
+      method: GET
+      params:
+        limit: '50'
+    - name: create_task
+      path: /api/tasks
+      method: POST
+      body: '{"projectId":"{{project_id}}","title":"stability-task","priority":"normal","status":"todo"}'
+    - name: patch_task
+      path: /api/tasks/{{task_id}}
+      method: PATCH
+      body: '{"priority":"high"}'
+  - name: extended_reads
+    profile: smoke
+    samplers:
+    - method: GET
+      name: testcase_get
+      path: /api/plans/test-cases/{{testcase_id}}
+    - method: GET
+      name: template_get
+      path: /api/templates/{{template_id}}
+    - method: GET
+      name: template_instance_get
+      path: /api/templates/instances/{{template_instance_id}}
+    - method: GET
+      name: jenkins_job_get
+      path: /api/jenkins/jobs/{{jenkins_job_id}}
+    - method: GET
+      name: jenkins_build_get
+      path: /api/jenkins/builds/{{jenkins_build_id}}
+    - method: GET
+      name: jenkins_build_artifacts
+      path: /api/jenkins/builds/{{jenkins_build_id}}/artifacts
+    - method: GET
+      name: jenkins_job_builds
+      path: /api/jenkins/jobs/{{jenkins_job_id}}/builds
+    - method: GET
+      name: jenkins_build_log
+      path: /api/jenkins/builds/{{jenkins_build_id}}/log
+    - method: GET
+      name: exec_session_get
+      path: /api/exec-sessions/{{exec_session_id}}
+    - method: GET
+      name: agent_run_get
+      path: /api/runs/{{run_id}}
+    - method: GET
+      name: agent_run_steps
+      path: /api/runs/{{run_id}}/steps
+    - method: GET
+      name: approval_get
+      path: /api/run-risk/approvals/{{approval_id}}
+    - method: GET
+      name: git_task_view
+      path: /api/tasks/{{git_task_id}}/git
+    - method: GET
+      name: git_task_files
+      path: /api/tasks/{{git_task_id}}/git/{{git_sha}}/files
+      query: ?diff=1
+    - method: GET
+      name: git_task_links
+      path: /api/tasks/{{git_task_id}}/git/links
+    - method: GET
+      name: git_log
+      path: /api/git/log
+      query: ?projectId={{project_id}}&limit=20
+    - method: GET
+      name: git_repos
+      path: /api/git/repos
+      query: ?projectId={{project_id}}
+    - method: GET
+      name: project_name_duplicates
+      path: /api/projects/name-duplicates
+    - method: GET
+      name: project_emptiness
+      path: /api/projects/{{project_id}}/emptiness
+    - method: GET
+      name: project_insights
+      path: /api/projects/{{project_id}}/insights
+      params:
+        period: 30d
+    - method: GET
+      name: project_export
+      path: /api/projects/{{project_id}}/export
+      params:
+        scope: tasks
+        format: md
+    - method: GET
+      name: workspace_history
+      path: /api/projects/workspace-history
+    - method: GET
+      name: workspace_search
+      path: /api/workspace/search
+      params:
+        projectId: '{{project_id}}'
+        q: handler_0
+        limit: '20'
+    - method: GET
+      name: workspace_file
+      path: /api/workspace/file
+      params:
+        projectId: '{{project_id}}'
+        path: '{{workspace_file}}'
+        offset: '0'
+        limit: '50'
+    - method: GET
+      name: workspace_symbols
+      path: /api/workspace/symbols
+      params:
+        projectId: '{{project_id}}'
+        q: fn1
+        limit: '30'
+    - method: GET
+      name: workspace_ask_stats
+      path: /api/workspace/ask/stats
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: fs_dirs
+      path: /api/fs/dirs
+      params:
+        path: '{{workspace_path}}'
+    - method: GET
+      name: inbox_summary
+      path: /api/inbox/summary
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: inbox_list
+      path: /api/inbox
+      params:
+        status: open
+        projectId: '{{project_id}}'
+        limit: '50'
+    - method: GET
+      name: stats_today
+      path: /api/stats/today
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: stats_dashboard
+      path: /api/stats/dashboard
+      params:
+        projectId: '{{project_id}}'
+        days: '30'
+    - method: GET
+      name: stats_weekly
+      path: /api/stats/weekly
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: backups_list
+      path: /api/backups
+    - method: GET
+      name: events_recent
+      path: /api/events/recent
+      params:
+        projectId: '{{project_id}}'
+        limit: '50'
+    - method: GET
+      name: events_unread
+      path: /api/events/unread
+      params:
+        since: '0'
+        limit: '30'
+    - method: GET
+      name: events_by_task
+      path: /api/events/by-task/{{task_id}}
+    - method: GET
+      name: events_retention
+      path: /api/events/retention
+    - method: GET
+      name: pool_status
+      path: /api/pool/status
+    - method: GET
+      name: task_result_history
+      path: /api/tasks/by-no/{{task_no}}/result-history
+    - method: GET
+      name: notify_pending
+      path: /api/notify/pending
+    - method: GET
+      name: recurring_list
+      path: /api/recurring
+    - method: GET
+      name: global_search
+      path: /api/search
+      params:
+        q: '{{keyword_q}}'
+        type: all
+        limit: '20'
+    - method: GET
+      name: exec_sessions
+      path: /api/exec-sessions
+    - method: GET
+      name: exec_sessions_digest
+      path: /api/exec-sessions/digest
+    - method: GET
+      name: runs
+      path: /api/runs
+      params:
+        projectId: '{{project_id}}'
+        limit: '50'
+        offset: '0'
+    - method: GET
+      name: run_risk_policy
+      path: /api/run-risk/policy/{{project_id}}
+    - method: GET
+      name: run_risk_approvals
+      path: /api/run-risk/approvals
+      params:
+        status: pending
+        projectId: '{{project_id}}'
+        limit: '50'
+    - method: GET
+      name: run_risk_audit
+      path: /api/run-risk/audit
+      params:
+        projectId: '{{project_id}}'
+        limit: '50'
+    - method: GET
+      name: push_public_key
+      path: /api/push/public-key
+    - method: GET
+      name: tokens
+      path: /api/tokens
+    - method: GET
+      name: tasks_change_sig
+      path: /api/tasks/change-sig
+      params:
+        projectId: '{{project_id}}'
+        limit: '200'
+    - method: GET
+      name: tasks_search
+      path: /api/tasks/search
+      params:
+        q: '{{keyword_q}}'
+        limit: '100'
+        offset: '0'
+    - method: GET
+      name: task_tags
+      path: /api/task-tags
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: task_tags_get
+      path: /api/tasks/{{task_id}}/tags
+    - method: GET
+      name: task_blocked_by
+      path: /api/tasks/{{task_blocked_id}}/blocked-by
+      params:
+        includeReleased: '1'
+    - method: GET
+      name: project_fields
+      path: /api/projects/{{project_id}}/fields
+      params:
+        includeArchived: '1'
+    - method: GET
+      name: task_field_values
+      path: /api/tasks/{{task_id}}/field-values
+    - method: GET
+      name: ai_readiness
+      path: /api/ai/readiness
+    - method: GET
+      name: aitools_archived
+      path: /api/aitools/archived
+    - method: GET
+      name: aitools_providers
+      path: /api/aitools/providers
+    - method: GET
+      name: queues_summary
+      path: /api/queues/summary
+    - method: GET
+      name: ai_coverage
+      path: /api/ai/coverage
+      params:
+        month: 2026-11
+    - method: GET
+      name: settings_ai_summary_inbox_get
+      path: /api/settings/ai-summary-inbox
+    - method: GET
+      name: settings_queue_auto_complete_get
+      path: /api/settings/queue-auto-complete
+    - method: GET
+      name: settings_queue_web_search_get
+      path: /api/settings/queue-web-search
+    - method: GET
+      name: report_artifacts
+      path: /api/report/artifacts
+      params:
+        cardKey: '{{report_card_key}}'
+        limit: '5'
+    - method: GET
+      name: report_ai_preflight
+      path: /api/report/ai-preflight
+      params:
+        period: week
+        format: xlsx
+        projectId: '{{project_id}}'
+    - method: GET
+      name: runtime_running_tasks
+      path: /api/runtime/running-tasks
+    - method: GET
+      name: task_ruling_options
+      path: /api/tasks/{{task_id}}/ruling-options
+    - method: GET
+      name: ai_routing_attribution
+      path: /api/ai/routing/attribution
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: ai_routing_attribution_csv
+      path: /api/ai/routing/attribution.csv
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: ai_routing_budget_get
+      path: /api/ai/routing/budgets/{{project_id}}
+    - method: GET
+      name: ai_routing_decisions
+      path: /api/ai/routing/decisions
+      params:
+        projectId: '{{project_id}}'
+        limit: '20'
+    - method: GET
+      name: ai_routing_profiles
+      path: /api/ai/routing/profiles
+    - method: GET
+      name: ai_suggestions_stats
+      path: /api/ai/suggestions/stats
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: dispatch_attempts
+      path: /api/dispatch/attempts
+      params:
+        taskId: '{{task_id}}'
+        limit: '10'
+    - method: GET
+      name: dispatch_candidates
+      path: /api/dispatch/candidates
+      params:
+        projectId: '{{project_id}}'
+        limit: '20'
+    - method: GET
+      name: dispatch_config_get
+      path: /api/dispatch/config
+    - method: GET
+      name: dispatch_status
+      path: /api/dispatch/status
+    - method: GET
+      name: git_done_task_commits
+      path: /api/git/done-task-commits
+      params:
+        projectIds: '{{project_id}}'
+    - method: GET
+      name: task_git_links
+      path: /api/tasks/{{task_id}}/git/links
+    - method: GET
+      name: history_list
+      path: /api/history/list
+    - method: GET
+      name: history_summary
+      path: /api/history/summary
+    - method: GET
+      name: project_burndown
+      path: /api/projects/{{project_id}}/burndown
+    - method: GET
+      name: project_iterations
+      path: /api/projects/{{project_id}}/iterations
+    - method: GET
+      name: iteration_get
+      path: /api/iterations/{{iteration_id}}
+    - method: GET
+      name: iteration_burndown
+      path: /api/iterations/{{iteration_id}}/burndown
+    - method: GET
+      name: iteration_summary
+      path: /api/iterations/{{iteration_id}}/summary
+    - method: GET
+      name: iteration_events
+      path: /api/iterations/{{iteration_id}}/events
+    - method: GET
+      name: iteration_weekly_card_get
+      path: /api/iterations/{{iteration_id}}/weekly-card
+    - method: GET
+      name: jenkins_audit
+      path: /api/jenkins/audit
+      params:
+        limit: '20'
+    - method: GET
+      name: jenkins_builds
+      path: /api/jenkins/builds
+      params:
+        limit: '20'
+    - method: GET
+      name: jenkins_jobs
+      path: /api/jenkins/jobs
+    - method: GET
+      name: jenkins_suggest_dirs
+      path: /api/jenkins/suggest-dirs
+      params:
+        product: perf
+    - method: GET
+      name: memories_list_readonly
+      path: /api/memories/
+      params:
+        projectId: '{{project_id}}'
+        ephemeral: '1'
+        limit: '20'
+    - method: GET
+      name: memories_coverage
+      path: /api/memories/coverage
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: memories_coverage_recall
+      path: /api/memories/coverage/recall
+      params:
+        projectId: '{{project_id}}'
+        sampleLimit: '20'
+        perTaskLimit: '10'
+    - method: GET
+      name: memories_coverage_suggestions
+      path: /api/memories/coverage/suggestions
+      params:
+        projectId: '{{project_id}}'
+        limit: '20'
+    - method: GET
+      name: memories_graph
+      path: /api/memories/graph
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: memories_pending
+      path: /api/memories/pending
+      params:
+        projectId: '{{project_id}}'
+        limit: '20'
+    - method: GET
+      name: memories_product_tags
+      path: /api/memories/product-tags
+    - method: GET
+      name: memories_product_tag_orphans
+      path: /api/memories/product-tags/orphans
+    - method: GET
+      name: memories_projects
+      path: /api/memories/projects
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: memories_query
+      path: /api/memories/query
+      params:
+        projectId: '{{project_id}}'
+        query: perf
+        limit: '20'
+    - method: GET
+      name: memories_review_log
+      path: /api/memories/review-log
+      params:
+        limit: '20'
+    - method: GET
+      name: memories_review_log_stats
+      path: /api/memories/review-log/stats
+    - method: GET
+      name: memories_review_sample
+      path: /api/memories/review-sample
+      params:
+        projectId: '{{project_id}}'
+        batchSize: '20'
+    - method: GET
+      name: memories_similar
+      path: /api/memories/similar
+      params:
+        projectId: '{{project_id}}'
+        text: perf
+        limit: '20'
+    - method: GET
+      name: merge_logs
+      path: /api/merge/logs
+      params:
+        limit: '20'
+    - method: GET
+      name: metrics_ai_jobs_success_rate
+      path: /api/metrics/ai-jobs/success-rate
+      params:
+        days: '7'
+    - method: GET
+      name: metrics_day_snapshots
+      path: /api/metrics/day-snapshots
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: metrics_day_snapshots_coverage
+      path: /api/metrics/day-snapshots/coverage
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: metrics_overdue_rate
+      path: /api/metrics/overdue-rate
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: material_timing_stats
+      path: /api/report/material-timing/stats
+      params:
+        days: '30'
+    - method: GET
+      name: saved_views_list
+      path: /api/saved-views/
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: jenkins_settings_get
+      path: /api/settings/jenkins
+    - method: GET
+      name: jenkins_settings_audit
+      path: /api/settings/jenkins/audit
+      params:
+        limit: '20'
+    - method: GET
+      name: sonar_settings_audit
+      path: /api/settings/sonar/audit
+      params:
+        limit: '20'
+    - method: GET
+      name: sonar_scan_running
+      path: /api/sonar/scan/running
+    - method: GET
+      name: supervisor_config_get
+      path: /api/supervisor/config
+    - method: GET
+      name: supervisor_runs
+      path: /api/supervisor/runs
+      params:
+        limit: '20'
+    - method: GET
+      name: supervisor_status
+      path: /api/supervisor/status
+    - method: GET
+      name: templates_list
+      path: /api/templates/
+      params:
+        type: task
+    - method: GET
+      name: template_instances
+      path: /api/templates/instances
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: webhooks_list
+      path: /api/webhooks/
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_purge_impact
+      path: /api/plans/{{plan_id}}/purge-impact
+      category: aggregate
+    - method: GET
+      name: plan_ai_card_provenance
+      path: /api/plans/ai-card-provenance
+      category: query
+      params:
+        cardKey: '{{lecture_card_key}}'
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_lecture_jobs_latest
+      path: /api/plans/code-review-lecture/jobs/latest
+      category: query
+      params:
+        projectIds: '{{project_id}}'
+        hours: '24'
+    - method: GET
+      name: plan_lecture_projects
+      path: /api/plans/code-review-lecture/projects
+      category: query
+    - method: GET
+      name: plan_complexity_missing
+      path: /api/plans/complexity/missing
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_kickoff_preflight
+      path: /api/plans/kickoff-preflight
+      category: aggregate
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_milestone_forecast
+      path: /api/plans/milestone-forecast
+      category: aggregate
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_ready
+      path: /api/plans/ready
+      category: query
+      params:
+        projectId: '{{project_id}}'
+        limit: '3'
+    - method: GET
+      name: plan_summary_preflight
+      path: /api/plans/summary-preflight
+      category: aggregate
+      params:
+        period: '{{summary_period}}'
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_export_md
+      path: /api/plans/export-md
+      category: io
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_requirements_export
+      path: /api/plans/prd-requirements/export
+      category: io
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_share_snapshot
+      path: /api/plans/share-snapshot
+      category: io
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_docs_list
+      path: /api/plans/prd-docs
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_docs_get
+      path: /api/plans/prd-docs/{{prd_id}}
+      category: query
+    - method: GET
+      name: plan_prd_docs_archived
+      path: /api/plans/prd-docs/archived
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_parse_failures_list
+      path: /api/plans/prd-parse-failures
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_issues_list
+      path: /api/plans/prd-issues
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_requirements_list
+      path: /api/plans/prd-requirements
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_requirements_archived
+      path: /api/plans/prd-requirements/archived
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_prd_requirements_duplicates
+      path: /api/plans/prd-requirements/duplicates
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_test_cases_list
+      path: /api/plans/test-cases
+      category: query
+      params:
+        projectId: '{{project_id}}'
+        limit: '20'
+    - method: GET
+      name: plan_test_cases_archived
+      path: /api/plans/test-cases/archived
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_test_cases_coverage
+      path: /api/plans/test-cases/coverage
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_test_cases_meta
+      path: /api/plans/test-cases/meta
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: plan_test_cases_stats
+      path: /api/plans/test-cases/stats
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: estimates_list
+      path: /api/estimates/
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: estimates_detach_list
+      path: /api/estimates/detach
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: estimates_export_pdf
+      path: /api/estimates/export-pdf
+      category: io
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: estimates_export_xlsx
+      path: /api/estimates/export-xlsx
+      category: io
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: estimates_meta
+      path: /api/estimates/meta
+      category: query
+    - method: GET
+      name: estimates_params_get
+      path: /api/estimates/params
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: estimates_snapshots
+      path: /api/estimates/snapshots
+      category: query
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: test_agent_ready
+      path: /api/test/agent/ready
+      params:
+        testType: ui
+        projectId: '{{project_id}}'
+        limit: 50
+    - method: GET
+      name: test_archive_batches
+      path: /api/test/archive-batches
+      params:
+        testType: ui
+        limit: 50
+    - method: GET
+      name: test_audits
+      path: /api/test/audits
+      params:
+        testType: ui
+        limit: 100
+    - method: GET
+      name: test_budget_usage
+      path: /api/test/budget
+      params:
+        testType: ui
+        projectId: '{{project_id}}'
+    - method: GET
+      name: test_drafts
+      path: /api/test/drafts
+      params:
+        testType: ui
+        projectId: '{{project_id}}'
+        limit: 50
+    - method: GET
+      name: test_incremental_stats
+      path: /api/test/incremental/stats
+      params:
+        testType: ui
+        projectId: '{{project_id}}'
+    - method: GET
+      name: test_maps
+      path: /api/test/maps
+      params:
+        testType: ui
+        projectId: '{{project_id}}'
+        limit: 50
+    - method: GET
+      name: test_notifications
+      path: /api/test/notifications
+      params:
+        testType: ui
+        projectId: '{{project_id}}'
+        limit: 50
+    - method: GET
+      name: test_overview
+      path: /api/test/overview
+      params:
+        testType: ui
+        dimension: project
+        projectId: '{{project_id}}'
+        windowDays: 7
+        trendDays: 14
+    - method: GET
+      name: test_performance_baselines
+      path: /api/test/performance/baselines
+    - method: GET
+      name: test_performance_scenarios
+      path: /api/test/performance/scenarios
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: test_project_assets
+      path: /api/test/project-assets/{{project_id}}
+    - method: GET
+      name: test_runs
+      path: /api/test/runs
+      params:
+        testType: ui
+        projectId: '{{project_id}}'
+        limit: 100
+    - method: GET
+      name: test_scopes
+      path: /api/test/scopes
+      params:
+        testType: ui
+    - method: GET
+      name: test_scopes_resolve
+      path: /api/test/scopes/resolve
+      params:
+        dimension: project
+        testType: ui
+        projectId: '{{project_id}}'
+    - method: GET
+      name: test_rbac_settings
+      path: /api/test/settings/rbac
+    - method: GET
+      name: test_task_templates
+      path: /api/test/task-templates
+    - method: GET
+      name: perf_config
+      path: /api/perf/config
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: perf_jmx_list
+      path: /api/perf/jmx
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: perf_running_run
+      path: /api/perf/run/running
+      params:
+        projectId: '{{project_id}}'
+    - method: GET
+      name: perf_run_history
+      path: /api/perf/runs
+      params:
+        projectId: '{{project_id}}'
+        limit: 10
+    - method: GET
+      name: perf_settings
+      path: /api/settings/perf
+      params:
+        projectId: '{{project_id}}'
+  - name: extended_writes
+    profile: smoke
+    samplers:
+    - method: PATCH
+      name: testcase_patch
+      path: /api/plans/test-cases/{{testcase_id}}
+      body: '{"title":"压测用例-已更新"}'
+    - method: DELETE
+      name: testcase_archive_cycle
+      path: /api/plans/test-cases/{{testcase_cycle_id}}
+      body: '{}'
+    - method: POST
+      name: testcase_restore
+      path: /api/plans/test-cases/{{testcase_cycle_id}}/restore
+      body: '{}'
+    - method: PATCH
+      name: testcase_batch_patch
+      path: /api/plans/test-cases/batch
+      body: '{"ids":["{{testcase_id}}"],"patch":{"title":"压测用例-批量更新"}}'
+    - method: POST
+      name: testcase_reorder
+      path: /api/plans/test-cases/reorder
+      body: '{"ids":["{{testcase_id}}","testcase-perf-002"],"projectId":"{{project_id}}"}'
+    - method: POST
+      name: testcase_duplicate
+      path: /api/plans/test-cases/duplicate
+      body: '{"ids":["{{testcase_id}}"]}'
+    - method: PATCH
+      name: field_patch
+      path: /api/fields/{{field_id}}
+      body: '{"name":"压测自定义字段-已更新"}'
+    - method: POST
+      name: field_archive
+      path: /api/fields/{{field_id}}/archive
+      body: '{}'
+    - method: POST
+      name: field_restore
+      path: /api/fields/{{field_id}}/restore
+      body: '{}'
+    - method: PUT
+      name: recurring_put
+      path: /api/recurring/{{recurring_id}}
+      body: '{"title":"压测循环任务-已更新","projectId":"{{project_id}}","description":"压测更新","priority":"normal","freq":"weekly","enabled":true}'
+    - method: PUT
+      name: token_put
+      path: /api/tokens/{{token_id}}
+      body: '{"name":"压测Token-已更新","token":"perf-token-updated-not-a-secret","scope":"read","enabled":true}'
+    - method: PATCH
+      name: saved_view_patch
+      path: /api/saved-views/{{saved_view_id}}
+      body: '{"name":"压测视图-已更新"}'
+    - method: POST
+      name: saved_view_copy
+      path: /api/saved-views/{{saved_view_id}}/copy
+      body: '{}'
+    - method: PATCH
+      name: template_patch
+      path: /api/templates/{{template_id}}
+      body: '{"name":"压测模板-已更新"}'
+    - method: POST
+      name: git_commit_summaries
+      path: /api/git/commit-summaries
+      body: '{"links":[{"taskId":"{{git_task_id}}","sha":"{{git_sha}}"}]}'
+    - method: POST
+      name: git_commit_files
+      path: /api/git/commit-files
+      body: '{"projectId":"{{project_id}}","shas":["{{git_sha}}"]}'
+    - method: POST
+      name: projects_reorder
+      path: /api/projects/reorder
+      body: '{"ids":["{{project_id}}","{{project_id2}}","{{project_id3}}"]}'
+    - method: POST
+      name: workspace_symbols_refresh
+      path: /api/workspace/symbols/refresh
+      body: '{"projectId":"{{project_id}}"}'
+    - method: POST
+      name: workspace_create
+      path: /api/projects/workspace-create
+      body: '{"path":"{{workspace_path}}"}'
+    - method: POST
+      name: inbox_read
+      path: /api/inbox/read
+      body: '{"ids":[]}'
+    - method: PUT
+      name: events_retention_put
+      path: /api/events/retention
+      body: '{"days":90}'
+    - method: PUT
+      name: pool_limit
+      path: /api/pool/limit
+      body: '{"limit":3}'
+    - method: POST
+      name: recurring_preview
+      path: /api/recurring/preview
+      body: '{"freq":"weekly","intervalN":1,"firstRunImmediate":false}'
+    - method: POST
+      name: runs_legacy_map
+      path: /api/runs/legacy-map
+      body: '{"sources":["queue_job"],"limit":50,"offset":0}'
+    - method: POST
+      name: tasks_export
+      path: /api/tasks/export
+      body: '{"taskIds":["{{task_id}}"],"format":"md"}'
+    - method: PUT
+      name: task_tags_put
+      path: /api/tasks/{{task_id}}/tags
+      body: '{"tags":["perf"]}'
+    - method: POST
+      name: task_shelve
+      path: /api/tasks/{{task_id}}/shelve
+      body: '{"shelved":false}'
+    - method: PUT
+      name: task_field_values_put
+      path: /api/tasks/{{task_id}}/field-values
+      body: '{"values":{}}'
+    - method: POST
+      name: req_entries_reorder
+      path: /api/req-entries/reorder
+      body: '{"categoryId":"{{req_cat_id}}","orderedIds":["{{req_id}}","req-001","req-002"]}'
+    - method: POST
+      name: prompts_reorder_reset
+      path: /api/prompts/reorder/reset
+      body: '{"categoryId":"{{prompt_cat_id}}"}'
+    - method: POST
+      name: prompts_reorder
+      path: /api/prompts/reorder
+      body: '{"categoryId":"{{prompt_cat_id}}","orderedIds":["{{prompt_id}}","prompt-001","prompt-002"]}'
+    - method: PATCH
+      name: queue_patch
+      path: /api/queues/{{queue_id}}
+      body: '{"name":"压测队列"}'
+    - method: POST
+      name: queue_pause
+      path: /api/queues/{{queue_id}}/pause
+      body: '{"paused":false}'
+    - method: POST
+      name: prompt_usage_reset
+      path: /api/prompts/{{prompt_id}}/usage/reset
+      body: '{}'
+    - method: POST
+      name: settings_ai_summary_inbox_post
+      path: /api/settings/ai-summary-inbox
+      body: '{"enabled":false}'
+    - method: POST
+      name: settings_queue_auto_complete_post
+      path: /api/settings/queue-auto-complete
+      body: '{"enabled":false}'
+    - method: POST
+      name: settings_queue_web_search_post
+      path: /api/settings/queue-web-search
+      body: '{"mode":"off"}'
+    - method: PUT
+      name: ai_routing_budget_put
+      path: /api/ai/routing/budgets/{{project_id}}
+      body: '{}'
+    - method: PUT
+      name: ai_routing_profile_put
+      path: /api/ai/routing/profiles/{{tool_id}}
+      body: '{}'
+    - method: POST
+      name: ai_routing_route_simulate
+      path: /api/ai/routing/route
+      body: '{"projectId":"{{project_id}}","simulate":true}'
+    - method: PUT
+      name: ai_suggestions_enabled
+      path: /api/ai/suggestions/enabled
+      body: '{"enabled":true}'
+    - method: POST
+      name: dispatch_auto_dry_run
+      path: /api/dispatch/auto/run
+      body: '{"dryRun":true,"projectId":"{{project_id}}"}'
+    - method: POST
+      name: project_iteration_create
+      path: /api/projects/{{project_id}}/iterations
+      body: '{"name":"perf-iteration","startDate":"2026-11-02","endDate":"2026-11-30"}'
+    - method: PUT
+      name: iteration_update
+      path: /api/iterations/{{iteration_id}}
+      body: '{"goal":"perf goal","status":"active"}'
+    - method: POST
+      name: iteration_archive
+      path: /api/iterations/{{iteration_id}}/archive
+    - method: POST
+      name: iteration_unarchive
+      path: /api/iterations/{{iteration_id}}/unarchive
+    - method: POST
+      name: iteration_attach
+      path: /api/iterations/{{iteration_id}}/attach
+      body: '{"planTaskIds":["{{iteration_task_id}}"],"mode":"replace"}'
+    - method: POST
+      name: iteration_detach
+      path: /api/iterations/{{iteration_id}}/detach
+      body: '{"planTaskIds":["{{iteration_task_id}}"]}'
+    - method: POST
+      name: iteration_weekly_card_create
+      path: /api/iterations/{{iteration_id}}/weekly-card
+    - method: POST
+      name: jenkins_preview
+      path: /api/jenkins/preview
+      body: '{"productName":"perf","repoUrl":"https://example.invalid/perf.git","branch":"main","installDir":"D:/perf/sandbox/install","nodeLabel":"perf","environment":"dev","stageEnabled":{"code":true,"maven":false,"sonar":false,"backup":false,"upload":false,"config":false,"redis":false,"zk":false,"serve":false}}'
+    - method: POST
+      name: jenkins_validate
+      path: /api/jenkins/validate
+      body: '{"script":"pipeline {\n  agent { label ''perf'' }\n  environment {\n    JAVA_TOOL_OPTIONS
+        = ''-Dfile.encoding=UTF-8''\n    JENKINS_NODE_COOKIE = ''dontKillMe''\n    INSTALL_DIR
+        = ''D:/perf/sandbox/install''\n    GIT_BRANCH = ''main''\n  }\n  parameters
+        {\n    choice(name: ''DEPLOY_ENVIRONMENT'', choices: [''dev''])\n    string(name:
+        ''GIT_BRANCH'', defaultValue: ''main'')\n    booleanParam(name: ''FORCE_OVERWRITE'',
+        defaultValue: false)\n  }\n  stages {\n    stage(''代码拉取'') { when { expression
+        { params.SKIP_CODE_PULL } } steps { powershell ''''''Write-Host code''''''
+        } }\n    stage(''Maven 打包'') { when { expression { params.SKIP_MAVEN_BUILD
+        } } steps { powershell ''''''Write-Host maven'''''' } }\n    stage(''Sonar
+        扫描'') { when { expression { params.SKIP_SONAR } } steps { powershell ''''''Write-Host
+        sonar'''''' } }\n    stage(''备份'') { when { expression { params.SKIP_BACKUP
+        } } steps { powershell ''''''Write-Host backup'''''' } }\n    stage(''上传'')
+        { when { expression { params.SKIP_UPLOAD } } steps { powershell ''''''Write-Host
+        upload'''''' } }\n    stage(''配置替换'') { when { expression { params.SKIP_CONFIG_REPLACE
+        } } steps { powershell ''''''Write-Host config'''''' } }\n    stage(''Redis
+        启动'') { when { expression { params.SKIP_REDIS } } steps { powershell ''''''Write-Host
+        redis'''''' } }\n    stage(''Zookeeper 启动'') { when { expression { params.SKIP_ZOOKEEPER
+        } } steps { powershell ''''''Write-Host zk'''''' } }\n    stage(''bemp-served
+        启动'') { when { expression { params.SKIP_BEMP_SERVED } } steps { powershell
+        ''''''Write-Host serve'''''' } }\n  }\n}"}'
+    - method: POST
+      name: metrics_ai_job_upsert
+      path: /api/metrics/ai-jobs
+      body: '{"jobId":"{{console_job_id}}","cardKey":"ai.organize","status":"done","mode":"offline","sectionsTotal":1,"sectionsOk":1}'
+    - method: POST
+      name: plan_lecture_preflight
+      path: /api/plans/code-review-lecture/preflight
+      category: io
+      body: '{"projects":[{"projectId":"{{project_id}}","patch":"diff --git a/perf.txt
+        b/perf.txt\n--- a/perf.txt\n+++ b/perf.txt\n@@ -0,0 +1 @@\n+perf"}]}'
+    - method: POST
+      name: plan_lecture_diff
+      path: /api/plans/code-review-lecture/diff
+      category: io
+      body: '{"projects":[{"projectId":"{{project_id}}","patch":"diff --git a/perf.txt
+        b/perf.txt\n--- a/perf.txt\n+++ b/perf.txt\n@@ -0,0 +1 @@\n+perf"}]}'
+    - method: POST
+      name: plan_lecture_git_log
+      path: /api/plans/code-review-lecture/git-log
+      category: io
+      body: '{"projectId":"{{project_id}}","limit":1}'
+    - method: POST
+      name: plan_lecture_git_authors
+      path: /api/plans/code-review-lecture/git-authors
+      category: io
+      body: '{"projectId":"{{project_id}}","limit":1}'
+    - method: POST
+      name: plan_import_prd_preview
+      path: /api/plans/import-prd/preview
+      category: dry_run
+      body: '{"projectId":"{{project_id}}","plans":[{"title":"{{existing_plan_title}}"}],"onDuplicatePlan":"reuse"}'
+    - method: POST
+      name: plan_import_prd
+      path: /api/plans/import-prd
+      category: crud
+      body: '{"projectId":"{{project_id}}","plans":[{"title":"{{existing_plan_title}}"}],"onDuplicatePlan":"reuse"}'
+    - method: POST
+      name: plan_prd_docs_create
+      path: /api/plans/prd-docs
+      category: crud
+      body: '{"projectId":"{{project_id}}","filename":"perf-prd.md","contentMd":"#
+        perf","originHash":"{{perf_prd_origin_hash}}"}'
+    - method: PUT
+      name: plan_prd_docs_update
+      path: /api/plans/prd-docs/{{prd_id}}
+      category: crud
+      body: '{"contentMd":"# perf"}'
+    - method: PATCH
+      name: plan_prd_docs_status
+      path: /api/plans/prd-docs/{{prd_id}}/status
+      category: crud
+      body: '{"status":"confirmed"}'
+    - method: POST
+      name: plan_prd_issues_create
+      path: /api/plans/prd-issues
+      category: crud
+      body: '{"projectId":"{{project_id}}","question":"perf issue"}'
+    - method: PATCH
+      name: plan_prd_issues_update
+      path: /api/plans/prd-issues/{{prd_issue_id}}
+      category: crud
+      body: '{"answer":"perf answer","status":"resolved"}'
+    - method: POST
+      name: plan_prd_issues_batch_create
+      path: /api/plans/prd-issues/batch
+      category: crud
+      body: '{"projectId":"{{project_id}}","items":[{"question":"perf batch issue"}]}'
+    - method: POST
+      name: plan_prd_requirements_create
+      path: /api/plans/prd-requirements
+      category: crud
+      body: '{"projectId":"{{project_id}}","title":"perf requirement"}'
+    - method: PATCH
+      name: plan_prd_requirements_update
+      path: /api/plans/prd-requirements/{{prd_req_id}}
+      category: crud
+      body: '{"status":"doing"}'
+    - method: POST
+      name: plan_prd_requirements_link
+      path: /api/plans/prd-requirements/{{prd_req_id}}/link
+      category: crud
+      body: '{"kind":"plan","targetId":"{{plan_id}}","linked":true}'
+    - method: POST
+      name: plan_test_cases_create
+      path: /api/plans/test-cases
+      category: crud
+      body: '{"projectId":"{{project_id}}","title":"perf test case"}'
+    - method: POST
+      name: plan_test_cases_import_draft
+      path: /api/plans/test-cases/import-draft
+      category: crud
+      body: '{"projectId":"{{project_id}}","cases":[{"title":"perf-import-case"}]}'
+    - method: POST
+      name: estimates_batch_set
+      path: /api/estimates/batch
+      category: crud
+      body: '{"projectId":"{{project_id}}","items":[{"planId":"{{plan_id}}","optimistic":1,"likely":2,"pessimistic":3}]}'
+    - method: POST
+      name: estimates_derive_preview
+      path: /api/estimates/derive
+      category: dry_run
+      body: '{"projectId":"{{project_id}}"}'
+    - method: PUT
+      name: estimates_params_put
+      path: /api/estimates/params
+      category: crud
+      body: '{"projectId":"{{project_id}}","settings":{"estimate.manDaysPerManMonth":"20.83"}}'
+    - method: POST
+      name: estimates_what_if
+      path: /api/estimates/what-if
+      category: dry_run
+      body: '{"projectId":"{{project_id}}"}'
+    - method: POST
+      name: test_task_template_render
+      path: /api/test/task-templates/ui:function/render
+      body: '{"vars":{"产品":"MTask","项目":"压测主项目","地图版本":"seed-v3","测试类型":"UI","验收阈值":95,"证据要求":"截图
+        + 断言实际值","菜单路径":"测试","页面":"任务","功能点":"任务列表","前置条件":"已进入任务页面","步骤 1":"打开任务列表","预期
+        1":"列表加载成功","步骤 2":"再次打开任务列表","预期 2":"结果保持一致","反向操作":"使用非法筛选条件","边界值":"空值与最大长度"}}'
+probes:
+  timeout_sec: 120
+  list:
+  - name: estimates_patch_probe
+    path: /api/estimates/{{plan_id}}
+    method: PATCH
+    query: ?projectId={{project_id}}
+    body: '{"optimistic":1,"likely":2,"pessimistic":3,"unlock":true}'
+  - name: create_project
+    path: /api/projects
+    method: POST
+    body: '{"name":"perf-project","description":"perf one-shot probe"}'
+    dynamic: create_project
+  - name: task_category_delete
+    path: /api/task-categories/{{category_del}}
+    method: DELETE
+  - name: prompt_category_delete
+    path: /api/prompt-categories/{{prompt_cat_del}}
+    method: DELETE
+  - name: prompt_delete
+    path: /api/prompts/{{prompt_del}}
+    method: DELETE
+  - name: req_category_delete
+    path: /api/req-categories/{{req_cat_del}}
+    method: DELETE
+  - name: req_entry_delete
+    path: /api/req-entries/{{req_del}}
+    method: DELETE
+  - name: aitool_delete
+    path: /api/aitools/{{tool_del}}
+    method: DELETE
+  - name: project_delete
+    path: /api/projects/{{project_del}}
+    method: DELETE
+  - name: plan_del_archive
+    path: /api/plans/{{plan_del}}/archive
+    method: POST
+    body: '{}'
+  - name: plan_delete
+    path: /api/plans/{{plan_del}}
+    method: DELETE
+  - name: plan_archive
+    path: /api/plans/{{plan_id2}}/archive
+    method: POST
+    body: '{}'
+  - name: plan_restore
+    path: /api/plans/{{plan_id2}}/restore
+    method: POST
+    body: '{}'
+  - name: plan_create_todo
+    path: /api/plans/{{plan_id}}/create-todo
+    method: POST
+    body: '{}'
+  - name: holiday_add
+    path: /api/plans/holidays
+    method: POST
+    body: '{"date":"{{holiday_date}}","name":"probe-holiday"}'
+  - name: holiday_delete
+    path: /api/plans/holidays/{{holiday_date}}
+    method: DELETE
+  - name: queue_job_delete_050
+    path: /api/queues/{{queue_id}}/jobs/job-perf-050
+    method: DELETE
+  - name: console_job_delete
+    path: /api/console-jobs/{{console_job_id}}
+    method: DELETE
+  - name: archive_delete
+    path: /api/archive
+    method: DELETE
+    body: '{"taskIds":["task-a050"]}'
+  - name: image_delete
+    path: /api/images/{{image_id}}
+    method: DELETE
+  - name: task_reuse
+    path: /api/tasks/{{task_id2}}/reuse
+    method: POST
+    body: '{"projectId":"{{project_id3}}"}'
+  - name: csv_import_preview
+    path: /api/tasks/import-csv/preview
+    method: POST
+    query: ?projectId={{project_id}}
+    body: 标题,描述,优先级\nprobe-csv-1,来自压测,high\nprobe-csv-2,来自压测,normal\n
+    content_type: text/csv
+  - name: csv_import_confirm
+    path: /api/tasks/import-csv/confirm
+    method: POST
+    body: '{"projectId":"{{project_id}}","items":[{"title":"probe-csv-1","priority":"high"},{"title":"probe-csv-2"}]}'
+  - name: plans_reorder
+    path: /api/plans/reorder
+    method: POST
+    dynamic: plans_reorder
+  - name: plans_from_req
+    path: /api/plans/from-req
+    method: POST
+    body: '{"reqEntryId":"{{req_id}}","projectId":"{{project_id}}"}'
+  - name: db_insert_row
+    path: /api/dbadmin/tables/{{table2}}/rows
+    method: POST
+    dynamic: db_insert_row
+  - name: db_patch_row
+    path: /api/dbadmin/tables/{{table2}}/rows/{{category_extra}}
+    method: PATCH
+    body: '{"name":"probe-patched-category"}'
+  - name: db_delete_row
+    path: /api/dbadmin/tables/{{table2}}/rows/cat-del-002
+    method: DELETE
+    body: '{"confirm":"CONFIRM_DELETE"}'
+  - name: db_batch_delete
+    path: /api/dbadmin/tables/{{table2}}/batch-delete
+    method: POST
+    body: '{"pks":["cat-del-003","cat-del-004"],"confirm":"CONFIRM_DELETE"}'
+  - name: console_jobs_clear
+    path: /api/console-jobs
+    method: DELETE
+  - name: settings_import
+    path: /api/settings/import
+    method: POST
+    dynamic: settings_import
+  - method: POST
+    name: testcase_create
+    path: /api/plans/test-cases
+    body: '{"projectId":"{{project_id}}","title":"压测用例-待删除","status":"active","steps":[{"action":"步骤一","expected":"通过"}]}'
+  - method: POST
+    name: testcase_delete
+    path: /api/plans/test-cases/{{testcase_delete_id}}/purge
+    body: '{}'
+  - method: DELETE
+    name: testcase_batch_delete
+    path: /api/plans/test-cases/batch
+    body: '{"ids":["testcase-perf-004","testcase-perf-005"]}'
+  - method: POST
+    name: recurring_run_now
+    path: /api/recurring/{{recurring_id}}/run-now
+    body: '{}'
+  - method: DELETE
+    name: recurring_delete
+    path: /api/recurring/{{recurring_id}}
+    body: '{}'
+  - method: DELETE
+    name: token_delete
+    path: /api/tokens/{{token_id}}
+    body: '{}'
+  - method: DELETE
+    name: saved_view_delete
+    path: /api/saved-views/{{saved_view_delete_id}}
+    body: '{}'
+  - method: DELETE
+    name: template_delete
+    path: /api/templates/{{template_delete_id}}
+    body: '{}'
+  - method: POST
+    name: template_instance_undo
+    path: /api/templates/instances/{{template_instance_id}}/undo
+    body: '{}'
+  - method: POST
+    name: template_instantiate
+    path: /api/templates/{{template_id}}/instantiate
+    body: '{"projectId":"{{project_id}}"}'
+  - method: GET
+    name: inbox_audit
+    path: /api/inbox/{{inbox_audit}}/audit
+  - method: POST
+    name: inbox_claim
+    path: /api/inbox/{{inbox_claim}}/claim
+    body: '{}'
+  - method: POST
+    name: inbox_unclaim
+    path: /api/inbox/{{inbox_unclaim}}/unclaim
+    body: '{}'
+  - method: POST
+    name: inbox_force_unclaim
+    path: /api/inbox/{{inbox_force}}/force-unclaim
+    body: '{}'
+  - method: POST
+    name: inbox_ignore
+    path: /api/inbox/{{inbox_ignore}}/ignore
+    body: '{}'
+  - method: POST
+    name: inbox_reopen
+    path: /api/inbox/{{inbox_reopen}}/reopen
+    body: '{}'
+  - method: POST
+    name: inbox_convert
+    path: /api/inbox/{{inbox_convert}}/convert
+    body: '{"projectId":"{{project_id}}"}'
+  - method: POST
+    name: approval_decide
+    path: /api/run-risk/approvals/{{approval_id}}/decision
+    body: '{"decision":"approved","reason":"压测审批探针"}'
+  - method: POST
+    name: run_risk_gate
+    path: /api/run-risk/gate
+    body: '{"signal":{"type":"tool","action":"perf_gate_probe","impact":"isolated
+      sandbox"},"runId":"{{run_gate_id}}","stepId":"{{run_gate_step_id}}","projectId":"{{project_id}}"}'
+  - method: POST
+    name: task_result_rollback
+    path: /api/tasks/by-no/{{result_task_no}}/result-rollback
+    body: '{"historyId":"{{result_history_id}}"}'
+  - method: DELETE
+    name: prd_parse_failure_delete
+    path: /api/plans/prd-parse-failures
+    query: ?projectId={{project_id}}
+    body: '{"ids":["{{prd_failure_id}}"]}'
+  - method: POST
+    name: estimate_detached_cleanup
+    path: /api/estimates/detach/cleanup
+    query: ?projectId={{project_id}}
+    body: '{"ids":["{{estimate_detached_id}}"]}'
+  - method: POST
+    name: git_manual_link
+    path: /api/tasks/{{git_task_id}}/git/links
+    body: '{"sha":"{{git_sha}}"}'
+  - method: DELETE
+    name: git_unlink
+    path: /api/tasks/{{git_unlink_task_id}}/git/links/{{git_sha}}
+    body: '{}'
+  - method: POST
+    name: git_extract_plan
+    path: /api/git-extract/plan
+    body: '{"taskIds":["{{git_task_id}}"],"commitIds":[],"projectIds":[],"commitRepos":{}}'
+  - method: POST
+    name: backups_now
+    path: /api/backups/now
+    body: '{}'
+  - method: POST
+    name: project_field_create
+    path: /api/projects/{{project_id}}/fields
+    body: '{"name":"perf-probe-field","type":"text"}'
+  - method: POST
+    name: task_image_upload
+    path: /api/tasks/{{task_id}}/images
+    body: '{"data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=","mimeType":"image/png"}'
+  - method: POST
+    name: tasks_import_json_confirm
+    path: /api/tasks/import-json/confirm
+    body: '{"projectId":"{{project_id}}","source":"json","items":[{"title":"perf-probe-json-task","description":"probe","priority":"normal"}]}'
+  - method: POST
+    name: token_create
+    path: /api/tokens
+    body: '{"name":"perf-probe-token","scope":"read"}'
+  - method: POST
+    name: aitool_archive
+    path: /api/aitools/{{tool_archive_id}}/archive
+    body: '{}'
+  - method: POST
+    name: aitool_restore
+    path: /api/aitools/{{tool_restore_id}}/restore
+    body: '{}'
+  - method: POST
+    name: recurring_create
+    path: /api/recurring
+    body: '{"projectId":"{{project_id}}","title":"perf-probe-recurring","freq":"weekly","firstRunImmediate":false}'
+  - method: POST
+    name: events_purge
+    path: /api/events/purge
+    body: '{}'
+  - method: POST
+    name: runtime_running_tasks_cleanup
+    path: /api/runtime/running-tasks/cleanup
+    body: '{}'
+  - method: POST
+    name: task_blocked_by_add
+    path: /api/tasks/{{task_blocked_id}}/blocked-by
+    body: '{"blockerId":"{{task_blocker_id}}"}'
+  - method: DELETE
+    name: task_blocked_by_remove
+    path: /api/tasks/{{task_blocked_id}}/blocked-by/{{task_blocker_id}}
+    body: '{}'
+  - method: POST
+    name: queue_job_retry
+    path: /api/queues/{{queue_id}}/jobs/{{queue_job_retry_id}}/retry
+    body: '{}'
+  - method: DELETE
+    name: queue_job_delete_049
+    path: /api/queues/{{queue_id}}/jobs/{{queue_job_delete_id}}
+    body: '{}'
+  - method: POST
+    name: ai_clean_tasks
+    path: /api/ai/clean-tasks
+    body: '{"groups":[{"keep":"{{task_clean_keep_no}}","merge":["{{task_clean_merge_no}}"],"reason":"perf
+      probe"}]}'
+  - method: POST
+    name: ai_generalize_manual
+    path: /api/ai/generalize-to-req
+    body: '{"mode":"manual","categoryId":"{{req_cat_id}}","items":[{"title":"perf-probe-generalized-req","content":"perf"}]}'
+  - method: PUT
+    name: run_risk_policy_put
+    path: /api/run-risk/policy/{{project_id}}
+    body: '{"levels":{"R0":"allow","R1":"allow","R2":"ask","R3":"block"}}'
+  - method: DELETE
+    name: iteration_delete
+    path: /api/iterations/{{iteration_id}}
+  - method: POST
+    name: iteration_backfill_weekly_cards
+    path: /api/iterations/backfill-weekly-cards
+  - method: POST
+    name: history_transfer
+    path: /api/history/transfer
+    body: '{"projectId":"{{history_transfer_project}}"}'
+  - method: POST
+    name: history_restore
+    path: /api/history/restore
+    body: '{"projectId":"{{history_transfer_project}}"}'
+  - method: POST
+    name: history_to_archive
+    path: /api/history/to-archive
+    body: '{"projectId":"{{history_archive_project}}"}'
+  - method: POST
+    name: history_restore_archived
+    path: /api/history/restore-archived
+    body: '{"projectId":"{{history_archive_project}}"}'
+  - method: DELETE
+    name: dbadmin_delete_row
+    path: /api/dbadmin/tables/{{table2}}/rows/{{dbadmin_row_pk}}
+    body: '{"confirm":"CONFIRM_DELETE"}'
+  - method: POST
+    name: dbadmin_import_row
+    path: /api/dbadmin/tables/{{table2}}/import
+    body: '{"rows":[{"id":"{{dbadmin_row_pk}}","name":"perf-import-category","sort_weight":999,"created_at":"2026-11-30T00:00:00.000Z","updated_at":"2026-11-30T00:00:00.000Z"}]}'
+  - method: POST
+    name: material_timing_start
+    path: /api/report/material-timing/start
+    body: '{"cardKey":"{{material_card_key}}","projectId":"{{project_id}}"}'
+  - method: POST
+    name: material_timing_finish
+    path: /api/report/material-timing/finish
+    body: '{"cardKey":"{{material_card_key}}","ok":true}'
+  - method: POST
+    name: saved_view_create
+    path: /api/saved-views/
+    body: '{"projectId":"{{project_id}}","name":"perf-saved-view","type":"list"}'
+  - method: POST
+    name: template_create
+    path: /api/templates/
+    body: '{"type":"task","name":"perf-template","schema":{"title":"perf-task"}}'
+  - method: POST
+    name: metrics_day_snapshot_capture
+    path: /api/metrics/day-snapshots/capture
+    body: '{}'
+  - method: POST
+    name: plan_lecture_export
+    path: /api/plans/code-review-lecture/export
+    category: artifact
+    body: '{"format":"md","title":"perf-lecture","markdown":"perf"}'
+  - method: POST
+    name: plan_kickoff_image
+    path: /api/plans/kickoff-image
+    category: artifact
+    body: '{"dataUrl":"{{kickoff_png_data_url}}"}'
+  - method: POST
+    name: plan_prd_demo_upload
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo
+    category: one_time
+    body: '{"filename":"perf-demo.html","contentHtml":"<html><body>perf</body></html>"}'
+  - method: GET
+    name: plan_prd_demo_get
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo
+    category: one_time
+  - method: GET
+    name: plan_prd_demo_meta
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo/meta
+    category: one_time
+  - method: DELETE
+    name: plan_prd_demo_delete
+    path: /api/plans/prd-docs/{{prd_demo_id}}/demo
+    category: one_time
+  - method: GET
+    name: plan_prd_docs_export
+    path: /api/plans/prd-docs/{{prd_id}}/export
+    category: artifact
+    params:
+      format: md
+  - method: POST
+    name: plan_prd_issue_writeback
+    path: /api/plans/prd-issues/{{prd_issue_writeback_id}}/writeback
+    category: one_time
+    body: '{}'
+  - method: POST
+    name: plan_prd_issue_batch_writeback
+    path: /api/plans/prd-issues/batch-writeback
+    category: one_time
+    body: '{"ids":["{{prd_issue_batch_writeback_id}}"]}'
+  - method: DELETE
+    name: plan_prd_issue_delete
+    path: /api/plans/prd-issues/{{prd_issue_delete_id}}
+    category: one_time
+  - method: POST
+    name: plan_prd_issue_batch_delete
+    path: /api/plans/prd-issues/batch-delete
+    category: one_time
+    body: '{"ids":["{{prd_issue_batch_delete_id1}}","{{prd_issue_batch_delete_id2}}"]}'
+  - method: DELETE
+    name: plan_prd_docs_delete
+    path: /api/plans/prd-docs/{{prd_probe_id}}
+    category: one_time
+  - method: POST
+    name: plan_prd_docs_restore
+    path: /api/plans/prd-docs/{{prd_probe_id}}/restore
+    category: one_time
+    body: '{}'
+  - method: POST
+    name: plan_prd_docs_purge
+    path: /api/plans/prd-docs/{{prd_probe_id}}/purge
+    category: one_time
+    body: '{}'
+  - method: DELETE
+    name: plan_prd_requirements_delete
+    path: /api/plans/prd-requirements/{{prd_req_probe_id}}
+    category: one_time
+  - method: POST
+    name: plan_prd_requirements_restore
+    path: /api/plans/prd-requirements/{{prd_req_probe_id}}/restore
+    category: one_time
+    body: '{}'
+  - method: POST
+    name: plan_prd_requirements_purge
+    path: /api/plans/prd-requirements/{{prd_req_probe_id}}/purge
+    category: one_time
+    body: '{}'
+  - method: POST
+    name: plan_test_cases_export
+    path: /api/plans/test-cases/export
+    category: artifact
+    body: '{"projectId":"{{project_id}}","format":"md"}'
+  - method: POST
+    name: plan_summary_ppt_stream
+    path: /api/plans/summary-ppt-stream
+    category: artifact
+    body: "{\n  \"period\": \"{{summary_period}}\",\n  \"projectId\": \"{{project_id}}\"\
+      ,\n  \"mode\": \"merged\",\n  \"outline\": [\n    {\"section\":\"封面\",\"title\"\
+      :\"压测项目总结\",\"bullets\":[],\"dataKeys\":[],\"layout\":\"cover\"},\n    {\"section\"\
+      :\"目录\",\"title\":\"目录\",\"bullets\":[],\"dataKeys\":[],\"layout\":\"toc\"},\n\
+      \    {\"section\":\"总体进展\",\"title\":\"总体进展\",\"bullets\":[],\"dataKeys\":[\"\
+      kpi\",\"highlights\"],\"layout\":\"chart\"},\n    {\"section\":\"里程碑与阶段进展\"\
+      ,\"title\":\"里程碑进展\",\"bullets\":[],\"dataKeys\":[\"milestones\"],\"layout\"\
+      :\"timeline\"},\n    {\"section\":\"计划执行情况\",\"title\":\"计划执行\",\"bullets\"\
+      :[],\"dataKeys\":[\"planRows\"],\"layout\":\"table\"},\n    {\"section\":\"\
+      问题与风险\",\"title\":\"问题与风险\",\"bullets\":[],\"dataKeys\":[\"risks\"],\"layout\"\
+      :\"list\"},\n    {\"section\":\"工作量与质量\",\"title\":\"工作量与质量\",\"bullets\":[],\"\
+      dataKeys\":[\"workload\"],\"layout\":\"chart\"},\n    {\"section\":\"交付物清单\"\
+      ,\"title\":\"交付物\",\"bullets\":[],\"dataKeys\":[\"deliverables\"],\"layout\"\
+      :\"list\"},\n    {\"section\":\"下阶段计划\",\"title\":\"下阶段计划\",\"bullets\":[],\"\
+      dataKeys\":[\"nextSteps\"],\"layout\":\"list\"},\n    {\"section\":\"本期总结与展望\"\
+      ,\"title\":\"本期总结\",\"bullets\":[],\"dataKeys\":[],\"layout\":\"section\"},\n\
+      \    {\"section\":\"附录\",\"title\":\"附录\",\"bullets\":[],\"dataKeys\":[\"appendix\"\
+      ],\"layout\":\"list\"},\n    {\"section\":\"本期总结与展望\",\"title\":\"总结与展望\",\"\
+      bullets\":[],\"dataKeys\":[\"summary\"],\"layout\":\"list\"}\n  ]\n}"
+  - method: DELETE
+    name: estimates_delete
+    path: /api/estimates/{{plan_id}}
+    category: one_time
+    query: ?projectId={{project_id}}
+  - method: GET
+    name: perf_environment_probe
+    path: /api/perf/env
+    query: ?projectId={{project_id}}
+defect_rules:
+  defect_codes:
+  - '000'
+  - '405'
+  defect_prefixes:
+  - '5'
+  expected_codes:
+  - '404'
+  assertion_mismatch_is_defect: false
+gate:
+  defect_rate_max_pct: 1
+  p95_max_ms: 800
+comparison:
+  enabled: false
+  baseline_jtl: ''
+  key_endpoints: []
+  baseline_integrity:
+    enforce_same_endpoints: false
+    doc_fallback_allowed: false
+analysis:
+  enabled: false
+  inputs: []
+  endpoint_groups: []
+  percentiles:
+  - 50
+  - 95
+  - 99
+  output_report: ''
+report:
+  formats:
+  - markdown
+  output_dir: D:/code/otherProjects/MTask/perf/out-20261130
+  percentiles:
+  - 50
+  - 95
+  - 99
+  endpoint_table: true
+  group_label_prefixes: []
+results:
+  output_dir: D:/code/otherProjects/MTask/perf/out-20261130
+  format: csv
+  keep_count: 10
+logging:
+  level: INFO
+  file: perf/out-20261130/perf.log
+  verbose: false
+__config_path__: D:\code\otherProjects\MTask\perf\config\jmeter-config-2026-11-30-expanded.yml

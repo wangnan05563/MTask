@@ -1,0 +1,20 @@
+{
+  "config": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe-guards-v2.config.yml",
+  "config_sha256": "2d3eec7402ee986d9acefa4337cc2d10c177e11ef2bb64d25d841c7e4bcf9ef0",
+  "result": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe_results-guards-v2.json",
+  "result_sha256": "a064c8063aab98246a6cb7542212588ef006afe47f8f041ad1058c2a498904f0",
+  "sandbox_stdout": "D:\\code\\otherProjects\\MTask\\perf\\out-20261130\\probe-guards-v2.sandbox.stdout.log",
+  "sandbox_stdout_sha256": "0fcdfcd4ae08f01e6b6fd4ace81b78ab8e722e8b5ddf4045bf5fed774336ecbc",
+  "probe_count": 289,
+  "failures": 4,
+  "exit_code": 0,
+  "sha256_before_redaction": {
+    "result": "a064c8063aab98246a6cb7542212588ef006afe47f8f041ad1058c2a498904f0"
+  },
+  "redactions": [
+    "plan_kickoff_image",
+    "plan_lecture_export",
+    "token_create"
+  ],
+  "redacted_at": "2026-11-30T10:44:30.542372+00:00"
+}

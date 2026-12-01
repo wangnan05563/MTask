@@ -1,0 +1,73 @@
+{
+  "tag": "electron-stability-identity-v1",
+  "phase": "stability",
+  "threads": 10,
+  "duration_sec": 1200.0,
+  "samples": 300744,
+  "codes": {
+    "200": 275685,
+    "201": 25059
+  },
+  "error_rate_pct": 0.0,
+  "defect_rate_pct": 0.0,
+  "rate_5xx_pct": 0.0,
+  "timeout_count": 0,
+  "reset_count": 0,
+  "resets": [],
+  "observed_window_sec": 1199.855,
+  "app_received_mb": 9780.90742111206,
+  "app_sent_mb": 58.96292781829834,
+  "avg_ms": 39.6789295879552,
+  "p90_ms": 71.0,
+  "p95_ms": 90.0,
+  "p99_ms": 151.0,
+  "sut_window": {
+    "count": 400,
+    "max_gap_sec": 3.1000000000001364,
+    "first_half_avg_rss_mb": 125.131,
+    "second_half_avg_rss_mb": 133.1765,
+    "delta_rss_mb": 8.045500000000004,
+    "linear_slope_mb_per_min": 0.8107052387838614,
+    "peak_rss_mb": 138.1,
+    "cpu_percent": {
+      "max": 107.3,
+      "avg": 91.97142857142856
+    }
+  },
+  "host_window": {
+    "count": 393,
+    "max_gap_sec": 3.3799999999999955,
+    "cpu_percent": {
+      "max": 100.0,
+      "avg": 64.61781170483461
+    },
+    "memory_used_mb": {
+      "max": 22597.04,
+      "avg": 18130.67972010178
+    },
+    "memory_percent": {
+      "max": 34.6,
+      "avg": 27.78142493638677
+    },
+    "disk_read_bps": {
+      "max": 102203722.0,
+      "avg": 1465880.7938931298
+    },
+    "disk_write_bps": {
+      "max": 153820120.0,
+      "avg": 7918735.7837150125
+    },
+    "net_sent_bps": {
+      "max": 1421393.0,
+      "avg": 290113.096692112
+    },
+    "net_recv_bps": {
+      "max": 8370151.0,
+      "avg": 113992.62595419848
+    },
+    "disk_read_mb": 1672.032,
+    "disk_write_mb": 9083.282,
+    "net_sent_mb": 331.744,
+    "net_recv_mb": 132.127
+  }
+}

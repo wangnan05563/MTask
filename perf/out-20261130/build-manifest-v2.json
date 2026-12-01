@@ -1,0 +1,30 @@
+{
+  "reason": "重建已消失的 ignored server/dist；当前 server/src 唯一改动为 PrdDemoService.ts 注释，无行为差异。",
+  "head": "8ae47504e4b7815f8c93309e9e4893be554d58cf",
+  "files": {
+    "server/dist/index.js": {
+      "size": 28091,
+      "sha256": "65b5fcea2456729a185fbec90f612128b87cd3c98af533162f94d0a83c02cdcd"
+    },
+    "server/src/index.ts": {
+      "size": 25404,
+      "sha256": "c064a2ecb1fc99ca8b2701c117684ef2960aea34e0d5b77ce2bc107de67d9030"
+    },
+    "server/src/services/PrdDemoService.ts": {
+      "size": 13799,
+      "sha256": "28077c651d5d5cff8a61e26a85334a5a20069bd554a5ef3133bdc8bc8af25efa"
+    },
+    "server/src/services/WorkspaceService.ts": {
+      "size": 81550,
+      "sha256": "1853ecb3a1cc096029db95f344ca347caf075a2f040ed58fb4b0ca5f1370dec3"
+    },
+    "server/src/services/ReportService.ts": {
+      "size": 44497,
+      "sha256": "0c78dbc8ca18ec4d04315c548de3420770736bd291bd9762452c3472c55b1d42"
+    },
+    "server/src/db/connection.ts": {
+      "size": 6928,
+      "sha256": "d6ae14029597d1e1e70a18e9d7a3831bfe92a3ce136d6479c0c7780480800c35"
+    }
+  }
+}

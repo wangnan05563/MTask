@@ -1,0 +1,4 @@
+[selftest] smoke_extended_reads: threads=1 ramp=1 duration=30 samplers=179
+  - GET http://127.0.0.1:39899/api/plans/test-cases/testcase-perf-001 | body='' | assertions=[]
+  - GET http://127.0.0.1:39899/api/templates/template-perf-001 | body='' | assertions=[]
+  - GET http://127.0.0.1:39899/api/templates/instances/template-instance-perf-001 | body='' | assertions=[]

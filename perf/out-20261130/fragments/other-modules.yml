@@ -1,0 +1,725 @@
+# 其它路由模块 API 覆盖片段（来源：api-coverage.csv 中 covered=False）
+# 合并方式：samplers 加入 scenarios.list[].samplers；probes 合并到 probes.list。
+# 仅使用 perf/seed/seed-v3.js 已播种的 ID；不依赖探针响应中的 UUID 抽取。
+
+fixtures:
+  project_id: "proj-main"
+  task_id: "task-0001"
+  tool_id: "tool-perf"
+  console_job_id: "console-001"
+  table2: "task_categories"
+  history_transfer_project: "proj-del-010"
+  history_archive_project: "proj-del-011"
+  dbadmin_row_pk: "cat-del-060"
+  material_card_key: "perf-material-card"
+  iteration_id: "iter-perf-001"
+  iteration_task_id: "plan-0001"
+
+samplers:
+  # modelRouting.ts：本地画像、预算、路由计算与归因聚合
+  - name: "ai_routing_attribution"
+    path: "/api/ai/routing/attribution"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "ai_routing_attribution_csv"
+    path: "/api/ai/routing/attribution.csv"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "ai_routing_budget_get"
+    path: "/api/ai/routing/budgets/{{project_id}}"
+    method: "GET"
+  - name: "ai_routing_budget_put"
+    path: "/api/ai/routing/budgets/{{project_id}}"
+    method: "PUT"
+    body: '{}'
+  - name: "ai_routing_decisions"
+    path: "/api/ai/routing/decisions"
+    method: "GET"
+    params: { projectId: "{{project_id}}", limit: "20" }
+  - name: "ai_routing_profiles"
+    path: "/api/ai/routing/profiles"
+    method: "GET"
+  - name: "ai_routing_profile_put"
+    path: "/api/ai/routing/profiles/{{tool_id}}"
+    method: "PUT"
+    body: '{}'
+  - name: "ai_routing_route_simulate"
+    path: "/api/ai/routing/route"
+    method: "POST"
+    body: '{"projectId":"{{project_id}}","simulate":true}'
+
+  # taskSuggest.ts：本地开关与统计
+  - name: "ai_suggestions_enabled"
+    path: "/api/ai/suggestions/enabled"
+    method: "PUT"
+    body: '{"enabled":true}'
+  - name: "ai_suggestions_stats"
+    path: "/api/ai/suggestions/stats"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+  # dispatch.ts：本地状态、候选、尝试与 dry-run
+  - name: "dispatch_attempts"
+    path: "/api/dispatch/attempts"
+    method: "GET"
+    params: { taskId: "{{task_id}}", limit: "10" }
+  - name: "dispatch_auto_dry_run"
+    path: "/api/dispatch/auto/run"
+    method: "POST"
+    body: '{"dryRun":true,"projectId":"{{project_id}}"}'
+  - name: "dispatch_candidates"
+    path: "/api/dispatch/candidates"
+    method: "GET"
+    params: { projectId: "{{project_id}}", limit: "20" }
+  - name: "dispatch_config_get"
+    path: "/api/dispatch/config"
+    method: "GET"
+  - name: "dispatch_status"
+    path: "/api/dispatch/status"
+    method: "GET"
+
+  # gitLinks.ts：本地链接与已完成任务提交读取
+  - name: "git_done_task_commits"
+    path: "/api/git/done-task-commits"
+    method: "GET"
+    params: { projectIds: "{{project_id}}" }
+  - name: "task_git_links"
+    path: "/api/tasks/{{task_id}}/git/links"
+    method: "GET"
+
+  # history.ts：本地历史聚合
+  - name: "history_list"
+    path: "/api/history/list"
+    method: "GET"
+  - name: "history_summary"
+    path: "/api/history/summary"
+    method: "GET"
+
+  # iterations.ts：项目级读取、燃尽、无唯一约束创建，以及已播种迭代的幂等读写
+  - name: "project_burndown"
+    path: "/api/projects/{{project_id}}/burndown"
+    method: "GET"
+  - name: "project_iterations"
+    path: "/api/projects/{{project_id}}/iterations"
+    method: "GET"
+  - name: "iteration_get"
+    path: "/api/iterations/{{iteration_id}}"
+    method: "GET"
+  - name: "iteration_update"
+    path: "/api/iterations/{{iteration_id}}"
+    method: "PUT"
+    body: '{"goal":"perf goal","status":"active"}'
+  - name: "iteration_burndown"
+    path: "/api/iterations/{{iteration_id}}/burndown"
+    method: "GET"
+  - name: "iteration_summary"
+    path: "/api/iterations/{{iteration_id}}/summary"
+    method: "GET"
+  - name: "iteration_events"
+    path: "/api/iterations/{{iteration_id}}/events"
+    method: "GET"
+  - name: "iteration_weekly_card_get"
+    path: "/api/iterations/{{iteration_id}}/weekly-card"
+    method: "GET"
+
+  # jenkins.ts：本地列表、审计、目录扫描与 served 模板静态计算
+  - name: "jenkins_audit"
+    path: "/api/jenkins/audit"
+    method: "GET"
+    params: { limit: "20" }
+  - name: "jenkins_builds"
+    path: "/api/jenkins/builds"
+    method: "GET"
+    params: { limit: "20" }
+  - name: "jenkins_jobs"
+    path: "/api/jenkins/jobs"
+    method: "GET"
+  - name: "jenkins_preview"
+    path: "/api/jenkins/preview"
+    method: "POST"
+    body: '{"productName":"perf","repoUrl":"https://example.invalid/perf.git","branch":"main","installDir":"D:/perf/sandbox/install","nodeLabel":"perf","environment":"dev","stageEnabled":{"code":true,"maven":false,"sonar":false,"backup":false,"upload":false,"config":false,"redis":false,"zk":false,"serve":false}}'
+  - name: "jenkins_suggest_dirs"
+    path: "/api/jenkins/suggest-dirs"
+    method: "GET"
+    params: { product: "perf" }
+  - name: "jenkins_validate"
+    path: "/api/jenkins/validate"
+    method: "POST"
+    body: >-
+      {"script":"pipeline {\n  agent { label 'perf' }\n  environment {\n    JAVA_TOOL_OPTIONS = '-Dfile.encoding=UTF-8'\n    JENKINS_NODE_COOKIE = 'dontKillMe'\n    INSTALL_DIR = 'D:/perf/sandbox/install'\n    GIT_BRANCH = 'main'\n  }\n  parameters {\n    choice(name: 'DEPLOY_ENVIRONMENT', choices: ['dev'])\n    string(name: 'GIT_BRANCH', defaultValue: 'main')\n    booleanParam(name: 'FORCE_OVERWRITE', defaultValue: false)\n  }\n  stages {\n    stage('代码拉取') { when { expression { params.SKIP_CODE_PULL } } steps { powershell '''Write-Host code''' } }\n    stage('Maven 打包') { when { expression { params.SKIP_MAVEN_BUILD } } steps { powershell '''Write-Host maven''' } }\n    stage('Sonar 扫描') { when { expression { params.SKIP_SONAR } } steps { powershell '''Write-Host sonar''' } }\n    stage('备份') { when { expression { params.SKIP_BACKUP } } steps { powershell '''Write-Host backup''' } }\n    stage('上传') { when { expression { params.SKIP_UPLOAD } } steps { powershell '''Write-Host upload''' } }\n    stage('配置替换') { when { expression { params.SKIP_CONFIG_REPLACE } } steps { powershell '''Write-Host config''' } }\n    stage('Redis 启动') { when { expression { params.SKIP_REDIS } } steps { powershell '''Write-Host redis''' } }\n    stage('Zookeeper 启动') { when { expression { params.SKIP_ZOOKEEPER } } steps { powershell '''Write-Host zk''' } }\n    stage('bemp-served 启动') { when { expression { params.SKIP_BEMP_SERVED } } steps { powershell '''Write-Host serve''' } }\n  }\n}"}
+
+  # memories.ts：seed 项目未绑定 product_key，合法空作用域读；列表显式 ephemeral 保持只读
+  - name: "memories_list_readonly"
+    path: "/api/memories/"
+    method: "GET"
+    params: { projectId: "{{project_id}}", ephemeral: "1", limit: "20" }
+  - name: "memories_coverage"
+    path: "/api/memories/coverage"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "memories_coverage_recall"
+    path: "/api/memories/coverage/recall"
+    method: "GET"
+    params: { projectId: "{{project_id}}", sampleLimit: "20", perTaskLimit: "10" }
+  - name: "memories_coverage_suggestions"
+    path: "/api/memories/coverage/suggestions"
+    method: "GET"
+    params: { projectId: "{{project_id}}", limit: "20" }
+  - name: "memories_graph"
+    path: "/api/memories/graph"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "memories_pending"
+    path: "/api/memories/pending"
+    method: "GET"
+    params: { projectId: "{{project_id}}", limit: "20" }
+  - name: "memories_product_tags"
+    path: "/api/memories/product-tags"
+    method: "GET"
+  - name: "memories_product_tag_orphans"
+    path: "/api/memories/product-tags/orphans"
+    method: "GET"
+  - name: "memories_projects"
+    path: "/api/memories/projects"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "memories_query"
+    path: "/api/memories/query"
+    method: "GET"
+    params: { projectId: "{{project_id}}", query: "perf", limit: "20" }
+  - name: "memories_review_log"
+    path: "/api/memories/review-log"
+    method: "GET"
+    params: { limit: "20" }
+  - name: "memories_review_log_stats"
+    path: "/api/memories/review-log/stats"
+    method: "GET"
+  - name: "memories_review_sample"
+    path: "/api/memories/review-sample"
+    method: "GET"
+    params: { projectId: "{{project_id}}", batchSize: "20" }
+  - name: "memories_similar"
+    path: "/api/memories/similar"
+    method: "GET"
+    params: { projectId: "{{project_id}}", text: "perf", limit: "20" }
+
+  # merge.ts：本地合并日志
+  - name: "merge_logs"
+    path: "/api/merge/logs"
+    method: "GET"
+    params: { limit: "20" }
+
+  # metrics.ts：本地聚合；ai-jobs 按固定 jobId 幂等 upsert
+  - name: "metrics_ai_job_upsert"
+    path: "/api/metrics/ai-jobs"
+    method: "POST"
+    body: '{"jobId":"{{console_job_id}}","cardKey":"ai.organize","status":"done","mode":"offline","sectionsTotal":1,"sectionsOk":1}'
+  - name: "metrics_ai_jobs_success_rate"
+    path: "/api/metrics/ai-jobs/success-rate"
+    method: "GET"
+    params: { days: "7" }
+  - name: "metrics_day_snapshots"
+    path: "/api/metrics/day-snapshots"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "metrics_day_snapshots_coverage"
+    path: "/api/metrics/day-snapshots/coverage"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "metrics_overdue_rate"
+    path: "/api/metrics/overdue-rate"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+  # materialTiming.ts：本地统计
+  - name: "material_timing_stats"
+    path: "/api/report/material-timing/stats"
+    method: "GET"
+    params: { days: "30" }
+
+  # savedViews.ts：本地列表
+  - name: "saved_views_list"
+    path: "/api/saved-views/"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+  # jenkinsSettings.ts：本地连接视图与审计
+  - name: "jenkins_settings_get"
+    path: "/api/settings/jenkins"
+    method: "GET"
+  - name: "jenkins_settings_audit"
+    path: "/api/settings/jenkins/audit"
+    method: "GET"
+    params: { limit: "20" }
+
+  # sonarSettings.ts / sonarScan.ts：仅本地审计与运行中任务读取
+  - name: "sonar_settings_audit"
+    path: "/api/settings/sonar/audit"
+    method: "GET"
+    params: { limit: "20" }
+  - name: "sonar_scan_running"
+    path: "/api/sonar/scan/running"
+    method: "GET"
+
+  # supervisor.ts：本地状态、运行记录与配置读取
+  - name: "supervisor_config_get"
+    path: "/api/supervisor/config"
+    method: "GET"
+  - name: "supervisor_runs"
+    path: "/api/supervisor/runs"
+    method: "GET"
+    params: { limit: "20" }
+  - name: "supervisor_status"
+    path: "/api/supervisor/status"
+    method: "GET"
+
+  # templates.ts / webhooks.ts：本地列表
+  - name: "templates_list"
+    path: "/api/templates/"
+    method: "GET"
+    params: { type: "task" }
+  - name: "template_instances"
+    path: "/api/templates/instances"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+  - name: "webhooks_list"
+    path: "/api/webhooks/"
+    method: "GET"
+    params: { projectId: "{{project_id}}" }
+
+probes:
+  timeout_sec: 120
+  list:
+    - name: "project_iteration_create"
+      path: "/api/projects/{{project_id}}/iterations"
+      method: "POST"
+      body: '{"name":"perf-iteration","startDate":"2026-11-02","endDate":"2026-11-30"}'
+    # 同一迭代上的状态切换与绑定只能串行单发，不能进入并发负载
+    - name: "iteration_archive"
+      path: "/api/iterations/{{iteration_id}}/archive"
+      method: "POST"
+      body: '{}'
+    - name: "iteration_unarchive"
+      path: "/api/iterations/{{iteration_id}}/unarchive"
+      method: "POST"
+      body: '{}'
+    - name: "iteration_attach"
+      path: "/api/iterations/{{iteration_id}}/attach"
+      method: "POST"
+      body: '{"planTaskIds":["{{iteration_task_id}}"],"mode":"replace"}'
+    - name: "iteration_detach"
+      path: "/api/iterations/{{iteration_id}}/detach"
+      method: "POST"
+      body: '{"planTaskIds":["{{iteration_task_id}}"]}'
+    - name: "iteration_weekly_card_create"
+      path: "/api/iterations/{{iteration_id}}/weekly-card"
+      method: "POST"
+      body: '{}'
+    # 删除只解绑迭代，周报补建是全局维护操作，均只单发
+    - name: "iteration_delete"
+      path: "/api/iterations/{{iteration_id}}"
+      method: "DELETE"
+    - name: "iteration_backfill_weekly_cards"
+      path: "/api/iterations/backfill-weekly-cards"
+      method: "POST"
+
+    # 项目级沙箱状态链：使用独立删除夹具，避开共享 project_del=proj-del-001
+    - name: "history_transfer"
+      path: "/api/history/transfer"
+      method: "POST"
+      body: '{"projectId":"{{history_transfer_project}}"}'
+    - name: "history_restore"
+      path: "/api/history/restore"
+      method: "POST"
+      body: '{"projectId":"{{history_transfer_project}}"}'
+    - name: "history_to_archive"
+      path: "/api/history/to-archive"
+      method: "POST"
+      body: '{"projectId":"{{history_archive_project}}"}'
+    - name: "history_restore_archived"
+      path: "/api/history/restore-archived"
+      method: "POST"
+      body: '{"projectId":"{{history_archive_project}}"}'
+
+    # dbadmin：先删专用真实行，再按同一主键导入；普通 INSERT，故只单发
+    - name: "dbadmin_delete_row"
+      path: "/api/dbadmin/tables/{{table2}}/rows/{{dbadmin_row_pk}}"
+      method: "DELETE"
+      body: '{"confirm":"CONFIRM_DELETE"}'
+    - name: "dbadmin_import_row"
+      path: "/api/dbadmin/tables/{{table2}}/import"
+      method: "POST"
+      body: '{"rows":[{"id":"{{dbadmin_row_pk}}","name":"perf-import-category","sort_weight":999,"created_at":"2026-11-30T00:00:00.000Z","updated_at":"2026-11-30T00:00:00.000Z"}]}'
+
+    # 固定 cardKey 有序开/收口，无需从 start 响应抽取样本 UUID
+    - name: "material_timing_start"
+      path: "/api/report/material-timing/start"
+      method: "POST"
+      body: '{"cardKey":"{{material_card_key}}","projectId":"{{project_id}}"}'
+    - name: "material_timing_finish"
+      path: "/api/report/material-timing/finish"
+      method: "POST"
+      body: '{"cardKey":"{{material_card_key}}","ok":true}'
+
+    # 同项目/同类型名称唯一，创建响应 UUID 又无法被后续探针引用
+    - name: "saved_view_create"
+      path: "/api/saved-views/"
+      method: "POST"
+      body: '{"projectId":"{{project_id}}","name":"perf-saved-view","type":"list"}'
+    - name: "template_create"
+      path: "/api/templates/"
+      method: "POST"
+      body: '{"type":"task","name":"perf-template","schema":{"title":"perf-task"}}'
+
+    # 全库当天快照重聚合 + 事务写入，虽幂等但不作为重复负载
+    - name: "metrics_day_snapshot_capture"
+      path: "/api/metrics/day-snapshots/capture"
+      method: "POST"
+      body: '{}'
+
+excluded:
+  # taskSuggest.ts
+  - name: "task_classify_suggest"
+    path: "/api/tasks/classify-suggest"
+    method: "POST"
+    reason: "调用外部 AI 服务，不属于本地可重复负载。"
+  - name: "task_classify_suggest_feedback"
+    path: "/api/tasks/classify-suggest/feedback"
+    method: "POST"
+    reason: "seed-v3 未播种 ai_suggestions，缺少真实 suggestionId；探针不支持响应 ID 抽取。"
+
+  # dispatch.ts
+  - name: "dispatch_config_put"
+    path: "/api/dispatch/config"
+    method: "PUT"
+    reason: "修改全局派发策略并热重载调度器，属于危险全局操作。"
+  - name: "dispatch_task"
+    path: "/api/dispatch/task"
+    method: "POST"
+    reason: "真实派发会调用外部网关、CLI 或 MCP，且 seed 未提供可派发沙箱任务。"
+  - name: "dispatch_test"
+    path: "/api/dispatch/test"
+    method: "POST"
+    reason: "测试外部网关或本机 CLI 连接，会产生非本地网络/进程副作用。"
+
+  # gitExtract.ts
+  - name: "git_extract"
+    path: "/api/git-extract"
+    method: "POST"
+    reason: "SSE 流式接口，并调用 Git/打包流程；不适合同步 sampler。"
+  - name: "git_extract_download"
+    path: "/api/git-extract/download"
+    method: "GET"
+    reason: "二进制下载且依赖一次性 token；seed 未播种提取任务或 token。"
+  - name: "git_extract_plan"
+    path: "/api/git-extract/plan"
+    method: "POST"
+    reason: "调用 Git CLI 读取仓库；proj-main 的 perf/sandbox/ws 不是 Git 仓库。"
+  - name: "git_extract_stop"
+    path: "/api/git-extract/stop"
+    method: "POST"
+    reason: "seed-v3 未播种 git-extract job，缺少真实 jobId。"
+
+  # gitLinks.ts
+  - name: "git_ai_link_suggest"
+    path: "/api/git/ai-link-suggest"
+    method: "POST"
+    reason: "调用外部 AI 服务，不属于本地可重复负载。"
+  - name: "git_commit_files"
+    path: "/api/git/commit-files"
+    method: "POST"
+    reason: "调用 Git CLI 且需要真实 commit SHA；seed 未提供 SHA，工作区也不是 Git 仓库。"
+  - name: "git_commit_summaries"
+    path: "/api/git/commit-summaries"
+    method: "POST"
+    reason: "有效计算需要真实 commit SHA；seed 未播种 task_git_links/SHA，空输入不构成有效覆盖。"
+  - name: "git_log"
+    path: "/api/git/log"
+    method: "GET"
+    reason: "调用 Git CLI；seed 工作区不是 Git 仓库，无法覆盖真实日志路径。"
+  - name: "git_repos"
+    path: "/api/git/repos"
+    method: "GET"
+    reason: "调用 Git CLI 枚举仓库；seed 工作区不是 Git 仓库。"
+  - name: "task_git_files"
+    path: "/api/tasks/{{task_id}}/git/:sha/files"
+    method: "GET"
+    reason: "调用 Git CLI 且需要真实 SHA；seed 未提供 SHA。"
+  - name: "task_git_history"
+    path: "/api/tasks/{{task_id}}/git"
+    method: "GET"
+    reason: "调用 Git CLI 读取提交历史；seed 工作区不是 Git 仓库。"
+  - name: "task_git_link_create"
+    path: "/api/tasks/{{task_id}}/git/links"
+    method: "POST"
+    reason: "需要真实 commit SHA 才能建立有效链接；seed 未提供 SHA。"
+  - name: "task_git_link_delete"
+    path: "/api/tasks/{{task_id}}/git/links/:sha"
+    method: "DELETE"
+    reason: "需要已存在的真实 task_git_link 与 SHA；seed 两者均未播种。"
+
+  # jenkins.ts
+  - name: "jenkins_build_get"
+    path: "/api/jenkins/builds/:id"
+    method: "GET"
+    reason: "seed-v3 未播种 jenkins_builds，缺少真实 build UUID。"
+  - name: "jenkins_build_abort"
+    path: "/api/jenkins/builds/:id/abort"
+    method: "POST"
+    reason: "中止外部 Jenkins 构建；seed 未提供真实 build UUID。"
+  - name: "jenkins_build_artifacts"
+    path: "/api/jenkins/builds/:id/artifacts"
+    method: "GET"
+    reason: "seed-v3 未播种 jenkins_builds/artifacts，缺少真实 build UUID。"
+  - name: "jenkins_build_log"
+    path: "/api/jenkins/builds/:id/log"
+    method: "GET"
+    reason: "按需从外部 Jenkins 增量拉取日志并写本地缓存；seed 未提供真实 build UUID。"
+  - name: "jenkins_build_poll"
+    path: "/api/jenkins/builds/:id/poll"
+    method: "POST"
+    reason: "轮询外部 Jenkins 并同步状态/产物；seed 未提供真实 build UUID。"
+  - name: "jenkins_job_create"
+    path: "/api/jenkins/jobs"
+    method: "POST"
+    reason: "创建或更新外部 Jenkins Job，并写 config.xml；不属于本地负载。"
+  - name: "jenkins_job_delete"
+    path: "/api/jenkins/jobs/:id"
+    method: "DELETE"
+    reason: "删除外部 Jenkins Job；seed 未提供真实 job UUID。"
+  - name: "jenkins_job_get"
+    path: "/api/jenkins/jobs/:id"
+    method: "GET"
+    reason: "seed-v3 未播种 jenkins_jobs，缺少真实 job UUID。"
+  - name: "jenkins_job_patch"
+    path: "/api/jenkins/jobs/:id"
+    method: "PATCH"
+    reason: "更新外部 Jenkins Job 配置；seed 未提供真实 job UUID。"
+  - name: "jenkins_job_put"
+    path: "/api/jenkins/jobs/:id"
+    method: "PUT"
+    reason: "更新外部 Jenkins Job 配置；seed 未提供真实 job UUID。"
+  - name: "jenkins_job_build"
+    path: "/api/jenkins/jobs/:id/build"
+    method: "POST"
+    reason: "触发外部 Jenkins 构建；seed 未提供真实 job UUID。"
+  - name: "jenkins_job_builds_get"
+    path: "/api/jenkins/jobs/:id/builds"
+    method: "GET"
+    reason: "seed-v3 未播种 jenkins_jobs/builds，缺少真实 job UUID。"
+  - name: "jenkins_job_builds_create"
+    path: "/api/jenkins/jobs/:id/builds"
+    method: "POST"
+    reason: "触发外部 Jenkins 构建；seed 未提供真实 job UUID。"
+  - name: "jenkins_product_repos"
+    path: "/api/jenkins/products/:id/repos"
+    method: "GET"
+    reason: "调用 Git CLI 读取 origin/分支/提交；seed 工作区不是 Git 仓库。"
+
+  # memories.ts：seed 没有 product scope、memory 或 pending UUID
+  - name: "memory_create"
+    path: "/api/memories/"
+    method: "POST"
+    reason: "seed 项目未绑定 product_key，空作用域写入会被拒；缺少合法产品作用域。"
+  - name: "memory_delete"
+    path: "/api/memories/:id"
+    method: "DELETE"
+    reason: "seed-v3 未播种 memories，且项目无 product_key；缺少合法作用域与 memory UUID。"
+  - name: "memory_update"
+    path: "/api/memories/:id"
+    method: "PATCH"
+    reason: "seed-v3 未播种 memories，且项目无 product_key；缺少合法作用域与 memory UUID。"
+  - name: "memory_pending_confirm"
+    path: "/api/memories/pending/:id/confirm"
+    method: "POST"
+    reason: "seed-v3 未播种 memory_review_queue，且项目无 product_key；缺少 pending UUID。"
+  - name: "memory_pending_reject"
+    path: "/api/memories/pending/:id/reject"
+    method: "POST"
+    reason: "seed-v3 未播种 memory_review_queue，且项目无 product_key；缺少 pending UUID。"
+  - name: "memory_product_tag_delete"
+    path: "/api/memories/product-tags/:key"
+    method: "DELETE"
+    reason: "seed-v3 未播种 memories/product tags，没有可清理的真实孤儿标签。"
+  - name: "memory_product_tag_reattach"
+    path: "/api/memories/product-tags/:key/reattach"
+    method: "POST"
+    reason: "seed-v3 未播种 memories/product tags，没有可挂回的真实孤儿标签。"
+  - name: "memory_product_tag_rename"
+    path: "/api/memories/product-tags/rename"
+    method: "POST"
+    reason: "seed-v3 未播种 product tags，缺少真实 oldKey/newKey。"
+  - name: "memory_project_setting_update"
+    path: "/api/memories/projects/:id"
+    method: "PATCH"
+    reason: "seed 项目未绑定 product_key，服务层拒绝空作用域写入。"
+  - name: "memory_review_log_create"
+    path: "/api/memories/review-log"
+    method: "POST"
+    reason: "seed-v3 未播种 memories/review batches，缺少真实 memoryId 与 batchId。"
+
+  # merge.ts
+  - name: "merge_confirm"
+    path: "/api/merge/confirm"
+    method: "POST"
+    reason: "破坏性确认合并且需要真实 mergeId；seed 未播种 merge_logs。"
+  - name: "merge_preview"
+    path: "/api/merge/preview"
+    method: "POST"
+    reason: "调用外部 AI 并写 pending merge log，不属于本地可重复负载。"
+
+  # savedViews.ts
+  - name: "saved_view_delete"
+    path: "/api/saved-views/:id"
+    method: "DELETE"
+    reason: "seed-v3 未播种 saved_views；创建响应 UUID 无法被探针抽取后删除。"
+  - name: "saved_view_update"
+    path: "/api/saved-views/:id"
+    method: "PATCH"
+    reason: "seed-v3 未播种 saved_views；创建响应 UUID 无法被探针抽取后更新。"
+  - name: "saved_view_copy"
+    path: "/api/saved-views/:id/copy"
+    method: "POST"
+    reason: "seed-v3 未播种 saved_views；创建响应 UUID 无法被探针抽取后复制。"
+
+  # jenkinsSettings.ts
+  - name: "jenkins_settings_put"
+    path: "/api/settings/jenkins"
+    method: "PUT"
+    reason: "修改全局 Jenkins 连接配置并触发连接探测，属于危险全局操作。"
+  - name: "jenkins_settings_reveal"
+    path: "/api/settings/jenkins/reveal"
+    method: "POST"
+    reason: "读取敏感 Jenkins 凭据并写审计，不属于性能负载。"
+  - name: "jenkins_settings_test"
+    path: "/api/settings/jenkins/test"
+    method: "POST"
+    reason: "向外部 Jenkins 发起 HTTP 连接测试。"
+  - name: "jenkins_token_clear"
+    path: "/api/settings/jenkins/token/clear"
+    method: "POST"
+    reason: "清除全局 Jenkins 凭据，是破坏性凭据操作。"
+
+  # sonarSettings.ts
+  - name: "sonar_settings_get"
+    path: "/api/settings/sonar"
+    method: "GET"
+    reason: "读取配置时并行探测本机 Sonar Scanner 与 Java CLI，不是纯 DB 读。"
+  - name: "sonar_settings_put"
+    path: "/api/settings/sonar"
+    method: "PUT"
+    reason: "修改全局 Sonar 配置并触发 CLI 探测，属于危险全局操作。"
+  - name: "sonar_projects"
+    path: "/api/settings/sonar/projects"
+    method: "POST"
+    reason: "调用外部 Sonar HTTP API 查询项目。"
+  - name: "sonar_settings_reveal"
+    path: "/api/settings/sonar/reveal"
+    method: "POST"
+    reason: "读取敏感 Sonar token，不属于性能负载。"
+  - name: "sonar_settings_test"
+    path: "/api/settings/sonar/test"
+    method: "POST"
+    reason: "调用外部 Sonar HTTP API 进行连接测试。"
+
+  # sonarScan.ts
+  - name: "sonar_scan"
+    path: "/api/sonar/scan"
+    method: "POST"
+    reason: "SSE 流式接口并调用外部 Sonar Scanner CLI。"
+  - name: "sonar_scan_env"
+    path: "/api/sonar/scan/env"
+    method: "GET"
+    reason: "探测本机 Sonar Scanner 与 Java CLI 进程，不是纯 DB 读。"
+  - name: "sonar_scan_job"
+    path: "/api/sonar/scan/job"
+    method: "GET"
+    reason: "seed-v3 未播种 Sonar scan job，缺少真实 jobId。"
+  - name: "sonar_scan_stop"
+    path: "/api/sonar/scan/stop"
+    method: "POST"
+    reason: "停止扫描进程需要真实活跃 jobId；seed 未播种 Sonar scan job。"
+
+  # supervisor.ts
+  - name: "supervisor_config_update"
+    path: "/api/supervisor/config"
+    method: "POST"
+    reason: "可修改全局熔断/中继配置、热重载定时器并触发审计清理，属于危险全局操作。"
+
+  # templates.ts
+  - name: "template_delete"
+    path: "/api/templates/:id"
+    method: "DELETE"
+    reason: "seed-v3 未播种自定义 templates；创建响应 UUID 无法被探针抽取后删除。"
+  - name: "template_get"
+    path: "/api/templates/:id"
+    method: "GET"
+    reason: "seed-v3 未播种 templates，缺少真实 template UUID。"
+  - name: "template_update"
+    path: "/api/templates/:id"
+    method: "PATCH"
+    reason: "seed-v3 未播种自定义 templates；创建响应 UUID 无法被探针抽取后更新。"
+  - name: "template_instantiate"
+    path: "/api/templates/:id/instantiate"
+    method: "POST"
+    reason: "seed-v3 未播种 templates；创建响应 UUID 无法被探针抽取后实例化。"
+  - name: "template_instance_get"
+    path: "/api/templates/instances/:instanceId"
+    method: "GET"
+    reason: "seed-v3 未播种 template_instances，缺少真实 instance UUID。"
+  - name: "template_instance_undo"
+    path: "/api/templates/instances/:instanceId/undo"
+    method: "POST"
+    reason: "seed-v3 未播种 template_instances；实例化响应 UUID 无法被探针抽取后撤销。"
+
+  # tunnel.ts
+  - name: "tunnel_cloudflare_create"
+    path: "/api/tunnel/cloudflare/create"
+    method: "POST"
+    reason: "调用外部 Cloudflare API 创建隧道，并改变公网暴露状态。"
+  - name: "tunnel_cloudflare_login"
+    path: "/api/tunnel/cloudflare/login"
+    method: "POST"
+    reason: "调用外部 Cloudflare CLI/API 进行登录与凭据授权。"
+  - name: "tunnel_cloudflare_route_dns"
+    path: "/api/tunnel/cloudflare/route-dns"
+    method: "POST"
+    reason: "调用外部 Cloudflare API 修改 DNS 路由。"
+  - name: "tunnel_config_update"
+    path: "/api/tunnel/config"
+    method: "POST"
+    reason: "修改全局隧道配置，属于危险全局操作。"
+  - name: "tunnel_reset_token"
+    path: "/api/tunnel/reset-token"
+    method: "POST"
+    reason: "重置全局隧道访问凭据，是破坏性凭据操作。"
+  - name: "tunnel_start"
+    path: "/api/tunnel/start"
+    method: "POST"
+    reason: "启动隧道进程并暴露公网入口，具有持续进程与网络副作用。"
+  - name: "tunnel_stop"
+    path: "/api/tunnel/stop"
+    method: "POST"
+    reason: "停止全局隧道进程，影响共享运行状态。"
+
+  # webhooks.ts
+  - name: "webhook_create"
+    path: "/api/webhooks/"
+    method: "POST"
+    reason: "创建 outbound webhook 会引入外部投递行为，不属于本地可重复负载。"
+  - name: "webhook_delete"
+    path: "/api/webhooks/:id"
+    method: "DELETE"
+    reason: "seed-v3 未播种 webhooks；创建响应 UUID 无法被探针抽取后删除。"
+  - name: "webhook_update"
+    path: "/api/webhooks/:id"
+    method: "PATCH"
+    reason: "seed-v3 未播种 webhooks；创建响应 UUID 无法被探针抽取后更新。"
+  - name: "webhook_deliveries"
+    path: "/api/webhooks/:id/deliveries"
+    method: "GET"
+    reason: "seed-v3 未播种 webhooks/deliveries，缺少真实 webhook UUID。"
+  - name: "webhook_test"
+    path: "/api/webhooks/:id/test"
+    method: "POST"
+    reason: "向外部 URL 发送测试 webhook 请求；seed 未提供真实 webhook UUID。"
