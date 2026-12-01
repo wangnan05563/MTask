@@ -164,3 +164,4 @@
 - 原有 `verify-t06502-regression-trigger.mts` 复跑 20/20；`npm run typecheck` 退出 0。
 - 修复后 guard 单发复测 3/3：GET `404` 789.7ms、MCP `400` 42.5ms、POST `404` 11.1ms，证据为 `probe_results-negative-fix-v1.md` / `probe_results-negative-fix-v1.json`。
 - 版本化证据及 SHA-256 清单位于 `evidence-manifest-2026-11-30.json` / `evidence-manifest-2026-11-30.md`；58 个原始 JTL 合计约 198.5MB，保留本地未入库。
+- P1 优化已立项跟踪（MTask十一期）：`T06861` 工作区搜索延迟热点、`T06862` 扩展写 C20→C40 容量拐点；P2 项与 60 分钟独立负载机 soak 待另立单。
