@@ -14,7 +14,8 @@ import './jenkinsPipeline.css';
  * 门禁：settings !configured || !healthy 时只显示引导卡，不展示向导。
  */
 
-const STAGES = [
+/** T06857（P1）：两种模板的阶段定义；前端只需渲染开关，脚本仍由服务端模板单源生成。 */
+const SERVED_STAGES = [
   { key: 'code', title: '代码拉取', skip: 'SKIP_CODE_PULL' },
   { key: 'maven', title: 'Maven 打包', skip: 'SKIP_MAVEN_BUILD' },
   { key: 'sonar', title: 'Sonar 扫描', skip: 'SKIP_SONAR' },
@@ -25,8 +26,21 @@ const STAGES = [
   { key: 'zk', title: 'Zookeeper 启动', skip: 'SKIP_ZOOKEEPER' },
   { key: 'serve', title: 'bemp-served 启动', skip: 'SKIP_BEMP_SERVED' },
 ] as const;
-type StageKey = (typeof STAGES)[number]['key'];
-type StageFlags = Record<StageKey, boolean>;
+const FRONTEND_STAGES = [
+  { key: 'code', title: '代码拉取', skip: 'SKIP_CODE_PULL' },
+  { key: 'npm', title: 'npm 打包', skip: 'SKIP_NPM_BUILD' },
+  { key: 'sonar', title: 'Sonar 扫描', skip: 'SKIP_SONAR' },
+  { key: 'backup', title: '备份', skip: 'SKIP_BACKUP' },
+  { key: 'upload', title: '上传', skip: 'SKIP_UPLOAD' },
+  { key: 'nginx', title: 'Nginx 启动', skip: 'SKIP_NGINX' },
+] as const;
+
+const TEMPLATE_SPECS = {
+  served: { label: 'served 后端（Maven · 9 阶段）', short: 'served 模板', stages: SERVED_STAGES, artifactHint: '留空用安装目录/target/bemp-served.jar' },
+  frontend: { label: 'frontend 前端（npm · 6 阶段）', short: 'frontend 模板', stages: FRONTEND_STAGES, artifactHint: '留空用安装目录/dist' },
+} as const;
+type TemplateKind = keyof typeof TEMPLATE_SPECS;
+type StageFlags = Record<string, boolean>;
 const ENVS = ['dev', 'test', 'staging', 'prod'] as const;
 type Env = (typeof ENVS)[number];
 
@@ -65,13 +79,17 @@ type WizardState = {
   scriptPath: string;
   nodeLabel: string;
   environment: Env;
+  template: TemplateKind;
   stageEnabled: StageFlags;
   jobName: string;
   script: string;
   confirmed: boolean;
 };
 
-const ALL_ON: StageFlags = Object.fromEntries(STAGES.map((s) => [s.key, true])) as StageFlags;
+const ALL_ON: Record<TemplateKind, StageFlags> = {
+  served: Object.fromEntries(TEMPLATE_SPECS.served.stages.map((s) => [s.key, true])) as StageFlags,
+  frontend: Object.fromEntries(TEMPLATE_SPECS.frontend.stages.map((s) => [s.key, true])) as StageFlags,
+};
 const SESSION_KEY = 'jenkins.wizard';
 
 function readDraft(): Partial<WizardState> {
@@ -127,7 +145,14 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
   const [scriptPath, setScriptPath] = useState(canRestoreDraft ? draft.scriptPath ?? '' : '');
   const [nodeLabel, setNodeLabel] = useState(canRestoreDraft ? draft.nodeLabel ?? '' : '');
   const [environment, setEnvironment] = useState<Env>(canRestoreDraft ? draft.environment ?? 'dev' : 'dev');
-  const [stageEnabled, setStageEnabled] = useState<StageFlags>(canRestoreDraft ? draft.stageEnabled ?? ALL_ON : ALL_ON);
+  const draftTemplate: TemplateKind = draft.template === 'frontend' ? 'frontend' : 'served';
+  // 旧草稿没有 template 字段时按 served 恢复；stageEnabled 只有键集合匹配当前模板才复用
+  const [template, setTemplate] = useState<TemplateKind>(canRestoreDraft ? draftTemplate : 'served');
+  const [stageEnabled, setStageEnabled] = useState<StageFlags>(
+    canRestoreDraft && draft.stageEnabled && Object.keys(ALL_ON[draftTemplate]).every((k) => typeof draft.stageEnabled?.[k] === 'boolean')
+      ? draft.stageEnabled
+      : ALL_ON[canRestoreDraft ? draftTemplate : 'served'],
+  );
   const [jobName, setJobName] = useState(canRestoreDraft ? draft.jobName ?? '' : '');
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [script, setScript] = useState(canRestoreDraft ? draft.script ?? '' : '');
@@ -153,7 +178,8 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     setScriptPath('');
     setNodeLabel(settings?.nodeLabel ?? '');
     setEnvironment('dev');
-    setStageEnabled(ALL_ON);
+    setTemplate('served');
+    setStageEnabled(ALL_ON.served);
     setJobName('');
     setPreview(null);
     setScript('');
@@ -228,8 +254,8 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
   useEffect(() => {
     // 创建成功后停在结果页；不要再把 step5 写回草稿，否则下次打开无可恢复的 preview。
     if (!projectId || step === 5) return;
-    saveDraft({ step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, stageEnabled, jobName, script, confirmed });
-  }, [step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, stageEnabled, jobName, script, confirmed]);
+    saveDraft({ step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, template, stageEnabled, jobName, script, confirmed });
+  }, [step, projectId, repoIndex, branch, installDir, scriptPath, nodeLabel, environment, template, stageEnabled, jobName, script, confirmed]);
 
   async function loadRepos(id: string): Promise<void> {
     const epoch = projectEpoch.current;
@@ -279,6 +305,20 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     } finally { setBusy(''); }
   }
 
+  /**
+   * T06857：切模板必须同时重置阶段开关与预览结果——两种模板的阶段键不同，
+   * 沿用旧开关会让「至少启用一个阶段」与提交校验读到不存在的键。
+   */
+  function switchTemplate(next: TemplateKind): void {
+    setTemplate(next);
+    setStageEnabled(ALL_ON[next]);
+    setPreview(null);
+    setValidation(null);
+    setScript('');
+    setConfirmed(false);
+    setError('');
+  }
+
   async function generatePreview(): Promise<boolean> {
     const epoch = projectEpoch.current;
     setBusy('preview');
@@ -290,7 +330,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
       const r = await api.post<PreviewResponse>('/jenkins/preview', {
         productName: project?.name ?? '',
         repoUrl: selectedRepo?.repoUrl ?? '',
-        branch, installDir, scriptPath, nodeLabel, environment, stageEnabled,
+        branch, installDir, scriptPath, nodeLabel, environment, template, stageEnabled,
       });
       if (epoch !== projectEpoch.current) return false;
       setPreview(r);
@@ -314,7 +354,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     setBusy('validate');
     setError('');
     try {
-      const r = await api.post<Validation>('/jenkins/validate', { script });
+      const r = await api.post<Validation>('/jenkins/validate', { script, template });
       if (epoch !== projectEpoch.current) return;
       setValidation(r);
       if (!r.ok) setConfirmed(false);
@@ -338,7 +378,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
         productId: projectId, productName: project?.name ?? '',
         environment, jobName: resolvedJobFullName,
         repoUrl: selectedRepo?.repoUrl ?? '', branch, installDir, scriptPath, nodeLabel,
-        stageEnabled, script, previewHash: script === preview.script ? preview.configHash : undefined, confirmedPreview: true,
+        template, stageEnabled, script, previewHash: script === preview.script ? preview.configHash : undefined, confirmedPreview: true,
       });
       if (epoch !== projectEpoch.current) return;
       setCreateResult(r);
@@ -412,7 +452,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     <div style={{ ...CARD, margin: '10px 0' }} data-t06685="jenkins-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 'var(--fs-m)', fontWeight: 700 }}>Jenkins 流程编排</div>
-        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>固定 served 模板 · 9 阶段 · Windows Agent</span>
+        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{TEMPLATE_SPECS[template].short} · {TEMPLATE_SPECS[template].stages.length} 阶段 · Windows Agent</span>
         <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{settings?.url}</span>
         <button type="button" style={BTN} onClick={onClose}>关闭</button>
       </div>
@@ -471,6 +511,17 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
 
       {step === 2 && (
         <section data-t06686="step2">
+          <div style={{ marginBottom: 10 }}>
+            <label style={LABEL}>构建模板</label>
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 'var(--fs-s)' }}>
+              {(Object.keys(TEMPLATE_SPECS) as TemplateKind[]).map((k) => (
+                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 6 }} data-t06857={`template-${k}`}>
+                  <input type="radio" name="jenkins-template" checked={template === k} onChange={() => switchTemplate(k)} />
+                  {TEMPLATE_SPECS[k].label}
+                </label>
+              ))}
+            </div>
+          </div>
           <div className="jenkins-panel-grid">
             <div><label style={LABEL} htmlFor="jenkins-branch">分支</label><input id="jenkins-branch" style={FIELD} value={branch} onChange={(e) => setBranch(e.target.value)} /></div>
             <div><label style={LABEL} htmlFor="jenkins-env">部署环境</label>
@@ -479,15 +530,15 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
               </select>
             </div>
             <div><label style={LABEL} htmlFor="jenkins-install">安装目录（Windows 绝对路径）</label><input id="jenkins-install" style={FIELD} value={installDir} onChange={(e) => setInstallDir(e.target.value)} placeholder="C:/deploy/product" /></div>
-            <div><label style={LABEL} htmlFor="jenkins-script">产物路径（可选）</label><input id="jenkins-script" style={FIELD} value={scriptPath} onChange={(e) => setScriptPath(e.target.value)} placeholder="留空用安装目录/target/..." /></div>
+            <div><label style={LABEL} htmlFor="jenkins-script">产物路径（可选）</label><input id="jenkins-script" style={FIELD} value={scriptPath} onChange={(e) => setScriptPath(e.target.value)} placeholder={TEMPLATE_SPECS[template].artifactHint} /></div>
             <div><label style={LABEL} htmlFor="jenkins-node">节点标签</label><input id="jenkins-node" style={FIELD} value={nodeLabel} onChange={(e) => setNodeLabel(e.target.value)} /></div>
             <div><label style={LABEL} htmlFor="jenkins-jobname">Job 名（可留空自动生成）</label><input id="jenkins-jobname" style={FIELD} value={jobName} onChange={(e) => setJobName(e.target.value)} placeholder={defaultJobName} /></div>
           </div>
           <div style={{ marginTop: 12, fontSize: 'var(--fs-xs)', fontWeight: 600 }}>阶段开关（关闭只跳过执行，保留 stage 定义）</div>
           <div className="jenkins-stage-grid">
-            {STAGES.map((s) => (
+            {TEMPLATE_SPECS[template].stages.map((s) => (
               <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-xs)' }}>
-                <input type="checkbox" checked={stageEnabled[s.key]} onChange={(e) => setStageEnabled((prev) => ({ ...prev, [s.key]: e.target.checked }))} />
+                <input type="checkbox" checked={stageEnabled[s.key] === true} onChange={(e) => setStageEnabled((prev) => ({ ...prev, [s.key]: e.target.checked }))} />
                 {s.title}
               </label>
             ))}
@@ -510,7 +561,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
                 <span>{preview.templateVersion}</span><span>{preview.lineCount} 行</span><span>{preview.byteLength} 字节</span>
-                <span>9 stage / 9 SKIP</span>
+                <span>{preview.stageCount} stage / {preview.skipParamCount} SKIP</span>
                 <span style={{ color: validation?.ok ? '#15803d' : 'var(--danger)' }}>{validation?.ok ? '校验通过' : '校验未通过'}</span>
                 <button type="button" style={{ ...BTN, height: 26, marginLeft: 'auto' }} onClick={() => void generatePreview()} disabled={busy !== ''}>重新生成</button>
               </div>
@@ -524,7 +575,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
               </div>
               <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 'var(--fs-s)' }}>
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-                我已确认脚本内容（9 个阶段、9 个 SKIP 参数、Windows PowerShell 约束）
+                我已确认脚本内容（{TEMPLATE_SPECS[template].stages.length} 个阶段、{TEMPLATE_SPECS[template].stages.length} 个 SKIP 参数、Windows PowerShell 约束）
               </label>
             </>
           )}

@@ -4,21 +4,63 @@ import { JenkinsClient, JenkinsApiError } from './client.js';
 import { assertJenkinsReady, recordJenkinsAudit } from '../jenkinsSettings.js';
 import {
   SERVED_STAGES, SUPPORTED_ENVIRONMENTS, TEMPLATE_NAME, renderServedTemplate, validateJenkinsfile, jenkinsfileHash,
-  type JenkinsEnvironment, type ServedTemplateInput,
+  type JenkinsEnvironment,
 } from './templates/served.js';
+import {
+  FRONTEND_STAGES, FRONTEND_TEMPLATE_NAME, renderFrontendTemplate, validateFrontendJenkinsfile,
+} from './templates/frontend.js';
 
 /**
  * T06682（十一期 FR-7 / AC-16 / AC-17）：Job 创建与更新。
  * - 创建：先 GET 探测目标，不存在才 createItem；已存在且同产品同本地记录 → 更新。
  * - 更新：POST /job/<name>/config.xml，保留 Jenkins 侧构建历史。
  * - 冲突：Jenkins 已有同名 Job 但本地无记录，或本地记录属于其他产品 → 禁止覆盖。
+ * - T06857（P1）：模板从固定 served 扩展为 served / frontend 两种，渲染与校验按模板分派。
  */
 
-export interface CreateJobInput extends Omit<ServedTemplateInput, 'environment' | 'stageEnabled'> {
+export type JenkinsTemplateKind = 'served' | 'frontend';
+
+export interface JenkinsTemplateSpec {
+  readonly kind: JenkinsTemplateKind;
+  readonly name: string;
+  readonly stages: ReadonlyArray<{ readonly key: string; readonly title: string; readonly skipParam: string }>;
+  render(input: {
+    productName: string; repoUrl: string; branch: string; installDir: string; scriptPath?: string;
+    nodeLabel: string; environment: JenkinsEnvironment; stageEnabled: Record<string, boolean>;
+  }): { version: string; content: string; lineCount: number; byteLength: number; stageCount: number; skipParamCount: number; configHash: string; validation: ReturnType<typeof validateJenkinsfile> };
+  validate(content: string): ReturnType<typeof validateJenkinsfile>;
+}
+
+/** 模板注册表：Job 的 template 列存 kind，读 DTO 时据此选当前版本，避免升级提示跨模板误报。 */
+export const JENKINS_TEMPLATES: Record<JenkinsTemplateKind, JenkinsTemplateSpec> = {
+  served: {
+    kind: 'served', name: TEMPLATE_NAME, stages: SERVED_STAGES,
+    render: (input) => renderServedTemplate(input as never),
+    validate: validateJenkinsfile,
+  },
+  frontend: {
+    kind: 'frontend', name: FRONTEND_TEMPLATE_NAME, stages: FRONTEND_STAGES,
+    render: (input) => renderFrontendTemplate(input as never),
+    validate: validateFrontendJenkinsfile,
+  },
+};
+
+export function templateSpec(kind: string | undefined): JenkinsTemplateSpec {
+  return kind === 'frontend' ? JENKINS_TEMPLATES.frontend : JENKINS_TEMPLATES.served;
+}
+
+export interface CreateJobInput {
   productId: string;
   productName: string;
+  repoUrl: string;
+  branch: string;
+  installDir: string;
+  scriptPath?: string;
+  nodeLabel: string;
   environment: JenkinsEnvironment;
-  stageEnabled: Partial<Record<(typeof SERVED_STAGES)[number]['key'], boolean>>;
+  stageEnabled: Record<string, boolean>;
+  /** T06857（P1）：缺省 served，保持既有调用方行为不变 */
+  template?: JenkinsTemplateKind;
   jobName?: string;
   previewHash?: string;
   /** T06688：脚本预览中被用户显式编辑后的全文；缺省用模板渲染结果 */
@@ -112,8 +154,15 @@ export function assertJobNameAllowed(prefix: string, jobName: string): void {
 export function buildPipelineConfigXml(
   jenkinsfile: string,
   description: string,
-  options: { branch?: string; environment?: string; stageEnabled?: Record<string, boolean> } = {},
+  options: {
+    branch?: string;
+    environment?: string;
+    stageEnabled?: Record<string, boolean>;
+    /** T06857：参数定义必须跟随模板阶段（served 9 / frontend 6），缺省按 served 兼容旧调用 */
+    stages?: ReadonlyArray<{ readonly key: string; readonly title: string; readonly skipParam: string }>;
+  } = {},
 ): string {
+  const stages = options.stages ?? SERVED_STAGES;
   const xmlEscape = (value: string): string => value.replace(/[<>&"']/g, (c) => ({
     '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;',
   }[c] ?? c));
@@ -125,7 +174,7 @@ export function buildPipelineConfigXml(
     : 'dev';
   const environmentChoices = [environmentValue, ...SUPPORTED_ENVIRONMENTS.filter((v) => v !== environmentValue)];
   const stageEnabled = options.stageEnabled
-    ?? Object.fromEntries(SERVED_STAGES.map((s) => [s.key, true])) as Record<string, boolean>;
+    ?? Object.fromEntries(stages.map((s) => [s.key, true])) as Record<string, boolean>;
 
   // 新建 Pipeline Job 时 Jenkinsfile 里的 parameters 通常要等首次运行才注册；
   // 先把参数写入 config.xml，保证“创建后立即 buildWithParameters”首跑可用（PRD FR-7）。
@@ -152,7 +201,7 @@ ${environmentChoices.map((v) => `            <string>${xmlEscape(v)}</string>`).
         </choices>
       </hudson.model.ChoiceParameterDefinition>`,
     booleanParameter('FORCE_OVERWRITE', '强制覆盖', false),
-    ...SERVED_STAGES.map((stage) => booleanParameter(
+    ...stages.map((stage) => booleanParameter(
       stage.skipParam,
       `跳过${stage.title}（启用该阶段时默认 false）`,
       stageEnabled[stage.key] !== true,
@@ -191,15 +240,17 @@ export function extractPipelineScript(configXml: string): string {
 function rowToDto(row: JobRow): JobDto {
   let stages: Record<string, boolean> = {};
   try { stages = JSON.parse(row.stages_json) as Record<string, boolean>; } catch { stages = {}; }
+  const spec = templateSpec(row.template);
   return {
     id: row.id, productId: row.product_id, productName: row.product_name,
     environment: row.environment, jobName: row.job_name, jobFullName: row.job_full_name,
     repoUrl: row.repo_url, branch: row.branch, installDir: row.install_dir,
     scriptPath: row.script_path, nodeLabel: row.node_label, template: row.template,
     templateVersion: row.template_version,
-    currentTemplateVersion: TEMPLATE_NAME,
+    // T06857：升级提示必须按 Job 自己的模板比对；served/frontend 版本号不同，跨模板比较会全员误报
+    currentTemplateVersion: spec.name,
     // 旧行没有版本记录（空串）时不误报升级；只有明确记录过旧版本才提示
-    templateUpgradeAvailable: Boolean(row.template_version) && row.template_version !== TEMPLATE_NAME,
+    templateUpgradeAvailable: Boolean(row.template_version) && row.template_version !== spec.name,
     stages, status: row.status, lastBuildId: row.last_build_id,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
@@ -222,7 +273,10 @@ function validateInput(input: CreateJobInput): void {
   if (!input.stageEnabled || typeof input.stageEnabled !== 'object') {
     throw new JenkinsJobValidationError('JOB_STAGE_REQUIRED', '缺少阶段开关');
   }
-  for (const s of SERVED_STAGES) {
+  if (input.template !== undefined && input.template !== 'served' && input.template !== 'frontend') {
+    throw new JenkinsJobValidationError('JOB_TEMPLATE_INVALID', `模板非法：${String(input.template)}`, '仅支持 served / frontend');
+  }
+  for (const s of templateSpec(input.template).stages) {
     if (typeof input.stageEnabled[s.key] !== 'boolean') {
       throw new JenkinsJobValidationError('JOB_STAGE_REQUIRED', `阶段 ${s.title} 缺少开关`);
     }
@@ -242,11 +296,12 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
   const jobFullName = input.jobName?.trim() || makeJobFullName(conn.jobPrefix, input.productName, input.environment, input.productId);
   assertJobNameAllowed(conn.jobPrefix, jobFullName);
 
-  const stageEnabled = Object.fromEntries(SERVED_STAGES.map((s) => [s.key, input.stageEnabled[s.key] === true])) as Record<string, boolean>;
-  const render = renderServedTemplate({
+  const spec = templateSpec(input.template);
+  const stageEnabled = Object.fromEntries(spec.stages.map((s) => [s.key, input.stageEnabled[s.key] === true])) as Record<string, boolean>;
+  const render = spec.render({
     productName: input.productName, repoUrl: input.repoUrl, branch: input.branch,
     installDir: input.installDir, scriptPath: input.scriptPath, nodeLabel: input.nodeLabel || conn.nodeLabel,
-    environment: input.environment, stageEnabled: stageEnabled as ServedTemplateInput['stageEnabled'],
+    environment: input.environment, stageEnabled,
   });
   const finalScript = (input.script ?? '').replace(/\r\n/g, '\n').trim() === ''
     ? render.content
@@ -258,7 +313,7 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
       '请返回构建参数修正后再预览',
     );
   }
-  const finalValidation = validateJenkinsfile(finalScript);
+  const finalValidation = spec.validate(finalScript);
   if (!finalValidation.ok) {
     throw new JenkinsJobValidationError(
       'JOB_SCRIPT_INVALID',
@@ -288,8 +343,8 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
 
   const configXml = buildPipelineConfigXml(
     finalScript,
-    `由 MTask 生成 · ${TEMPLATE_NAME} · 产品 ${input.productName} · 环境 ${input.environment}`,
-    { branch: input.branch || conn.defaultBranch, environment: input.environment, stageEnabled },
+    `由 MTask 生成 · ${spec.name} · 产品 ${input.productName} · 环境 ${input.environment}`,
+    { branch: input.branch || conn.defaultBranch, environment: input.environment, stageEnabled, stages: spec.stages },
   );
   const action: 'created' | 'updated' = existsOnJenkins ? 'updated' : 'created';
   if (existsOnJenkins) await client.updateJobConfig(jobFullName, configXml);
@@ -309,15 +364,15 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
       WHERE id=?`).run(
         input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
         input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
-        'served', TEMPLATE_NAME, stagesJson, configXml, timestamp, id,
+        spec.kind, spec.name, stagesJson, configXml, timestamp, id,
       );
     } else {
       db.prepare(`INSERT INTO jenkins_jobs (id, product_id, product_name, environment, job_name, job_full_name, repo_url, branch,
       install_dir, script_path, node_label, template, template_version, stages_json, config_xml, status, last_build_id, created_at, updated_at, archived)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'served', ?, ?, ?, 'idle', NULL, ?, ?, 0)`).run(
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, ?, ?, 0)`).run(
         id, input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
         input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
-        TEMPLATE_NAME, stagesJson, configXml, timestamp, timestamp,
+        spec.kind, spec.name, stagesJson, configXml, timestamp, timestamp,
       );
     }
   } catch (e) {
@@ -331,11 +386,11 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
   }
 
   recordJenkinsAudit(action === 'created' ? 'job.create' : 'job.update', jobFullName, {
-    productId: input.productId, environment: input.environment, jobUrl, template: TEMPLATE_NAME,
+    productId: input.productId, environment: input.environment, jobUrl, template: spec.name, templateKind: spec.kind,
   });
   return {
     jobId: id, jobName: jobFullName.split('/').pop() ?? jobFullName, jobFullName, jobUrl,
-    action, templateVersion: TEMPLATE_NAME, configHash,
+    action, templateVersion: spec.name, configHash,
     script: finalScript, validation: finalValidation,
   };
 }

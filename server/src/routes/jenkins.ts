@@ -6,13 +6,13 @@ import { getDb } from '../db/connection.js';
 import { getJenkinsConnection, getJenkinsConfigView, recordJenkinsAudit, JenkinsNotReadyError } from '../services/jenkinsSettings.js';
 import { JenkinsApiError } from '../services/jenkins/client.js';
 import {
-  createOrUpdateJob, deleteJob, extractPipelineScript, getJobById, getJobRowById, listJobs, JenkinsJobValidationError,
-  type CreateJobInput,
+  createOrUpdateJob, deleteJob, extractPipelineScript, getJobById, getJobRowById, listJobs, templateSpec,
+  JenkinsJobValidationError, type CreateJobInput,
 } from '../services/jenkins/jobs.js';
 import {
   abortBuild, getBuildById, getBuildLog, JenkinsBuildError, listBuildArtifacts, listBuildAudit, listBuilds, listLatestBuilds, pollBuild, triggerBuild,
 } from '../services/jenkins/builds.js';
-import { renderServedTemplate, validateJenkinsfile, type JenkinsEnvironment } from '../services/jenkins/templates/served.js';
+import type { JenkinsEnvironment } from '../services/jenkins/templates/served.js';
 
 /**
  * T06680~T06689：Jenkins 业务端点（预览、产品仓库采集、目录建议、Job 列表/创建/删除）。
@@ -121,7 +121,9 @@ jenkinsApi.post('/jenkins/preview', (req, res) => {
   try {
     const body = (req.body ?? {}) as Partial<CreateJobInput>;
     const conn = getJenkinsConfigView();
-    const render = renderServedTemplate({
+    // T06857（P1）：模板由请求显式选择，缺省 served 保持既有卡片行为
+    const spec = templateSpec(body.template);
+    const render = spec.render({
       productName: body.productName ?? '',
       repoUrl: body.repoUrl ?? '',
       branch: body.branch ?? conn.defaultBranch,
@@ -129,7 +131,7 @@ jenkinsApi.post('/jenkins/preview', (req, res) => {
       scriptPath: body.scriptPath ?? '',
       nodeLabel: body.nodeLabel ?? conn.nodeLabel,
       environment: (body.environment ?? 'dev') as JenkinsEnvironment,
-      stageEnabled: body.stageEnabled as never,
+      stageEnabled: (body.stageEnabled ?? {}) as Record<string, boolean>,
     });
     if (!render.validation.ok) {
       res.status(400).json({
@@ -208,6 +210,8 @@ const updateJobHandler: import('express').RequestHandler = async (req, res) => {
     const result = await createOrUpdateJob({
       productId: row.product_id,
       productName: row.product_name,
+      // T06857：编辑必须沿用 Job 自己的模板，否则前端模板 Job 一编辑就被 served 规则覆盖
+      template: row.template === 'frontend' ? 'frontend' : 'served',
       environment: String(body.environment ?? row.environment) as JenkinsEnvironment,
       jobName: row.job_full_name,
       repoUrl: String(body.repoUrl ?? row.repo_url),
@@ -238,11 +242,11 @@ jenkinsApi.delete('/jenkins/jobs/:id', async (req, res) => {
   } catch (e) { fail(res, e); }
 });
 
-/** T06688：用户编辑后的脚本再次校验（不落库）。 */
+/** T06688：用户编辑后的脚本再次校验（不落库）；T06857 按 template 参数选择校验口径。 */
 jenkinsApi.post('/jenkins/validate', (req, res) => {
   try {
-    const script = String((req.body as { script?: unknown } | undefined)?.script ?? '');
-    res.json(validateJenkinsfile(script));
+    const body = (req.body ?? {}) as { script?: unknown; template?: unknown };
+    res.json(templateSpec(String(body.template ?? 'served')).validate(String(body.script ?? '')));
   } catch (e) { fail(res, e); }
 });
 
