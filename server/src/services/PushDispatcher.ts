@@ -143,7 +143,7 @@ function fallbackToReadyPool(task: TaskView, reason: string | undefined): Dispat
       channel: DISPATCH_CHANNEL_CODE.READY_POOL,
       ok: true,
       state: 'ready',
-      detail: `已退回 MCP 就绪池（monitor_ready=1），等待外部 Agent 拉取${reason ? `；CodeBuddy 网关失败原因：${reason}` : ''}`,
+      detail: `已退回 MCP 就绪池（monitor_ready=1），等待外部 Agent 拉取${reason ? `；主动通道失败原因：${reason}` : ''}`,
     };
   } catch (e) {
     return {

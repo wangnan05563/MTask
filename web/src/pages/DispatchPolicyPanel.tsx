@@ -170,6 +170,9 @@ export function DispatchPolicyPanel() {
   const b0Tools = useMemo(() => tools.filter((t) => t.type === 'codebuddy-gateway'), [tools]);
   const cTools = useMemo(() => tools.filter((t) => t.type === 'doubao-cli'), [tools]);
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name] as const)), [projects]);
+  // 与 readConfigView().runnable 同口径：暂停/无范围/无可用工具时调度器不会真正派发，
+  // 「下一轮」若仍显示时间会误导用户以为系统还在按点运行。
+  const autoRunnable = Boolean(config?.autoEnabled && config.scopeProjectIds.length && (status?.b0.configured || status?.c.configured));
 
   if (loading && !config) {
     return <div style={card}><Loader2 size={14} className="aispin" /> 派发策略加载中…</div>;
@@ -215,7 +218,7 @@ export function DispatchPolicyPanel() {
             <div style={{ ...hint, marginTop: 2 }}>需要先在终端运行 doubao login 完成扫码认证</div>
           </div>
           <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
-            <div style={row}><b>MCP 就绪池</b><span style={pill('warning')}>{status?.a.readyTasks ?? 0} 条待拉取</span></div>
+            <div style={row}><b>MCP 就绪池</b><span style={pill((status?.a.readyTasks ?? 0) > 0 ? 'warning' : 'neutral')}>{status?.a.readyTasks ?? 0} 条待拉取</span></div>
             <div style={{ ...hint, marginTop: 4 }}>{status?.a.supervisorEnabled ? '监督器已开启' : '监督器关闭（不影响自动派发）'}</div>
           </div>
           <div style={{ padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
@@ -229,13 +232,15 @@ export function DispatchPolicyPanel() {
                 {config?.autoEnabled ? ((status?.b0.configured || status?.c.configured) && config.scopeProjectIds.length ? '运行中' : '配置不完整') : '已暂停'}
               </span>
             </div>
-            <div style={{ ...hint, marginTop: 4 }}>最近：{fmtTime(status?.auto.lastRunAt)}　下一轮：{fmtTime(status?.auto.nextRunAt)}</div>
+            <div style={{ ...hint, marginTop: 4 }}>最近：{fmtTime(status?.auto.lastRunAt)}　下一轮：{autoRunnable ? fmtTime(status?.auto.nextRunAt) : '—'}</div>
             <div style={{ ...hint, marginTop: 2 }}>本日：成功 {status?.auto.today.success ?? 0} / 失败 {status?.auto.today.failed ?? 0} / 跳过 {status?.auto.today.skipped ?? 0}</div>
           </div>
         </div>
         {testResult && (
-          <div style={{ marginTop: 8, padding: '6px 8px', borderRadius: 6, border: `1px solid ${testResult.ok ? 'var(--success)' : 'var(--danger)'}`, color: testResult.ok ? 'var(--success)' : 'var(--danger)', fontSize: 'var(--fs-s)', display: 'flex', gap: 6 }}>
-            {testResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />} {testResult.channel === 'c' ? '豆包 CLI：' : 'CodeBuddy 网关：'}{testResult.message}
+          // 网关失败信息可能夹带整段 HTML/堆栈；不换行会被容器裁掉，用户看不到真正的失败原因
+          <div style={{ marginTop: 8, padding: '6px 8px', borderRadius: 6, border: `1px solid ${testResult.ok ? 'var(--success)' : 'var(--danger)'}`, color: testResult.ok ? 'var(--success)' : 'var(--danger)', fontSize: 'var(--fs-s)', display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+            {testResult.ok ? <CheckCircle2 size={13} style={{ flexShrink: 0, marginTop: 2 }} /> : <XCircle size={13} style={{ flexShrink: 0, marginTop: 2 }} />}
+            <span style={{ minWidth: 0, wordBreak: 'break-word' }}>{testResult.channel === 'c' ? '豆包 CLI：' : 'CodeBuddy 网关：'}{testResult.message}</span>
           </div>
         )}
       </div>
@@ -292,10 +297,21 @@ export function DispatchPolicyPanel() {
             {numberField('每轮上限', config.maxPerTick, 1, 20, '条', (n) => update('maxPerTick', n), '串行提交，避免压垮网关')}
             {numberField('最大尝试', config.maxAttempts, 1, 10, '次', (n) => update('maxAttempts', n), '连续失败达到上限后转人工确认')}
             {numberField('审计保留', config.retentionDays, 1, 365, '天', (n) => update('retentionDays', n), '每天清理一次 dispatch_attempts')}
-            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 'var(--fs-s)' }}>
-              <input type="checkbox" checked={config.allowFallbackA} onChange={(e) => update('allowFallbackA', e.target.checked)} />
-              主动通道失败后回落 MCP 就绪池
-            </label>
+            {/* 派发器只在「自动」通道上执行 A 兜底；单选网关/豆包时开关不生效，置灰并说明，避免用户误配 */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 'var(--fs-s)', opacity: config.defaultChannel === 'auto' ? 1 : 0.65 }}>
+                <input
+                  type="checkbox"
+                  checked={config.allowFallbackA}
+                  disabled={config.defaultChannel !== 'auto'}
+                  onChange={(e) => update('allowFallbackA', e.target.checked)}
+                />
+                主动通道失败后回落 MCP 就绪池
+              </label>
+              {config.defaultChannel !== 'auto' && (
+                <span style={{ ...hint, color: 'var(--warn)' }}>仅「自动」通道生效；选定单一通道后失败不改投就绪池</span>
+              )}
+            </div>
             <div style={{ ...FIELD_CARD, padding: 8, fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>
               自动人工确认：<b style={{ color: 'var(--danger)' }}>关闭（硬边界）</b>。人工确认仅允许在任务详情手动触发。
             </div>

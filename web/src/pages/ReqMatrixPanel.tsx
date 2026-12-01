@@ -5,6 +5,7 @@ import { MarkdownContent } from '../ui/Markdown'; // T00763：PRD 原文 Markdow
 import { Check, FileSpreadsheet, FileText, ListChecks, Loader2, Plus, RefreshCw, Table2, Trash2, Upload, X } from 'lucide-react'; // T00763：查看PRD；T00773：多选模式；T00824：跳转导入入口；T00825：关联PRD；T00959：导出 Excel（行渲染相关的图标随 MatrixTable 一并迁出）
 import { EXPORT_MIME, safeExportName, saveBinary } from '../utils/download'; // T00959：导出下载
 import { MatrixTable } from './MatrixTable'; // T01486：表格主体拆出子组件（新增「用例」下钻列）
+import { resolveAiToolId } from '../ui/AiPolishButton'; // 矩阵行 AI 美化/简化与需求条目共用同一套工具解析
 import type { CaseCoverage } from './testCaseModel'; // T01486：覆盖度响应形状
 
 /**
@@ -84,6 +85,8 @@ export function ReqMatrixPanel({ projectId, onClose, onDrillCases, locateReqId, 
   const [loaded, setLoaded] = useState(false);
   // T00773：多选模式（参考项目计划 T00564）——批量更改状态 / 批量删除
   const [multi, setMulti] = useState(false);
+  // 矩阵行级 AI 改写进行态：按需求 id 记录 beautify/simplify，行内按钮据此显示加载态
+  const [aiTitleBusy, setAiTitleBusy] = useState<Record<string, '' | 'beautify' | 'simplify'>>({});
   const [selIds, setSelIds] = useState<string[]>([]);
   const allRef = useRef<HTMLInputElement>(null);
   // T00825：PRD 原文弹窗内容容器——渲染后按定位关键词 scrollIntoView + 高亮
@@ -281,6 +284,34 @@ export function ReqMatrixPanel({ projectId, onClose, onDrillCases, locateReqId, 
     } catch (e) { flash(e instanceof Error ? e.message : String(e)); }
   }
 
+  /**
+   * 矩阵行标题级 AI 改写：结果直接 PATCH 落库并刷新矩阵。
+   * 与通用需求的「先入草稿」不同——矩阵是行内直存模型，没有独立编辑态可承接草稿。
+   */
+  async function aiRewriteReq(r: MatrixReq, mode: 'beautify' | 'simplify') {
+    if (aiTitleBusy[r.id]) return;
+    if (mode === 'simplify' && !r.content.trim()) {
+      flash('AI 简化需先有需求详情——请展开该需求并补充内容后再试');
+      return;
+    }
+    setAiTitleBusy((prev) => ({ ...prev, [r.id]: mode }));
+    try {
+      const toolId = await resolveAiToolId();
+      if (!toolId) { flash('请先在「模型」菜单添加并选择 AI 工具'); return; }
+      const endpoint = mode === 'beautify' ? '/ai/beautify' : '/ai/simplify';
+      const body = mode === 'beautify'
+        ? { toolId, title: r.title }
+        : { toolId, title: r.title, description: r.content };
+      const res = await api.post<{ ok: boolean; content?: string; error?: string }>(endpoint, body);
+      if (!res.ok) { flash(res.error ?? (mode === 'beautify' ? 'AI 美化失败' : 'AI 简化失败')); return; }
+      const next = (res.content ?? '').trim();
+      if (!next) { flash(mode === 'beautify' ? 'AI 未返回美化标题' : 'AI 未返回简化标题'); return; }
+      await updateReq(r.id, { title: next });
+      flash(mode === 'beautify' ? 'AI 美化完成，标题已更新' : 'AI 简化完成，标题已更新');
+    } catch (e) { flash(e instanceof Error ? e.message : String(e)); }
+    finally { setAiTitleBusy((prev) => ({ ...prev, [r.id]: '' })); }
+  }
+
   async function removeReq(r: MatrixReq) {
     // T01486 A15：`test_cases.req_id` 是 CASCADE 外键，删需求会连带删掉其下用例（物理删除），
     // 条数必须弹前先给用户看——事后提示等于没提示
@@ -471,6 +502,8 @@ export function ReqMatrixPanel({ projectId, onClose, onDrillCases, locateReqId, 
       if (opening) void loadPrdDocs();
     },
     onRemove: (r: MatrixReq) => { void removeReq(r); },
+    aiBusy: aiTitleBusy,
+    onAiRewrite: (r: MatrixReq, mode: 'beautify' | 'simplify') => { void aiRewriteReq(r, mode); },
     onOpenPrd: (doc: { id: string; filename: string }, locate?: { title: string; reqNo: string }) => { void openPrd(doc, locate); },
     onDrillCases: (reqId: string) => { onDrillCases?.(reqId); },
   };

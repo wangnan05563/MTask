@@ -119,7 +119,7 @@ export function openTestDeepLink(link: TestDeepLink, opts: { replace?: boolean }
     if (opts.replace === false) location.hash = hash;
     else history.replaceState(null, '', hash);
   } catch { /* 非浏览器环境忽略 */ }
-  globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: link.tab } }));
+  globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: link.tab, link } }));
 }
 
 /** 从当前 location 读取并记忆（App 首帧/外部直达用）。 */

@@ -43,6 +43,10 @@ const STAGE_NAMES = ['代码拉取', 'Maven 打包', 'Sonar 扫描', '备份', '
 const STATUS_TEXT: Record<string, string> = {
   idle: '未构建', queue: '排队', running: '构建中', success: '成功', failure: '失败', aborted: '已中止', unknown: '结果未知',
 };
+const STAGE_STATUS_TEXT: Record<string, string> = {
+  SUCCESS: '成功', FAILURE: '失败', RUNNING: '构建中', PENDING: '待执行', ABORTED: '已中止', SKIPPED: '已跳过',
+  success: '成功', failure: '失败', running: '构建中', pending: '待执行', aborted: '已中止', skipped: '已跳过',
+};
 const STATUS_CLASS: Record<string, string> = {
   idle: 'idle', queue: 'queue', running: 'running', success: 'success', failure: 'failure', aborted: 'aborted', unknown: 'unknown',
 };
@@ -106,8 +110,13 @@ export function CicdPage() {
   const [drawerLog, setDrawerLog] = useState<{ text: string; redacted: number; startLine: number }>({ text: '', redacted: 0, startLine: 1 });
   const [artifacts, setArtifacts] = useState<ArtifactDto[]>([]);
   const [artifactsError, setArtifactsError] = useState('');
+  const [drawerError, setDrawerError] = useState('');
+  const [drawerLogError, setDrawerLogError] = useState('');
+  const [logRetry, setLogRetry] = useState(0);
   const [autoFollow, setAutoFollow] = useState(true);
   const [edit, setEdit] = useState<{ job: JobDto; branch: string; installDir: string; nodeLabel: string; scriptPath: string; script: string } | null>(null);
+  const [editError, setEditError] = useState('');
+  const editTriggerRef = useRef<HTMLElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -129,30 +138,43 @@ export function CicdPage() {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const filtered = useMemo(() => jobs.filter((j) => {
-    if (product && j.productId !== product) return false;
+  const productJobs = useMemo(
+    () => (product ? jobs.filter((j) => j.productId === product) : jobs),
+    [jobs, product],
+  );
+  const filtered = useMemo(() => productJobs.filter((j) => {
     if (env && j.environment !== env) return false;
     const l = latestBuild(builds, j);
     if (status && statusOf(j, l) !== status) return false;
     if (query.trim() && !j.jobFullName.toLowerCase().includes(query.trim().toLowerCase())) return false;
     return true;
-  }), [jobs, builds, product, env, status, query]);
+  }), [productJobs, builds, env, status, query]);
+  const hasFilters = Boolean(product || env || status || query.trim());
 
   const canWrite = Boolean(settings?.configured && settings?.healthy);
 
+  function clearFilters(): void {
+    setProduct(''); setEnv(''); setStatus(''); setQuery('');
+  }
+
   async function runJob(job: JobDto): Promise<void> {
-    setBusy(`run-${job.id}`); setError('');
+    const inDrawer = drawer?.detail.job.id === job.id;
+    setBusy(`run-${job.id}`);
+    if (inDrawer) { setDrawerError(''); } else { setError(''); }
     try {
       const b = await api.post<BuildDto>(`/jenkins/jobs/${job.id}/build`, {});
       setToast(`已触发 ${job.jobFullName} · 队列 ${b.queueId ?? '已提交'}`);
+      if (inDrawer) setDrawer((prev) => (prev && prev.detail.job.id === job.id ? { ...prev, build: b } : prev));
       await refresh();
-    } catch (e) { setError(formatApiError(e)); }
-    finally { setBusy(''); }
+    } catch (e) {
+      const msg = formatApiError(e);
+      if (inDrawer) setDrawerError(msg); else setError(msg);
+    } finally { setBusy(''); }
   }
 
   async function openDetail(job: JobDto, trigger?: HTMLElement): Promise<void> {
     triggerRef.current = trigger ?? null;
-    setError('');
+    setError(''); setDrawerError(''); setDrawerLogError(''); setLogRetry(0);
     try {
       const d = await api.get<JobDetail>(`/jenkins/jobs/${job.id}`);
       const b = d.builds[0] ?? null;
@@ -202,11 +224,12 @@ export function CicdPage() {
   useEffect(() => {
     if (!drawer || drawerTab !== 'log' || !drawer.build?.id) return;
     let alive = true;
+    setDrawerLogError('');
     void api.get<BuildDto & { redactedCount: number }>(`/jenkins/builds/${drawer.build.id}/log`)
       .then((r) => { if (alive) setDrawerLog({ text: r.logTail, redacted: r.redactedCount, startLine: r.logStartLine ?? 1 }); })
-      .catch((e) => { if (alive) setError(formatApiError(e)); });
+      .catch((e) => { if (alive) setDrawerLogError(formatApiError(e)); });
     return () => { alive = false; };
-  }, [drawer?.build?.id, drawer?.build?.buildNumber, drawer?.build?.status, drawer?.build?.updatedAt, drawerTab]);
+  }, [drawer?.build?.id, drawer?.build?.buildNumber, drawer?.build?.status, drawer?.build?.updatedAt, drawerTab, logRetry]);
 
   useEffect(() => {
     if (!drawer || drawerTab !== 'artifacts' || !drawer.build?.id) return;
@@ -238,17 +261,23 @@ export function CicdPage() {
     const b = drawer?.build;
     if (!b) return;
     if (!globalThis.confirm(`确定中止构建 #${b.buildNumber ?? '（排队）'}？已执行的阶段不会回滚。`)) return;
-    setBusy('abort');
+    setBusy('abort'); setDrawerError('');
     try {
       const next = await api.post<BuildDto>(`/jenkins/builds/${b.id}/abort`, {});
       setDrawer((prev) => (prev ? { ...prev, build: next } : prev));
       setToast(next.status === 'aborted' ? '已中止构建' : '已发送中止请求');
       await refresh();
-    } catch (e) { setError(formatApiError(e)); }
+    } catch (e) { setDrawerError(formatApiError(e)); }
     finally { setBusy(''); }
   }
 
-  async function openEdit(job: JobDto): Promise<void> {
+  function closeEdit(): void {
+    setEdit(null); setEditError('');
+  }
+
+  async function openEdit(job: JobDto, trigger?: HTMLElement): Promise<void> {
+    editTriggerRef.current = trigger ?? null;
+    setError(''); setEditError('');
     try {
       const detail = await api.get<JobDetail>(`/jenkins/jobs/${job.id}`);
       setEdit({
@@ -261,16 +290,16 @@ export function CicdPage() {
 
   async function saveEdit(): Promise<void> {
     if (!edit) return;
-    setBusy('edit');
+    setBusy('edit'); setEditError('');
     try {
       await api.patch(`/jenkins/jobs/${edit.job.id}`, {
         branch: edit.branch, installDir: edit.installDir, nodeLabel: edit.nodeLabel,
         scriptPath: edit.scriptPath, script: edit.script,
       });
       setToast('Job 配置已更新');
-      setEdit(null);
+      closeEdit();
       await refresh();
-    } catch (e) { setError(formatApiError(e)); }
+    } catch (e) { setEditError(formatApiError(e)); }
     finally { setBusy(''); }
   }
 
@@ -330,12 +359,16 @@ export function CicdPage() {
         <label className="cicd-search">搜索 Job 名<input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="输入 Job 名筛选" /></label>
       </div>
 
-      {loading ? <div className="cicd-empty">加载中…</div> : filtered.length === 0 ? (
+      {loading ? <div className="cicd-empty">加载中…</div> : filtered.length === 0 && !error ? (
         <div className="cicd-empty" data-t06690="empty">
           <div className="cicd-empty-art" aria-hidden="true">⌁</div>
-          <b>{jobs.length === 0 ? '还没有流水线' : '没有符合筛选的 Job'}</b>
-          <span>{jobs.length === 0 ? '去能力中心用五步向导创建第一条 Jenkins 流水线。' : '调整产品/环境/状态或清空搜索。'}</span>
-          {jobs.length === 0 && <button type="button" className="cicd-btn primary" onClick={goReportCenter}>去能力中心建第一条流水线</button>}
+          <b>{productJobs.length === 0 ? '还没有流水线' : '没有符合筛选的 Job'}</b>
+          <span>{productJobs.length === 0 ? '去能力中心用五步向导创建第一条 Jenkins 流水线。' : '调整产品/环境/状态或清空搜索。'}</span>
+          {productJobs.length === 0 ? (
+            <button type="button" className="cicd-btn primary" onClick={goReportCenter}>去能力中心建第一条流水线</button>
+          ) : (
+            <button type="button" className="cicd-btn" onClick={clearFilters}>清空筛选</button>
+          )}
         </div>
       ) : (
         <div className="cicd-table-wrap">
@@ -356,7 +389,7 @@ export function CicdPage() {
                     <td className="cicd-actions">
                       <button type="button" className="cicd-btn sm" disabled={!canWrite || busy === `run-${j.id}` || ['queue', 'running'].includes(st)} onClick={() => void runJob(j)}>{busy === `run-${j.id}` ? '触发中…' : '构建'}</button>
                       <button type="button" className="cicd-btn sm" onClick={(e) => void openDetail(j, e.currentTarget)}>详情</button>
-                      <button type="button" className="cicd-btn sm" disabled={!canWrite} onClick={() => void openEdit(j)}>编辑</button>
+                      <button type="button" className="cicd-btn sm" disabled={!canWrite} onClick={(e) => void openEdit(j, e.currentTarget)}>编辑</button>
                       <button type="button" className="cicd-btn sm danger" disabled={!canWrite || busy === `del-${j.id}` || ['queue', 'running'].includes(st)} onClick={() => void removeJob(j)}>删除</button>
                     </td>
                   </tr>
@@ -384,9 +417,10 @@ export function CicdPage() {
               <button ref={closeRef} type="button" className="cicd-btn sm" aria-label="关闭构建详情" onClick={() => setDrawer(null)}>关闭</button>
             </div>
 
+            {drawerError && <div className="cicd-build-error" role="alert">{drawerError}<button type="button" className="cicd-link-btn" onClick={() => setDrawerError('')}>关闭</button></div>}
             <div className="cicd-stagebar" aria-label="阶段进度" data-t06692="stagebar" data-stage-source={drawer.build?.stageSource ?? 'unknown'}>
               {(drawer.build?.stages.length ? drawer.build.stages : STAGE_NAMES.map((name) => ({ name, status: 'pending' }))).map((s, i) => (
-                <div key={`${s.name}-${i}`} className={`cicd-stage ${s.status}`} title={`${s.name} · ${s.status}`}>
+                <div key={`${s.name}-${i}`} className={`cicd-stage ${s.status}`} title={`${s.name} · ${STAGE_STATUS_TEXT[s.status] ?? s.status}`}>
                   <span className="cicd-stage-node" aria-hidden="true" />
                   <span className="cicd-stage-name">{s.name}</span>
                 </div>
@@ -406,6 +440,12 @@ export function CicdPage() {
 
             {drawerTab === 'log' && (
               <div className="cicd-log-pane">
+                {drawerLogError && (
+                  <div className="cicd-build-error" role="alert">
+                    <span>{drawerLogError}</span>
+                    <button type="button" className="cicd-btn sm" onClick={() => setLogRetry((n) => n + 1)}>重试日志</button>
+                  </div>
+                )}
                 {!drawer.build?.buildNumber ? (
                   <div className="cicd-muted">{drawer.build?.status === 'queue' ? '构建排队中，尚无日志。' : '尚未构建，不显示伪造日志。'}</div>
                 ) : (
@@ -463,22 +503,80 @@ export function CicdPage() {
         </div>, document.body)}
 
       {edit && createPortal(
-        <div className="cicd-modal-mask">
-          <div className="cicd-modal" role="dialog" aria-modal="true" aria-label="编辑 Job">
-            <h3>编辑 Job</h3>
-            <p className="cicd-muted">{edit.job.jobFullName} · Job 名固定，仅修改参数后更新 config.xml</p>
-            <label>分支<input value={edit.branch} onChange={(e) => setEdit({ ...edit, branch: e.target.value })} /></label>
-            <label>安装目录<input value={edit.installDir} onChange={(e) => setEdit({ ...edit, installDir: e.target.value })} /></label>
-            <label>产物路径<input value={edit.scriptPath} onChange={(e) => setEdit({ ...edit, scriptPath: e.target.value })} /></label>
-            <label>节点标签<input value={edit.nodeLabel} onChange={(e) => setEdit({ ...edit, nodeLabel: e.target.value })} /></label>
-            <label>Jenkinsfile<textarea rows={10} value={edit.script} onChange={(e) => setEdit({ ...edit, script: e.target.value })} spellCheck={false} /></label>
-            <p className="cicd-muted">脚本会按当前内容原样保存，避免覆盖你在向导中的自定义修改；修改安装目录/分支后，请同步脚本中的变量。</p>
-            <div className="cicd-modal-actions">
-              <button type="button" className="cicd-btn" onClick={() => setEdit(null)}>取消</button>
-              <button type="button" className="cicd-btn primary" disabled={busy === 'edit'} onClick={() => void saveEdit()}>{busy === 'edit' ? '保存中…' : '保存并更新'}</button>
-            </div>
-          </div>
-        </div>, document.body)}
+        <EditJobModal
+          edit={edit}
+          editError={editError}
+          busy={busy === 'edit'}
+          onPatch={(patch) => setEdit({ ...edit, ...patch })}
+          onSave={() => void saveEdit()}
+          onClose={closeEdit}
+          triggerRef={editTriggerRef}
+        />, document.body)}
+    </div>
+  );
+}
+
+interface EditDraft {
+  job: JobDto; branch: string; installDir: string; nodeLabel: string; scriptPath: string; script: string;
+}
+
+/** T06695：编辑 Job 弹窗的可访问性行为（初始焦点、背景 inert、Esc/遮罩关闭、Tab 焦点环、焦点归还）。 */
+function EditJobModal({ edit, editError, busy, onPatch, onSave, onClose, triggerRef }: {
+  readonly edit: EditDraft;
+  readonly editError: string;
+  readonly busy: boolean;
+  readonly onPatch: (patch: Partial<EditDraft>) => void;
+  readonly onSave: () => void;
+  readonly onClose: () => void;
+  readonly triggerRef: React.MutableRefObject<HTMLElement | null>;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const main = document.querySelector('main');
+    main?.setAttribute('inert', '');
+    const previous = document.activeElement as HTMLElement | null;
+    const timer = window.setTimeout(() => panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus(), 0);
+    return () => {
+      window.clearTimeout(timer);
+      main?.removeAttribute('inert');
+      (triggerRef.current ?? previous)?.focus?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    if (e.key !== 'Tab' || !panelRef.current) return;
+    const nodes = Array.from(panelRef.current.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+    )).filter((n) => n.getClientRects().length > 0);
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    const active = document.activeElement;
+    if (!panelRef.current.contains(active)) { e.preventDefault(); first.focus(); return; }
+    if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+  };
+
+  return (
+    <div className="cicd-modal-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={panelRef} className="cicd-modal" role="dialog" aria-modal="true" aria-label="编辑 Job" tabIndex={-1} onKeyDown={onKeyDown}>
+        <h3>编辑 Job</h3>
+        <p className="cicd-muted">{edit.job.jobFullName} · Job 名固定，仅修改参数后更新 config.xml</p>
+        {editError && <div className="cicd-build-error" role="alert">{editError}</div>}
+        <label>分支<input data-autofocus value={edit.branch} onChange={(e) => onPatch({ branch: e.target.value })} /></label>
+        <label>安装目录<input value={edit.installDir} onChange={(e) => onPatch({ installDir: e.target.value })} /></label>
+        <label>产物路径<input value={edit.scriptPath} onChange={(e) => onPatch({ scriptPath: e.target.value })} /></label>
+        <label>节点标签<input value={edit.nodeLabel} onChange={(e) => onPatch({ nodeLabel: e.target.value })} /></label>
+        <label>Jenkinsfile<textarea rows={10} value={edit.script} onChange={(e) => onPatch({ script: e.target.value })} spellCheck={false} /></label>
+        <p className="cicd-muted">脚本会按当前内容原样保存，避免覆盖你在向导中的自定义修改；修改安装目录/分支后，请同步脚本中的变量。</p>
+        <div className="cicd-modal-actions">
+          <button type="button" className="cicd-btn" onClick={onClose}>取消</button>
+          <button type="button" className="cicd-btn primary" disabled={busy} onClick={onSave}>{busy ? '保存中…' : '保存并更新'}</button>
+        </div>
+      </div>
     </div>
   );
 }

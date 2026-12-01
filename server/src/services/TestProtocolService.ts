@@ -82,6 +82,8 @@ export function emitTestChange(
   };
   changeBus.emit(`test:${kind}`, event);
   changeBus.emit('test-change', event);
+  // SSE 端点只转发通用 change 事件；不桥接时前端 useTestRefresh 永远收不到 test:* 刷新信号。
+  changeBus.emit('change', `test:${kind}`);
   return event;
 }
 

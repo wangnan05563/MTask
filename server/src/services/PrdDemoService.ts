@@ -51,7 +51,7 @@ interface DemoRow {
 }
 
 function safeSegment(value: string, fallback: string): string {
-  // 2026-11-27 P1：保留中文等 Unicode 文件名，不再把「测试菜单模块-DEMO.html」落成「______-DEMO.html」；
+  // 2026-11-27 P1：保留中文等 Unicode 文件名，不再把「测试菜单模块-DEMO-T06393.html」落成「______-DEMO.html」；
   // 仅替换路径分隔符、控制字符与保留符号，仍保证单段路径安全。
   const cleaned = value
     .replaceAll(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '_')

@@ -2,6 +2,15 @@
 
 .mt-inbox-page {
   max-width: 1440px;
+  /* 筛选项多：容器宽度不足时让分类页签独占一行，避免「转入项目」被挤到第二行右端、
+     左侧留下整片空白。用容器查询而不是视口断点，侧栏折叠时判断仍然准确。 */
+  container-type: inline-size;
+}
+
+@container (max-width: 1140px) {
+  .mt-inbox-page .mt-inbox-tabs {
+    flex-basis: 100%;
+  }
 }
 
 .mt-inbox-tabs {

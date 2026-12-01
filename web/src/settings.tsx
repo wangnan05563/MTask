@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { accentSoftHex, contrastSafeText, onSolidText } from './ui/contrast';
 import { BRAND_LIGHT_CSS } from './theme/brand';
 
-export type Theme = 'light' | 'dark' | 'auto'; // T01060-FR4.2：auto=跟随系统（matchMedia 动态解析）
+export type Theme = 'light' | 'dark' | 'auto' | 'high-contrast'; // auto=跟随系统（matchMedia 动态解析）；high-contrast=黑底黄字高对比档
 export type FontKey = 'default' | 'mono' | 'kai' | 'song';
 export type FontSizeKey = 's' | 'm' | 'l';
 /** 备份导入时的冲突处理策略：合并/保留现有/覆盖全部 */
@@ -60,10 +60,10 @@ export const FONT_SIZE_OPTIONS: { key: FontSizeKey; label: string }[] = [
 
 const DEFAULTS: SettingsPrefs = { theme: 'light', font: 'default', fontSize: 'm', accent: '', zen: false };
 
-/** 两套主题的 app-bg 字面量：自定义强调色在 JS 侧算对比度时要用到（与 themeCss 同步，门禁校验） */
-const APP_BG: Record<'light' | 'dark', string> = { light: '#ffffff', dark: '#18181b' };
-/** 实底上深字的取值：浅色主题用 --text，深色主题用 --accent-text 的深字 */
-const SOLID_DARK_TEXT: Record<'light' | 'dark', string> = { light: '#1f2937', dark: '#0b1220' };
+/** 三套主题的 app-bg 字面量：自定义强调色在 JS 侧算对比度时要用到（与 themeCss 同步，门禁校验） */
+const APP_BG: Record<'light' | 'dark' | 'high-contrast', string> = { light: '#ffffff', dark: '#18181b', 'high-contrast': '#000000' };
+/** 实底上深字的取值：浅色主题用 --text，深色/高对比主题用各自实底上的深字 */
+const SOLID_DARK_TEXT: Record<'light' | 'dark' | 'high-contrast', string> = { light: '#1f2937', dark: '#0b1220', 'high-contrast': '#000000' };
 
 /** 全局 CSS 变量：浅/深两套主题 + 语义色板。所有页面改用这些变量即自动适配主题与字号 */
 const themeCss = `
@@ -370,7 +370,7 @@ function loadPrefs(): SettingsPrefs {
     if (!raw) return DEFAULTS;
     const p = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<SettingsPrefs>) };
     // 防脏数据：主题/字号/字体只在合法枚举内，否则回退默认
-    if (!['light', 'dark', 'auto'].includes(p.theme)) p.theme = DEFAULTS.theme;
+    if (!['light', 'dark', 'auto', 'high-contrast'].includes(p.theme)) p.theme = DEFAULTS.theme;
     if (typeof p.zen !== 'boolean') p.zen = DEFAULTS.zen; // T01445
     if (!(p.font in FONT_MAP)) p.font = DEFAULTS.font;
     if (!(p.fontSize in FONT_SIZE_MAP)) p.fontSize = DEFAULTS.fontSize;
@@ -428,9 +428,9 @@ export function SettingsProvider({ children }: { readonly children: ReactNode })
       rootStyle.setProperty('--accent-soft', `color-mix(in srgb, ${accent} 10%, var(--app-bg))`);
       // T03431：自定义色可能浅到 1.07:1——文字色按「浅强调底」压到 ≥4.5:1，
       // 实底按钮文字在白/深之间取对比度更高者（原先按亮度阈值 0.72 二分，中亮度色会取反）
-      const appBg = APP_BG[effTheme === 'dark' ? 'dark' : 'light'];
+      const appBg = APP_BG[effTheme];
       rootStyle.setProperty('--accent-ink', contrastSafeText(accent, accentSoftHex(accent, appBg)));
-      rootStyle.setProperty('--accent-text', onSolidText(accent, SOLID_DARK_TEXT[effTheme === 'dark' ? 'dark' : 'light']));
+      rootStyle.setProperty('--accent-text', onSolidText(accent, SOLID_DARK_TEXT[effTheme]));
     } else {
       rootStyle.removeProperty('--accent');
       rootStyle.removeProperty('--accent-soft');

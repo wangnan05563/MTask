@@ -298,16 +298,22 @@
   .mt-top-group {
     display: none;
   }
-}
 
-@media (max-width: 960px) {
   .mt-top-switcher {
-    padding: 0 12px;
-    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 6px 8px;
   }
 
   .mt-top-tabs {
+    order: 2;
+    flex-basis: 100%;
+    min-width: 0;
     overflow-x: auto;
+  }
+
+  .mt-top-actions {
+    order: 1;
   }
 
   .mt-top-status {
@@ -315,9 +321,70 @@
   }
 }
 
+.mt-top-switcher [data-scope-dimension] {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mt-primary-nav {
     transition: none;
+  }
+}
+
+/* 窄屏自适应：视口不足时一级导航自动收为图标栏（复用折叠态样式），为正文让出宽度，
+   避免固定 240px 侧栏把主区压到放不下内容而造成整页横向溢出。仅作用于窄屏，桌面端不变。 */
+@media (max-width: 820px) {
+  .mt-primary-nav:not(.is-collapsed) {
+    --mt-nav-width: 64px;
+    padding: 14px 8px 20px;
+  }
+
+  .mt-primary-nav:not(.is-collapsed) .mt-nav-name,
+  .mt-primary-nav:not(.is-collapsed) .mt-nav-label,
+  .mt-primary-nav:not(.is-collapsed) .mt-nav-chevron {
+    display: none;
+  }
+
+  .mt-primary-nav:not(.is-collapsed) .mt-nav-brand {
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    padding: 2px 0;
+  }
+
+  .mt-primary-nav:not(.is-collapsed) .mt-nav-collapse {
+    margin-left: 0;
+  }
+}
+
+/* 手机宽度：顶栏隐藏非必需的装饰项并压缩切换器，保证一行排得下、不撑出页面级横向滚动。 */
+@media (max-width: 560px) {
+  .mt-top-switcher {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .mt-top-status,
+  .mt-top-guide,
+  .mt-project-copy,
+  .mt-project-badges {
+    display: none;
+  }
+
+  .mt-top-actions {
+    gap: 4px;
+  }
+
+  .mt-project-switcher {
+    max-width: 128px;
+  }
+
+  .mt-project-switcher-label {
+    max-width: 66px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

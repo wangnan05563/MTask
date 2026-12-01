@@ -286,7 +286,29 @@ export function PrdPanel({ projectId, onClose }: {
     return ds;
   }, [projectId]);
 
-  useEffect(() => { void load(); }, [load]);
+  const focusConsumed = useRef(false);
+  useEffect(() => {
+    void load().then((ds) => {
+      // 全局搜索命中 PRD 文档：消费一次「定位哪一篇」的会话意图（读后即删），命中才打开
+      if (focusConsumed.current) return;
+      focusConsumed.current = true;
+      let focusId = '';
+      try { focusId = sessionStorage.getItem('plan.prdFocusId') ?? ''; } catch { /* 忽略 */ }
+      if (!focusId) return;
+      try { sessionStorage.removeItem('plan.prdFocusId'); } catch { /* 忽略 */ }
+      if (ds.some((d) => d.id === focusId)) void openDoc(focusId);
+    });
+  }, [load]);
+
+  // 面板已挂载时，命令面板定位走事件即时生效（会话键路径只负责首次挂载）
+  useEffect(() => {
+    const onFocus = (e: Event) => {
+      const docId = String((e as CustomEvent).detail?.docId ?? '');
+      if (docId) void openDoc(docId);
+    };
+    globalThis.addEventListener('mtask:prdFocus', onFocus);
+    return () => globalThis.removeEventListener('mtask:prdFocus', onFocus);
+  }, []);
 
   // T06508：iframe 首帧超时兜底——15s 仍未 load 就给出可操作错误，避免一直停在骨架屏
   useEffect(() => {

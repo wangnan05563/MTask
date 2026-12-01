@@ -2,11 +2,12 @@
  * T06480：顶栏「项目 / 产品」互斥维度切换（ScopeSwitcher）。
  * 项目维度复用既有 ProjectSwitcher；产品维度只显示产品下拉（全部产品 + 具体产品）。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Boxes, FolderKanban } from 'lucide-react';
 import { api } from '../../api/client';
 import { ProjectSwitcher } from './ProjectSwitcher';
-import { readScopeOverride, setScopeDimension, setScopeProduct, setScopeProject, useActiveScope } from '../activeScope';
+import { applyScopeOverride, hasScopeOverride, setScopeDimension, setScopeProduct, setScopeProject, useActiveScope } from '../activeScope';
+import { useActiveProject } from '../activeProject';
 
 interface ProductRow {
   productKey: string;
@@ -17,18 +18,27 @@ interface ProductRow {
 }
 
 export function ScopeSwitcher({ testGroupActive }: { testGroupActive: boolean }) {
-  const [scope, update] = useActiveScope();
+  const [scope] = useActiveScope();
+  const [projectId] = useActiveProject();
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [notice, setNotice] = useState('');
+  const prevProjectId = useRef(projectId);
 
-  // 深链覆盖本次打开（不写回持久化）
+  // 深链覆盖本次打开（仅内存，不写回持久化）；先于下方全局项目对齐执行
   useEffect(() => {
-    const o = readScopeOverride();
-    if (!o) return;
-    update({ ...scope, ...o });
-    // 只跑一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    applyScopeOverride();
   }, []);
+
+  // 项目维度沿用全局 useActiveProject：顶栏切换项目后看板/地图随作用域刷新。
+  // 深链覆盖生效期间不拿全局默认值覆盖它；用户真正切换顶栏项目（值变化）时再接管。
+  useEffect(() => {
+    const changed = prevProjectId.current !== projectId;
+    prevProjectId.current = projectId;
+    if (scope.dimension !== 'project') return;
+    if (!changed && hasScopeOverride()) return;
+    if (scope.lastProjectId === projectId) return;
+    setScopeProject(projectId);
+  }, [projectId, scope.dimension, scope.lastProjectId]);
 
   useEffect(() => {
     void api.get<{ data: { products: ProductRow[] } }>('/test/scopes?testType=ui')

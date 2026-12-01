@@ -11,7 +11,7 @@ import { askConfirm } from './dialogs'; // T01607：回滚二次确认改走项�
 interface HistoryEntry { id: string; prev_result: string; replaced_at: string }
 type DiffRow = { t: 'same' | 'del' | 'add'; s: string };
 
-function lineDiff(oldText: string, newText: string): DiffRow[] {
+export function lineDiff(oldText: string, newText: string): DiffRow[] {
   const a = (oldText || '').split('\n');
   const b = (newText || '').split('\n');
   const m = a.length, n = b.length;

@@ -8,10 +8,9 @@
  */
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 import { FIELD_INLINE } from '../ui/primitives'; // PM-302 ① 单源 ui/primitives.ts（取值与整改前逐字段相同）
-import { Archive, ChevronDown, ChevronUp, FileText, Link2, Minimize2, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, ChevronDown, ChevronUp, FileText, Link2, Loader2, Minimize2, Sparkles, Trash2 } from 'lucide-react';
 import type { MatrixReq } from './ReqMatrixPanel';
 import { MatrixCaseCell } from './MatrixCaseCell';
-import { NotOpenButton } from '../ui/notOpen'; // T03185（UX-05⑤）：未开放入口=可见但禁用+范围说明
 import { priorityColor, priorityWithP } from '../ui/priority'; // PM-302 ③：优先级 P 档换算与配色单源
 import { STATUS_OPTIONS } from './ReqMatrixPanel';
 
@@ -36,6 +35,9 @@ export interface MatrixTableProps {
   readonly onToggleLink: (reqId: string, kind: 'plan' | 'task', targetId: string, linked: boolean) => void;
   readonly onSetLinkFor: (reqId: string) => void;
   readonly onRemove: (r: MatrixReq) => void;
+  /** 行级 AI 改写进行态（beautify/simplify），与归档共用同一行动作区 */
+  readonly aiBusy: Readonly<Record<string, '' | 'beautify' | 'simplify'>>;
+  readonly onAiRewrite: (r: MatrixReq, mode: 'beautify' | 'simplify') => void;
   readonly onOpenPrd: (doc: { id: string; filename: string }, locate?: { title: string; reqNo: string }) => void;
   readonly onDrillCases: (reqId: string) => void;
 }
@@ -46,7 +48,7 @@ const TD_STYLE = { padding: '4px 6px' } as const;
  *  与测试用例列表（P0~P3 词表）同屏时无需人工换算；存量矩阵值即存储枚举，标注为只读换算。
  *  PM-302 ③：换算表与配色一并收进 ui/priority.ts，矩阵与列表/看板/移动端共用同一映射。 */
 const PLAIN_INPUT = FIELD_INLINE; // PM-302 ① 单源 ui/primitives.ts（取值与整改前逐字段相同）
-/** 标题栏里的「开发中」占位按钮（T00842 位置3：样式对齐任务菜单同名按钮） */
+/** 标题行内的行级动作按钮（AI 改写与归档），样式对齐任务菜单的紧凑图标按钮 */
 const TODO_BTN_STYLE = {
   border: 'none', background: 'transparent', cursor: 'pointer',
   color: 'var(--text-muted)', padding: 2, display: 'inline-flex', flexShrink: 0,
@@ -59,16 +61,40 @@ const TODO_BTN_STYLE = {
 const LOCATE_BG = 'var(--accent-soft, rgba(128,128,128,.16))';
 
 /**
- * T00842 位置3 → T03185（UX-05⑤）：标题栏的三个未开放入口。
- * 此前是「点了只弹一句开发中」的可用态按钮；PRD 要求主界面不存在这类入口，
- * 统一改成「可见但禁用 + 范围说明」（`NotOpenButton`，沿用 D-14 的口径）。
- * 仍提取为局部常量以压住 renderMatrixTable 的认知复杂度（S3776）。
+ * 需求行的 AI 美化 / AI 简化 / 归档（FR：矩阵行真实动作）。
+ *
+ * 与任务、通用需求的标题级 AI 操作同一套接口（/ai/beautify、/ai/simplify）；
+ * 矩阵行是行内直存模型，因此结果由父组件 PATCH 保存后刷新，不再另设草稿态。
+ * 归档复用删除需求的软删语义（archived 列 + 归档菜单可还原）。
  */
-const renderTitleTodoActions = (): ReactNode => (
+const renderTitleActions = (
+  r: MatrixReq,
+  aiBusy: '' | 'beautify' | 'simplify',
+  onAiRewrite: (r: MatrixReq, mode: 'beautify' | 'simplify') => void,
+  onRemove: (r: MatrixReq) => void,
+): ReactNode => (
   <>
-    <NotOpenButton className="tbtn-anim" label="AI 美化" scope="polishTitle" icon={<Sparkles size={12} />} style={TODO_BTN_STYLE} />
-    <NotOpenButton className="tbtn-anim" label="AI 简化" scope="summarizeTitle" icon={<Minimize2 size={12} />} style={TODO_BTN_STYLE} />
-    <NotOpenButton className="tbtn-anim" label="归档" scope="archiveMatrixRow" icon={<Archive size={12} />} style={TODO_BTN_STYLE} />
+    <button className="tbtn-anim" type="button" disabled={Boolean(aiBusy)}
+      onClick={() => onAiRewrite(r, 'beautify')}
+      title="AI 美化 — 润色该需求标题，结果直接保存"
+      aria-label={`AI 美化需求 ${r.title}`}
+      style={{ ...TODO_BTN_STYLE, cursor: aiBusy ? 'wait' : 'pointer' }}>
+      {aiBusy === 'beautify' ? <Loader2 size={12} className="aispin" /> : <Sparkles size={12} />}
+    </button>
+    <button className="tbtn-anim" type="button" disabled={Boolean(aiBusy)}
+      onClick={() => onAiRewrite(r, 'simplify')}
+      title="AI 简化 — 依据需求详情概括标题（≤40 字），结果直接保存"
+      aria-label={`AI 简化需求 ${r.title}`}
+      style={{ ...TODO_BTN_STYLE, cursor: aiBusy ? 'wait' : 'pointer' }}>
+      {aiBusy === 'simplify' ? <Loader2 size={12} className="aispin" /> : <Minimize2 size={12} />}
+    </button>
+    <button className="tbtn-anim" type="button"
+      onClick={() => onRemove(r)}
+      title="归档 — 归档该需求并清理关联（数据保留，可在归档菜单还原）"
+      aria-label={`归档需求 ${r.title}`}
+      style={{ ...TODO_BTN_STYLE, cursor: 'pointer' }}>
+      <Archive size={12} />
+    </button>
   </>
 );
 
@@ -125,11 +151,11 @@ export function MatrixTable({ p }: { readonly p: MatrixTableProps }) {
     </td>
   );
 
-  /** 标题单元格：行内编辑 + 详情展开 + 三个占位 AI 按钮（T00765 / T00842） */
+  /** 标题单元格：行内编辑 + 详情展开 + AI 美化/简化与归档 */
   const renderTitleCell = (r: MatrixReq) => (
     <td style={{ padding: '4px 6px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <input defaultValue={r.title} aria-label="需求标题" title={r.content || r.source_ref || '（无详情）'}
+        <input key={r.title} defaultValue={r.title} aria-label="需求标题" title={r.content || r.source_ref || '（无详情）'}
           onBlur={(e) => { if (e.target.value !== r.title) p.onUpdate(r.id, { title: e.target.value }); }}
           style={{ ...PLAIN_INPUT, flex: 1, minWidth: 150, color: 'var(--text)' }} />
         <button onClick={() => p.setQueryId(queryId === r.id ? '' : r.id)} className="tbtn-anim"
@@ -138,7 +164,7 @@ export function MatrixTable({ p }: { readonly p: MatrixTableProps }) {
           style={{ ...TODO_BTN_STYLE, color: queryId === r.id ? 'var(--accent)' : 'var(--text-muted)' }}>
           {queryId === r.id ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
         </button>
-        {renderTitleTodoActions()}
+        {renderTitleActions(r, p.aiBusy[r.id] ?? '', p.onAiRewrite, p.onRemove)}
       </div>
       {r.source_ref && <div style={{ fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)', paddingLeft: 4 }}>{r.source_ref}</div>}
       {queryId === r.id && renderDetail(r)}

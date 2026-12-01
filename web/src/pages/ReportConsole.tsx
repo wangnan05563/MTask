@@ -3,6 +3,7 @@ import { parseCleanGroups, type CleanRow } from '../utils/cleanGroups'; // T0075
 import { cleanPrdStreamText } from '../utils/prdFence'; // T00815：控制台 PRD 实时正文去标记/解围栏
 import { api, type AITool, type ReqCategory } from '../api/client';
 import { MarkdownContent } from '../ui/Markdown';
+import { lineDiff } from '../ui/ResultDiff';
 import { useSessionState } from '../ui/session';
 import { RunStatusBadge, type RunStatus } from '../ui/runStatus'; // T01038：统一运行状态徽标（动画图标 + 实时秒数 + 最终耗时）
 import { Terminal, Sparkles, Plus, X, Loader2, CheckCircle2, AlertTriangle, RotateCw, RefreshCw, FileText, Download, Eye, ChevronDown, FolderInput, GitCompare, FileUp, FilePlus2, Maximize, PanelLeftOpen, OctagonX, ListChecks, Presentation, FileChartColumn, ScrollText, MessageSquare } from 'lucide-react';
@@ -536,6 +537,17 @@ function rowToTask(r: {
   };
 }
 
+/** T06856（PRD §12 P2）：同一能力两次运行的结果快照（localStorage，按 category 保留最近 2 条）。 */
+interface ResultSnapshot { readonly answer: string; readonly at: number }
+const RESULT_HISTORY_KEY = 'mtask.report.caps.resultHistory';
+function readResultHistory(): Record<string, ResultSnapshot[]> {
+  try {
+    const raw = localStorage.getItem(RESULT_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, ResultSnapshot[]> : {};
+  } catch { return {}; }
+}
+
 /** 是否正在生成内容（AI 周报流式或手动任务进行中）：驱动结果区自动滚动 */
 function isLive(onReportTab: boolean, streaming: boolean, streamText: string, activeTask: AnalysisTask | null): boolean {
   if (onReportTab) return streaming || (streamText?.length ?? 0) > 0;
@@ -865,6 +877,25 @@ export function ReportConsole({
   // 并行任务与聚焦 tab 为内存态：与参考实现的 in-memory 模型一致，避免大量分析结果写入 sessionStorage 触发配额告警
   const [tasks, setTasks] = useState<AnalysisTask[]>([]);
   const [activeId, setActiveId] = useState<string>(REPORT_TAB);
+  // T06856（PRD §12 P2）：结果对比——记录每次完成结果，供同一能力与上次运行做行级 diff
+  const [resultHistory, setResultHistory] = useState<Record<string, ResultSnapshot[]>>(() => readResultHistory());
+  const [diffOpen, setDiffOpen] = useState(false);
+  useEffect(() => {
+    let next = resultHistory;
+    let changed = false;
+    for (const t of tasks) {
+      if (t.status !== 'done' || !t.answer || t.title.includes('【对比·')) continue;
+      const list = next[t.category] ?? [];
+      if (list[0]?.answer === t.answer) continue;
+      next = { ...next, [t.category]: [{ answer: t.answer, at: t.endAt ?? Date.now() }, ...list].slice(0, 2) };
+      changed = true;
+    }
+    if (!changed) return;
+    setResultHistory(next);
+    try { localStorage.setItem(RESULT_HISTORY_KEY, JSON.stringify(next)); } catch { /* 配额不足时仅内存保留 */ }
+  }, [tasks, resultHistory]);
+  // 切换结果 tab 时收起对比，避免把 A 卡的 diff 带到 B 卡
+  useEffect(() => { setDiffOpen(false); }, [activeId]);
   // T06581/T06592：能力卡点击的防重窗口 + 已消费 nonce（StrictMode 双跑 effect 也只会入队一次）
   const pendingCapabilityRef = useRef<Set<AiCapabilityKey>>(new Set());
   const lastCapabilityNonceRef = useRef(0);
@@ -1646,7 +1677,41 @@ export function ReportConsole({
                 {focused.answer && <span className="mconsole-caret" aria-hidden="true">▍</span>}
               </>
             )}
-            {focused.status === 'done' && <MarkdownContent content={focused.answer} />}
+            {focused.status === 'done' && (
+              <>
+                <MarkdownContent content={focused.answer} />
+                {(() => {
+                  const prev = (resultHistory[focused.category] ?? []).find((s) => s.answer !== focused.answer);
+                  if (!prev) return null;
+                  return (
+                    <div style={{ marginTop: 8, borderTop: '1px dashed var(--border)', paddingTop: 6 }}>
+                      <button
+                        type="button"
+                        data-t06856="result-diff-toggle"
+                        aria-expanded={diffOpen}
+                        onClick={() => setDiffOpen((v) => !v)}
+                        style={{ padding: '2px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)', fontSize: 'var(--fs-xs)', cursor: 'pointer' }}
+                      >
+                        {diffOpen ? '收起对比' : '对比上次运行'}
+                      </button>
+                      {diffOpen && (
+                        <div data-t06856="result-diff" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', fontFamily: 'monospace', maxHeight: 260, overflow: 'auto' }}>
+                          {lineDiff(prev.answer, focused.answer).map((row, i) => (
+                            <div key={i} style={{
+                              whiteSpace: 'pre-wrap', padding: '1px 4px',
+                              background: row.t === 'add' ? 'rgba(22,163,74,.10)' : row.t === 'del' ? 'rgba(220,38,38,.08)' : 'transparent',
+                              color: row.t === 'add' ? 'var(--success, #16a34a)' : row.t === 'del' ? 'var(--danger)' : 'var(--text-secondary)',
+                            }}>
+                              {row.t === 'add' ? '+ ' : row.t === 'del' ? '- ' : '  '}{row.s}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </>
+            )}
             {focused.status === 'error' && (
               <span style={{ fontSize: 'var(--fs-s)', color: 'var(--danger)' }}>{focused.error || '分析失败'}</span>
             )}

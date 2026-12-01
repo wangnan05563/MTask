@@ -247,11 +247,19 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
-  align-items: start;
+  /* 三组卡片等高，footer 才能对齐到同一基线 */
+  align-items: stretch;
 }
 
 .mt-today-group {
   min-height: 320px;
+}
+
+/* Card 外壳是 flex 列，但 body 默认不是；不转为 flex 时 footer 的 margin-top:auto 不生效，
+   矮卡片会在 footer 下方留一块空白。 */
+.mt-today-group .mt-card__body {
+  display: flex;
+  flex-direction: column;
 }
 
 .mt-today-group-title {

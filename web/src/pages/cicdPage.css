@@ -93,6 +93,24 @@
 .cicd-modal label { display: flex; flex-direction: column; gap: 4px; margin-top: 9px; font-size: 11px; color: var(--text-muted); }
 .cicd-modal input { height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); padding: 0 8px; font-size: 12px; }
 .cicd-modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+.cicd-link-btn { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; margin-left: auto; }
+.cicd-build-error .cicd-link-btn { color: inherit; }
+.cicd-modal textarea { border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; box-sizing: border-box; resize: vertical; }
+.cicd-modal:focus { outline: none; }
+
+/* 暗色主题：语义色块改用深色背景，避免浅底配浅字导致可读性下降。 */
+[data-theme='dark'] .cicd-btn.danger { color: #fca5a5; border-color: #7f1d1d; background: #3a1414; }
+[data-theme='dark'] .cicd-banner { border-color: #78540f; background: #3a2a0a; color: #fbbf24; }
+[data-theme='dark'] .cicd-banner a,
+[data-theme='dark'] .cicd-banner .cicd-link-btn { color: #fbbf24; }
+[data-theme='dark'] .cicd-error { border-color: #7f1d1d; background: #3a1414; color: #fca5a5; }
+[data-theme='dark'] .cicd-toast { border-color: #14532d; background: #0f2e1a; color: #86efac; }
+[data-theme='dark'] .cicd-redact { color: #fbbf24; background: #3a2a0a; border-color: #78540f; }
+[data-theme='dark'] .cicd-build-error { border-color: #7f1d1d; background: #3a1414; color: #fca5a5; }
+[data-theme='dark'] .cicd-build-error em { color: #fbbf24; }
+[data-theme='dark'] .cicd-stage-node { background: #334155; }
+[data-theme='dark'] .cicd-status i { background: #64748b; }
+[data-theme='dark'] .cicd-empty-art { color: #60a5fa; }
 @keyframes cicd-pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
 @keyframes cicd-slide { from { transform: translateX(24px); opacity: .6; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cicd-status.running i, .cicd-stage.running .cicd-stage-node { animation: none; } .cicd-drawer { animation: none; } }

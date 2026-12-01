@@ -358,9 +358,9 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     setBusy('build');
     setError('');
     try {
-      await api.post(`/jenkins/jobs/${createResult.jobId}/builds`, {});
+      await api.post(`/jenkins/jobs/${createResult.jobId}/build`, {});
       onFlash?.('已触发构建');
-      window.location.href = '/cicd';
+      applyDeepLink({ projectId, tab: 'cicd' });
     } catch (e) {
       setError(formatApiError(e));
     } finally { setBusy(''); }

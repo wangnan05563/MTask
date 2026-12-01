@@ -2,10 +2,10 @@
  * T06479（M2.1）：测试一级导航的四个二级页 + 两个深链页入口壳。
  * 具体数据/交互由 M2.2+ 逐条补齐；这里保证路由可落、深链可读、侧栏高亮正确。
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, XCircle, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
 import { api } from '../../api/client';
-import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, openTestDeepLink } from '../../ui/testDeepLink';
+import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, readTestMapType, parseTestDeepLink, openTestDeepLink, type TestDeepLink } from '../../ui/testDeepLink';
 import { scopeQuery, useActiveScope } from '../../ui/activeScope';
 import { useProjectList } from '../../ui/projectList';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
@@ -176,9 +176,11 @@ export function TestDashboardPage() {
   return (
     <PageShell title="测试看板" subtitle="覆盖率、通过率、FPR、Flaky、趋势、Top 失败与成本（KPI 服务端单源）" icon={<FlaskConical size={18} />}>
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06501="toolbar">
-        {(['ui', 'performance'] as const).map((t) => (
-          <button key={t} onClick={() => setTestType(t)} style={{ ...btn(testType === t ? '#2f6fed' : '#8a94a6'), fontWeight: testType === t ? 700 : 400 }}>{t === 'ui' ? 'UI 自动化' : '性能测试'}</button>
-        ))}
+        <div role="group" aria-label="测试类型" style={{ display: 'inline-flex', gap: 6 }}>
+          {(['ui', 'performance'] as const).map((t) => (
+            <button key={t} aria-pressed={testType === t} onClick={() => setTestType(t)} style={{ ...btn(testType === t ? '#2f6fed' : '#8a94a6'), fontWeight: testType === t ? 700 : 400 }}>{t === 'ui' ? 'UI 自动化' : '性能测试'}</button>
+          ))}
+        </div>
         <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`作用域 ${data?.scope.scopeKey ?? '—'} · 窗口 ${data?.window.days ?? 7} 天 · 地图 ${data?.maps.count ?? 0} 个 / 节点 ${data?.maps.nodeCount ?? 0}`}</span>
         {data?.scope.reason ? <span style={{ fontSize: 12, color: 'var(--warning)' }}>{data.scope.reason}</span> : null}
         <button onClick={() => void exportWeekly('md')} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }} data-t06504="weekly-md">导出周报 MD</button>
@@ -195,7 +197,8 @@ export function TestDashboardPage() {
           <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{`分析上限 ${budget.config.analysisMaxNodes} 节点 / ${Math.round(budget.config.analysisTimeoutMs / 1000)}s / ${budget.config.analysisMaxTokens.toLocaleString()} tok`}</span>
         </div>
       ) : null}
-      {!data ? <div style={card}>加载中…</div> : (
+      {!data && !error ? <div style={card}>加载中…</div> : null}
+      {data ? (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
             <KpiCard label="加权覆盖率" k={data.kpis.coverage.weighted} />
@@ -267,7 +270,7 @@ export function TestDashboardPage() {
               {data.trend.every((t) => t.runs === 0) ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>窗口内暂无终态运行。</div> : (
                 <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 180, paddingTop: 8 }}>
                   {data.trend.map((t) => (
-                    <div key={t.date} title={`${t.date} 通过率 ${t.passRate ?? 'N/A'}% · ${t.runs} runs`} style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
+                    <div key={t.date} title={`${t.date} 通过率 ${t.passRate === null ? 'N/A' : `${t.passRate}%`} · ${t.runs} runs`} style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
                       <div style={{ height: `${t.passRate === null ? 0 : Math.max(2, t.passRate / trendMax * 100)}%`, background: t.failed > 0 ? '#b26a00' : '#2f6fed', borderRadius: 2 }} />
                     </div>
                   ))}
@@ -308,7 +311,7 @@ export function TestDashboardPage() {
             )}
           </div>
         </>
-      )}
+      ) : null}
     </PageShell>
   );
 }
@@ -334,29 +337,63 @@ interface PerfBaselineRow { scenarioId: string; scenarioName?: string; mapId?: s
 
 const btn = (bg: string): React.CSSProperties => ({ padding: '4px 10px', borderRadius: 7, border: 0, background: bg, color: '#fff', cursor: 'pointer', fontSize: 12 });
 
+function InlineLoadError({ text, retryLabel, onRetry, attr }: { text: string; retryLabel: string; onRetry: () => void; attr: string }) {
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', color: 'var(--danger)', fontSize: 13 }} role="alert" data-t06493={attr}>
+      <span>{text}</span>
+      <button onClick={onRetry} style={btn('#8a94a6')}>{retryLabel}</button>
+    </div>
+  );
+}
+
+const mapMsgTone = (msg: string): string => {
+  if (/^(失败|校验失败)/.test(msg)) return 'var(--danger)';
+  if (/[1-9]\d* 项待修/.test(msg) || msg.includes('已存在')) return 'var(--warning)';
+  return '#12a150';
+};
+
 /** T06493（M3.6）：性能地图（service/api/transaction）与场景配置入口。 */
 export function TestMapPage() {
   const [scope] = useActiveScope();
   const [uiCount, setUiCount] = useState<number | null>(null);
+  const [uiError, setUiError] = useState('');
   const [maps, setMaps] = useState<PerfMapRow[]>([]);
+  const [mapsLoading, setMapsLoading] = useState(true);
+  const [mapsError, setMapsError] = useState('');
   const [activeId, setActiveId] = useState('');
   const [nodes, setNodes] = useState<PerfNodeRow[]>([]);
+  const [nodesLoading, setNodesLoading] = useState(false);
+  const [nodesError, setNodesError] = useState('');
   const [scenarios, setScenarios] = useState<PerfScenarioRow[]>([]);
+  const [scenariosLoading, setScenariosLoading] = useState(false);
+  const [scenariosError, setScenariosError] = useState('');
   const [baselines, setBaselines] = useState<PerfBaselineRow[]>([]);
+  const [baselinesLoading, setBaselinesLoading] = useState(false);
+  const [baselinesError, setBaselinesError] = useState('');
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [showBuild, setShowBuild] = useState(false);
+  const scenarioDirtyRef = useRef(false);
   const [nodesText, setNodesText] = useState('[\n  {"level":"service","code":"svc.example","title":"示例服务","environment":"prod","sourceRefs":["manual:input"]},\n  {"level":"api","code":"api.example.get","title":"示例接口","environment":"prod","method":"GET","path":"/api/example","serviceCode":"svc.example","sourceRefs":["manual:input"]}\n]');
   const [scenarioText, setScenarioText] = useState('');
+  const canBuild = scope.dimension === 'project' && Boolean(scope.lastProjectId);
+  const buildHint = canBuild ? '' : (scope.dimension === 'product' ? '产品维度只读；切回项目维度并选择具体项目后可生成地图。' : '请先在顶栏选择具体项目后可生成地图。');
+  const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:maps', 'test:scenarios'] });
 
   useEffect(() => {
+    let alive = true;
+    setUiError('');
     void api.get<{ data: unknown[] }>('/test/maps?testType=ui')
-      .then((r) => setUiCount(Array.isArray(r?.data) ? r.data.length : 0)).catch(() => setUiCount(0));
-  }, []);
+      .then((r) => { if (alive) setUiCount(Array.isArray(r?.data) ? r.data.length : 0); })
+      .catch((e) => { if (alive) setUiError(errorText(e)); });
+    return () => { alive = false; };
+  }, [tick]);
   useEffect(() => {
     let alive = true;
+    setMapsLoading(true);
+    setMapsError('');
     void api.get<{ data: PerfMapRow[] }>('/test/maps?testType=performance')
       .then((r) => {
         if (!alive) return;
@@ -365,38 +402,84 @@ export function TestMapPage() {
         const requested = readTestMapId();
         setActiveId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (requested && list.some((m) => m.id === requested) ? requested : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? ''))));
       })
-      .catch(() => { if (alive) setMaps([]); });
+      .catch((e) => { if (alive) setMapsError(errorText(e)); })
+      .finally(() => { if (alive) setMapsLoading(false); });
     return () => { alive = false; };
   }, [tick]);
 
   useEffect(() => {
-    if (!activeId) { setNodes([]); return; }
+    if (!activeId) { setNodes([]); setNodesError(''); setNodesLoading(false); return; }
     let alive = true;
+    setNodes([]);
+    setNodesLoading(true);
+    setNodesError('');
     void api.get<{ data: { nodes?: PerfNodeRow[] } }>(`/test/maps/${activeId}?testType=performance`)
       .then((r) => { if (alive) setNodes(Array.isArray(r?.data?.nodes) ? r.data.nodes : []); })
-      .catch(() => { if (alive) setNodes([]); });
+      .catch((e) => { if (alive) { setNodes([]); setNodesError(errorText(e)); } })
+      .finally(() => { if (alive) setNodesLoading(false); });
     return () => { alive = false; };
   }, [activeId, tick]);
 
   useEffect(() => {
-    if (!activeId) { setScenarios([]); return; }
+    if (!activeId) { setScenarios([]); setScenariosError(''); setScenariosLoading(false); return; }
     let alive = true;
+    setScenarios([]);
+    setScenariosLoading(true);
+    setScenariosError('');
     void api.get<{ data: PerfScenarioRow[] }>(`/test/performance/scenarios?mapId=${encodeURIComponent(activeId)}`)
       .then((r) => { if (alive) setScenarios(Array.isArray(r?.data) ? r.data : []); })
-      .catch(() => { if (alive) setScenarios([]); });
+      .catch((e) => { if (alive) { setScenarios([]); setScenariosError(errorText(e)); } })
+      .finally(() => { if (alive) setScenariosLoading(false); });
     return () => { alive = false; };
   }, [activeId, tick]);
 
   useEffect(() => {
-    if (!activeId) { setBaselines([]); return; }
+    if (!activeId) { setBaselines([]); setBaselinesError(''); setBaselinesLoading(false); return; }
     let alive = true;
+    setBaselines([]);
+    setBaselinesLoading(true);
+    setBaselinesError('');
     void api.get<{ data: PerfBaselineRow[] }>(`/test/performance/baselines?mapId=${encodeURIComponent(activeId)}`)
       .then((r) => { if (alive) setBaselines(Array.isArray(r?.data) ? r.data : []); })
-      .catch(() => { if (alive) setBaselines([]); });
+      .catch((e) => { if (alive) { setBaselines([]); setBaselinesError(errorText(e)); } })
+      .finally(() => { if (alive) setBaselinesLoading(false); });
     return () => { alive = false; };
   }, [activeId, tick]);
 
+  useEffect(() => { scenarioDirtyRef.current = false; }, [activeId]);
   useEffect(() => {
+    if (readTestMapId() && readTestMapType() === 'ui') {
+      setMsg('深链为 UI 地图：当前「测试地图」页仅展示性能地图详情，UI 地图版本数见上方。');
+    }
+  }, []);
+  useEffect(() => {
+    const apply = (link: TestDeepLink | null) => {
+      if (!link || link.tab !== 'test-map') return;
+      if (link.testType === 'ui') {
+        setMsg('深链为 UI 地图：当前「测试地图」页仅展示性能地图详情，UI 地图版本数见上方。');
+        return;
+      }
+      if (!maps.some((m) => m.id === link.mapId)) {
+        setMsg('深链地图不可用：不存在、已归档或不是性能地图。');
+        return;
+      }
+      setMsg('');
+      scenarioDirtyRef.current = false;
+      setActiveId(link.mapId);
+    };
+    const onNavigate = (e: Event) => apply(((e as CustomEvent<{ link?: TestDeepLink }>).detail?.link) ?? null);
+    const onLocation = () => apply(parseTestDeepLink(`${location.pathname}${location.hash}${location.search}`));
+    globalThis.addEventListener('mtaskNavigate', onNavigate);
+    globalThis.addEventListener('hashchange', onLocation);
+    globalThis.addEventListener('popstate', onLocation);
+    return () => {
+      globalThis.removeEventListener('mtaskNavigate', onNavigate);
+      globalThis.removeEventListener('hashchange', onLocation);
+      globalThis.removeEventListener('popstate', onLocation);
+    };
+  }, [maps]);
+  useEffect(() => {
+    if (scenarioDirtyRef.current) return;
     const svc = nodes.find((n) => n.level === 'service');
     const apiNode = nodes.find((n) => n.level === 'api');
     if (!activeId || !svc) { setScenarioText(''); return; }
@@ -408,15 +491,41 @@ export function TestMapPage() {
     }, null, 2));
   }, [activeId, nodes]);
 
+  useEffect(() => {
+    if (!canBuild) setShowBuild(false);
+  }, [canBuild]);
+
   const active = maps.find((m) => m.id === activeId);
   const failText = (e: unknown) => `失败：${e instanceof Error ? e.message : String(e)}`;
 
-  const buildMap = async () => {
+  /** 性能地图 AI 分析：后端扫描 OpenAPI/后端路由生成 draft，前端轮询 job 进度 */
+  const analyzeMap = async () => {
+    if (!canBuild) { setMsg('失败：请先在顶栏选择具体项目，再分析性能地图'); return; }
+    setBusy(true); setMsg('正在发现服务与 API…');
+    try {
+      const r = await api.post<{ data: { jobId: string; mapId: string; status: string; phase: string; progress: number; nodeCount: number; error: string } }>('/test/maps/analyze', {
+        projectId: scope.lastProjectId, testType: 'performance',
+      });
+      let job = r.data;
+      while (job.status === 'running') {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        const s = await api.get<{ data: typeof job }>(`/test/maps/analyze/${job.jobId}?testType=performance`);
+        job = s.data;
+        setMsg(`${job.phase} · ${job.progress}%`);
+      }
+      if (job.status === 'failed') { setMsg(`分析失败：${job.error || '未发现可分析的节点'}`); return; }
+      setActiveId(job.mapId);
+      setMsg(`性能地图分析完成：${job.nodeCount} 个节点（draft；补录事务节点并通过校验后可发布）`);
+      setTick((n) => n + 1);
+    } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
+  };
+
+  const buildMap = async () => {    if (!canBuild) { setMsg('失败：请先在顶栏选择具体项目，再生成性能地图'); return; }
     setBusy(true); setMsg('');
     try {
       const parsed = JSON.parse(nodesText) as unknown[];
       const r = await api.post<{ data: { mapId: string; nodeCount: number; errors: Array<{ field: string; message: string }>; published: unknown } }>('/test/performance/maps', {
-        projectId: scope?.lastProjectId ?? '', nodes: parsed, productKey: '', publish: false,
+        projectId: scope.lastProjectId, nodes: parsed, productKey: '', publish: false,
       });
       setActiveId(r.data.mapId);
       setShowBuild(false);
@@ -473,8 +582,7 @@ export function TestMapPage() {
     } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
   };
 
-  const deleteBaseline = async (b: PerfBaselineRow) => {
-    if (!window.confirm(`删除基线 ${b.scenarioName ?? b.scenarioId} / ${b.environment} / ${b.fingerprint}？删除后该组合只显示绝对指标。`)) return;
+  const deleteBaseline = async (b: PerfBaselineRow) => {    if (!window.confirm(`删除基线 ${b.scenarioName ?? b.scenarioId} / ${b.environment} / ${b.fingerprint}？删除后该组合只显示绝对指标。`)) return;
     setBusy(true); setMsg('');
     try {
       await api.del(`/test/performance/baselines/${encodeURIComponent(b.scenarioId)}?environment=${encodeURIComponent(b.environment)}&fingerprint=${encodeURIComponent(b.fingerprint)}`);
@@ -483,20 +591,37 @@ export function TestMapPage() {
     } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
   };
 
+  const chooseMap = (id: string) => {
+    setMsg('');
+    scenarioDirtyRef.current = false;
+    setActiveId(id);
+  };
+
   return (
     <PageShell title="测试地图" subtitle="双地图浏览 / 编辑 / 版本 / 重分析（M3.6 性能地图与场景已接入）" icon={<MapIcon size={18} />}>
-      <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}>
+      <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="ui-count">
         <strong>UI 地图版本</strong>
-        <span style={{ color: 'var(--text-secondary)' }}>{uiCount === null ? '加载中…' : `共 ${uiCount} 个版本`}</span>
+        {uiError ? (
+          <>
+            <span style={{ color: 'var(--danger)', fontSize: 13 }}>{`加载失败：${uiError}`}</span>
+            <button onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')}>重试加载版本数</button>
+          </>
+        ) : (
+          <span style={{ color: 'var(--text-secondary)' }}>{uiCount === null ? '加载中…' : `共 ${uiCount} 个版本`}</span>
+        )}
       </div>
 
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="perf-map-bar">
         <strong>性能地图</strong>
-        <select value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-          {maps.length === 0 ? <option value="">暂无性能地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
+        <select aria-label="性能地图版本" value={activeId} onChange={(e) => chooseMap(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+          {mapsLoading && maps.length === 0 ? <option value="">加载中…</option> : maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无性能地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
         </select>
-        <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>共 {maps.length} 个版本</span>
-        <button disabled={busy} onClick={() => setShowBuild((v) => !v)} style={btn('#475467')}>{showBuild ? '收起生成' : '生成地图'}</button>
+        <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{mapsLoading ? '加载中…' : `共 ${maps.length} 个版本`}</span>
+        <button disabled={busy} onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')} data-t06493="map-refresh">刷新</button>
+        <button disabled={busy || !canBuild} title={buildHint || '扫描工作空间的 OpenAPI/Swagger 文档与后端路由，自动生成 service/api 节点'}
+          onClick={() => void analyzeMap()} style={btn('#2f6fed')} data-t06493="perf-ai-analyze">{busy ? '分析中…' : 'AI 分析'}</button>
+        <button disabled={busy || !canBuild} title={buildHint || undefined} onClick={() => setShowBuild((v) => !v)} style={btn('#475467')}>{showBuild ? '收起生成' : '生成地图'}</button>
+        {buildHint ? <span style={{ color: 'var(--warning)', fontSize: 12 }} data-t06493="build-hint">{buildHint}</span> : null}
         <button disabled={busy || !active} onClick={() => void validateMap()} style={btn('#2f6fed')}>校验</button>
         <button disabled={busy || !active || active.status !== 'draft'} onClick={() => void publishMapNow()} style={btn('#12a150')}>发布</button>
         {(['md', 'json', 'csv'] as const).map((fmt) => (
@@ -504,81 +629,99 @@ export function TestMapPage() {
         ))}
       </div>
 
-      {showBuild ? (
-        <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-map-build">
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>节点 JSON：service 为根；api 需 serviceCode + method/path；transaction 需 serviceCode + transactionName；sourceRefs 缺失不可发布。</div>
-          <textarea value={nodesText} onChange={(e) => setNodesText(e.target.value)} rows={8} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
-          <button disabled={busy} onClick={() => void buildMap()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>生成 draft 性能地图</button>
+      {mapsError ? (
+        <div style={{ ...card }} role="alert" data-t06493="map-error">
+          <InlineLoadError text={`性能地图列表加载失败：${mapsError}`} retryLabel="重试加载地图列表" onRetry={() => setTick((n) => n + 1)} attr="map-error-inline" />
         </div>
       ) : null}
 
-      {msg ? <div style={{ ...card, fontSize: 13, color: msg.startsWith('失败') ? '#d92d20' : '#12a150' }} data-t06493="perf-msg">{msg}</div> : null}
+      {showBuild ? (
+        <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-map-build">
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>节点 JSON：service 为根；api 需 serviceCode + method/path；transaction 需 serviceCode + transactionName；sourceRefs 缺失不可发布。</div>
+          <textarea aria-label="性能地图节点 JSON" value={nodesText} onChange={(e) => setNodesText(e.target.value)} rows={8} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
+          <button disabled={busy || !canBuild} onClick={() => void buildMap()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>生成 draft 性能地图</button>
+        </div>
+      ) : null}
+
+      {msg ? <div role="status" aria-live="polite" style={{ ...card, fontSize: 13, color: mapMsgTone(msg) }} data-t06493="perf-msg">{msg}</div> : null}
 
       <div style={card} data-t06493="perf-nodes">
-        {!active ? <Empty text="暂无性能地图：点击「生成地图」从 OpenAPI/APM/人工证据创建。" /> : nodes.length === 0 ? <Empty text="地图暂无节点。" /> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>环境</th><th>method / path / 事务</th><th>证据</th><th>性能体检</th></tr></thead>
-            <tbody>{nodes.map((n) => (
-              <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
-                <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td><td>{n.environment || '—'}</td>
-                <td>{n.level === 'api' ? `${n.method ?? ''} ${n.path ?? ''}` : n.level === 'transaction' ? n.transaction_name : '—'}</td>
-                <td style={{ color: Number(n.needs_review) === 1 ? '#d92d20' : 'var(--text-secondary)' }}>{Number(n.needs_review) === 1 ? '缺失/待审' : '已有证据'}</td>
-                <td data-t06656="perf-health" style={{ fontSize: 12 }} title={n.perf_health ? `${n.perf_health.runId} · ${n.perf_health.createdAt}` : '无可联动的 perf_runs（脚本 phases[] 未配置 node_code）'}>
-                  {n.perf_health ? (
-                    <>
-                      <span style={{ color: n.perf_health.gateResult === 'passed' ? '#12a150' : n.perf_health.gateResult === 'blocked' ? '#d92d20' : 'var(--text-secondary)' }}>
-                        {n.perf_health.gateResult === 'passed' ? '通过' : n.perf_health.gateResult === 'blocked' ? '未过门禁' : '未门禁'}
-                      </span>
-                      <span style={{ color: 'var(--text-secondary)' }}> · P95 {n.perf_health.p95Ms}ms · 缺陷 {n.perf_health.errRateDefectPct}%</span>
-                    </>
-                  ) : <span style={{ color: 'var(--text-muted)' }}>—（未跑 JMeter）</span>}
-                </td>
-              </tr>
-            ))}</tbody>
-          </table>
+        {nodesLoading ? <Empty text="地图节点加载中…" /> : nodesError ? (
+          <InlineLoadError text={`地图节点加载失败：${nodesError}`} retryLabel="重试加载节点" onRetry={() => setTick((n) => n + 1)} attr="nodes-error" />
+        ) : !active ? <Empty text="暂无性能地图：点击「生成地图」从 OpenAPI/APM/人工证据创建。" /> : nodes.length === 0 ? <Empty text="地图暂无节点。" /> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>环境</th><th>method / path / 事务</th><th>证据</th><th>性能体检</th></tr></thead>
+              <tbody>{nodes.map((n) => (
+                <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td><td>{n.environment || '—'}</td>
+                  <td>{n.level === 'api' ? `${n.method ?? ''} ${n.path ?? ''}` : n.level === 'transaction' ? n.transaction_name : '—'}</td>
+                  <td style={{ color: Number(n.needs_review) === 1 ? '#d92d20' : 'var(--text-secondary)' }}>{Number(n.needs_review) === 1 ? '缺失/待审' : '已有证据'}</td>
+                  <td data-t06656="perf-health" style={{ fontSize: 12 }} title={n.perf_health ? `${n.perf_health.runId} · ${n.perf_health.createdAt}` : '无可联动的 perf_runs（脚本 phases[] 未配置 node_code）'}>
+                    {n.perf_health ? (
+                      <>
+                        <span style={{ color: n.perf_health.gateResult === 'passed' ? '#12a150' : n.perf_health.gateResult === 'blocked' ? '#d92d20' : 'var(--text-secondary)' }}>
+                          {n.perf_health.gateResult === 'passed' ? '通过' : n.perf_health.gateResult === 'blocked' ? '未过门禁' : '未门禁'}
+                        </span>
+                        <span style={{ color: 'var(--text-secondary)' }}> · P95 {n.perf_health.p95Ms}ms · 缺陷 {n.perf_health.errRateDefectPct}%</span>
+                      </>
+                    ) : <span style={{ color: 'var(--text-muted)' }}>—（未跑 JMeter）</span>}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
         )}
         <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-muted)' }}>性能体检只读自 JMeter 运行（perf_runs.node_code），不写 test_runs；未配置 node_code 的脚本不联动。</div>
       </div>
 
       <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-scenarios">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><strong>性能场景</strong><span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>校验通过 → 创建 draft → 发布 → 生成性能任务</span></div>
-        {scenarios.length === 0 ? <Empty text="暂无场景：在下方编辑配置并创建。" /> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>负载</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
-            <tbody>{scenarios.map((s) => (
-              <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
-                <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td>{s.status}</td><td>v{s.version}</td>
-                <td style={{ display: 'flex', gap: 6 }}>
-                  {s.status === 'draft' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'publish')} style={btn('#12a150')}>发布</button> : null}
-                  {s.status === 'published' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'task')} style={btn('#2f6fed')}>生成任务</button> : null}
-                </td>
-              </tr>
-            ))}</tbody>
-          </table>
+        {scenariosLoading ? <Empty text="性能场景加载中…" /> : scenariosError ? (
+          <InlineLoadError text={`性能场景加载失败：${scenariosError}`} retryLabel="重试加载场景" onRetry={() => setTick((n) => n + 1)} attr="scenarios-error" />
+        ) : scenarios.length === 0 ? <Empty text="暂无场景：在下方编辑配置并创建。" /> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>负载</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
+              <tbody>{scenarios.map((s) => (
+                <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td>{s.status}</td><td>v{s.version}</td>
+                  <td style={{ display: 'flex', gap: 6 }}>
+                    {s.status === 'draft' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'publish')} style={btn('#12a150')}>发布</button> : null}
+                    {s.status === 'published' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'task')} style={btn('#2f6fed')}>生成任务</button> : null}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
         )}
         {scenarioText ? (
           <div style={{ display: 'grid', gap: 6 }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>场景 JSON（mapId/节点 ID 已按当前地图预填；创建前逐字段校验，非法配置会返回 field/code/message）。</div>
-            <textarea value={scenarioText} onChange={(e) => setScenarioText(e.target.value)} rows={12} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
+            <textarea aria-label="性能场景 JSON" value={scenarioText} onChange={(e) => { scenarioDirtyRef.current = true; setScenarioText(e.target.value); }} rows={12} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
             <button disabled={busy} onClick={() => void createScenario()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>校验并创建场景</button>
           </div>
         ) : null}
       </div>
 
       <div style={{ ...card, display: 'grid', gap: 8 }} data-t06499="perf-baselines">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><strong>性能基线</strong><span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>仅同场景+同环境+同指纹最近一次 passed 且指标完整的 run 入库；默认 P95×1.10 / 错误率 +0.005 / 吞吐×0.90 / 资源×1.15，可按场景阈值覆盖。</span></div>
-        {baselines.length === 0 ? <Empty text="当前地图暂无基线：先跑出一条 passed 且指标完整的性能运行。" /> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>指纹</th><th>P95 / 吞吐 / 错误率</th><th>来源 run</th><th>更新时间</th><th>操作</th></tr></thead>
-            <tbody>{baselines.map((b) => (
-              <tr key={`${b.scenarioId}-${b.environment}-${b.fingerprint}`} style={{ borderTop: '1px solid var(--border)' }}>
-                <td>{b.scenarioName ?? b.scenarioId}</td><td>{b.environment || '—'}</td><td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.fingerprint.slice(0, 12)}…</td>
-                <td>{`${String(b.metrics.p95 ?? '—')}ms / ${String(b.metrics.throughput ?? '—')}rps / ${String(b.metrics.errorRate ?? '—')}`}</td>
-                <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.runId.slice(0, 8)}</td><td>{b.updatedAt ? new Date(b.updatedAt).toLocaleString() : '—'}</td>
-                <td><button disabled={busy} onClick={() => void deleteBaseline(b)} style={btn('#d92d20')}>删除基线</button></td>
-              </tr>
-            ))}</tbody>
-          </table>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><strong style={{ whiteSpace: 'nowrap' }}>性能基线</strong><span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>仅同场景+同环境+同指纹最近一次 passed 且指标完整的 run 入库；默认 P95×1.10 / 错误率 +0.005 / 吞吐×0.90 / 资源×1.15，可按场景阈值覆盖。</span></div>
+        {baselinesLoading ? <Empty text="性能基线加载中…" /> : baselinesError ? (
+          <InlineLoadError text={`性能基线加载失败：${baselinesError}`} retryLabel="重试加载基线" onRetry={() => setTick((n) => n + 1)} attr="baselines-error" />
+        ) : baselines.length === 0 ? <Empty text="当前地图暂无基线：先跑出一条 passed 且指标完整的性能运行。" /> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>指纹</th><th>P95 / 吞吐 / 错误率</th><th>来源 run</th><th>更新时间</th><th>操作</th></tr></thead>
+              <tbody>{baselines.map((b) => (
+                <tr key={`${b.scenarioId}-${b.environment}-${b.fingerprint}`} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td>{b.scenarioName ?? b.scenarioId}</td><td>{b.environment || '—'}</td><td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.fingerprint.slice(0, 12)}…</td>
+                  <td>{`${String(b.metrics.p95 ?? '—')}ms / ${String(b.metrics.throughput ?? '—')}rps / ${String(b.metrics.errorRate ?? '—')}`}</td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.runId.slice(0, 8)}</td><td>{b.updatedAt ? new Date(b.updatedAt).toLocaleString() : '—'}</td>
+                  <td><button disabled={busy} onClick={() => void deleteBaseline(b)} style={btn('#d92d20')}>删除基线</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
         )}
       </div>
     </PageShell>
@@ -604,6 +747,12 @@ interface DraftItem {
   dedupe_key: string;
   target_project_id?: string | null;
 }
+
+type RejectCode = '误报' | '已覆盖' | '优先级低' | '其他';
+const DRAFT_STATUS_LABEL: Record<string, string> = { draft: '草稿', reviewing: '审查中', confirmed: '已确认', discarded: '已放弃' };
+const ITEM_STATUS_LABEL: Record<string, string> = { pending: '待确认', rejected: '已驳回', skipped: '已跳过', task_created: '已生成任务', failed: '失败', approved: '已通过' };
+const draftStatusLabel = (status: string): string => DRAFT_STATUS_LABEL[status] ?? status;
+const itemStatusLabel = (status: string): string => ITEM_STATUS_LABEL[status] ?? status;
 
 interface DraftPreflightIssue {
   code: string;
@@ -643,6 +792,7 @@ export function TestTasksPage() {
   const [items, setItems] = useState<DraftItem[]>([]);
   const [tick, setTick] = useState(0);
   const [msg, setMsg] = useState('');
+  const [msgTone, setMsgTone] = useState<'ok' | 'warn' | 'error'>('ok');
   const [busy, setBusy] = useState(false);
   const [maps, setMaps] = useState<TestMapRow[]>([]);
   const [mapId, setMapId] = useState('');
@@ -652,46 +802,61 @@ export function TestTasksPage() {
   const [analysis, setAnalysis] = useState<IncrementalAnalysis | null>(null);
   const [forceIncremental, setForceIncremental] = useState(false);
   const [forceReason, setForceReason] = useState('');
-  const [rejectPick, setRejectPick] = useState<'误报' | '已覆盖' | '优先级低' | '其他'>('误报');
+  const [rejectCodeByItem, setRejectCodeByItem] = useState<Record<string, RejectCode>>({});
+  const [mapsError, setMapsError] = useState('');
+  const [draftsError, setDraftsError] = useState('');
+  const [itemsError, setItemsError] = useState('');
   // T06507（FR-SPLIT-07/10）：批量操作与确认预检
   const [preflight, setPreflight] = useState<DraftPreflightResult | null>(null);
   const [batchPriority, setBatchPriority] = useState('normal');
   const [batchProjectId, setBatchProjectId] = useState('');
   const { projects } = useProjectList({ excludeInbox: true });
+  const [scope] = useActiveScope();
+  const canWrite = scope.dimension === 'project' && Boolean(scope.lastProjectId);
+  const scopeProjectId = scope.dimension === 'project' ? scope.lastProjectId : '';
+  const scopeQs = scopeProjectId ? `&projectId=${encodeURIComponent(scopeProjectId)}` : '';
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:drafts', 'test:maps', 'test:archive'] });
+
+  const notify = (text: string, tone: 'ok' | 'warn' | 'error' = 'ok') => {
+    setMsg(text);
+    setMsgTone(tone);
+  };
 
   useEffect(() => {
     let alive = true;
-    void api.get<{ data: TestMapRow[] }>('/test/maps?testType=ui')
+    void api.get<{ data: TestMapRow[] }>(`/test/maps?testType=ui${scopeQs}`)
       .then((r) => {
         if (!alive) return;
         const list = Array.isArray(r?.data) ? r.data : [];
         setMaps(list);
+        setMapsError('');
         setMapId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? '')));
       })
-      .catch(() => { if (alive) setMaps([]); });
+      .catch((e) => { if (alive) setMapsError(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
-  }, [tick]);
+  }, [tick, scopeQs]);
 
   useEffect(() => {
     let alive = true;
-    void api.get<{ data: DraftRow[] }>('/test/drafts?testType=ui')
+    void api.get<{ data: DraftRow[] }>(`/test/drafts?testType=ui${scopeQs}`)
       .then((r) => {
         if (!alive) return;
         const list = Array.isArray(r?.data) ? r.data : [];
         setDrafts(list);
+        setDraftsError('');
         setActiveId((cur) => (cur && list.some((d) => d.id === cur) ? cur : (list[0]?.id ?? '')));
       })
-      .catch(() => { if (alive) setDrafts([]); });
+      .catch((e) => { if (alive) setDraftsError(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
-  }, [tick]);
+  }, [tick, scopeQs]);
 
   useEffect(() => {
+    setItemsError('');
     if (!activeId) { setItems([]); return; }
     let alive = true;
     void api.get<{ data: { draft: DraftRow; items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(activeId)}?testType=ui`)
-      .then((r) => { if (alive) setItems(Array.isArray(r?.data?.items) ? r.data.items : []); })
-      .catch(() => { if (alive) setItems([]); });
+      .then((r) => { if (alive) { setItems(Array.isArray(r?.data?.items) ? r.data.items : []); setItemsError(''); } })
+      .catch((e) => { if (alive) { setItems([]); setItemsError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
   }, [activeId, tick]);
   useEffect(() => { setPreflight(null); }, [activeId]);
@@ -714,13 +879,22 @@ export function TestTasksPage() {
         testType: 'ui', changedFiles: changedFiles(),
       });
       setAnalysis(r?.data ?? null);
-      setMsg('');
+      notify('');
     } catch (e) {
-      setMsg(`增量分析失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`增量分析失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
   const create = async () => {
     if (!mapId) return;
+    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
+    if (coverageMode === 'incremental' && analysis?.available === false) {
+      notify(`增量不可用：${analysis.reason}`, 'error');
+      return;
+    }
+    if (coverageMode === 'incremental' && forceIncremental && !forceReason.trim()) {
+      notify('强制增量必须填写原因（审计）', 'error');
+      return;
+    }
     setBusy(true);
     try {
       const r = await api.post<{ data: { draft: DraftRow; analysis?: IncrementalAnalysis } }>('/test/drafts', {
@@ -729,33 +903,38 @@ export function TestTasksPage() {
           incremental: { changedFiles: changedFiles(), force: forceIncremental, reason: forceReason },
         } : {}),
       });
-      setMsg(`已生成草稿：${r.data.draft.name}（${r.data.draft.status}）`);
+      notify(`已生成草稿：${r.data.draft.name}（${draftStatusLabel(r.data.draft.status)}）`);
       setAnalysis(r.data.analysis ?? analysis);
       setActiveId(r.data.draft.id);
       setTick((n) => n + 1);
     } catch (e) {
-      setMsg(`生成失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`生成失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
   const reject = async (item: DraftItem) => {
     if (!active) return;
-    const reason = rejectPick === '其他'
+    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
+    const code = rejectCodeByItem[item.id] ?? '误报';
+    const reason = code === '其他'
       ? (window.prompt('请输入驳回原因（必填）') ?? '').trim()
-      : rejectPick;
+      : code;
     if (!reason) return;
     setBusy(true);
     try {
       const r = await api.patch<{ data: { items: DraftItem[] } }>(`/test/drafts/${active.id}`, {
-        testType: 'ui', items: [{ itemId: item.id, rejected: true, rejectCode: rejectPick, rejectReason: reason }],
+        testType: 'ui', items: [{ itemId: item.id, rejected: true, rejectCode: code, rejectReason: reason }],
       });
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
-      setMsg(`已驳回：${item.title}（${rejectPick}）`);
+      setPreflight(null);
+      notify(`已驳回：${item.title}（${code}）`);
+      setTick((n) => n + 1);
     } catch (e) {
-      setMsg(`驳回失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`驳回失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
   const toggle = async (item: DraftItem, selected: boolean) => {
     if (!active) return;
+    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
     setBusy(true);
     try {
       const r = await api.patch<{ data: { items: DraftItem[] } }>(`/test/drafts/${active.id}`, {
@@ -764,9 +943,10 @@ export function TestTasksPage() {
       });
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
       setPreflight(null);
-      setMsg('');
+      notify('');
+      setTick((n) => n + 1);
     } catch (e) {
-      setMsg(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
   const exportDraftNow = async () => {
@@ -775,14 +955,15 @@ export function TestTasksPage() {
     try {
       const r = await api.getDownload(`/test/drafts/${active.id}/export?testType=ui&format=csv`);
       saveBlob(r.blob, r.filename || 'test-draft.csv');
-      setMsg(`已导出草稿 CSV：${r.filename}`);
+      notify(`已导出草稿 CSV：${r.filename}`);
     } catch (e) {
-      setMsg(`导出失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
   const selectedPending = items.filter((it) => it.status === 'pending' && Boolean(it.selected));
   const toggleAll = async (select: boolean) => {
     if (!active) return;
+    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
     setBusy(true);
     try {
       const r = await api.post<{ data: { items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}/items/batch`, {
@@ -790,14 +971,16 @@ export function TestTasksPage() {
       });
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
       setPreflight(null);
-      setMsg(select ? '已全选待确认条目' : '已取消全选');
+      notify(select ? '已全选待确认条目' : '已取消全选');
+      setTick((n) => n + 1);
     } catch (e) {
-      setMsg(`全选失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`全选失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
   const batchApply = async (action: 'priority' | 'target_project' | 'delete') => {
     if (!active || selectedPending.length === 0) return;
-    if (action === 'target_project' && !batchProjectId) { setMsg('请选择目标项目'); return; }
+    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
+    if (action === 'target_project' && !batchProjectId) { notify('请选择目标项目', 'error'); return; }
     if (action === 'delete' && !window.confirm(`删除已选 ${selectedPending.length} 条草稿条目？该操作不可恢复。`)) return;
     setBusy(true);
     try {
@@ -810,9 +993,9 @@ export function TestTasksPage() {
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
       setPreflight(null);
       setTick((n) => n + 1);
-      setMsg(action === 'delete' ? `已删除 ${r.data.deleted} 条` : `已更新 ${r.data.updated} 条`);
+      notify(action === 'delete' ? `已删除 ${r.data.deleted} 条` : `已更新 ${r.data.updated} 条`);
     } catch (e) {
-      setMsg(`批量操作失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`批量操作失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
   const runPreflight = async (): Promise<DraftPreflightResult | null> => {
@@ -822,17 +1005,18 @@ export function TestTasksPage() {
       setPreflight(r?.data ?? null);
       return r?.data ?? null;
     } catch (e) {
-      setMsg(`预检失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`预检失败：${e instanceof Error ? e.message : String(e)}`, 'error');
       return null;
     }
   };
   const confirm = async () => {
     if (!active) return;
+    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
     setBusy(true);
     try {
       const p = await runPreflight();
       if (!p) return;
-      if (!p.ok) { setMsg(`预检未通过：${p.blocking.map((b) => b.message).join('；')}`); return; }
+      if (!p.ok) { notify(`预检未通过：${p.blocking.map((b) => b.message).join('；')}`, 'error'); return; }
       const targets = Array.from(new Set(selectedPending.map((it) => it.target_project_id ?? '')), (x) => x).filter(Boolean);
       const targetText = targets.length ? targets.map((id) => projects.find((pr) => pr.id === id)?.name ?? id).join('、') : '目标项目';
       if (p.requiresConfirmation && !window.confirm(`预检有警告：${p.warnings.map((w) => w.message).join('；')}\n\n仍将创建 ${p.selectedCount} 个任务到 ${targetText}，继续？`)) return;
@@ -841,11 +1025,11 @@ export function TestTasksPage() {
         `/test/drafts/${active.id}/confirm`,
         { testType: 'ui', actor: 'local', acknowledgeWarnings: p.requiresConfirmation },
       );
-      setMsg(`已创建 ${r.data.createdCount} 个任务${r.data.skippedCount ? `，跳过 ${r.data.skippedCount} 条（${r.data.skipped.map((s) => s.reason).join('；')}）` : ''}`);
+      notify(`已创建 ${r.data.createdCount} 个任务${r.data.skippedCount ? `，跳过 ${r.data.skippedCount} 条（${r.data.skipped.map((s) => s.reason).join('；')}）` : ''}`);
       setPreflight(null);
       setTick((n) => n + 1);
     } catch (e) {
-      setMsg(`确认失败：${e instanceof Error ? e.message : String(e)}`);
+      notify(`确认失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
 
@@ -854,32 +1038,39 @@ export function TestTasksPage() {
       <div style={{ ...card, display: 'grid', gap: 8 }} data-t06495="split-bar">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <strong>新建拆分</strong>
-          <select value={mapId} onChange={(e) => { setMapId(e.target.value); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-            {maps.length === 0 ? <option value="">暂无已发布地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''}`}</option>)}
+          <select aria-label="拆分地图版本" value={mapId} onChange={(e) => { setMapId(e.target.value); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+            {maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无已发布地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''}`}</option>)}
           </select>
-          <select value={granularity} onChange={(e) => setGranularity(e.target.value as 'menu' | 'page' | 'function')} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+          <select aria-label="拆分粒度" value={granularity} onChange={(e) => setGranularity(e.target.value as 'menu' | 'page' | 'function')} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
             <option value="menu">菜单级</option><option value="page">页面级</option><option value="function">功能点级</option>
           </select>
-          <select value={coverageMode} onChange={(e) => { setCoverageMode(e.target.value as 'full' | 'incremental'); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+          <select aria-label="覆盖方式" value={coverageMode} onChange={(e) => { setCoverageMode(e.target.value as 'full' | 'incremental'); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
             <option value="full">全量</option><option value="incremental">增量</option>
           </select>
-          {coverageMode === 'incremental' ? <button disabled={busy || !mapId} onClick={() => void analyze()} style={btn('#475467')}>影响面分析</button> : null}
-          <button disabled={busy || !mapId} onClick={() => void create()} style={btn('#2f6fed')}>生成草稿</button>
+          {coverageMode === 'incremental' ? <button disabled={busy || !mapId || !canWrite} onClick={() => void analyze()} style={btn('#475467')}>影响面分析</button> : null}
+          <button disabled={busy || !mapId || !canWrite || (coverageMode === 'incremental' && analysis?.available === false)} onClick={() => void create()} style={btn('#2f6fed')}>生成草稿</button>
+          {!canWrite ? <span data-t06495="split-hint" style={{ fontSize: 12, color: 'var(--warning)' }}>{scope.dimension === 'product' ? '产品维度只读' : '聚合只读'}：请先在顶栏选择具体项目后可生成草稿</span> : null}
         </div>
+        {mapsError ? (
+          <div data-t06495="maps-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: 'var(--danger)' }}>
+            <span>{`地图加载失败：${mapsError}`}</span>
+            <button type="button" onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+          </div>
+        ) : null}
         {coverageMode === 'incremental' ? (
           <div style={{ display: 'grid', gap: 6 }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>代码变更文件（每行一个或 JSON 数组；留空则按地图基线 commit 自动 git diff）</div>
-            <textarea data-t06495="changed-files" value={changedText} onChange={(e) => setChangedText(e.target.value)} rows={2} placeholder="src/pages/foo.tsx" style={{ fontFamily: 'monospace', fontSize: 12 }} />
+            <textarea aria-label="代码变更文件" data-t06495="changed-files" value={changedText} onChange={(e) => setChangedText(e.target.value)} rows={2} placeholder="src/pages/foo.tsx" style={{ fontFamily: 'monospace', fontSize: 12 }} />
             {analysis ? (
               <div data-t06495="analyze-result" style={{ fontSize: 12, border: '1px solid var(--border)', borderRadius: 8, padding: 8 }}>
-                <strong style={{ color: analysis.recommendation === 'full' ? '#b26a00' : '#12a150' }}>
+                <strong style={{ color: !analysis.available || analysis.recommendation === 'full' ? '#b26a00' : '#12a150' }}>
                   {analysis.available ? (analysis.recommendation === 'full' ? '推荐全量' : '可增量') : '增量禁用'}
                 </strong>
                 <div style={{ color: 'var(--text-secondary)' }}>{`${analysis.reason}（受影响 ${analysis.affectedNodeIds?.length ?? 0}，占比 ${((analysis.ratio ?? 0) * 100).toFixed(1)}%）`}</div>
                 {analysis.recommendation === 'full' && analysis.available ? (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
                     <label><input type="checkbox" checked={forceIncremental} onChange={(e) => setForceIncremental(e.target.checked)} /> 强制增量</label>
-                    <input value={forceReason} onChange={(e) => setForceReason(e.target.value)} placeholder="强制原因（审计）" style={{ flex: 1, padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)' }} />
+                    <input aria-label="强制增量原因" value={forceReason} onChange={(e) => setForceReason(e.target.value)} placeholder="强制原因（审计）" style={{ flex: 1, padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)' }} />
                   </div>
                 ) : null}
               </div>
@@ -889,32 +1080,39 @@ export function TestTasksPage() {
       </div>
       <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }} data-t06485="draft-bar">
         <strong>草稿</strong>
-        <select value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-          {drafts.length === 0 ? <option value="">暂无草稿</option> : drafts.map((d) => <option key={d.id} value={d.id}>{`${d.name} · ${d.status} · ${d.selected_count}/${d.item_count}`}</option>)}
+        <select aria-label="当前草稿" value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+          {drafts.length === 0 ? <option value="">{draftsError ? '草稿加载失败' : '暂无草稿'}</option> : drafts.map((d) => <option key={d.id} value={d.id}>{`${d.name} · ${draftStatusLabel(d.status)} · ${d.selected_count}/${d.item_count}`}</option>)}
         </select>
         <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>共 {drafts.length} 份</span>
+        {draftsError ? (
+          <span data-t06485="drafts-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: 'var(--danger)' }}>
+            {`草稿加载失败：${draftsError}`}
+            <button type="button" onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+          </span>
+        ) : null}
+        {active && !canWrite ? <span data-t06485="readonly-hint" style={{ fontSize: 12, color: 'var(--warning)' }}>聚合只读：选择具体项目后可批量/确认</span> : null}
         {active ? <button disabled={busy} onClick={() => void exportDraftNow()} style={{ marginLeft: 'auto', padding: '5px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer' }} data-t06497="draft-export">导出草稿 CSV</button> : null}
         {active && ['draft', 'reviewing'].includes(active.status) ? (
-          <button disabled={busy} onClick={() => void confirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }} data-t06507="confirm">确认生成任务</button>
+          <button disabled={busy || !canWrite} title={canWrite ? '' : '聚合/产品维度只读，请先选择具体项目'} onClick={() => void confirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: canWrite ? 'pointer' : 'not-allowed' }} data-t06507="confirm">确认生成任务</button>
         ) : null}
       </div>
       {active && ['draft', 'reviewing'].includes(active.status) ? (
         <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }} data-t06507="draft-batch-bar">
           <strong>批量</strong>
           <span style={{ color: 'var(--text-secondary)' }}>{`已选 ${selectedPending.length} 条`}</span>
-          <button disabled={busy} onClick={() => void toggleAll(true)} style={issueBtn} data-t06507="select-all">全选</button>
-          <button disabled={busy} onClick={() => void toggleAll(false)} style={issueBtn} data-t06507="select-none">反选</button>
-          <select value={batchPriority} onChange={(e) => setBatchPriority(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-priority">
+          <button disabled={busy || !canWrite} onClick={() => void toggleAll(true)} style={issueBtn} data-t06507="select-all">全选</button>
+          <button disabled={busy || !canWrite} onClick={() => void toggleAll(false)} style={issueBtn} data-t06507="select-none">取消全选</button>
+          <select aria-label="批量优先级" value={batchPriority} onChange={(e) => setBatchPriority(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-priority">
             <option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option>
           </select>
-          <button disabled={busy || selectedPending.length === 0} onClick={() => void batchApply('priority')} style={issueBtn}>应用优先级</button>
-          <select value={batchProjectId} onChange={(e) => setBatchProjectId(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-project">
+          <button disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void batchApply('priority')} style={issueBtn}>应用优先级</button>
+          <select aria-label="批量目标项目" value={batchProjectId} onChange={(e) => setBatchProjectId(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-project">
             <option value="">目标项目…</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          <button disabled={busy || selectedPending.length === 0 || !batchProjectId} onClick={() => void batchApply('target_project')} style={issueBtn}>应用目标项目</button>
-          <button disabled={busy || selectedPending.length === 0} onClick={() => void batchApply('delete')} style={{ ...issueBtn, color: '#d92d20' }} data-t06507="batch-delete">删除条目</button>
-          <button disabled={busy || selectedPending.length === 0} onClick={() => void runPreflight()} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06507="preflight">确认预检</button>
+          <button disabled={busy || !canWrite || selectedPending.length === 0 || !batchProjectId} onClick={() => void batchApply('target_project')} style={issueBtn}>应用目标项目</button>
+          <button disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void batchApply('delete')} style={{ ...issueBtn, color: '#d92d20' }} data-t06507="batch-delete">删除条目</button>
+          <button disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void runPreflight()} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06507="preflight">确认预检</button>
         </div>
       ) : null}
       {preflight ? (
@@ -938,30 +1136,46 @@ export function TestTasksPage() {
           ) : null}
         </div>
       ) : null}
-      {msg ? <div style={{ ...card, color: msg.includes('失败') ? '#d92d20' : '#12a150', fontSize: 13 }} data-t06485="draft-msg">{msg}</div> : null}
+      {msg ? (
+        <div
+          role={msgTone === 'error' ? 'alert' : 'status'}
+          aria-live={msgTone === 'error' ? 'assertive' : 'polite'}
+          style={{ ...card, color: msgTone === 'error' ? 'var(--danger)' : msgTone === 'warn' ? 'var(--warning)' : '#12a150', fontSize: 13 }}
+          data-t06485="draft-msg"
+        >
+          {msg}
+        </div>
+      ) : null}
       <div style={card} data-t06485="draft-items">
-        {!active ? <Empty text="暂无草稿：先在地图页拆分生成草稿。" /> : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th style={{ width: 36 }}>选</th><th>标题</th><th>节点</th><th>优先级</th><th>状态</th><th style={{ width: 150 }}>驳回</th></tr></thead>
-            <tbody>{items.map((it) => {
-              const editable = it.status === 'pending' && ['draft', 'reviewing'].includes(active.status);
-              return (
-                <tr key={it.id} data-item-status={it.status} style={{ borderTop: '1px solid var(--border)', opacity: editable ? 1 : 0.7 }}>
-                  <td><input type="checkbox" checked={Boolean(it.selected)} disabled={!editable || busy} onChange={(e) => void toggle(it, e.target.checked)} /></td>
-                  <td>{it.title}</td><td style={{ color: 'var(--text-secondary)' }}>{it.node_path}</td><td>{it.priority}</td>
-                  <td>{it.status === 'skipped' ? <span style={{ color: '#b26a00' }}>已存在，占用中</span> : it.status === 'pending' ? (editable ? '可确认' : '待确认') : it.status}</td>
-                  <td>{editable ? (
-                    <span style={{ display: 'flex', gap: 4 }}>
-                      <select value={rejectPick} onChange={(e) => setRejectPick(e.target.value as '误报' | '已覆盖' | '优先级低' | '其他')} style={{ fontSize: 11 }} data-t06495="reject-code">
-                        <option value="误报">误报</option><option value="已覆盖">已覆盖</option><option value="优先级低">优先级低</option><option value="其他">其他</option>
-                      </select>
-                      <button disabled={busy} onClick={() => void reject(it)} style={issueBtn} data-t06495="reject">驳回</button>
-                    </span>
-                  ) : '—'}</td>
-                </tr>
-              );
-            })}</tbody>
-          </table>
+        {!active ? <Empty text="暂无草稿：先在地图页拆分生成草稿。" /> : itemsError ? (
+          <div data-t06485="items-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--danger)', fontSize: 13 }}>
+            <span>{`条目加载失败：${itemsError}`}</span>
+            <button type="button" onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+          </div>
+        ) : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : (
+          <div data-t06485="draft-table-scroll" style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', minWidth: 860, borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th style={{ width: 36 }}>选</th><th>标题</th><th>节点</th><th>优先级</th><th>状态</th><th style={{ width: 150 }}>驳回</th></tr></thead>
+              <tbody>{items.map((it) => {
+                const editable = it.status === 'pending' && ['draft', 'reviewing'].includes(active.status);
+                return (
+                  <tr key={it.id} data-item-status={it.status} style={{ borderTop: '1px solid var(--border)', opacity: editable ? 1 : 0.7 }}>
+                    <td><input aria-label={`选择条目：${it.title}`} type="checkbox" checked={Boolean(it.selected)} disabled={!editable || busy || !canWrite} onChange={(e) => void toggle(it, e.target.checked)} /></td>
+                    <td>{it.title}</td><td style={{ color: 'var(--text-secondary)' }}>{it.node_path}</td><td>{it.priority}</td>
+                    <td>{it.status === 'skipped' ? <span style={{ color: '#b26a00' }}>已存在，占用中</span> : it.status === 'pending' ? (editable ? '可确认' : '待确认') : itemStatusLabel(it.status)}</td>
+                    <td>{editable ? (
+                      <span style={{ display: 'flex', gap: 4 }}>
+                        <select aria-label={`驳回原因：${it.title}`} value={rejectCodeByItem[it.id] ?? '误报'} onChange={(e) => setRejectCodeByItem((cur) => ({ ...cur, [it.id]: e.target.value as RejectCode }))} style={{ fontSize: 11 }} data-t06495="reject-code">
+                          <option value="误报">误报</option><option value="已覆盖">已覆盖</option><option value="优先级低">优先级低</option><option value="其他">其他</option>
+                        </select>
+                        <button aria-label={`驳回条目：${it.title}`} disabled={busy || !canWrite} onClick={() => void reject(it)} style={issueBtn} data-t06495="reject">驳回</button>
+                      </span>
+                    ) : '—'}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
         )}
       </div>
     </PageShell>
@@ -1016,6 +1230,7 @@ function StatusChip({ status }: { status: string }) {
 }
 
 export function TestRunsPage() {
+  const [scope] = useActiveScope();
   const [filter, setFilter] = useState('');
   const [rows, setRows] = useState<RunRow[]>([]);
   const [error, setError] = useState('');
@@ -1025,42 +1240,61 @@ export function TestRunsPage() {
     let alive = true;
     const q = new URLSearchParams({ testType: 'ui' });
     if (filter) q.set('status', filter);
+    if (scope.dimension === 'project' && scope.lastProjectId) q.set('projectId', scope.lastProjectId);
+    setError('');
     void api.get<{ data: RunRow[] }>(`/test/runs?${q.toString()}`)
       .then((r) => { if (alive) setRows(Array.isArray(r?.data) ? r.data : []); })
       .catch((e) => { if (alive) { setRows([]); setError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
-  }, [filter, tick]);
+  }, [filter, tick, scope.dimension, scope.lastProjectId]);
   const tabs = [['', '全部'], ['running', '运行中'], ['queued', '排队'], ['passed', '通过'], ['failed', '失败']];
   return (
-    <PageShell title="测试运行" subtitle="运行列表/看板；点击运行进入详情，点击任务标题进入专属监控" icon={<PlayCircle size={18} />}>
-      <div style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="run-filters">
+    <PageShell title="测试运行" subtitle="运行列表/看板；点击详情查看步骤与证据，点击任务标题进入专属监控" icon={<PlayCircle size={18} />}>
+      <div role="group" aria-label="运行状态筛选" style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="run-filters">
         {tabs.map(([key, label]) => (
-          <button key={key || 'all'} onClick={() => setFilter(key)} style={{ padding: '4px 12px', borderRadius: 12, border: '1px solid var(--border)', background: filter === key ? '#eef4ff' : 'transparent', color: filter === key ? '#2f6fed' : 'inherit' }}>{label}</button>
+          <button key={key || 'all'} aria-pressed={filter === key} onClick={() => setFilter(key)} style={{ padding: '4px 12px', borderRadius: 12, border: '1px solid var(--border)', background: filter === key ? '#eef4ff' : 'transparent', color: filter === key ? '#2f6fed' : 'inherit' }}>{label}</button>
         ))}
-        <span style={{ marginLeft: 'auto', color: 'var(--text-secondary)', fontSize: 12 }}>共 {rows.length} 条</span>
+        <span data-t06483="run-count" style={{ marginLeft: 'auto', color: 'var(--text-secondary)', fontSize: 12 }}>共 {rows.length} 条</span>
       </div>
-      {error ? <Empty text={`运行列表加载失败：${error}`} /> : null}
+      {error ? (
+        <div role="alert" aria-live="assertive" data-t06483="runs-error" style={{ ...card, marginBottom: 10, borderColor: 'var(--danger)', color: 'var(--danger)', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+          <span>{`运行列表加载失败：${error}`}</span>
+          <button onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+        </div>
+      ) : null}
       <div style={card} data-t06483="run-list">
-        {rows.length === 0 ? <Empty text="暂无运行记录：Agent 认领测试任务并上报后出现。" /> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
-              <th style={{ padding: 6 }}>任务</th><th>状态</th><th>阶段/进度</th><th>通过率</th><th>耗时</th><th>平台</th><th>时间</th>
-            </tr></thead>
-            <tbody>{rows.map((r) => (
-              <tr key={r.id} data-run-id={r.id} style={{ borderTop: '1px solid var(--border)' }}>
-                <td style={{ padding: 6 }}>
-                  {r.task_no ? <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: r.task_no!, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{r.task_no}</button> : '—'}
-                  <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{r.task_title || r.node_title || ''}</div>
-                </td>
-                <td><StatusChip status={r.status} /></td>
-                <td>{r.phase || '—'} {r.progress != null ? `${r.progress}%` : ''}</td>
-                <td>{r.pass_rate == null ? '—' : `${r.pass_rate}%`}</td>
-                <td>{fmtDur(r.duration_ms)}</td>
-                <td>{r.platform || '—'}</td>
-                <td>{r.created_at ? new Date(r.created_at).toLocaleString() : '—'}</td>
-              </tr>
-            ))}</tbody>
-          </table>
+        {rows.length === 0 ? (error ? null : filter ? (
+          <div data-t06483="runs-empty" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', color: 'var(--text-muted)', fontSize: 13 }}>
+            <span>没有符合筛选条件的运行。</span>
+            <button onClick={() => setFilter('')} style={issueBtn}>清除筛选</button>
+          </div>
+        ) : (
+          <div data-t06483="runs-empty" style={{ color: 'var(--text-muted)', fontSize: 13 }}>暂无运行记录：Agent 认领测试任务并上报后出现。</div>
+        )) : (
+          <div data-t06483="list-scroll" style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', minWidth: 900, borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
+                <th style={{ padding: 6 }}>任务</th><th>状态</th><th>阶段/进度</th><th>通过率</th><th>耗时</th><th>平台</th><th>时间</th><th>操作</th>
+              </tr></thead>
+              <tbody>{rows.map((r) => (
+                <tr key={r.id} data-run-id={r.id} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td style={{ padding: 6 }}>
+                    {r.task_no ? <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: r.task_no!, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{r.task_no}</button> : '—'}
+                    <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{r.task_title || r.node_title || ''}</div>
+                  </td>
+                  <td><StatusChip status={r.status} /></td>
+                  <td>{r.phase || '—'} {r.progress != null ? `${r.progress}%` : ''}</td>
+                  <td>{r.pass_rate == null ? '—' : `${r.pass_rate}%`}</td>
+                  <td>{fmtDur(r.duration_ms)}</td>
+                  <td>{r.platform || '—'}</td>
+                  <td>{r.created_at ? new Date(r.created_at).toLocaleString() : '—'}</td>
+                  <td style={{ padding: '6px 0', whiteSpace: 'nowrap' }}>
+                    <button data-t06483="run-open" data-run-id={r.id} aria-label={`打开运行详情：${r.task_no ?? r.id}`} onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: r.id, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>详情</button>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
         )}
       </div>
     </PageShell>
@@ -1114,13 +1348,18 @@ interface RunDetailView {
 const RUN_LIVE = new Set(['queued', 'running', 'optimizing']);
 const RUN_TERMINAL = new Set(['passed', 'failed', 'blocked', 'aborted']);
 const STEP_KIND_LABEL: Record<string, string> = { action: '动作', assertion: '断言', observation: '观察', repair: '修复', artifact: '产物' };
+const STEP_STATUS_LABEL: Record<string, string> = { pending: '待执行', running: '运行中', passed: '通过', failed: '失败', blocked: '阻塞', skipped: '跳过', aborted: '已终止' };
+const REPORT_STATUS_LABEL: Record<string, string> = { pending: '待生成', ready: '就绪', failed: '失败' };
+const REGRESSION_LABEL: Record<string, string> = { none: '未评估', no_baseline: '无基线', within_threshold: '阈值内', regressed: '回归' };
+const HEALTH_LABEL: Record<string, string> = { green: '健康', red: '异常', flaky: '不稳定', stale: '陈旧', untested: '未测' };
 
 function runStatusTone(status: string): { color: string; bg: string; label: string } {
   if (status === 'passed') return { color: 'var(--success)', bg: 'var(--success-soft, rgba(22,163,74,.12))', label: '通过' };
   if (status === 'failed') return { color: 'var(--danger)', bg: 'var(--danger-soft, rgba(220,38,38,.12))', label: '失败' };
   if (status === 'blocked') return { color: 'var(--warning)', bg: 'var(--warning-soft, rgba(245,158,11,.12))', label: '阻塞' };
-  if (status === 'aborted') return { color: 'var(--text-muted)', bg: 'var(--surface-2)', label: '终止' };
-  if (status === 'optimizing') return { color: 'var(--accent)', bg: 'var(--accent-soft, rgba(37,99,235,.12))', label: '自修复' };
+  if (status === 'aborted') return { color: 'var(--text-muted)', bg: 'var(--surface-2)', label: '已终止' };
+  if (status === 'optimizing') return { color: 'var(--accent)', bg: 'var(--accent-soft, rgba(37,99,235,.12))', label: '优化中' };
+  if (status === 'queued') return { color: 'var(--text-muted)', bg: 'var(--surface-2)', label: '排队' };
   return { color: 'var(--accent)', bg: 'var(--accent-soft, rgba(37,99,235,.12))', label: '运行中' };
 }
 
@@ -1144,12 +1383,15 @@ function timeAgo(iso?: string | null): string {
 export function TestRunDetailPage({ runId }: { runId?: string }) {
   const id = runId || readTestRunId();
   const testType = new URLSearchParams(window.location.search).get('testType') === 'performance' || readTestRunType() === 'performance' ? 'performance' : 'ui';
+  const [scope] = useActiveScope();
+  const canWrite = scope.dimension === 'project' && Boolean(scope.lastProjectId);
   const [view, setView] = useState<RunDetailView | null>(null);
   const [error, setError] = useState('');
   const [issueMsg, setIssueMsg] = useState('');
   const [busyStep, setBusyStep] = useState('');
   const [tick, setTick] = useState(0);
   const [reports, setReports] = useState<RunReportRow[]>([]);
+  const [reportsError, setReportsError] = useState('');
   const [reportMsg, setReportMsg] = useState('');
   const [busyReport, setBusyReport] = useState('');
   const [runMsg, setRunMsg] = useState('');
@@ -1158,9 +1400,10 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   useEffect(() => {
     if (!id) return;
     let alive = true;
+    setReportsError('');
     void api.get<{ data: RunReportRow[] }>(`/test/runs/${encodeURIComponent(id)}/reports?testType=${testType}`)
       .then((r) => { if (alive) setReports(Array.isArray(r?.data) ? r.data : []); })
-      .catch(() => { if (alive) setReports([]); });
+      .catch((e) => { if (alive) { setReports([]); setReportsError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
   }, [id, testType, tick]);
   useEffect(() => {
@@ -1180,10 +1423,22 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     };
     void load();
     return () => { alive = false; if (timer) clearTimeout(timer); };
-  }, [id, testType]);
+  }, [id, testType, tick]);
 
-  if (!id) return <PageShell title="测试运行详情" subtitle="运行步骤 / 断言 / 证据 / 缺陷" icon={<FlaskConical size={18} />}><Empty text="缺少 runId：请从运行列表或任务详情进入。" /></PageShell>;
-  if (error) return <PageShell title="测试运行详情" subtitle={id} icon={<FlaskConical size={18} />}><Empty text={`加载失败：${error}`} /></PageShell>;
+  const backToRuns = () => globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'test-runs' } }));
+  const backBtn = <button data-t06491="run-back" onClick={backToRuns} style={{ ...issueBtn, padding: '5px 12px', fontSize: 'var(--fs-s)' }}>返回运行列表</button>;
+  if (!id) return <PageShell title="测试运行详情" subtitle="运行步骤 / 断言 / 证据 / 缺陷" icon={<FlaskConical size={18} />}><div data-t06491="run-error" role="alert" style={card}>缺少 runId：请从运行列表或任务详情进入。</div><div style={{ marginTop: 10 }}>{backBtn}</div></PageShell>;
+  if (error) return (
+    <PageShell title="测试运行详情" subtitle={id} icon={<FlaskConical size={18} />}>
+      <div data-t06491="run-error" role="alert" style={{ ...card, borderColor: 'var(--danger)', color: 'var(--danger)' }}>
+        <div>{`加载失败：${error}`}</div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          <button onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+          {backBtn}
+        </div>
+      </div>
+    </PageShell>
+  );
   if (!view) return <PageShell title="测试运行详情" subtitle={id} icon={<FlaskConical size={18} />}><Empty text="加载中…" /></PageShell>;
 
   const run = view.run;
@@ -1192,8 +1447,10 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   const current = view.steps.find((s) => s.status === 'running') ?? view.steps.filter((s) => s.status !== 'pending').slice(-1)[0];
   const hbAge = run.heartbeat_at ? Date.now() - Date.parse(run.heartbeat_at) : Infinity;
   const leaseLeft = run.lease_expire_at ? Date.parse(run.lease_expire_at) - Date.now() : Infinity;
-  const pulseTone = leaseLeft <= 0 || hbAge > 180000 ? 'var(--danger)' : (hbAge > 60000 || leaseLeft < 10 * 60000) ? 'var(--warning)' : 'var(--success)';
-  const pulseLabel = leaseLeft <= 0 ? '租约已过期' : hbAge > 180000 ? '心跳超时' : hbAge > 60000 ? '心跳偏慢' : leaseLeft < 10 * 60000 ? '租约将到期' : '心跳正常';
+  const terminal = !live;
+  const hasHeartbeat = Boolean(run.heartbeat_at);
+  const pulseTone = terminal ? 'var(--text-muted)' : !hasHeartbeat ? 'var(--warning)' : leaseLeft <= 0 || hbAge > 180000 ? 'var(--danger)' : (hbAge > 60000 || leaseLeft < 10 * 60000) ? 'var(--warning)' : 'var(--success)';
+  const pulseLabel = terminal ? '已结束' : !hasHeartbeat ? '心跳未上报' : leaseLeft <= 0 ? '租约已过期' : hbAge > 180000 ? '心跳超时' : hbAge > 60000 ? '心跳偏慢' : leaseLeft < 10 * 60000 ? '租约将到期' : '心跳正常';
   const allEvidence = view.steps.flatMap((s) => s.evidence.map((e) => ({ ...e, seq: s.seq, stepTitle: s.title })));
   const passRate = Number(run.passed ?? 0) + Number(run.failed ?? 0) > 0
     ? Number(((Number(run.passed ?? 0) / (Number(run.passed ?? 0) + Number(run.failed ?? 0))) * 100).toFixed(1)) : null;
@@ -1232,7 +1489,8 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     setBusyReport(format); setReportMsg('');
     try {
       const r = await api.post<{ data: { report: RunReportRow; alreadyExists: boolean } }>(`/test/runs/${encodeURIComponent(run.id)}/reports?testType=${testType}`, { format });
-      setReportMsg(r.data.alreadyExists ? `同格式报告已存在（${r.data.report.status}）` : `报告已创建（${r.data.report.status}），正在生成…`);
+      const statusLabel = REPORT_STATUS_LABEL[r.data.report.status] ?? r.data.report.status;
+      setReportMsg(r.data.alreadyExists ? `同格式报告已存在（${statusLabel}）` : `报告已创建（${statusLabel}），正在生成…`);
       setTick((n) => n + 1);
     } catch (e) { setReportMsg(`生成报告失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBusyReport(''); }
   };
@@ -1240,7 +1498,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     setBusyReport(reportId); setReportMsg('');
     try {
       const r = await api.post<{ data: RunReportRow }>(`/test/reports/${encodeURIComponent(reportId)}/retry?testType=${testType}`, {});
-      setReportMsg(`报告重试：${r.data.status}${r.data.error_message ? `（${r.data.error_message}）` : ''}`);
+      setReportMsg(`报告重试：${REPORT_STATUS_LABEL[r.data.status] ?? r.data.status}${r.data.error_message ? `（${r.data.error_message}）` : ''}`);
       setTick((n) => n + 1);
     } catch (e) { setReportMsg(`重试失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBusyReport(''); }
   };
@@ -1264,26 +1522,27 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     <PageShell title="测试运行详情" subtitle={`${run.taskNo ?? ''} ${run.taskTitle ?? ''} · ${run.projectName ?? ''}`} icon={<FlaskConical size={18} />}>
       <section data-t06491="run-detail" style={card}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ color: tone.color, background: tone.bg, borderRadius: 999, padding: '3px 10px', fontSize: 'var(--fs-s)', fontWeight: 600 }}>{tone.label}</span>
+          <span data-t06491="run-status" style={{ color: tone.color, background: tone.bg, borderRadius: 999, padding: '3px 10px', fontSize: 'var(--fs-s)', fontWeight: 600 }}>{tone.label}</span>
           <strong style={{ fontSize: 'var(--fs-l)' }}>{run.taskNo} {run.taskTitle}</strong>
           <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{`run ${run.id.slice(0, 8)} · ${run.platform ?? ''} · ${run.test_type ?? testType}`}</span>
           {live && (
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }} data-t06498="run-ops">
-              <button disabled={busyRun !== ''} onClick={() => void runAction('abort')} style={issueBtn}>终止</button>
-              <button disabled={busyRun !== ''} onClick={() => void runAction('redispatch')} style={issueBtn}>重派</button>
+              <button disabled={!canWrite || busyRun !== ''} onClick={() => void runAction('abort')} style={issueBtn}>终止</button>
+              <button disabled={!canWrite || busyRun !== ''} onClick={() => void runAction('redispatch')} style={issueBtn}>重派</button>
             </span>
           )}
           {!live && run.status !== 'passed' && (
-            <button disabled={busyRun !== ''} onClick={() => void runAction('mark-passed')} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06498="run-mark-passed">标记通过</button>
+            <button disabled={!canWrite || busyRun !== ''} onClick={() => void runAction('mark-passed')} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06498="run-mark-passed">标记通过</button>
           )}
         </div>
-        {runMsg && <div data-t06498="run-msg" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: runMsg.includes('失败') || runMsg.includes('必须') ? 'var(--danger)' : 'var(--success)' }}>{runMsg}</div>}
+        {!canWrite && <div data-t06491="run-readonly" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: 'var(--warning)' }}>只读聚合：请在顶栏选择具体项目后执行写操作</div>}
+        {runMsg && <div role={runMsg.includes('失败') || runMsg.includes('必须') ? 'alert' : 'status'} aria-live={runMsg.includes('失败') || runMsg.includes('必须') ? 'assertive' : 'polite'} data-t06498="run-msg" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: runMsg.includes('失败') || runMsg.includes('必须') ? 'var(--danger)' : 'var(--success)' }}>{runMsg}</div>}
         <div style={{ marginTop: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-s)', marginBottom: 4 }}>
             <span>{`阶段：${run.phase || (live ? '等待上报' : '已收口')}`}</span>
             <strong>{`${Number(run.progress ?? 0).toFixed(0)}%`}</strong>
           </div>
-          <div style={{ height: 8, borderRadius: 4, background: 'var(--surface-2)', overflow: 'hidden' }}>
+          <div role="progressbar" aria-label="运行进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Number(run.progress ?? 0))} style={{ height: 8, borderRadius: 4, background: 'var(--surface-2)', overflow: 'hidden' }}>
             <div style={{ width: `${Math.max(0, Math.min(100, Number(run.progress ?? 0)))}%`, height: '100%', background: tone.color, transition: 'width .3s' }} />
           </div>
           <div style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
@@ -1310,7 +1569,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
           ))}
         </div>
         {run.summary && <div style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>{`收口摘要：${run.summary}`}</div>}
-        {issueMsg && <div data-t06492="issue-msg" style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: issueMsg.startsWith('生成缺陷失败') ? 'var(--danger)' : 'var(--success)' }}>{issueMsg}</div>}
+        {issueMsg && <div role={issueMsg.startsWith('生成缺陷失败') ? 'alert' : 'status'} aria-live={issueMsg.startsWith('生成缺陷失败') ? 'assertive' : 'polite'} data-t06492="issue-msg" style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: issueMsg.startsWith('生成缺陷失败') ? 'var(--danger)' : 'var(--success)' }}>{issueMsg}</div>}
       </section>
 
       {isPerf ? (
@@ -1332,9 +1591,9 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
             ))}
           </div>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 10, fontSize: 'var(--fs-s)' }}>
-            <span>运行状态：<strong>{run.status}</strong></span>
-            <span style={{ color: regressionTone }}>回归：<strong>{run.regression_status ?? 'none'}</strong></span>
-            <span>health：<strong>{run.health ?? 'untested'}</strong></span>
+            <span>运行状态：<strong>{tone.label}</strong></span>
+            <span style={{ color: regressionTone }}>回归：<strong>{REGRESSION_LABEL[run.regression_status ?? 'none'] ?? run.regression_status}</strong></span>
+            <span>健康：<strong>{HEALTH_LABEL[run.health ?? 'untested'] ?? run.health ?? '未测'}</strong></span>
             <span>质量门：<strong>{run.quality_gate_passed ? '通过' : '未通过'}</strong></span>
             <span style={{ color: 'var(--text-muted)' }}>{`基线：${run.baseline_run_id ? run.baseline_run_id.slice(0, 8) : '尚未建立'}`}</span>
           </div>
@@ -1350,32 +1609,39 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
       <section data-t06494="reports" style={{ ...card, marginTop: 14 }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <strong>性能报告</strong>
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>pending → ready / failed；失败不动运行终态与指标</span>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>待生成 → 就绪 / 失败；失败不动运行终态与指标</span>
           {['html', 'json', 'csv'].map((f) => (
-            <button key={f} disabled={!RUN_TERMINAL.has(run.status) || Boolean(busyReport)} onClick={() => void createReport(f)} style={{ border: '1px solid var(--border)', background: 'var(--surface)', color: 'inherit', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>{`生成 ${f.toUpperCase()}`}</button>
+            <button key={f} disabled={!canWrite || !RUN_TERMINAL.has(run.status) || Boolean(busyReport)} onClick={() => void createReport(f)} style={{ border: '1px solid var(--border)', background: 'var(--surface)', color: 'inherit', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>{`生成 ${f.toUpperCase()}`}</button>
           ))}
           {(['html', 'json', 'csv'] as const).map((f) => (
-            <button key={`export-${f}`} disabled={!RUN_TERMINAL.has(run.status) || Boolean(busyReport)} onClick={() => void exportReport(f)} style={{ border: '1px solid var(--accent)', background: 'transparent', color: 'var(--accent)', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }} data-t06505="report-export">{`导出 ${f.toUpperCase()}`}</button>
+            <button key={`export-${f}`} disabled={!canWrite || !RUN_TERMINAL.has(run.status) || Boolean(busyReport)} onClick={() => void exportReport(f)} style={{ border: '1px solid var(--accent)', background: 'transparent', color: 'var(--accent)', borderRadius: 6, padding: '3px 9px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }} data-t06505="report-export">{`导出 ${f.toUpperCase()}`}</button>
           ))}
         </div>
-        {reportMsg && <div data-t06494="report-msg" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: reportMsg.includes('失败') ? 'var(--danger)' : 'var(--success)' }}>{reportMsg}</div>}
-        {reports.length === 0 ? <div style={{ marginTop: 8 }}><Empty text="暂无报告：运行终态后可生成 HTML/JSON/CSV。" /></div> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-s)', marginTop: 8 }}>
-            <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>格式</th><th>状态</th><th>重试次数</th><th>创建时间</th><th>操作</th></tr></thead>
-            <tbody>{reports.map((rep) => (
-              <tr key={rep.id} style={{ borderTop: '1px solid var(--border)' }}>
-                <td>{rep.format.toUpperCase()}</td>
-                <td style={{ color: rep.status === 'failed' ? 'var(--danger)' : rep.status === 'ready' ? 'var(--success)' : 'var(--warning)' }}>{rep.status}{rep.status === 'failed' && rep.error_message ? ` · ${rep.error_message}` : ''}</td>
-                <td>{rep.retry_count}</td><td>{new Date(rep.created_at).toLocaleString()}</td>
-                <td style={{ display: 'flex', gap: 8 }}>
-                  {rep.status === 'ready' && <a href={`/api/test/reports/${encodeURIComponent(rep.id)}/content?testType=${testType}`} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>查看</a>}
-                  {rep.status === 'ready' && <a href={`/api/test/reports/${encodeURIComponent(rep.id)}/download?testType=${testType}`} style={{ color: 'var(--accent)' }}>导出</a>}
-                  {rep.status === 'failed' && <button disabled={busyReport === rep.id} onClick={() => void retryReport(rep.id)} style={{ border: '1px solid var(--warning)', color: 'var(--warning)', background: 'transparent', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>{busyReport === rep.id ? '重试中…' : '重试'}</button>}
-                  {rep.status === 'pending' && <span style={{ color: 'var(--text-muted)' }}>生成中…</span>}
-                </td>
-              </tr>
-            ))}</tbody>
-          </table>
+        {reportMsg && <div role={reportMsg.includes('失败') ? 'alert' : 'status'} aria-live={reportMsg.includes('失败') ? 'assertive' : 'polite'} data-t06494="report-msg" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: reportMsg.includes('失败') ? 'var(--danger)' : 'var(--success)' }}>{reportMsg}</div>}
+        {reportsError ? (
+          <div role="alert" aria-live="assertive" data-t06494="reports-error" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: 'var(--danger)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>{`报告列表加载失败：${reportsError}`}</span>
+            <button onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+          </div>
+        ) : reports.length === 0 ? <div style={{ marginTop: 8 }}><Empty text="暂无报告：运行终态后可生成 HTML/JSON/CSV。" /></div> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', minWidth: 720, borderCollapse: 'collapse', fontSize: 'var(--fs-s)', marginTop: 8 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>格式</th><th>状态</th><th>重试次数</th><th>创建时间</th><th>操作</th></tr></thead>
+              <tbody>{reports.map((rep) => (
+                <tr key={rep.id} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td>{rep.format.toUpperCase()}</td>
+                  <td style={{ color: rep.status === 'failed' ? 'var(--danger)' : rep.status === 'ready' ? 'var(--success)' : 'var(--warning)' }}>{REPORT_STATUS_LABEL[rep.status] ?? rep.status}{rep.status === 'failed' && rep.error_message ? ` · ${rep.error_message}` : ''}</td>
+                  <td>{rep.retry_count}</td><td>{new Date(rep.created_at).toLocaleString()}</td>
+                  <td style={{ display: 'flex', gap: 8 }}>
+                    {rep.status === 'ready' && <a href={`/api/test/reports/${encodeURIComponent(rep.id)}/content?testType=${testType}`} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>查看</a>}
+                    {rep.status === 'ready' && <a href={`/api/test/reports/${encodeURIComponent(rep.id)}/download?testType=${testType}`} style={{ color: 'var(--accent)' }}>导出</a>}
+                    {rep.status === 'failed' && <button disabled={!canWrite || busyReport === rep.id} onClick={() => void retryReport(rep.id)} style={{ border: '1px solid var(--warning)', color: 'var(--warning)', background: 'transparent', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>{busyReport === rep.id ? '重试中…' : '重试'}</button>}
+                    {rep.status === 'pending' && <span style={{ color: 'var(--text-muted)' }}>生成中…</span>}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
         )}
       </section>
       ) : null}
@@ -1393,12 +1659,12 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
                   <Icon size={15} color={st.color} />
                   <strong>{s.title}</strong>
                   <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{STEP_KIND_LABEL[s.kind] ?? s.kind}</span>
-                  <span style={{ color: st.color, fontSize: 'var(--fs-xs)' }}>{s.status}</span>
+                  <span data-step-status={s.status} style={{ color: st.color, fontSize: 'var(--fs-xs)' }}>{STEP_STATUS_LABEL[s.status] ?? s.status}</span>
                   {Number(s.duration_ms) > 0 && <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{fmtDuration(s.duration_ms)}</span>}
                   {['failed', 'blocked'].includes(s.status) && (
                     <button
                       data-t06492="create-issue"
-                      disabled={busyStep === s.id}
+                      disabled={!canWrite || busyStep === s.id}
                       onClick={() => void createIssue(s)}
                       style={{ border: '1px solid var(--warning)', color: 'var(--warning)', background: 'transparent', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}
                     >{busyStep === s.id ? '生成中…' : '生成缺陷'}</button>
@@ -1437,14 +1703,19 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
           {allEvidence.map((e) => {
             const href = e.fileUrl || e.url || '';
             const isImage = e.kind === 'image' && href;
-            return (
-              <a key={e.id} href={href || undefined} target="_blank" rel="noreferrer" style={{ ...card, textDecoration: 'none', color: 'inherit', display: 'block' }}>
+            const body = (
+              <>
                 {isImage ? <img src={href} alt={e.caption || '证据'} style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 6, background: 'var(--surface-2)' }} /> : (
                   <div style={{ height: 110, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-2)', borderRadius: 6, color: 'var(--text-muted)' }}><FileText size={24} /></div>
                 )}
                 <div style={{ marginTop: 6, fontSize: 'var(--fs-s)', fontWeight: 600 }}>{e.caption || `${e.kind} 证据`}</div>
                 <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`步骤 #${e.seq} · ${e.kind}`}</div>
-              </a>
+              </>
+            );
+            return href ? (
+              <a key={e.id} href={href} target="_blank" rel="noreferrer" style={{ ...card, textDecoration: 'none', color: 'inherit', display: 'block' }}>{body}</a>
+            ) : (
+              <div key={e.id} style={card}>{body}</div>
             );
           })}
         </div>

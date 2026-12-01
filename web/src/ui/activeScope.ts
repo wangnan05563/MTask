@@ -20,6 +20,9 @@ export const ACTIVE_SCOPE_EVENT = 'mtaskActiveScope';
 
 const EMPTY: ActiveScope = { dimension: 'project', lastProjectId: '', lastProductKey: '' };
 
+/** 深链覆盖仅本次会话有效：不进 localStorage，任何显式写入（顶栏选择/维度切换）即失效。 */
+let sessionOverride: ActiveScope | null = null;
+
 function normalize(raw: unknown): ActiveScope {
   const o = (raw ?? {}) as Partial<ActiveScope>;
   return {
@@ -29,12 +32,16 @@ function normalize(raw: unknown): ActiveScope {
   };
 }
 
-export function readActiveScope(): ActiveScope {
+function readPersisted(): ActiveScope {
   try {
     return normalize(JSON.parse(localStorage.getItem(ACTIVE_SCOPE_KEY) ?? '{}'));
   } catch {
     return { ...EMPTY };
   }
+}
+
+export function readActiveScope(): ActiveScope {
+  return sessionOverride ? { ...sessionOverride } : readPersisted();
 }
 
 /** 深链覆盖只读：优先 URL 的 dimension/productKey/projectId，不落地；非法值忽略。 */
@@ -53,7 +60,21 @@ export function readScopeOverride(): Partial<ActiveScope> | null {
   }
 }
 
+/** 应用一次深链覆盖（仅内存）；返回是否生效。 */
+export function applyScopeOverride(): boolean {
+  const o = readScopeOverride();
+  if (!o) return false;
+  sessionOverride = normalize({ ...readPersisted(), ...o });
+  globalThis.dispatchEvent(new CustomEvent(ACTIVE_SCOPE_EVENT, { detail: sessionOverride }));
+  return true;
+}
+
+export function hasScopeOverride(): boolean {
+  return sessionOverride !== null;
+}
+
 export function writeActiveScope(next: ActiveScope): void {
+  sessionOverride = null;
   try { localStorage.setItem(ACTIVE_SCOPE_KEY, JSON.stringify(next)); } catch { /* 隐私模式忽略 */ }
   globalThis.dispatchEvent(new CustomEvent(ACTIVE_SCOPE_EVENT, { detail: next }));
 }

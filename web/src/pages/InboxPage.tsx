@@ -164,6 +164,8 @@ export function InboxPage() {
   const counts: InboxCounts = data?.counts ?? { open: 0, unread: 0, decision: 0, ai_failed: 0, verify_pending: 0, system: 0 };
   const viewer = data?.viewer ?? '';
   const canLoadMore = Boolean(data && data.items.length < data.total);
+  // 服务端 counts 只统计 open；查看已忽略/已解决时继续显示会让「AI 失败 0」与实际条目自相矛盾。
+  const showCounts = status === 'open';
 
   return (
     <PageShell className="mt-inbox-page">
@@ -181,7 +183,7 @@ export function InboxPage() {
             onClick={() => setTypeFilter('')}
           >
             全部
-            <span className="mt-inbox-tab-count">{counts.open}</span>
+            {showCounts && <span className="mt-inbox-tab-count">{counts.open}</span>}
           </button>
           {(Object.keys(TYPE_META) as InboxType[]).map((type) => (
             <button
@@ -194,7 +196,7 @@ export function InboxPage() {
               onClick={() => setTypeFilter(typeFilter === type ? '' : type)}
             >
               {TYPE_META[type].label}
-              <span className="mt-inbox-tab-count">{counts[type]}</span>
+              {showCounts && <span className="mt-inbox-tab-count">{counts[type]}</span>}
             </button>
           ))}
         </div>
@@ -327,7 +329,9 @@ export function InboxPage() {
                         ) : <span className="mt-inbox-row-title">{item.title}</span>}
                         {item.unread && isOpen && <span className="mt-inbox-unread" title="未读" aria-label="未读" />}
                         {!isOpen && <Badge tone={item.status === 'resolved' ? 'success' : 'neutral'}>{STATUS_LABEL[item.status]}</Badge>}
-                        {!isOpen && item.resolution && <span className="mt-inbox-resolution">{RESOLUTION_LABEL[item.resolution] ?? item.resolution}</span>}
+                        {!isOpen && item.resolution && RESOLUTION_LABEL[item.resolution] !== STATUS_LABEL[item.status] && (
+                          <span className="mt-inbox-resolution">{RESOLUTION_LABEL[item.resolution] ?? item.resolution}</span>
+                        )}
                       </div>
                       <p className="mt-inbox-row-body">{item.body}</p>
                       <div className="mt-inbox-row-meta">
