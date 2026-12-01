@@ -1,0 +1,72 @@
+{
+  "task": "T06873",
+  "date": "2026-12-01",
+  "endpoint": "/api/settings/export?tables=tasks",
+  "fixture": "5000 tasks, description 1.5KB + handle_result 3KB (~22.5MB text)",
+  "single": [
+    {
+      "label": "single-gzip",
+      "gzip": true,
+      "ms": 855.5,
+      "wire_bytes": 246673,
+      "ws_before_mb": 166.2,
+      "ws_peak_mb": 168.3,
+      "ws_delta_mb": 2.1
+    },
+    {
+      "label": "single-identity",
+      "gzip": false,
+      "ms": 710.4,
+      "wire_bytes": 26588976,
+      "ws_before_mb": 172.6,
+      "ws_peak_mb": 175.2,
+      "ws_delta_mb": 2.6
+    }
+  ],
+  "concurrent": {
+    "concurrency": 8,
+    "total_ms": 5455.3,
+    "results": [
+      {
+        "status": 200,
+        "ms": 1069.3,
+        "wire": 246673
+      },
+      {
+        "status": 200,
+        "ms": 1078.9,
+        "wire": 246673
+      },
+      {
+        "status": 200,
+        "ms": 2852.3,
+        "wire": 246673
+      },
+      {
+        "status": 200,
+        "ms": 2878.0,
+        "wire": 246673
+      },
+      {
+        "status": 200,
+        "ms": 4271.9,
+        "wire": 246674
+      },
+      {
+        "status": 200,
+        "ms": 4283.9,
+        "wire": 246674
+      },
+      {
+        "status": 200,
+        "ms": 5440.2,
+        "wire": 246674
+      },
+      {
+        "status": 200,
+        "ms": 5446.7,
+        "wire": 246673
+      }
+    ]
+  }
+}
