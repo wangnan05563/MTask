@@ -1976,6 +1976,12 @@ export function ReportPage() {
           }}
           onRun={(key) => setCapabilityTrigger({ key, nonce: ++capabilityTriggerNonceRef.current })}
           onRunCustom={(prompt) => setCapabilityTrigger({ key: 'custom', text: prompt, nonce: ++capabilityTriggerNonceRef.current })}
+          onRunCombo={(keys) => {
+            // T06856（PRD §12 P2）：组合分析——分 tick 投递 trigger，避免同一批 state 更新只保留最后一次
+            keys.forEach((key, i) => {
+              setTimeout(() => setCapabilityTrigger({ key, nonce: ++capabilityTriggerNonceRef.current }), i * 80);
+            });
+          }}
         />
 
         {/* T00621：周报生成工作面板区——由 AI Sheet 的两张周报卡展开（互斥，默认收起） */}

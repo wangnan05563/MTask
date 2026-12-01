@@ -80,6 +80,8 @@ export interface AiCapabilityCardsProps {
   readonly onRun: (key: AiCapabilityKey) => void;
   /** T06856（PRD §12 P3）：自定义能力模板——带 prompt 直接发起 custom 分析 */
   readonly onRunCustom?: (prompt: string) => void;
+  /** T06856（PRD §12 P2）：能力组合——一次发起多个能力，结果以独立 tab 并列 */
+  readonly onRunCombo?: (keys: readonly AiCapabilityKey[]) => void;
 }
 
 /** T06856（PRD §12 P3）：用户保存的常用提问模板（localStorage，单机自用）。 */
@@ -237,7 +239,7 @@ function ReportShortcutGroup({ cards }: { readonly cards: AiReportCardSet }) {
  * 7 张能力卡按「报告洞察 5 / 数据治理 1 / 自由提问 1」固定顺序渲染；
  * 布局由 CSS 断点控制（≥1281 三列、801-1280 两列、≤800 单列，最小宽 220px）。
  */
-export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavailableReason = '', reportCards, snapshot, onRun, onRunCustom }: AiCapabilityCardsProps) {
+export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavailableReason = '', reportCards, snapshot, onRun, onRunCustom, onRunCombo }: AiCapabilityCardsProps) {
   // T06856（PRD §12）：订阅语言变化，切换中英后本卡区立即重渲染。
   useLang();
   // T06588（FR-08）：AI 不可用时 7 张分析卡整体禁用；离线周报卡不在此列，保持可用。
@@ -421,6 +423,28 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
                   onCardDragEnd={() => { setDraggingKey(null); setDragOverKey(null); }}
                 />
               ))}
+              {group.key === 'free' && onRunCombo && (
+                <button
+                  type="button"
+                  className="ai-cap-card ai-recipe-card"
+                  data-t06856="combo-run"
+                  disabled={cardsDisabled}
+                  title="组合分析 — 一次生成「风险与阻塞分析」和「改进建议与优先级」两份结果，便于对照"
+                  onClick={() => {
+                    onRunCombo(['risk', 'suggestion']);
+                    setLastUsed((prev) => ({ ...prev, risk: Date.now(), suggestion: Date.now() }));
+                  }}
+                >
+                  <span className="ai-cap-icon" data-group="free" aria-hidden="true"><Layers size={16} /></span>
+                  <span className="ai-cap-body">
+                    <span className="ai-cap-name"><span className="ai-cap-name-text">组合分析：风险 + 建议</span></span>
+                    <span className="ai-cap-sub">一次生成两份结果，便于对照</span>
+                  </span>
+                  <span className="ai-cap-foot" data-state="idle">
+                    <span className="ai-cap-state-text">{t('运行 →')}</span>
+                  </span>
+                </button>
+              )}
               {group.key === 'free' && onRunCustom && (
                 <button
                   type="button"
