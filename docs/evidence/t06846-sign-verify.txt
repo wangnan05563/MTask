@@ -1,0 +1,138 @@
+﻿## signtool verify /pa (installer)
+
+
+Verifying: F:\tmp\t06846-dist\MTask Setup 0.1.1201.295.exe
+
+
+Signature Index: 0 (Primary Signature)
+Hash of file (sha1): 253C85D9BBD7AF32DD6D7945CF42968157B02AEF
+
+Signing Certificate Chain:
+    Issued to: MTask Self-Signed Dev
+
+    Issued by: MTask Self-Signed Dev
+
+    Expires:   Sat Dec 02 00:10:47 2028
+
+    SHA1 hash: 2336B9CF6498464F230C821BEE568778142B9D4D
+
+
+The signature is timestamped: Wed Dec 02 00:18:25 2026
+
+Timestamp Verified by:
+    Issued to: DigiCert Assured ID Root CA
+
+    Issued by: DigiCert Assured ID Root CA
+
+    Expires:   Mon Nov 10 08:00:00 2031
+
+    SHA1 hash: 0563B8630D62D75ABBC8AB1E4BDFB5A899B24D43
+
+
+        Issued to: DigiCert Trusted Root G4
+
+        Issued by: DigiCert Assured ID Root CA
+
+        Expires:   Mon Nov 10 07:59:59 2031
+
+        SHA1 hash: A99D5B79E9F1CDA59CDAB6373169D5353F5874C6
+
+
+            Issued to: DigiCert Trusted G4 TimeStamping RSA4096 SHA256 2025 CA1
+
+            Issued by: DigiCert Trusted Root G4
+
+            Expires:   Fri Jan 15 07:59:59 2038
+
+            SHA1 hash: 07894D00FC194A17DB273AEB5CF8FACEF14423A4
+
+
+                Issued to: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1
+
+                Issued by: DigiCert Trusted G4 TimeStamping RSA4096 SHA256 2025 CA1
+
+                Expires:   Thu Nov 05 07:59:59 2037
+
+                SHA1 hash: 51D9ABDA034973D84F4266ACA48248E6B369C439
+
+
+
+Successfully verified: F:\tmp\t06846-dist\MTask Setup 0.1.1201.295.exe
+
+
+Number of files successfully Verified: 1
+
+Number of warnings: 0
+
+Number of errors: 0
+
+
+## signtool verify /pa (app exe)
+
+
+Verifying: F:\tmp\t06846-dist\win-unpacked\MTask.exe
+
+
+Signature Index: 0 (Primary Signature)
+Hash of file (sha1): 325923B1998880F1B5E936EFD6F00C10ACD3B092
+
+Signing Certificate Chain:
+    Issued to: MTask Self-Signed Dev
+
+    Issued by: MTask Self-Signed Dev
+
+    Expires:   Sat Dec 02 00:10:47 2028
+
+    SHA1 hash: 2336B9CF6498464F230C821BEE568778142B9D4D
+
+
+The signature is timestamped: Wed Dec 02 00:13:36 2026
+
+Timestamp Verified by:
+    Issued to: DigiCert Assured ID Root CA
+
+    Issued by: DigiCert Assured ID Root CA
+
+    Expires:   Mon Nov 10 08:00:00 2031
+
+    SHA1 hash: 0563B8630D62D75ABBC8AB1E4BDFB5A899B24D43
+
+
+        Issued to: DigiCert Trusted Root G4
+
+        Issued by: DigiCert Assured ID Root CA
+
+        Expires:   Mon Nov 10 07:59:59 2031
+
+        SHA1 hash: A99D5B79E9F1CDA59CDAB6373169D5353F5874C6
+
+
+            Issued to: DigiCert Trusted G4 TimeStamping RSA4096 SHA256 2025 CA1
+
+            Issued by: DigiCert Trusted Root G4
+
+            Expires:   Fri Jan 15 07:59:59 2038
+
+            SHA1 hash: 07894D00FC194A17DB273AEB5CF8FACEF14423A4
+
+
+                Issued to: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1
+
+                Issued by: DigiCert Trusted G4 TimeStamping RSA4096 SHA256 2025 CA1
+
+                Expires:   Thu Nov 05 07:59:59 2037
+
+                SHA1 hash: 51D9ABDA034973D84F4266ACA48248E6B369C439
+
+
+
+Successfully verified: F:\tmp\t06846-dist\win-unpacked\MTask.exe
+
+
+Number of files successfully Verified: 1
+
+Number of warnings: 0
+
+Number of errors: 0
+
+
