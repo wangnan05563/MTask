@@ -203,6 +203,8 @@ gitLinksApi.get('/git/log', async (req, res) => {
     search: q.search ? scalarText(q.search) : undefined,
     /** T04525：工作空间目录内的哪一个仓库；几何包含校验在服务端 `resolveRepoSubPath` 单点做 */
     repoSub: q.repoSub ? scalarText(q.repoSub) : undefined,
+    /** T06872：refresh=1 强制绕过短 TTL 缓存（手动刷新） */
+    refresh: q.refresh === '1' || q.refresh === 'true',
   };
   if (!body.projectId) return res.status(400).json({ error: '缺少 projectId' });
   try {

@@ -10,6 +10,8 @@
  */
 import { getDb } from '../db/connection';
 import { ACTIVE_PROJECT_WHERE } from '../util/projectRouting';
+import { readFileSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import {
   GIT_GRAPH_DEFAULT_PAGE,
   GitCollectError,
@@ -33,6 +35,8 @@ export interface GitLogRequest {
   skip?: number;
   limit?: number;
   search?: string;
+  /** T06872：显式跳过缓存（手动刷新场景）；缺省 false */
+  refresh?: boolean;
   /**
    * T04525：同一工作空间目录内的**第几个仓库**（相对工作空间的 POSIX 路径，空 = 工作空间根仓库）。
    * 只在读路径生效，且必须落在工作空间之内（`resolveRepoSubPath` 负责判几何包含）。
@@ -66,6 +70,8 @@ export interface GitLogResult {
   refs?: GitRefName[];
   /** T04525：本次取数实际使用的子仓库相对路径（回传入参，空串 = 工作空间根仓库） */
   repoSub?: string;
+  /** T06872：true = 本次响应来自短 TTL 缓存（前端/压测可据此观测命中率） */
+  cached?: boolean;
   error?: { kind: string; message: string };
 }
 
@@ -107,6 +113,8 @@ function fail(project: ProjectRow | undefined, req: GitLogRequest, kind: string,
 export interface GitAuthorsRequest {
   projectId: string;
   limit?: number;
+  /** T06872：显式跳过缓存 */
+  refresh?: boolean;
 }
 
 export interface GitAuthorsResult {
@@ -115,7 +123,86 @@ export interface GitAuthorsResult {
   projectName: string;
   authors: string[];
   scanned: number;
+  /** T06872：true = 本次响应来自短 TTL 缓存 */
+  cached?: boolean;
   error?: { kind: string; message: string };
+}
+
+/**
+ * T06872（P2 性能）：Git 查询结果短 TTL 缓存 + single-flight。
+ *
+ * `queryGitLog`/`queryGitAuthors` 每次都要 fork git 子进程，重复打开弹窗或并发刷新时
+ * P95 被进程启动与历史遍历拖高。这里只缓存成功结果：
+ * - 键含仓库绝对路径、起点/分支、分页、搜索词（长度前缀拼接，避免任意字符造成键碰撞）；
+ * - 命中前校验仓库状态签名（HEAD/index/logs 的 mtime）——提交、切分支、暂存都会改动它们，
+ *   发现变化即视为失效，不把旧提交列表返回给调用方；
+ * - `refresh: true` 显式绕过缓存（手动刷新）；
+ * - 失败结果不缓存，避免配置修复后仍被旧错误挡住。
+ */
+const GIT_QUERY_CACHE_TTL = 10_000;
+const GIT_QUERY_CACHE_MAX = 128;
+
+interface GitCacheEntry<T> {
+  at: number;
+  signature: string;
+  result: T;
+}
+
+const gitLogCache = new Map<string, GitCacheEntry<GitLogResult>>();
+const gitAuthorsCache = new Map<string, GitCacheEntry<GitAuthorsResult>>();
+const gitLogFlights = new Map<string, Promise<GitLogResult>>();
+const gitAuthorsFlights = new Map<string, Promise<GitAuthorsResult>>();
+
+function mtimeOf(path: string): string {
+  try { return String(statSync(path).mtimeMs); } catch { return '-' }
+}
+
+/**
+ * 仓库状态签名。只 stat 低成本路径，不 fork git：
+ * HEAD 覆盖切分支/checkout，index 覆盖暂存/工作区写入，logs/HEAD 覆盖提交与 reset；
+ * 取不到（仓库被删/权限变化）返回空串，调用方据此跳过缓存而不是返回可能过期的结果。
+ */
+function repoStateSignature(repoPath: string): string {
+  const dotGit = join(repoPath, '.git');
+  try {
+    let gitDir = dotGit;
+    const stat = statSync(dotGit);
+    // worktree/submodule 的 `.git` 是文件，内容为 "gitdir: <相对或绝对路径>"
+    if (stat.isFile()) {
+      const raw = readFileSync(dotGit, 'utf8').trim().replace(/^gitdir:\s*/i, '');
+      if (!raw) return '';
+      gitDir = isAbsolute(raw) ? raw : join(repoPath, raw);
+    }
+    return [mtimeOf(join(gitDir, 'HEAD')), mtimeOf(join(gitDir, 'index')), mtimeOf(join(gitDir, 'logs', 'HEAD'))].join('|');
+  } catch {
+    return '';
+  }
+}
+
+function cacheKey(prefix: string, parts: Array<string | number | boolean | undefined>): string {
+  return prefix + '|' + parts.map((p) => {
+    const s = p === undefined || p === null ? '' : String(p);
+    return `${s.length}:${s}`;
+  }).join('|');
+}
+
+function readCache<T>(map: Map<string, GitCacheEntry<T>>, key: string, signature: string): T | undefined {
+  const hit = map.get(key);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at > GIT_QUERY_CACHE_TTL || hit.signature !== signature) {
+    map.delete(key);
+    return undefined;
+  }
+  return hit.result;
+}
+
+function writeCache<T>(map: Map<string, GitCacheEntry<T>>, key: string, signature: string, result: T): void {
+  // 插入序淘汰：这些键没有热点统计需求，控制容量比命中率更重要
+  if (map.size >= GIT_QUERY_CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, { at: Date.now(), signature, result });
 }
 
 /**
@@ -133,14 +220,33 @@ export async function queryGitAuthors(req: GitAuthorsRequest): Promise<GitAuthor
   const name = { ...base, projectName: project.name };
   const workspacePath = (project.workspace_path ?? '').trim();
   if (!workspacePath) return { ok: false, ...name, error: { kind: 'no-workspace', message: '未配置工作空间路径（请在项目管理中补配）' } };
-  const probe = await probeRepository(workspacePath);
-  if (!probe.available) return { ok: false, ...name, error: { kind: 'no-git', message: probe.detail ?? '未找到 git 命令：请安装 Git' } };
-  if (!probe.isRepo) return { ok: false, ...name, error: { kind: 'not-a-repo', message: probe.detail ?? '工作空间不是 Git 仓库' } };
+
+  const key = cacheKey('git-authors', [workspacePath, req.limit]);
+  const signature = repoStateSignature(workspacePath);
+  if (!req.refresh && signature) {
+    const hit = readCache(gitAuthorsCache, key, signature);
+    if (hit) return { ...hit, cached: true };
+  }
+  const flight = gitAuthorsFlights.get(key);
+  if (flight) return flight;
+  const promise = (async (): Promise<GitAuthorsResult> => {
+    const probe = await probeRepository(workspacePath);
+    if (!probe.available) return { ok: false, ...name, error: { kind: 'no-git', message: probe.detail ?? '未找到 git 命令：请安装 Git' } };
+    if (!probe.isRepo) return { ok: false, ...name, error: { kind: 'not-a-repo', message: probe.detail ?? '工作空间不是 Git 仓库' } };
+    try {
+      const { authors, scanned } = await collectAuthorNames(workspacePath, { limit: req.limit });
+      const result: GitAuthorsResult = { ok: true, ...name, authors, scanned };
+      if (signature) writeCache(gitAuthorsCache, key, signature, result);
+      return result;
+    } catch (e) {
+      return { ok: false, ...name, error: { kind: 'failed', message: e instanceof Error ? e.message : String(e) } };
+    }
+  })();
+  gitAuthorsFlights.set(key, promise);
   try {
-    const { authors, scanned } = await collectAuthorNames(workspacePath, { limit: req.limit });
-    return { ok: true, ...name, authors, scanned };
-  } catch (e) {
-    return { ok: false, ...name, error: { kind: 'failed', message: e instanceof Error ? e.message : String(e) } };
+    return await promise;
+  } finally {
+    if (gitAuthorsFlights.get(key) === promise) gitAuthorsFlights.delete(key);
   }
 }
 
@@ -164,59 +270,81 @@ export async function queryGitLog(req: GitLogRequest): Promise<GitLogResult> {
     return fail(project, req, 'bad-repo', e instanceof Error ? e.message : String(e));
   }
 
-  // T04525（D-06 实测补的一刀）：`repoSub` 是非空断言「这里是一个独立仓库」，必须按 `.git` 实体核。
-  // 只靠 `--is-inside-work-tree` 不够——根仓库工作树内的 `docs/` 也回 true，
-  // 于是「子仓库」会静默返回根仓库的历史：视图上多了一行，读到的却是同一份提交。
-  if (repoSub && !(await isRepositoryRoot(repoPath))) {
-    return fail(project, req, 'not-a-repo', `${repoSub} 不是一个 Git 仓库（该目录下没有 .git）`);
+  // T06872：缓存键只含定位仓库与取数参数；项目名等展示字段仍每次从 DB 取，TTL 内项目重命名最多陈旧 10s。
+  const key = cacheKey('git-log', [repoPath, req.head, req.all === true, req.skip, req.limit, req.search, repoSub]);
+  const signature = repoStateSignature(repoPath);
+  if (!req.refresh && signature) {
+    const hit = readCache(gitLogCache, key, signature);
+    if (hit) return { ...hit, cached: true };
   }
+  // single-flight：同参并发（弹窗重复打开、压测同参请求）合并为一次 git 取数
+  const flight = gitLogFlights.get(key);
+  if (flight) return flight;
 
-  const probe = await probeRepository(repoPath);
-  if (!probe.available) return fail(project, req, probe.kind ?? 'no-git', probe.detail ?? '未找到 git 命令：请安装 Git，或改用区间/粘贴 patch 模式');
-  if (!probe.isRepo) {
-    return fail(project, req, probe.kind ?? 'not-a-repo', repoSub
-      ? `${repoSub} 不是一个 Git 仓库（该目录下没有 .git）`
-      : (probe.detail ?? '工作空间不是 Git 仓库：请初始化仓库，或改用区间/粘贴 patch 模式'));
-  }
-
-  // T04581：取数失败（典型如分支只在子仓库、根仓库 bad revision）回结构化 ok:false，不抛裸错。
-  // 抛出会让路由回 HTTP 400，前端 catch 把它误读成「无法连接到本机服务或取数被拒绝」；
-  // 结构化 error 让前端走 r.ok=false 分支，把「这个分支在这个仓库不存在」原样显示给用户。
-  let page: Awaited<ReturnType<typeof collectGitGraph>>;
-  let refs: GitRefName[] | undefined;
-  try {
-    page = await collectGitGraph(repoPath, {
-      head: req.head,
-      all: req.all === true,
-      skip: req.skip,
-      limit: req.limit,
-      search: req.search,
-    });
-    const firstPage = (req.skip ?? 0) === 0 && !(req.search ?? '').trim();
-    if (firstPage) {
-      // T04883：引用清单改由 for-each-ref 全量取，不再受 `git log --all` 的提交窗口限制。
-      // 旧口径只收窗口内提交的装饰，子仓库独有/久未更新的分支 tip 落在窗口外就整个丢失，
-      // 分组视图与起点分支候选都查不到它；这里一条只读命令取齐三类命名空间。
-      refs = await collectAllRefNames(repoPath);
+  const promise = (async (): Promise<GitLogResult> => {
+    // T04525（D-06 实测补的一刀）：`repoSub` 是非空断言「这里是一个独立仓库」，必须按 `.git` 实体核。
+    // 只靠 `--is-inside-work-tree` 不够——根仓库工作树内的 `docs/` 也回 true，
+    // 于是「子仓库」会静默返回根仓库的历史：视图上多了一行，读到的却是同一份提交。
+    if (repoSub && !(await isRepositoryRoot(repoPath))) {
+      return fail(project, req, 'not-a-repo', `${repoSub} 不是一个 Git 仓库（该目录下没有 .git）`);
     }
-  } catch (e) {
-    const kind = e instanceof GitCollectError ? e.kind : 'failed';
-    return fail(project, req, kind, e instanceof Error ? e.message : String(e));
+
+    const probe = await probeRepository(repoPath);
+    if (!probe.available) return fail(project, req, probe.kind ?? 'no-git', probe.detail ?? '未找到 git 命令：请安装 Git，或改用区间/粘贴 patch 模式');
+    if (!probe.isRepo) {
+      return fail(project, req, probe.kind ?? 'not-a-repo', repoSub
+        ? `${repoSub} 不是一个 Git 仓库（该目录下没有 .git）`
+        : (probe.detail ?? '工作空间不是 Git 仓库：请初始化仓库，或改用区间/粘贴 patch 模式'));
+    }
+
+    // T04581：取数失败（典型如分支只在子仓库、根仓库 bad revision）回结构化 ok:false，不抛裸错。
+    // 抛出会让路由回 HTTP 400，前端 catch 把它误读成「无法连接到本机服务或取数被拒绝」；
+    // 结构化 error 让前端走 r.ok=false 分支，把「这个分支在这个仓库不存在」原样显示给用户。
+    let page: Awaited<ReturnType<typeof collectGitGraph>>;
+    let refs: GitRefName[] | undefined;
+    try {
+      page = await collectGitGraph(repoPath, {
+        head: req.head,
+        all: req.all === true,
+        skip: req.skip,
+        limit: req.limit,
+        search: req.search,
+      });
+      const firstPage = (req.skip ?? 0) === 0 && !(req.search ?? '').trim();
+      if (firstPage) {
+        // T04883：引用清单改由 for-each-ref 全量取，不再受 `git log --all` 的提交窗口限制。
+        // 旧口径只收窗口内提交的装饰，子仓库独有/久未更新的分支 tip 落在窗口外就整个丢失，
+        // 分组视图与起点分支候选都查不到它；这里一条只读命令取齐三类命名空间。
+        refs = await collectAllRefNames(repoPath);
+      }
+    } catch (e) {
+      const kind = e instanceof GitCollectError ? e.kind : 'failed';
+      return fail(project, req, kind, e instanceof Error ? e.message : String(e));
+    }
+    const result: GitLogResult = {
+      ok: true,
+      projectId,
+      projectName: project.name,
+      workspacePath,
+      commits: page.commits.map(toCommit),
+      hasMore: page.hasMore,
+      skip: page.skip,
+      limit: page.limit,
+      scanned: page.scanned,
+      scanTruncated: page.scanTruncated,
+      ...(refs ? { refs } : {}),
+      repoSub,
+    };
+    // 失败不写缓存（配置修复/分支创建后必须立刻生效）；签名缺失时也不写，避免无法校验的旧结果被复用。
+    if (signature) writeCache(gitLogCache, key, signature, result);
+    return result;
+  })();
+  gitLogFlights.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    if (gitLogFlights.get(key) === promise) gitLogFlights.delete(key);
   }
-  return {
-    ok: true,
-    projectId,
-    projectName: project.name,
-    workspacePath,
-    commits: page.commits.map(toCommit),
-    hasMore: page.hasMore,
-    skip: page.skip,
-    limit: page.limit,
-    scanned: page.scanned,
-    scanTruncated: page.scanTruncated,
-    ...(refs ? { refs } : {}),
-    repoSub,
-  };
 }
 
 /** T04525：仓库清单请求/响应——「同一工作空间目录下的多个仓库」的数据源，只读 */
