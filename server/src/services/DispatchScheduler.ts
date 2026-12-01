@@ -131,6 +131,59 @@ export function queryCandidates(opts: { projectId?: string; limit?: number; poli
   });
 }
 
+/**
+ * FR-1.5（B0 队列页「待派发」）：任务选择器数据源。
+ *
+ * 与 queryCandidates 的区别：候选查询受自动策略的项目范围、就绪标记与冷却限制；
+ * 这里是人工挑任务，只看「待办 + 未归档/未搁置 + AI 未运行」，范围与冷却由用户自己判断。
+ * `queued` 表示已在该项目的人工队列中排队/执行，前端据此禁选，避免同一任务重复执行。
+ */
+export interface DispatchPendingItem {
+  id: string;
+  task_no: string | null;
+  title: string;
+  project_id: string;
+  project_name: string;
+  priority: string;
+  created_at: string;
+  ai_state: string;
+  dispatch_auto: number | null;
+  dispatch_last_at: string | null;
+  dispatch_last_state: string;
+  queued: boolean;
+}
+
+export function queryPending(opts: { projectId?: string; limit?: number } = {}): DispatchPendingItem[] {
+  const limit = Math.max(1, Math.min(500, opts.limit ?? 200));
+  const where = [
+    "t.status = 'todo'",
+    't.archived = 0',
+    'COALESCE(t.shelved, 0) = 0',
+    "COALESCE(t.ai_state, '') <> 'running'",
+  ];
+  const values: unknown[] = [];
+  if (opts.projectId) {
+    where.push('t.project_id = ?');
+    values.push(opts.projectId);
+  }
+  const rows = getDb().prepare(`
+    SELECT t.id, t.task_no, t.title, t.project_id, p.name AS project_name, t.priority, t.created_at,
+           COALESCE(t.ai_state, '') AS ai_state, t.dispatch_auto, t.dispatch_last_at,
+           COALESCE(t.dispatch_last_state, '') AS dispatch_last_state,
+           CASE WHEN EXISTS (
+             SELECT 1 FROM queue_jobs j JOIN queues q ON q.id = j.queue_id
+              WHERE j.task_id = t.id AND COALESCE(q.kind, 'manual') = 'manual'
+                AND j.status IN ('queued', 'sending')
+           ) THEN 1 ELSE 0 END AS queued
+      FROM tasks t
+      LEFT JOIN projects p ON p.id = t.project_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY ${PRIORITY_ORDER}, t.created_at ASC
+     LIMIT ?
+  `).all(...values, limit) as Array<Omit<DispatchPendingItem, 'queued'> & { queued: number }>;
+  return rows.map((r) => ({ ...r, queued: Boolean(r.queued) }));
+}
+
 async function runTick(opts: { force?: boolean; dryRun?: boolean; actor?: DispatchActor; projectId?: string } = {}): Promise<AutoTickResult> {
   const startedAt = new Date().toISOString();
   const t0 = Date.now();

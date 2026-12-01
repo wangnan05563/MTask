@@ -13,7 +13,7 @@ import { ConfigService } from '../services/ConfigService';
 import {
   readConfigView, savePolicy, sanitizeEndpoint, assertEndpointAllowed, resolveGatewayTool, resolveCliTool, DispatchConfigConflictError,
 } from '../services/DispatchPolicy';
-import { DispatchScheduler } from '../services/DispatchScheduler';
+import { DispatchScheduler, queryPending } from '../services/DispatchScheduler';
 import { listAttempts } from '../services/DispatchAttempts';
 
 export const dispatchApi = Router();
@@ -106,8 +106,18 @@ dispatchApi.put('/config', (req, res) => {
   }
 });
 
-dispatchApi.get('/candidates', (req, res) => {
+/** FR-1.5：队列页「待派发」任务选择器（人工入口，不套自动策略范围与冷却）。 */
+dispatchApi.get('/pending', (req, res) => {
   try {
+    const projectId = String(req.query.projectId ?? '').trim() || undefined;
+    const limit = Math.max(1, Math.min(500, Number(req.query.limit ?? 200) || 200));
+    res.json({ items: queryPending({ projectId, limit }) });
+  } catch (e) {
+    fail(res, 500, 'CONFIG_INVALID', e instanceof Error ? e.message : String(e));
+  }
+});
+
+dispatchApi.get('/candidates', (req, res) => {  try {
     const projectId = String(req.query.projectId ?? '').trim() || undefined;
     const limit = Math.max(1, Math.min(50, Number(req.query.limit ?? 20) || 20));
     res.json({ items: DispatchScheduler.candidates({ projectId, limit }) });

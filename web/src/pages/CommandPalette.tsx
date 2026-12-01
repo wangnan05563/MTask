@@ -10,6 +10,7 @@ import { ResourceHint, useResource } from '../ui/resourceState'; // T02213：任
 import { TABS, type Tab } from '../ui/tabs'; // T03184（PM-102）：页面列表从导航单源生成
 import { SETTINGS_TABS, focusSettingsTab, matchesSettingsTab } from '../ui/settingsTabs'; // T03271（UX-09②）：设置页签单源 + 直达写入
 import { focusSettingsSearch, type SettingsSearchIntentTab } from '../ui/settingsSearch'; // T04099：范围外跳转把关键词带到历史资产/归档页
+import { applyDeepLink, PLAN_ANCHORS } from '../ui/deepLink'; // PRD 文档命中：落到项目计划的 PRD 面板并定位文档
 
 
 /** 与 useSessionState 同格式写入会话存储（JSON）——供目标页 useSessionState 读取初始搜索词 */
@@ -86,6 +87,22 @@ function buildSearchItems(hits: readonly SearchHit[], onNavigate: (tab: Tab) => 
         hint: hit.subtitle || '打开任务',
         snippet: hit.snippet,
         action: () => { void focusTaskByNo(hit.taskNo ?? hit.title, 'notice'); },
+      };
+    }
+    if (hit.type === 'prd') {
+      return {
+        group: 'PRD',
+        label: hit.title,
+        hint: hit.subtitle || '打开 PRD 文档',
+        snippet: hit.snippet,
+        action: () => {
+          // 会话键只承接一次「定位哪一篇」，PrdPanel 挂载/刷新后读取即清（同 plan.locateNodeId 口径）；
+          // 事件路径覆盖「PRD 面板已展开」的情况，避免已挂载时不重新挂载导致定位失效
+          const docId = hit.docId ?? hit.id;
+          try { sessionStorage.setItem('plan.prdFocusId', docId); } catch { /* 忽略 */ }
+          globalThis.dispatchEvent(new CustomEvent('mtask:prdFocus', { detail: { docId } }));
+          applyDeepLink({ projectId: hit.projectId ?? '', tab: 'plan', anchor: PLAN_ANCHORS.prd });
+        },
       };
     }
     if (hit.source === 'test_scenario' || hit.source === 'test_node') {

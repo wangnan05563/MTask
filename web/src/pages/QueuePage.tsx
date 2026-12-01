@@ -13,7 +13,7 @@
  *   - 并行任务池：15s（T03272 既有口径）
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { AlertTriangle, Pause, Pencil, Play, Plus, RotateCcw, Search, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, Pause, Pencil, Play, Plus, RotateCcw, Search, Send, Trash2, UserCheck } from 'lucide-react';
 import { api, type AITool, type Queue, type QueueJob, type QueueJobSummary, type Task } from '../api/client';
 import { askConfirm, askInput } from '../ui/dialogs';
 import { HoverCard } from '../ui/HoverCard';
@@ -24,6 +24,7 @@ import { PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统�
 import { useActiveProject } from '../ui/activeProject'; // T06329：编排区项目筛选跟随顶栏全局上下文
 import { computeQueueMetrics, type JobFilter } from './queueMetrics';
 import { DispatchRecordsPanel } from './DispatchRecordsPanel'; // T06266：内部派发队列只读视图
+import { PendingDispatchPanel } from './PendingDispatchPanel'; // FR-1.5：待派发任务选择器 + B0 批量入队
 import { withContextCapacity } from '../utils/modelContext';
 import {
   JobTable, PoolPanel, QueueComposer, QueueEmptyState, QueueHeadline, QueueMonitor,
@@ -102,8 +103,8 @@ function QueueToolButton({ label, hint, icon, onClick, disabled, ariaLabel, styl
 }
 
 export function QueuePage() {
-  // T06266：人工队列 / 派发记录二级视图；内部队列不参与人工发送/编辑动作
-  const [view, setView] = useState<'queues' | 'dispatch'>('queues');
+  // T06266：人工队列 / 派发记录二级视图；FR-1.5 增加「待派发」任务选择器
+  const [view, setView] = useState<'queues' | 'dispatch' | 'pending'>('queues');
   const { notice, flash, dismiss } = useNotice();
 
   const [queues, setQueues] = useState<Queue[]>([]);
@@ -590,6 +591,10 @@ export function QueuePage() {
     return <section><DispatchRecordsPanel onBack={() => setView('queues')} /></section>;
   }
 
+  if (view === 'pending') {
+    return <section><PendingDispatchPanel onBack={() => setView('queues')} /></section>;
+  }
+
   // ───────── 渲染 ─────────
 
   const sendDisabled = busy || !active || Boolean(active.paused) || active.status === 'running' || pendingCount === 0;
@@ -670,6 +675,13 @@ export function QueuePage() {
 
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {active && <QueueHeadline queue={active} metrics={metrics} />}
+          <QueueToolButton
+            label="待派发"
+            hint="从待办任务中挑选，加入人工队列并按 B0 工具批量派发（不绕过队列）"
+            icon={<UserCheck size={14} />}
+            onClick={() => setView('pending')}
+            style={BTN_SECONDARY_MD}
+          />
           <QueueToolButton
             label="派发记录"
             hint="查看 CodeBuddy 网关 / MCP 就绪池自动派发与监督中继的内部队列（只读）"

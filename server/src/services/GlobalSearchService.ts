@@ -11,7 +11,7 @@ import { compileTaskQuery, parseTaskQuery, TaskQuerySyntaxError, type TaskQueryN
  * - 任务与 Run 是本期硬下限；Run 同时覆盖：
  *   1) `agent_runs` 原生 Run（T06293 增量表，当前尚无写入方）；
  *   2) `exec_sessions` 旧执行会话（以任务/平台/阶段/会话 ID 可搜，作为当前可见的执行实例）。
- * - `type:task` / `type:run` / `type:all` 在服务端裁剪，前端不需要二次过滤；
+ * - `type:task` / `type:run` / `type:prd` / `type:all` 在服务端裁剪，前端不需要二次过滤；
  * - 任务沿用 T03184 的 `status:` / `priority:` / `project:` 语法；非法语法降级为全文并回传原因；
  * - 排序按「精确标题/编号 > 标题前缀 > 标题/正文包含 > 最近更新」；
  * - 每条结果带上下文摘要，零结果返回可执行搜索建议；
@@ -20,8 +20,8 @@ import { compileTaskQuery, parseTaskQuery, TaskQuerySyntaxError, type TaskQueryN
  * 测试可注入内存库（与 InboxService 同口径），生产默认懒取 getDb()，避免模块导入期提前开库。
  */
 
-export type SearchHitType = 'task' | 'run';
-export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run' | 'test_scenario' | 'test_report' | 'test_node';
+export type SearchHitType = 'task' | 'run' | 'prd';
+export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run' | 'test_scenario' | 'test_report' | 'test_node' | 'prd_doc';
 export type SearchMatch = 'exact' | 'prefix' | 'contains' | 'recent';
 
 export interface SearchHit {
@@ -44,6 +44,9 @@ export interface SearchHit {
   readonly scenarioId?: string | null;
   readonly reportId?: string | null;
   readonly mapId?: string | null;
+  /** PRD 文档深链：docKind 用于跳转后选中正确的文档类型页签。 */
+  readonly docId?: string | null;
+  readonly docKind?: string | null;
   readonly match: SearchMatch;
   readonly score: number;
 }
@@ -181,8 +184,18 @@ interface TestNodeRawRow {
   updated_at: string | null;
 }
 
-interface ExecSessionRawRow {
+interface PrdDocRawRow {
   id: string;
+  filename: string;
+  content_md: string;
+  doc_kind: string;
+  project_id: string;
+  project_name: string | null;
+  updated_at: string;
+  chars: number;
+}
+
+interface ExecSessionRawRow {  id: string;
   session_id: string | null;
   platform: string;
   status: string;
@@ -214,11 +227,13 @@ const RUN_STATUS_LABEL: Record<string, string> = {
   aborted: '已中止',
 };
 
-const TYPE_LABEL: Record<SearchHitType, string> = { task: '任务', run: 'Run' };
+const TYPE_LABEL: Record<SearchHitType, string> = { task: '任务', run: 'Run', prd: 'PRD 文档' };
+const PRD_KIND_LABEL: Record<string, string> = { prd: '需求正文', design: '设计文档', test: '测试用例' };
 const ZERO_SUGGESTIONS = [
   '减少关键词，只保留标题中的一个词',
   '按任务编号搜索，例如 T06296',
   '按 Run 会话 ID、阶段或平台搜索，例如 workbuddy',
+  '按 PRD 文件名或正文关键词搜索，例如 type:prd 登录',
   '去掉 type: / project: / status: 条件后重试',
 ];
 
@@ -291,9 +306,11 @@ function parseInput(raw: string): ParsedInput {
   q = q.replaceAll(/\btype:\s*([a-z]+)/gi, (_all, value: string) => {
     sawType = true;
     const v = value.toLowerCase();
-    if (v === 'all') { types.add('task'); types.add('run'); return ''; }
-    if (v === 'task' || v === 'run') { types.add(v); return ''; }
-    hints.push(`type: 只支持 task / run / all（收到「${value}」）`);
+    if (v === 'all') { types.add('task'); types.add('run'); types.add('prd'); return ''; }
+    if (v === 'task' || v === 'run' || v === 'prd') { types.add(v); return ''; }
+    // doc 是 prd 的直觉别名，避免用户记不住对象名
+    if (v === 'doc' || v === 'docs') { types.add('prd'); return ''; }
+    hints.push(`type: 只支持 task / run / prd / all（收到「${value}」）`);
     return '';
   }).replaceAll(/\s+/g, ' ').trim();
 
@@ -302,9 +319,9 @@ function parseInput(raw: string): ParsedInput {
     hints.push('当前任务库没有负责人字段，@me 未生效');
   }
 
-  if (!sawType) { types.add('task'); types.add('run'); }
-  if (sawType && types.size === 0) hints.push('对象筛选为空，本次按任务与 Run 一起搜索');
-  if (types.size === 0) { types.add('task'); types.add('run'); }
+  if (!sawType) { types.add('task'); types.add('run'); types.add('prd'); }
+  if (sawType && types.size === 0) hints.push('对象筛选为空，本次按任务、Run 与 PRD 文档一起搜索');
+  if (types.size === 0) { types.add('task'); types.add('run'); types.add('prd'); }
 
   return { q: q.slice(0, MAX_QUERY_CHARS), types: [...types], hints };
 }
@@ -326,7 +343,7 @@ export class GlobalSearchService {
       types = types.filter((t) => wanted.has(t));
       if (types.length === 0) types = [...wanted];
     }
-    if (types.length === 0) types = ['task', 'run'];
+    if (types.length === 0) types = ['task', 'run', 'prd'];
 
     const hints = [...input.hints];
     let degraded = false;
@@ -368,6 +385,7 @@ export class GlobalSearchService {
       : { total: 0, hits: [] as SearchHit[] };
 
     const nativeHits = native.rows.map((r) => this.nativeHit(r, input.q));
+    const prdDocs = types.includes('prd') ? this.searchPrdDocs(input.q, limit) : { total: 0, rows: [] as PrdDocRawRow[] };
     const nativeLegacyRefs = new Set(
       native.rows
         .filter((r) => r.legacy_source === 'exec_session' && r.legacy_ref)
@@ -388,6 +406,14 @@ export class GlobalSearchService {
     if (types.includes('run')) {
       const items = [...nativeHits, ...execHits, ...testHits].sort((a, b) => a.score - b.score || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, limit);
       groups.push({ type: 'run', label: TYPE_LABEL.run, total: native.total + exec.total + testRuns.total + related.total, items });
+    }
+    if (types.includes('prd')) {
+      groups.push({
+        type: 'prd',
+        label: TYPE_LABEL.prd,
+        total: prdDocs.total,
+        items: prdDocs.rows.map((r) => this.prdHit(r, input.q)),
+      });
     }
 
     const outOfSight = types.includes('task') && input.q
@@ -509,6 +535,72 @@ export class GlobalSearchService {
       archived: row?.archived ?? 0,
       history: row?.history ?? 0,
       shelved: row?.shelved ?? 0,
+    };
+  }
+
+  /**
+   * PRD 文档对象（prd_docs）：任务/Run 之外的第三类全局搜索对象。
+   * 只索引活跃项目、未归档文档；正文仅回传前 8000 字用于摘要，避免整篇大文档进内存。
+   */
+  private searchPrdDocs(q: string, limit: number): { total: number; rows: PrdDocRawRow[] } {
+    const needle = q.trim();
+    const where: string[] = [
+      'COALESCE(d.archived, 0) = 0',
+      "EXISTS (SELECT 1 FROM projects pj WHERE pj.id = d.project_id AND COALESCE(pj.history_at,'') = '' AND pj.archived = 0)",
+    ];
+    const values: unknown[] = [];
+    if (needle) {
+      const pattern = likeContains(needle);
+      where.push(String.raw`(d.filename LIKE ? ESCAPE '\' OR d.content_md LIKE ? ESCAPE '\')`);
+      values.push(pattern, pattern);
+    }
+    const baseWhere = where.join(' AND ');
+    const total = (this.db.prepare(`SELECT COUNT(*) AS c FROM prd_docs d WHERE ${baseWhere}`).get(...values) as { c: number }).c;
+
+    const order: string[] = [];
+    const orderValues: unknown[] = [];
+    if (needle) {
+      order.push(String.raw`CASE
+        WHEN d.filename = ? COLLATE NOCASE THEN 0
+        WHEN d.filename LIKE ? ESCAPE '\' THEN 1
+        ELSE 2 END`);
+      orderValues.push(needle, `${likeValue(needle)}%`);
+    }
+    order.push('d.updated_at DESC');
+
+    const rows = this.db.prepare(`
+      SELECT d.id, d.filename, substr(d.content_md, 1, 8000) AS content_md, d.doc_kind,
+             d.project_id, p.name AS project_name, d.updated_at, length(d.content_md) AS chars
+        FROM prd_docs d
+        LEFT JOIN projects p ON p.id = d.project_id
+       WHERE ${baseWhere}
+       ORDER BY ${order.join(', ')}
+       LIMIT ?
+    `).all(...values, ...orderValues, limit) as PrdDocRawRow[];
+    return { total, rows };
+  }
+
+  private prdHit(r: PrdDocRawRow, q: string): SearchHit {
+    const needle = q.trim();
+    const { match, score } = taskMatch(r.filename, null, needle);
+    const kind = PRD_KIND_LABEL[r.doc_kind] ?? r.doc_kind;
+    return {
+      type: 'prd',
+      id: r.id,
+      title: r.filename || `PRD 文档 ${r.id.slice(0, 8)}`,
+      subtitle: [r.project_name ?? '未分配项目', kind, `${r.chars.toLocaleString('zh-CN')} 字`].filter(Boolean).join(' · '),
+      snippet: makeSnippet([r.content_md], needle, '（空文档）'),
+      status: 'active',
+      taskId: null,
+      taskNo: null,
+      projectId: r.project_id,
+      projectName: r.project_name ?? '',
+      source: 'prd_doc',
+      docId: r.id,
+      docKind: r.doc_kind,
+      updatedAt: r.updated_at,
+      match,
+      score,
     };
   }
 
@@ -861,13 +953,14 @@ export class GlobalSearchService {
   }
 }
 
-/** 路由层共用：解析 ?type=task,run；非法值忽略。 */
+/** 路由层共用：解析 ?type=task,run,prd；非法值忽略。 */
 export function parseSearchTypes(raw: unknown): SearchHitType[] {
   const text = typeof raw === 'string' ? raw : '';
   const out: SearchHitType[] = [];
   for (const part of text.split(',')) {
     const v = part.trim().toLowerCase();
-    if (v === 'task' || v === 'run') out.push(v);
+    if (v === 'task' || v === 'run' || v === 'prd') out.push(v);
+    else if ((v === 'doc' || v === 'docs') && !out.includes('prd')) out.push('prd');
   }
   return out;
 }

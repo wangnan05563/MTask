@@ -5,7 +5,7 @@ import { api, type TaskCategory } from '../api/client';
 import { askConfirm, askInput } from '../ui/dialogs';
 import { FONT_OPTIONS, FONT_SIZE_OPTIONS, useSettings, type ImportMode } from '../settings';
 import { ACCENT_PRESETS, DEFAULT_ACCENT, THEME_PRESETS } from '../theme/presets'; // T06290：主题预设单源
-import { AlignLeft, AlertTriangle, ArrowLeftRight, Ban, CheckCircle2, Download, ExternalLink, FileUp, FolderPlus, LayoutGrid, Loader2, MonitorCog, Moon, Pencil, PlugZap, RefreshCw, RotateCcw, Save, Settings2, Sun, Tags, Trash2 } from 'lucide-react';
+import { AlignLeft, AlertTriangle, ArrowLeftRight, Ban, CheckCircle2, Contrast, Download, ExternalLink, FileUp, FolderPlus, LayoutGrid, Loader2, MonitorCog, Moon, Pencil, PlugZap, RefreshCw, RotateCcw, Save, Settings2, Sun, Tags, Trash2 } from 'lucide-react';
 import { getLang, setLang, onLangChange, type Lang } from '../i18n'; // T01071-FR5.4：i18n 底座
 import { usePersistentState } from '../ui/session'; // T03271（UX-09③）：Tab 选中态跨页面/跨会话保持（沿用 T02977 口径）
 import { PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统一页面壳与页头（仪表盘子页自带页头时让位）
@@ -400,6 +400,10 @@ function GeneralTab() {
           {/* T01060-FR4.2：跟随系统——auto 由 matchMedia 动态解析明暗 */}
           <button onClick={() => update('theme', 'auto')} style={segButton(prefs.theme === 'auto')} title="跟随系统 — 随操作系统明暗设置自动切换" aria-label="主题：跟随系统">
             <MonitorCog size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />跟随系统
+          </button>
+          {/* 高对比档位：tokens.css / themeCss 已提供黑底黄字令牌，此前只缺设置入口 */}
+          <button onClick={() => update('theme', 'high-contrast')} style={segButton(prefs.theme === 'high-contrast')} title="高对比 — 纯黑底 + 高亮强调色，适合强光或低视力场景" aria-label="主题：高对比">
+            <Contrast size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />高对比
           </button>
         </div>
       </div>

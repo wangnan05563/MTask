@@ -635,8 +635,8 @@ export interface Task {
 
 /* ---------- T06296（REQ-003 / PRD §A3）：全局搜索 ---------- */
 
-export type SearchHitType = 'task' | 'run';
-export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run' | 'test_scenario' | 'test_report' | 'test_node';
+export type SearchHitType = 'task' | 'run' | 'prd';
+export type SearchHitSource = 'task' | 'agent_run' | 'exec_session' | 'test_run' | 'test_scenario' | 'test_report' | 'test_node' | 'prd_doc';
 export type SearchMatch = 'exact' | 'prefix' | 'contains' | 'recent';
 
 export interface SearchHit {
@@ -657,6 +657,9 @@ export interface SearchHit {
   scenarioId?: string | null;
   reportId?: string | null;
   mapId?: string | null;
+  /** PRD 文档命中的深链字段（source=prd_doc） */
+  docId?: string | null;
+  docKind?: string | null;
   match: SearchMatch;
   score: number;
 }
@@ -1020,6 +1023,23 @@ export interface DispatchCandidateView {
   failed_attempts: number;
   eligible: boolean;
   skip_reason: string;
+}
+
+/** FR-1.5：队列页「待派发」任务选择器条目（不受自动策略范围/冷却限制）。 */
+export interface DispatchPendingItem {
+  id: string;
+  task_no: string | null;
+  title: string;
+  project_id: string;
+  project_name: string;
+  priority: string;
+  created_at: string;
+  ai_state: string;
+  dispatch_auto: number | null;
+  dispatch_last_at: string | null;
+  dispatch_last_state: string;
+  /** true=已在人工队列中排队/执行，选择器禁选防重复 */
+  queued: boolean;
 }
 
 export interface DispatchConfigView {
