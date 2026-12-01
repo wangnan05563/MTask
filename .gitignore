@@ -142,3 +142,6 @@ build/social-preview.jpg
 
 # ---------- 会话临时工作区（浏览器 profile、按单号暂存的取证） ----------
 /scratch/
+
+# 从仓库根目录启动进程时的相对 data 副产物（真实数据目录在 server/data/）
+/data/
