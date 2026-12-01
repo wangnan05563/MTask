@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { usePersistentState } from '../ui/session';
 import { registerDict, t, useLang } from '../i18n';
 
@@ -91,6 +91,12 @@ function CapabilityCard({
   now,
   active,
   hotkey,
+  dragging,
+  dragOver,
+  onCardDragStart,
+  onCardDragOver,
+  onCardDrop,
+  onCardDragEnd,
 }: {
   readonly capability: AiCapability;
   readonly period?: 'day' | 'week' | 'month';
@@ -103,6 +109,13 @@ function CapabilityCard({
   readonly active?: boolean;
   /** T06856（PRD §12）：Alt+1..7 快捷键序号；禁用时不显示也不响应 */
   readonly hotkey?: number;
+  /** T06856（PRD §12）：组内拖拽排序与落点反馈 */
+  readonly dragging?: boolean;
+  readonly dragOver?: boolean;
+  readonly onCardDragStart?: (e: DragEvent<HTMLButtonElement>) => void;
+  readonly onCardDragOver?: (e: DragEvent<HTMLButtonElement>) => void;
+  readonly onCardDrop?: (e: DragEvent<HTMLButtonElement>) => void;
+  readonly onCardDragEnd?: () => void;
 }) {
   const Icon = ICONS[capability.icon] ?? BarChart3;
   const label = t(capability.label);
@@ -113,13 +126,18 @@ function CapabilityCard({
   return (
     <button
       type="button"
-      className="ai-cap-card"
+      className={`ai-cap-card${dragging ? ' is-dragging' : ''}${dragOver ? ' is-dragover' : ''}`}
       data-cap-key={capability.key}
       data-group={capability.group}
       data-state={state.status}
       data-active={active ? 'true' : 'false'}
       disabled={disabled}
-      title={`${label} — ${subtitle}${scopeHint}`}
+      draggable={!disabled}
+      onDragStart={onCardDragStart}
+      onDragOver={onCardDragOver}
+      onDrop={onCardDrop}
+      onDragEnd={onCardDragEnd}
+      title={`${label} — ${subtitle}${scopeHint}${disabled ? '' : '（拖拽可调整组内顺序）'}`}
       aria-label={`${label}：${subtitle}`}
       aria-keyshortcuts={hotkey && !disabled ? `Alt+${hotkey}` : undefined}
       onClick={() => onRun(capability.key)}
@@ -218,12 +236,63 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
   // T06856（PRD §12）：最近使用排序与 Alt+1..7 快捷键；只在本组件自持，跨会话保留。
   const [sortMode, setSortMode] = usePersistentState<'default' | 'recent'>('mtask.report.caps.sort', 'default');
   const [lastUsed, setLastUsed] = usePersistentState<Record<string, number>>('mtask.report.caps.lastUsed', {});
+  // T06856（PRD §12）：组内拖拽排序；顺序与功能卡分离，独立 key 避免互相覆盖。
+  const [capOrder, setCapOrder] = usePersistentState<string[]>('mtask.report.caps.order', []);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const suppressClickRef = useRef<string | null>(null);
   // onRun 每次渲染都可能是新函数；用 ref 固定引用，快捷键监听只绑定一次，避免反复解绑。
   const onRunRef = useRef(onRun);
   onRunRef.current = onRun;
   const runCapability = (key: AiCapabilityKey) => {
     setLastUsed((prev) => ({ ...prev, [key]: Date.now() }));
     onRunRef.current(key);
+  };
+  /** 组内顺序：手动顺序优先，未列出的保持元数据顺序；最近使用模式在组内再按时间降序。 */
+  const orderWithin = (items: readonly AiCapability[]) => {
+    const manual = capOrder.filter((k) => items.some((i) => i.key === k)).map((k) => items.find((i) => i.key === k)!);
+    const rest = items.filter((i) => !capOrder.includes(i.key));
+    const merged = [...manual, ...rest];
+    return sortMode === 'recent'
+      ? [...merged].sort((a, b) => (lastUsed[b.key] ?? 0) - (lastUsed[a.key] ?? 0))
+      : merged;
+  };
+  const cardDragStart = (e: DragEvent<HTMLButtonElement>, key: string) => {
+    setDraggingKey(key);
+    setDragOverKey(null);
+    try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', key); } catch { /* 老浏览器限制 dataTransfer，状态仍由本地 state 兜底 */ }
+  };
+  const cardDragOver = (e: DragEvent<HTMLButtonElement>, key: string) => {
+    if (!draggingKey || draggingKey === key) return;
+    const from = AI_CAPABILITIES.find((c) => c.key === draggingKey);
+    const to = AI_CAPABILITIES.find((c) => c.key === key);
+    // 跨组拖拽会破坏「洞察 / 治理 / 自由提问」分组语义，只允许组内排序
+    if (!from || !to || from.group !== to.group) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDragOverKey(key);
+  };
+  const cardDrop = (e: DragEvent<HTMLButtonElement>, key: string) => {
+    e.preventDefault();
+    const from = draggingKey;
+    setDraggingKey(null);
+    setDragOverKey(null);
+    if (!from || from === key) return;
+    const fromCap = AI_CAPABILITIES.find((c) => c.key === from);
+    const toCap = AI_CAPABILITIES.find((c) => c.key === key);
+    if (!fromCap || !toCap || fromCap.group !== toCap.group) return;
+    suppressClickRef.current = from; // 拖拽落点后的 click 不应当成「运行」
+    setCapOrder((prev) => {
+      const base = prev.filter((k) => k !== from);
+      const idx = base.indexOf(key);
+      if (idx >= 0) base.splice(idx, 0, from);
+      else base.push(from);
+      return base;
+    });
+  };
+  const runCard = (key: AiCapabilityKey) => {
+    if (suppressClickRef.current === key) { suppressClickRef.current = null; return; }
+    runCapability(key);
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -281,8 +350,8 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
         </button>
         <span
           className="ai-cap-help-wrap"
-          title="点击能力卡即可发起分析；Alt+1..7 可直接触发；运行状态与结果都回显在卡片和右侧控制台"
-          aria-label="说明：点击能力卡即可发起分析；Alt+1 到 Alt+7 可直接触发；运行状态与结果回显在卡片和右侧控制台"
+          title="点击能力卡即可发起分析；Alt+1..7 可直接触发；拖拽卡片可调整组内顺序；运行状态与结果回显在卡片和右侧控制台"
+          aria-label="说明：点击能力卡即可发起分析；Alt+1 到 Alt+7 可直接触发；拖拽卡片可调整组内顺序；运行状态与结果回显在卡片和右侧控制台"
         >
           <Info size={13} className="ai-cap-help" aria-hidden="true" />
         </span>
@@ -296,10 +365,7 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
       {reportCards && <ReportShortcutGroup cards={reportCards} />}
       {AI_CAPABILITY_GROUPS.map((group) => {
         const items = AI_CAPABILITIES.filter((capability) => capability.group === group.key);
-        // 最近使用排序只在组内重排，保留「报告洞察 / 数据治理 / 自由提问」的分组语义
-        const orderedItems = sortMode === 'recent'
-          ? [...items].sort((a, b) => (lastUsed[b.key] ?? 0) - (lastUsed[a.key] ?? 0))
-          : items;
+        const orderedItems = orderWithin(items);
         return (
           <div className="ai-cap-group" data-group={group.key} key={group.key}>
             <div className="ai-cap-group-head">
@@ -315,11 +381,17 @@ export function AiCapabilityCards({ period, scopeLabel, disabled = false, unavai
                   period={period}
                   scopeLabel={scopeLabel}
                   disabled={cardsDisabled}
-                  onRun={runCapability}
+                  onRun={runCard}
                   state={deriveCapabilityState(snapshot?.tasks ?? [], capability.key, snapshot?.cleanConfirmTaskId)}
                   now={now}
                   active={capability.key === activeCategory}
                   hotkey={AI_CAPABILITIES.findIndex((c) => c.key === capability.key) + 1}
+                  dragging={draggingKey === capability.key}
+                  dragOver={dragOverKey === capability.key}
+                  onCardDragStart={(e) => cardDragStart(e, capability.key)}
+                  onCardDragOver={(e) => cardDragOver(e, capability.key)}
+                  onCardDrop={(e) => cardDrop(e, capability.key)}
+                  onCardDragEnd={() => { setDraggingKey(null); setDragOverKey(null); }}
                 />
               ))}
             </div>

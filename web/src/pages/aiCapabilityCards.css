@@ -214,6 +214,20 @@
   border-color: var(--accent);
 }
 
+/* T06856（PRD §12）：组内拖拽排序的抓取光标与落点反馈 */
+.ai-cap-card[draggable="true"] {
+  cursor: grab;
+}
+
+.ai-cap-card.is-dragging {
+  opacity: .45;
+}
+
+.ai-cap-card.is-dragover {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}
+
 /* T06856（PRD §12）：卡面右下角 Alt+1..7 提示（不拦截点击） */
 .ai-cap-hotkey {
   position: absolute;
