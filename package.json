@@ -28,6 +28,7 @@
     "verify:t06415-ui": "node scripts/tests/verify-t06415-new-project-required-ui.mjs",
     "verify:t06309": "node scripts/tests/run-esbuild-gate.mjs scripts/tests/verify-t06309-global-error.mts",
     "verify:t06309-ui": "node scripts/tests/verify-t06309-ui.mjs",
+    "verify:t06699-ui": "node scripts/tests/verify-t06699-jenkins-ui.mjs",
     "verify:t06393-map": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06393-test-map.mts",
     "verify:t06393-ai": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06393-test-ai.mts",
     "verify:t06393-publish": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06393-test-publish.mts",
@@ -225,7 +226,7 @@
     "pdfkit": "^0.20.1",
     "pizzip": "^3.2.0",
     "pptxgenjs": "^4.0.1",
-    "tar": "^6.2.1",
+    "tar": "^7.5.24",
     "undici": "^7.30.1",
     "uuid": "^11.0.5",
     "web-push": "^3.6.7"
@@ -235,6 +236,16 @@
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
     "tsx": "^4.19.2"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "image-size": "^2.3.0",
+    "archiver": {
+      "tar": "^7.5.24"
+    },
+    "exceljs": {
+      "uuid": "^11.1.1"
+    }
   },
   "build": {
     "appId": "com.mtask.desktop",

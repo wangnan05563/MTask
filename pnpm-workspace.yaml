@@ -27,3 +27,19 @@ allowBuilds:
 # 2) npm workspaces 的 mtask-server/mtask-web/mtask-desktop 链接也会因此生成（`npm run xxx -w` 依赖它）。
 publicHoistPattern:
   - '*'
+
+# T06848 依赖漏洞修复（breaking 升级窗口）：pnpm 11 的 overrides 必须放这里，
+# 放在 package.json 的 pnpm.overrides 会被静默忽略（实测重装后版本未变）。
+# 对应 npm 侧同义 overrides 写在 package.json "overrides"（npm audit 读 package-lock.json）。
+overrides:
+  # critical：命令注入；7.1.x 为 CJS 补丁线（8.0.0 是 ESM-only + Node>=22.13，Electron 33 的 Node 20 无法 require）
+  cross-spawn: ^7.1.2
+  # high：DoS；pptxgenjs 4.0.1 声明但实际 bundle 走 sizeof，2.x 为 CJS，改用不会被调用故无运行时风险
+  image-size: ^2.3.0
+  # critical：tar 路径穿越；仅约束 prod 侧 exceljs>archiver（xlsx 走 zip，不触发 tar 格式）
+  archiver>tar: ^7.5.24
+  # moderate：uuid buffer 越界；exceljs 仅用 uuid.v4，v11 仍是 CJS 命名导出，兼容
+  exceljs>uuid: ^11.1.1
+
+minimumReleaseAgeExclude:
+  - image-size@2.3.0
