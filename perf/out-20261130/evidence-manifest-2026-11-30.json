@@ -3897,9 +3897,9 @@
     },
     {
       "path": "perf/out-20261130/performance-summary-2026-11-30.md",
-      "sha256": "60c90b7e95dcbac43d88a01c4e9ebdde12dc112b5377b877c95bb428fa7c335c",
-      "size": 11130,
-      "note": "2026-12-01 P2 立单号回填后刷新"
+      "sha256": "b447bbc863c55b8e93dcbe4c31cd3ea20f5d85dc8cb181039ca9716e325d35a3",
+      "size": 11846,
+      "note": "2026-12-01 P2 立单号回填后刷新 | 2026-12-01 T06861 第9节回执"
     },
     {
       "path": "perf/out-20261130/probe-electron-smoke.config.yml",

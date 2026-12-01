@@ -1,0 +1,29 @@
+{
+  "r1": {
+    "source": "scan",
+    "prepareMs": 3,
+    "walkMs": 428,
+    "finishMs": 0,
+    "totalMs": 431
+  },
+  "r2": {
+    "source": "cache",
+    "prepareMs": 0,
+    "walkMs": 0,
+    "finishMs": 0,
+    "totalMs": 0
+  },
+  "r3": {
+    "source": "scan",
+    "prepareMs": 1,
+    "walkMs": 290,
+    "finishMs": 0,
+    "totalMs": 291
+  },
+  "items_equal": true,
+  "counts": [
+    40,
+    40,
+    0
+  ]
+}

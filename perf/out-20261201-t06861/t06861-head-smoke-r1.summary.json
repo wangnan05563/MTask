@@ -1,0 +1,49 @@
+{
+  "phase": "search_smoke",
+  "tag": "t06861-head-smoke-r1",
+  "threads": 1,
+  "duration_sec": 15,
+  "wall_sec": 51.63,
+  "samples": 10,
+  "errors": 0,
+  "error_rate_pct": 0.0,
+  "codes": {
+    "200": 10
+  },
+  "jmeter_exit": 0,
+  "jtl": "D:\\code\\otherProjects\\MTask\\perf\\out-20261201-t06861\\t06861-head-smoke-r1.jtl",
+  "resource_csv": "D:\\code\\otherProjects\\MTask\\perf\\out-20261201-t06861\\t06861-head-smoke-r1.sut_resource.csv",
+  "system_csv": "D:\\code\\otherProjects\\MTask\\perf\\out-20261201-t06861\\t06861-head-smoke-r1.system_resource.csv",
+  "jmx": "D:\\code\\otherProjects\\MTask\\perf\\out-20261201-t06861\\t06861-head-smoke-r1.jmx",
+  "jmx_sha256": "86c1c9b0a1547a9070429a5ca30e0e7ccac6b951be298fa3e6a860d0900201dd",
+  "config": "D:\\code\\otherProjects\\MTask\\perf\\out-20261201-t06861\\t06861-head-smoke-r1.config.yml",
+  "sandbox_stdout": "D:\\code\\otherProjects\\MTask\\perf\\out-20261201-t06861\\t06861-head-smoke-r1.sandbox.stdout.log",
+  "overall": {
+    "count": 10,
+    "error_rate": 0.0,
+    "avg": 1474.0,
+    "p": {
+      "50": 1160.5,
+      "90": 2469.8999999999996,
+      "95": 2797.9499999999994,
+      "99": 3060.3900000000003
+    },
+    "tps": 0.7618467164406522,
+    "duration_s": 13.126
+  },
+  "endpoints": {
+    "workspace_search": {
+      "count": 10,
+      "error_rate": 0.0,
+      "avg": 1474.0,
+      "p": {
+        "50": 1160.5,
+        "90": 2469.8999999999996,
+        "95": 2797.9499999999994,
+        "99": 3060.3900000000003
+      },
+      "tps": 0.7618467164406522,
+      "duration_s": 13.126
+    }
+  }
+}

@@ -165,3 +165,9 @@
 - 修复后 guard 单发复测 3/3：GET `404` 789.7ms、MCP `400` 42.5ms、POST `404` 11.1ms，证据为 `probe_results-negative-fix-v1.md` / `probe_results-negative-fix-v1.json`。
 - 版本化证据及 SHA-256 清单位于 `evidence-manifest-2026-11-30.json` / `evidence-manifest-2026-11-30.md`；58 个原始 JTL 合计约 198.5MB，保留本地未入库。
 - P1/P2 优化已全部立项跟踪（MTask十一期）：P1 `T06861` 工作区搜索延迟热点、`T06862` 扩展写 C20→C40 容量拐点；P2 `T06871` gzip 阈值/分页投影/ETag、`T06872` Git 查询缓存、`T06873` 导出流式背压、`T06874`【缺环境】独立负载机 60 分钟 soak + 查询级指标。
+
+## 9. 2026-12-01 T06861 优化回执
+
+- `T06861` 已落地：`/api/workspace/search` 增加分段计时埋点（`timing.source=scan|flight|cache`）、同参并发 single-flight 合并、15s TTL 结果缓存（失效挂 `invalidateSearchMemo` 唯一入口，随索引刷新/清空自动覆盖）。
+- 单端点定向 A/B（C30×180s、两轮反向顺序）：平均 7226ms→48.6ms、P95 21367ms→79ms、TPS ×76~150、0 错误；验收（平均 -50%、P95≤8000ms）达标。混合负载口径复核留给 `T06874` soak 轮。
+- 行为门禁 `scripts/tests/verify-t06861-search-hotpath.mts` 9/9；证据目录 `perf/out-20261201-t06861/`（`t06861-ab-report.md` + `ab-artifact-sha256.json`，JTL 留本地）。
