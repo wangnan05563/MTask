@@ -4859,10 +4859,9 @@ export function TasksPage() {
         aria-label="AI 美化全部待办"
         data-t06343="beautify"
         className="tbtn-anim"
-        style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)' }}
+        style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 7px', borderRadius: 6, border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)' }}
       >
         <Wand2 size={13} />
-        <span>AI 美化待办</span>
         {todo.length > 0 ? todo.length : ''}
       </button>
     );
@@ -4901,10 +4900,9 @@ export function TasksPage() {
         data-t06408="workspace-search"
         title={hasConcreteProject ? wsSearchTitle(activeProject) : '全部项目视图下请先选择具体项目再检索工作空间'}
         aria-label="工作空间全文检索"
-        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 8px', fontSize: 'var(--fs-s)', background: 'transparent', color: hasConcreteProject ? 'var(--text)' : 'var(--text-muted)', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: hasConcreteProject ? 'pointer' : 'not-allowed', opacity: hasConcreteProject ? 1 : 0.55 }}
+        style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', color: hasConcreteProject ? 'var(--text)' : 'var(--text-muted)', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: hasConcreteProject ? 'pointer' : 'not-allowed', opacity: hasConcreteProject ? 1 : 0.55 }}
       >
         <ScanSearch size={13} style={{ flexShrink: 0 }} />
-        <span>工作空间检索</span>
       </button>
     );
   }
@@ -5013,10 +5011,9 @@ export function TasksPage() {
         data-t06408="ai-classify"
         title={titleAttr}
         aria-label={classifyBusy ? '批量分类进行中' : 'AI 批量分类：对未分类任务（含已完成）自动分类'}
-        style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 8px', borderRadius: 6, border: classifyBusy ? '1px solid var(--accent)' : '1px solid var(--border-strong)', background: classifyBusy ? 'var(--accent)' : 'transparent', color: classifyBusy ? 'var(--accent-text)' : 'var(--text)', opacity: classifyBusy || aiDown || (todo.length === 0 && done.length === 0) ? 0.55 : 1 }}
+        style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 7px', borderRadius: 6, border: classifyBusy ? '1px solid var(--accent)' : '1px solid var(--border-strong)', background: classifyBusy ? 'var(--accent)' : 'transparent', color: classifyBusy ? 'var(--accent-text)' : 'var(--text)', opacity: classifyBusy || aiDown || (todo.length === 0 && done.length === 0) ? 0.55 : 1 }}
       >
         {classifyBusy ? <Loader2 size={13} className="aispin" /> : <Tags size={13} />}
-        <span>AI 批量分类</span>
         {!classifyBusy && unclassified > 0 ? <span style={{ color: 'var(--text-muted)' }}>{unclassified}</span> : ''}
       </button>
     );
@@ -5101,10 +5098,9 @@ export function TasksPage() {
         data-t03250="ask-entry"
         title={`${reason}（低频入口，收在“更多”面板）`}
         aria-label="工作空间只读问答"
-        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 8px', fontSize: 'var(--fs-s)', background: 'transparent', color: 'var(--text-muted)', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: off ? 'not-allowed' : 'pointer' }}
+        style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', color: 'var(--text-muted)', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: off ? 'not-allowed' : 'pointer' }}
       >
         <MessageSquareText size={13} style={{ flexShrink: 0 }} />
-        <span>工作空间问答</span>
       </button>
     );
   }

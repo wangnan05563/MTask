@@ -109,13 +109,12 @@ export function TemplateMenu({
         title={disabled ? '当前忙，稍后再试' : '从任务/项目模板一键创建'}
         onClick={() => setOpen((v) => !v)}
         style={{
-          display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 8px', borderRadius: 6,
+          display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 8px', borderRadius: 6,
           cursor: disabled ? 'not-allowed' : 'pointer', border: '1px solid var(--border-strong)',
           background: open ? 'var(--accent-soft, var(--card-bg))' : 'var(--card-bg)',
           color: 'var(--text)', fontSize: 'var(--fs-s)', opacity: disabled ? 0.55 : 1,
         }}>
         <LayoutTemplate size={14} />
-        模板
         <ChevronDown size={12} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }} />
       </button>
 
