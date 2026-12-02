@@ -145,3 +145,11 @@ build/social-preview.jpg
 
 # 从仓库根目录启动进程时的相对 data 副产物（真实数据目录在 server/data/）
 /data/
+
+# ---------- AI 过程临时目录与协作运行时产物（2026-12-02 梳理） ----------
+# 任务分析脚本与中间 JSON（本地过程件，可随时重建）
+/.mtask-tmp/
+# 群协作 Skill 运行时物化目录（由 SDK 生成，非源码）
+/.qoder-collab-runtime/
+# 根 skills/ 下技能打包导出件（由 skill 目录打包生成，含 __pycache__ 与临时文件，不入库）
+/skills/*.zip
