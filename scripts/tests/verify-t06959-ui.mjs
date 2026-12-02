@@ -94,6 +94,10 @@ db.prepare("INSERT OR REPLACE INTO test_maps (id,test_type,product_key,project_i
   .run('map-ui-t06959', ${JSON.stringify(project.id)}, ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_map_nodes (id,test_type,map_id,project_id,level,code,title,route,status,health,sort_order,created_at,updated_at) VALUES (?, 'ui','map-ui-t06959',?, 'page','PAGE-LOGIN','登录页','/login','active','untested',1,?,?)")
   .run('node-ui-t06959', ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_maps (id,test_type,product_key,project_id,map_scope,scope_key,is_active,status,version,node_count,page_count,created_by,created_at,updated_at) VALUES (?, 'ui','',?, 'project', ?, 0, 'draft','v0-ui', 1,1,'ui-test',?,?)")
+  .run('map-ui-t06959-base', ${JSON.stringify(project.id)}, ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_map_nodes (id,test_type,map_id,project_id,level,code,title,route,status,health,sort_order,created_at,updated_at) VALUES (?, 'ui','map-ui-t06959-base',?, 'page','PAGE-LOGIN','登录页','/login','active','untested',1,?,?)")
+  .run('node-ui-t06959-base', ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_task_meta (task_id,test_type,product_key,granularity,test_kind,health,created_at,updated_at) VALUES (?, 'ui','', 'page','ui_e2e','untested',?,?)")
   .run(${JSON.stringify(task.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_archive_batches (id,project_id,product_key,state,archived_at,stats_json,created_at,updated_at) VALUES ('batch-ui-t06962',?, '', 'archived', ?, ?, ?, ?)")
@@ -125,7 +129,10 @@ db.close();
   ws.onmessage = (message) => {
     const msg = JSON.parse(String(message.data));
     if (msg.method === 'Runtime.exceptionThrown') jsErrors.push(String(msg.params?.exceptionDetails?.exception?.description ?? '').slice(0, 240));
-    if (msg.method === 'Page.javascriptDialogOpening') void send('Page.handleJavaScriptDialog', { accept: true });
+    if (msg.method === 'Page.javascriptDialogOpening') {
+      const type = msg.params?.type;
+      void send('Page.handleJavaScriptDialog', type === 'prompt' ? { accept: true, promptText: 'T06959 UI 实测废弃' } : { accept: true });
+    }
     if (msg.id !== undefined && waits.has(msg.id)) { waits.get(msg.id)(msg); waits.delete(msg.id); }
   };
   const send = (method, params = {}) => new Promise((resolve) => { const id = ++seq; waits.set(id, (msg) => resolve(msg.error ? { __err: msg.error.message } : msg.result)); ws.send(JSON.stringify({ id, method, params })); });
@@ -202,6 +209,35 @@ db.close();
     return ['node-rename','node-merge','node-deprecate','tombstones','diff','reanalyze','ui-map-export'].filter((k) => root.querySelector('[data-t06961="' + k + '"]')).length;
   })()`)).value;
   say('UI-08 校正卡片含改名/合并/废弃/墓碑/diff/重分析/导出', controls === 7, { matched: controls });
+  // 实际执行一次节点废弃（写链路）→ 墓碑列表；再选基线版本跑版本差异（读链路）。
+  const nodeSelected = (await evl(`(() => {
+    const el = document.querySelector('[data-t06961="ui-map-correction"] select[aria-label="选择校正节点"]');
+    if (!el || !el.options.length) return false;
+    const v = el.options[1] ? el.options[1].value : el.options[0].value;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return Boolean(v);
+  })()`)).value;
+  await sleep(400);
+  const deprecateClicked = nodeSelected && await clickSel('[data-t06961="node-deprecate"]');
+  const deprecateMsg = deprecateClicked ? await until(`(() => { const el = document.querySelector('[data-t06493="ui-map-msg"]'); return el && /节点校正已提交：deprecate/.test(el.innerText) ? el.innerText : ''; })()`, 15_000) : '';
+  say('UI-08b 节点废弃写操作成功', Boolean(deprecateMsg), { deprecateMsg });
+  const tombstoneClicked = await clickSel('[data-t06961="tombstones"]');
+  const tombstoneMsg = tombstoneClicked ? await until(`(() => { const el = document.querySelector('[data-t06493="ui-map-msg"]'); return el && /已加载 \\d+ 条墓碑/.test(el.innerText) ? el.innerText : ''; })()`, 12_000) : '';
+  say('UI-08c 墓碑列表可加载', Boolean(tombstoneMsg), { tombstoneMsg });
+  const baseSelected = (await evl(`(() => {
+    const el = document.querySelector('[data-t06961="ui-map-correction"] select[aria-label="版本差异基线"]');
+    if (!el || el.options.length < 2) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, el.options[1].value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return Boolean(el.options[1].value);
+  })()`)).value;
+  await sleep(300);
+  const diffClicked = baseSelected && await clickSel('[data-t06961="diff"]');
+  const diffReady = diffClicked ? Boolean(await until(`Boolean(document.querySelector('[data-t06961="diff-result"]'))`, 12_000)) : false;
+  say('UI-08d 版本差异可加载', diffReady, { baseSelected, diffClicked });
+  const exportProbe = await fetch(`${BASE}/api/test/maps/map-ui-t06959/export?testType=ui&format=md`);
+  say('UI-08e 地图导出 REST 可下载', exportProbe.ok && (await exportProbe.text()).length > 0, { status: exportProbe.status });
   await shot('03a-test-map-correction.png');
 
   // T06960：测试任务中心
