@@ -70,7 +70,13 @@ function readCacheSource(root, mode) {
 
 /** 当前工作区二进制能否被当前 Node 加载；用来判断它是否可充当 dev 缓存。 */
 function isNodeLoadable(root) {
-  const r = spawnSync(process.execPath, ['-e', 'require("better-sqlite3")'], {
+  // 必须真跑一次实例化，不能只 require 包名：better-sqlite3 的 require 阶段不加载原生模块
+  // （lib/database.js 里要 new Database() 才 require('bindings')），所以 `require("better-sqlite3")`
+  // 对任何 ABI 的 .node 都返回成功。旧判据因此**恒真**，把 Electron ABI 的工作区二进制
+  // 当成 dev 缓存播种 —— 这就是 dev 缓存反复变成 130（与 electron 缓存同哈希）的根因
+  // （2026-12-02 实测：workspace 130 + node 22/127 下 require 返回 OK，new Database 才 ERR_DLOPEN_FAILED）。
+  const probe = 'const D=require("better-sqlite3");const db=new D(":memory:");db.exec("select 1");db.close();';
+  const r = spawnSync(process.execPath, ['-e', probe], {
     cwd: root, stdio: 'ignore', timeout: 15000, windowsHide: true,
   });
   return r.status === 0;
@@ -237,6 +243,67 @@ function downloadElectronPrebuild(root, { log = (m) => console.log(m) } = {}) {
 }
 
 /**
+ * dev 缓存缺失时的自动兜底：用 prebuild-install 下载**当前 Node 运行时**的 better-sqlite3
+ * 预编译包（目标 ABI = process.versions.modules）。
+ *
+ * 为什么需要（2026-12-02 实测）：旧实现只允许「工作区二进制能被当前 Node 加载」时播种。
+ * 但工作区经常停在 Electron ABI（打包收尾还原的那份、或另一会话切过），此时真实实例化
+ * 必然 ERR_DLOPEN_FAILED → 不播种 → `ensureCache` 直接 fail，构建卡在
+ * `[7/7] Preflight native module`，而真正的修复只是下一个预编译件（npm-cache 里通常已有，离线可取）。
+ *
+ * 下载过程会覆盖工作区二进制，所以先快照、finally 按字节还原；产出 ABI 与解释器不一致就
+ * 当失败（宁可 fail fast，也不把错 ABI 的件写成 dev 缓存——那正是 abi-hint WARN 的成因）。
+ * 成功返回临时文件路径，由 ensureCache 写入缓存后删除。
+ */
+function downloadNodePrebuild(root, { log = (m) => console.log(m) } = {}) {
+  const betterDir = path.join(root, 'node_modules', 'better-sqlite3');
+  const bin = path.join(root, 'node_modules', 'prebuild-install', 'bin.js');
+  if (!fs.existsSync(bin) || !fs.existsSync(path.join(betterDir, 'package.json'))) return null;
+
+  const wanted = Number(process.versions.modules);
+  const snapshot = snapshotWorkspaceAbi(root);
+  let temp = null;
+  try {
+    log(`[ABI][WARN] dev 缓存缺失，尝试下载 Node ${process.versions.node}（ABI ${wanted}）预编译包…`);
+    const r = spawnSync(process.execPath, [
+      bin,
+      '--runtime=node',
+      `--target=${process.versions.node}`,
+      '--arch=x64',
+      '--platform=win32',
+      '--tag-prefix=v',
+    ], {
+      cwd: betterDir,
+      stdio: 'inherit',
+      timeout: 180000,
+      windowsHide: true,
+    });
+    if (r.status !== 0) {
+      log(`[ABI][WARN] prebuild-install 下载失败，无法自动创建 dev 缓存（手工重建：cd node_modules\\better-sqlite3 ^&^& node ..\\prebuild-install\\bin.js -r node -t ${process.versions.node}）。`);
+      return null;
+    }
+    const built = path.join(betterDir, 'build', 'Release', 'better_sqlite3.node');
+    if (!fs.existsSync(built)) return null;
+    const data = fs.readFileSync(built);
+    const got = abiOfBuffer(data);
+    if (got !== wanted) {
+      log(`[ABI][WARN] prebuild-install 产出 ABI ${got ?? '未知'}，与解释器 ABI ${wanted} 不符，放弃自动创建 dev 缓存。`);
+      return null;
+    }
+    temp = path.join(os.tmpdir(), `mtask-node-prebuild-${process.pid}.node`);
+    fs.writeFileSync(temp, data);
+    log(`[ABI] 已下载 Node ABI ${got} 预编译包`);
+    return temp;
+  } catch (err) {
+    log(`[ABI][WARN] dev 缓存下载异常：${err?.message || err}`);
+    return null;
+  } finally {
+    // 无论下载成功还是失败，都恢复工作区原有的二进制。
+    try { restoreSnapshot(root, snapshot); } catch { /* 还原失败不阻断缓存写入 */ }
+  }
+}
+
+/**
  * 构建前自动补齐缺失的 dev/electron ABI 缓存：
  * - 先找本项目逻辑根目录（junction 场景下 process.cwd() 是 D 盘真实入口）；
  * - 再找当前 root（可能是 E 盘真实 target）；
@@ -269,6 +336,10 @@ export function ensureCache(root, { fail, log = (m) => console.log(m) } = {}) {
     if (!source && mode === 'dev') {
       const ws = workspaceNodePath(root);
       if (fs.existsSync(ws) && isNodeLoadable(root)) source = ws;
+      // 工作区停在 Electron ABI 时真实实例化必然失败（旧判据的 require 不会失败，正因如此
+      // 才会把错 ABI 的件当 dev 缓存播种），旧逻辑到此就 fail 掉整条构建。
+      // 这里改为下 Node 运行时预编译件——缓存里已有该件时是离线命中，无需网络。
+      if (!source) source = downloadNodePrebuild(root, { log });
     }
     if (!source && mode === 'electron') {
       for (const r of roots) {
@@ -283,14 +354,19 @@ export function ensureCache(root, { fail, log = (m) => console.log(m) } = {}) {
       }
     }
     if (!source) {
+      const hint = mode === 'dev'
+        ? `  dev 缓存可用当前解释器手工重建（离线也可，prebuild-install 会先用 npm-cache）：\n`
+          + `    cd node_modules\\better-sqlite3 && node ..\\prebuild-install\\bin.js -r node -t ${process.versions.node}\n`
+          + '  再把 build\\Release\\better_sqlite3.node 复制成 release\\.mtask-abi-cache\\dev\\better_sqlite3.node。'
+        : '  可先执行 scripts\\native-switch.bat electron 生成，或从历史安装包 app.asar.unpacked 复制。';
       fail(`ABI 缓存缺失且无法自动创建：${mode}\n`
         + `  已查找：${roots.map((r) => cacheCandidates(r, mode).join(' / ')).join('\n          ')}\n`
-        + '  可先执行 scripts\\native-switch.bat dev/electron 生成，或从历史安装包 app.asar.unpacked 复制。');
+        + hint);
     }
 
     const data = fs.readFileSync(source);
     const dest = writeCache(root, mode, data);
-    if (path.basename(source).startsWith('mtask-electron-prebuild-')) {
+    if (/^mtask-(electron|node)-prebuild-/.test(path.basename(source))) {
       fs.rmSync(source, { force: true });
     }
     log(`[ABI] ${mode} 缓存缺失，已自动创建：${dest}（来源 ${source}）`);
