@@ -363,6 +363,43 @@ export function listPerformanceScenarios(filter: { projectId?: string; mapId?: s
   return db.prepare(`SELECT * FROM test_performance_scenarios WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT 200`).all(...args) as Array<Record<string, unknown>>;
 }
 
+/** T06964：读取场景详情（按 id，性能固定类型）。 */
+export function getPerformanceScenario(id: string): Record<string, unknown> {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM test_performance_scenarios WHERE id=? AND test_type='performance'").get(id) as Record<string, unknown> | undefined;
+  if (!row) throw new TestPerformanceError('TEST_404_SCENARIO', 404, `场景不存在：${id}`);
+  return row;
+}
+
+/** T06964：编辑 draft 场景配置（校验通过后原地更新，指纹随配置重算）。 */
+export function updatePerformanceScenario(id: string, patch: Partial<ScenarioInput>): Record<string, unknown> {
+  const db = getDb();
+  const row = getPerformanceScenario(id);
+  if (row.status !== 'draft') throw new TestPerformanceError('TEST_409_SCENARIO_IMMUTABLE', 409, `仅 draft 场景可编辑，当前 ${String(row.status)}`);
+  const current = parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput);
+  const merged: ScenarioInput = { ...current, ...patch, mapId: String(patch.mapId ?? current.mapId) };
+  const v = assertScenario(merged);
+  const ts = new Date().toISOString();
+  db.prepare(
+    `UPDATE test_performance_scenarios SET service_node_id=?,api_node_id=?,transaction_node_id=?,name=?,environment=?,load_model=?,
+       concurrency=?,duration_sec=?,ramp_up_sec=?,think_time_ms=?,dataset_json=?,thresholds_json=?,config_snapshot_json=?,fingerprint=?,validation_json=?,updated_at=?
+     WHERE id=?`,
+  ).run(
+    v.normalized.serviceNodeId ?? null, v.normalized.apiNodeId ?? null, v.normalized.transactionNodeId ?? null,
+    v.normalized.name, v.normalized.environment, v.normalized.loadModel, v.normalized.concurrency, v.normalized.durationSec,
+    v.normalized.rampUpSec, v.normalized.thinkTimeMs, JSON.stringify(v.normalized.datasetJson), JSON.stringify(v.normalized.thresholdsJson),
+    JSON.stringify(v.normalized), v.fingerprint, JSON.stringify({ ok: true }), ts, id,
+  );
+  emitTestChange('scenarios', 'performance', { kind: 'scenario', id }, { dimension: 'project', projectId: String(row.project_id) });
+  return getPerformanceScenario(id);
+}
+
+/** T06964：仅校验场景当前配置，不启动运行。 */
+export function validatePerformanceScenario(id: string): ScenarioValidation {
+  const row = getPerformanceScenario(id);
+  return validateScenarioConfig(parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput));
+}
+
 /** 合法场景生成性能任务（粒度 scenario，任务 meta 绑 scenario_id）。 */
 export function createTaskFromScenario(scenarioId: string): string {
   const db = getDb();

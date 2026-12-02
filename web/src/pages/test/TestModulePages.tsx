@@ -7,6 +7,7 @@ import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircl
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, readTestMapType, parseTestDeepLink, openTestDeepLink, type TestDeepLink } from '../../ui/testDeepLink';
 import { scopeQuery, useActiveScope } from '../../ui/activeScope';
+import { useTestType } from '../../ui/testType';
 import { useProjectList } from '../../ui/projectList';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 import { saveBlob } from '../../utils/download';
@@ -25,19 +26,20 @@ interface ResolvedScope {
 /** T06480：测试页统一作用域横幅——数据随项目/产品维度切换，聚合态明确只读原因。 */
 function TestScopeBanner() {
   const [scope] = useActiveScope();
+  const [testType] = useTestType();
   const [resolved, setResolved] = useState<ResolvedScope | null>(null);
   const [tick, setTick] = useState(0);
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:archive'] });
   useEffect(() => {
     let alive = true;
-    const q = new URLSearchParams({ dimension: scope.dimension, testType: 'ui' });
+    const q = new URLSearchParams({ dimension: scope.dimension, testType });
     if (scope.dimension === 'product') q.set('productKey', scope.lastProductKey);
     else q.set('projectId', scope.lastProjectId);
     void api.get<{ data: ResolvedScope }>(`/test/scopes/resolve?${q.toString()}`)
       .then((r) => { if (alive) setResolved(r?.data ?? null); })
       .catch(() => { if (alive) setResolved(null); });
     return () => { alive = false; };
-  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey, tick]);
+  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey, testType, tick]);
 
   const label = resolved?.aggregate
     ? (scope.dimension === 'product' ? '全部产品' : '全部项目')
@@ -54,11 +56,26 @@ function TestScopeBanner() {
 }
 
 function PageShell({ title, subtitle, icon, children }: { title: string; subtitle: string; icon: ReactNode; children?: ReactNode }) {
+  const [testType, setTestType] = useTestType();
   return (
     <section data-t06479="test-page" style={{ padding: 20, maxWidth: 1280, margin: '0 auto' }}>
-      <header style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+      <header style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
         {icon}
         <h1 style={{ margin: 0, fontSize: 'var(--fs-xl)' }}>{title}</h1>
+        <div role="group" aria-label="测试类型切换" data-t06959="test-type-switch" style={{ display: 'inline-flex', gap: 6, marginLeft: 'auto', padding: 3, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)' }}>
+          {(['ui', 'performance'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={testType === t}
+              data-test-type={t}
+              onClick={() => setTestType(t)}
+              style={{ ...btn(testType === t ? '#2f6fed' : 'transparent'), color: testType === t ? '#fff' : 'var(--text-secondary)', fontWeight: testType === t ? 700 : 400, padding: '4px 12px' }}
+            >
+              {t === 'ui' ? 'UI 自动化' : '性能测试'}
+            </button>
+          ))}
+        </div>
       </header>
       <p style={{ margin: '0 0 12px', color: 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>{subtitle}</p>
       <TestScopeBanner />
@@ -125,7 +142,7 @@ function KpiCard({ label, k, hint }: { label: string; k: KpiBox | null | undefin
 
 export function TestDashboardPage() {
   const [scope] = useActiveScope();
-  const [testType, setTestType] = useState<'ui' | 'performance'>('ui');
+  const [testType, setTestType] = useTestType();
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<{ totalRejects: number; falsePositive: number; falsePositiveRate: number } | null>(null);
@@ -143,13 +160,13 @@ export function TestDashboardPage() {
 
   useEffect(() => {
     let alive = true;
-    const q = new URLSearchParams({ testType: 'ui' });
+    const q = new URLSearchParams({ testType });
     if (scope.dimension === 'project' && scope.lastProjectId) q.set('projectId', scope.lastProjectId);
     void api.get<{ data: { totalRejects: number; falsePositive: number; falsePositiveRate: number } }>(`/test/incremental/stats?${q.toString()}`)
       .then((r) => { if (alive) setFeedback(r?.data ?? null); })
       .catch(() => { if (alive) setFeedback(null); });
     return () => { alive = false; };
-  }, [scope.dimension, scope.lastProjectId]);
+  }, [scope.dimension, scope.lastProjectId, testType]);
 
   useEffect(() => {
     let alive = true;
@@ -469,8 +486,21 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
 
 export function TestMapPage() {
   const [scope] = useActiveScope();
-  const [uiCount, setUiCount] = useState<number | null>(null);
+  const [testType] = useTestType();
+  const [uiMaps, setUiMaps] = useState<TestMapRow[]>([]);
+  const [uiActiveId, setUiActiveId] = useState('');
+  const [uiNodes, setUiNodes] = useState<UiNodeRow[]>([]);
+  const [uiNodesLoading, setUiNodesLoading] = useState(false);
+  const [uiNodesError, setUiNodesError] = useState('');
+  const [uiLoading, setUiLoading] = useState(true);
+  const [uiBusy, setUiBusy] = useState(false);
+  const [uiMsg, setUiMsg] = useState('');
   const [uiError, setUiError] = useState('');
+  const [uiSelectedNode, setUiSelectedNode] = useState('');
+  const [uiEditTitle, setUiEditTitle] = useState('');
+  const [uiTombstones, setUiTombstones] = useState<Array<{ code: string; reason?: string; replaced_by?: string; created_at?: string }>>([]);
+  const [uiDiffBase, setUiDiffBase] = useState('');
+  const [uiDiff, setUiDiff] = useState<string>('');
   const [maps, setMaps] = useState<PerfMapRow[]>([]);
   const [mapsLoading, setMapsLoading] = useState(true);
   const [mapsError, setMapsError] = useState('');
@@ -492,19 +522,42 @@ export function TestMapPage() {
   const [nodesText, setNodesText] = useState('[\n  {"level":"service","code":"svc.example","title":"示例服务","environment":"prod","sourceRefs":["manual:input"]},\n  {"level":"api","code":"api.example.get","title":"示例接口","environment":"prod","method":"GET","path":"/api/example","serviceCode":"svc.example","sourceRefs":["manual:input"]}\n]');
   const [scenarioText, setScenarioText] = useState('');
   const canBuild = scope.dimension === 'project' && Boolean(scope.lastProjectId);
+  const uiScopeQs = scope.dimension === 'product' && scope.lastProductKey
+    ? `&productKey=${encodeURIComponent(scope.lastProductKey)}`
+    : (scope.dimension === 'project' && scope.lastProjectId ? `&projectId=${encodeURIComponent(scope.lastProjectId)}` : '');
   const buildHint = canBuild ? '' : (scope.dimension === 'product' ? '产品维度只读；切回项目维度并选择具体项目后可生成地图。' : '请先在顶栏选择具体项目后可生成地图。');
   const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:maps', 'test:scenarios'] });
 
   useEffect(() => {
+    if (testType !== 'ui') { setUiLoading(false); return undefined; }
     let alive = true;
+    setUiLoading(true);
     setUiError('');
-    void api.get<{ data: unknown[] }>('/test/maps?testType=ui')
-      .then((r) => { if (alive) setUiCount(Array.isArray(r?.data) ? r.data.length : 0); })
-      .catch((e) => { if (alive) setUiError(errorText(e)); });
+    void api.get<{ data: TestMapRow[] }>(`/test/maps?testType=ui${uiScopeQs}`)
+      .then((r) => {
+        if (!alive) return;
+        const list = Array.isArray(r?.data) ? r.data : [];
+        setUiMaps(list);
+        setUiActiveId((cur) => (cur && list.some((m) => m.id === cur) ? cur : (list.find((m) => Number(m.is_active) === 1)?.id ?? list[0]?.id ?? '')));
+      })
+      .catch((e) => { if (alive) { setUiMaps([]); setUiError(errorText(e)); } })
+      .finally(() => { if (alive) setUiLoading(false); });
     return () => { alive = false; };
-  }, [tick]);
+  }, [tick, uiScopeQs, testType]);
   useEffect(() => {
+    if (testType !== 'ui' || !uiActiveId) { setUiNodes([]); setUiNodesError(''); return undefined; }
+    let alive = true;
+    setUiNodesLoading(true);
+    setUiNodesError('');
+    void api.get<{ data: { nodes?: UiNodeRow[] } }>(`/test/maps/${encodeURIComponent(uiActiveId)}?testType=ui`)
+      .then((r) => { if (alive) setUiNodes(Array.isArray(r?.data?.nodes) ? r.data.nodes : []); })
+      .catch((e) => { if (alive) { setUiNodes([]); setUiNodesError(errorText(e)); } })
+      .finally(() => { if (alive) setUiNodesLoading(false); });
+    return () => { alive = false; };
+  }, [uiActiveId, tick, testType]);
+  useEffect(() => {
+    if (testType !== 'performance') { setMapsLoading(false); return undefined; }
     let alive = true;
     setMapsLoading(true);
     setMapsError('');
@@ -519,10 +572,10 @@ export function TestMapPage() {
       .catch((e) => { if (alive) setMapsError(errorText(e)); })
       .finally(() => { if (alive) setMapsLoading(false); });
     return () => { alive = false; };
-  }, [tick]);
+  }, [tick, testType]);
 
   useEffect(() => {
-    if (!activeId) { setNodes([]); setNodesError(''); setNodesLoading(false); return; }
+    if (testType !== 'performance' || !activeId) { setNodes([]); setNodesError(''); setNodesLoading(false); return; }
     let alive = true;
     setNodes([]);
     setNodesLoading(true);
@@ -532,10 +585,10 @@ export function TestMapPage() {
       .catch((e) => { if (alive) { setNodes([]); setNodesError(errorText(e)); } })
       .finally(() => { if (alive) setNodesLoading(false); });
     return () => { alive = false; };
-  }, [activeId, tick]);
+  }, [activeId, tick, testType]);
 
   useEffect(() => {
-    if (!activeId) { setScenarios([]); setScenariosError(''); setScenariosLoading(false); return; }
+    if (testType !== 'performance' || !activeId) { setScenarios([]); setScenariosError(''); setScenariosLoading(false); return; }
     let alive = true;
     setScenarios([]);
     setScenariosLoading(true);
@@ -545,10 +598,10 @@ export function TestMapPage() {
       .catch((e) => { if (alive) { setScenarios([]); setScenariosError(errorText(e)); } })
       .finally(() => { if (alive) setScenariosLoading(false); });
     return () => { alive = false; };
-  }, [activeId, tick]);
+  }, [activeId, tick, testType]);
 
   useEffect(() => {
-    if (!activeId) { setBaselines([]); setBaselinesError(''); setBaselinesLoading(false); return; }
+    if (testType !== 'performance' || !activeId) { setBaselines([]); setBaselinesError(''); setBaselinesLoading(false); return; }
     let alive = true;
     setBaselines([]);
     setBaselinesLoading(true);
@@ -558,19 +611,24 @@ export function TestMapPage() {
       .catch((e) => { if (alive) { setBaselines([]); setBaselinesError(errorText(e)); } })
       .finally(() => { if (alive) setBaselinesLoading(false); });
     return () => { alive = false; };
-  }, [activeId, tick]);
+  }, [activeId, tick, testType]);
 
   useEffect(() => { scenarioDirtyRef.current = false; }, [activeId]);
   useEffect(() => {
-    if (readTestMapId() && readTestMapType() === 'ui') {
-      setMsg('深链为 UI 地图：当前「测试地图」页仅展示性能地图详情，UI 地图版本数见上方。');
+    const mapId = readTestMapId();
+    if (mapId && readTestMapType() === 'ui') {
+      setUiActiveId(mapId);
+      setMsg('已定位 UI 地图深链；可在上方版本下拉继续切换。');
     }
   }, []);
   useEffect(() => {
     const apply = (link: TestDeepLink | null) => {
       if (!link || link.tab !== 'test-map') return;
       if (link.testType === 'ui') {
-        setMsg('深链为 UI 地图：当前「测试地图」页仅展示性能地图详情，UI 地图版本数见上方。');
+        if (link.mapId) {
+          setUiActiveId(link.mapId);
+          setMsg('已定位 UI 地图深链；可在上方版本下拉继续切换。');
+        }
         return;
       }
       if (!maps.some((m) => m.id === link.mapId)) {
@@ -610,6 +668,7 @@ export function TestMapPage() {
   }, [canBuild]);
 
   const active = maps.find((m) => m.id === activeId);
+  const uiActive = uiMaps.find((m) => m.id === uiActiveId);
   const failText = (e: unknown) => `失败：${e instanceof Error ? e.message : String(e)}`;
 
   /** 性能地图 AI 分析：后端扫描 OpenAPI/后端路由生成 draft，前端轮询 job 进度 */
@@ -634,7 +693,110 @@ export function TestMapPage() {
     } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
   };
 
-  const buildMap = async () => {    if (!canBuild) { setMsg('失败：请先在顶栏选择具体项目，再生成性能地图'); return; }
+  /** UI 地图 AI 分析：与性能地图共用异步 job 协议，但固定 testType=ui（M1.1 主流程入口）。 */
+  const analyzeUiMap = async () => {
+    if (!canBuild) { setUiMsg('失败：请先在顶栏选择具体项目，再分析 UI 地图'); return; }
+    setUiBusy(true); setUiMsg('正在发现菜单、页面与功能点…');
+    try {
+      const r = await api.post<{ data: { jobId: string; mapId: string; status: string; phase: string; progress: number; nodeCount: number; error: string } }>('/test/maps/analyze', {
+        projectId: scope.lastProjectId, testType: 'ui',
+      });
+      let job = r.data;
+      while (job.status === 'running') {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        const s = await api.get<{ data: typeof job }>(`/test/maps/analyze/${job.jobId}?testType=ui`);
+        job = s.data;
+        setUiMsg(`${job.phase} · ${job.progress}%`);
+      }
+      if (job.status === 'failed') { setUiMsg(`分析失败：${job.error || '未发现可分析的节点'}`); return; }
+      setUiActiveId(job.mapId);
+      setUiMsg(`UI 地图分析完成：${job.nodeCount} 个节点（draft；可在「测试任务」选择该版本生成草稿）`);
+      setTick((n) => n + 1);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const publishUiMap = async () => {
+    if (!uiActiveId) return;
+    setUiBusy(true); setUiMsg('');
+    try {
+      await api.post(`/test/maps/${encodeURIComponent(uiActiveId)}/publish?testType=ui`, { actor: 'local' });
+      setUiMsg('UI 地图已发布：同范围仅保留一个 active 版本');
+      setTick((n) => n + 1);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  // T06961（FR-MAP-05/06）：UI 地图人工校正、墓碑、diff、重分析、导出。
+  const runUiNodeAction = async (action: 'rename' | 'merge' | 'deprecate' | 'restore') => {
+    if (!uiActiveId || !uiSelectedNode) { setUiMsg('失败：请先选择节点'); return; }
+    const node = uiNodes.find((n) => n.id === uiSelectedNode);
+    if (!node) { setUiMsg('失败：节点不存在'); return; }
+    let title = uiEditTitle.trim();
+    let targetCode: string | undefined;
+    let reason: string | undefined;
+    if (action === 'rename') {
+      if (!title) { setUiMsg('失败：新标题不能为空'); return; }
+    } else if (action === 'merge') {
+      targetCode = (window.prompt(`合并 ${node.code} 到目标 code（保留目标节点）`) ?? '').trim();
+      if (!targetCode) return;
+    } else if (action === 'deprecate') {
+      reason = (window.prompt(`废弃 ${node.code} 的原因`) ?? '').trim();
+      if (!reason) return;
+      title = undefined as unknown as string;
+    }
+    setUiBusy(true); setUiMsg('');
+    try {
+      const r = await api.patch<{ data: Record<string, unknown> }>(`/test/maps/${encodeURIComponent(uiActiveId)}/nodes/${encodeURIComponent(node.id)}`, {
+        testType: 'ui', action, ...(title ? { title } : {}), ...(targetCode ? { targetCode } : {}), ...(reason ? { description: reason } : {}), actor: 'local',
+      });
+      setUiMsg(`节点校正已提交：${action} ${node.code}${targetCode ? ` → ${targetCode}` : ''}（${Object.keys(r.data ?? {}).length} 字段）`);
+      setUiSelectedNode('');
+      setUiEditTitle('');
+      setTick((n) => n + 1);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const loadUiTombstones = async () => {
+    if (!uiActiveId) return;
+    setUiBusy(true); setUiMsg('');
+    try {
+      const r = await api.get<{ data: Array<{ code: string; reason?: string; replaced_by?: string; created_at?: string }> }>(`/test/maps/${encodeURIComponent(uiActiveId)}/tombstones?testType=ui`);
+      setUiTombstones(Array.isArray(r?.data) ? r.data : []);
+      setUiMsg(`已加载 ${r?.data?.length ?? 0} 条墓碑`);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const runUiDiff = async () => {
+    if (!uiActiveId || !uiDiffBase) { setUiMsg('失败：请选择对比基线版本'); return; }
+    setUiBusy(true); setUiMsg('');
+    try {
+      const r = await api.get<{ data: Record<string, unknown> }>(`/test/maps/${encodeURIComponent(uiActiveId)}/diff/${encodeURIComponent(uiDiffBase)}?testType=ui`);
+      setUiDiff(JSON.stringify(r.data ?? {}, null, 2).slice(0, 800));
+      setUiMsg('版本差异已加载（见下方预览）');
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const reanalyzeUiMap = async () => {
+    if (!uiActiveId) return;
+    setUiBusy(true); setUiMsg('正在基于当前版本重分析…');
+    try {
+      const r = await api.post<{ data: { jobId: string; mapId: string; status: string; nodeCount: number } }>(`/test/maps/${encodeURIComponent(uiActiveId)}/reanalyze`, { testType: 'ui' });
+      setUiMsg(`重分析任务已创建：${r.data.jobId}（新版本 ${r.data.mapId}，${r.data.status}）`);
+      setUiActiveId(r.data.mapId);
+      setTick((n) => n + 1);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const exportUiMap = async (format: 'md' | 'json' | 'csv') => {
+    if (!uiActiveId) return;
+    setUiBusy(true); setUiMsg('');
+    try {
+      const r = await api.getDownload(`/test/maps/${encodeURIComponent(uiActiveId)}/export?testType=ui&format=${format}`);
+      saveBlob(r.blob, r.filename || `test-map.${format}`);
+      setUiMsg(`已导出 UI 地图 ${format.toUpperCase()}：${r.filename}`);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const buildMap = async () => {
     setBusy(true); setMsg('');
     try {
       const parsed = JSON.parse(nodesText) as unknown[];
@@ -712,22 +874,95 @@ export function TestMapPage() {
   };
 
   return (
-    <PageShell title="测试地图" subtitle="双地图浏览 / 编辑 / 版本 / 重分析（M3.6 性能地图与场景已接入）" icon={<MapIcon size={18} />}>
-      <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="ui-count">
-        <strong>UI 地图版本</strong>
-        {uiError ? (
-          <>
-            <span style={{ color: 'var(--danger)', fontSize: 13 }}>{`加载失败：${uiError}`}</span>
-            <button onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')}>重试加载版本数</button>
-          </>
+    <PageShell title="测试地图" subtitle="双地图生成 / 版本 / 场景 / 基线（UI 与性能按 testType 隔离）" icon={<MapIcon size={18} />}>
+      <div style={{ display: testType === 'ui' ? 'contents' : 'none' }} data-t06959-section="ui">
+      <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="ui-map-bar">
+        <strong>UI 地图</strong>
+        {uiLoading && uiMaps.length === 0 ? <span style={{ color: 'var(--text-secondary)' }}>加载中…</span> : uiMaps.length === 0 ? (
+          <span style={{ color: 'var(--text-secondary)' }}>{uiError ? '地图加载失败' : '暂无 UI 地图'}</span>
         ) : (
-          <span style={{ color: 'var(--text-secondary)' }}>{uiCount === null ? '加载中…' : `共 ${uiCount} 个版本`}</span>
+          <select aria-label="UI 地图版本" value={uiActiveId} onChange={(e) => setUiActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+            {uiMaps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
+          </select>
         )}
+        {!uiLoading && uiMaps.length > 0 ? <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`共 ${uiMaps.length} 个版本`}</span> : null}
+        <button disabled={uiLoading} onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')} data-t06493="ui-map-refresh">刷新</button>
+        <button disabled={busy || uiBusy || !canBuild} title={buildHint || '扫描工作空间的导航/页面/功能点，生成 UI 地图 draft'} onClick={() => void analyzeUiMap()} style={btn('#2f6fed')} data-t06493="ui-map-analyze">{uiBusy ? '分析中…' : 'AI 分析 UI 地图'}</button>
+        {!canBuild ? <span style={{ color: 'var(--warning)', fontSize: 12 }}>{buildHint}</span> : null}
+      </div>
+      {uiError ? (
+        <div style={{ ...card, borderColor: 'var(--danger)' }} role="alert" data-t06493="ui-map-error">
+          <span style={{ color: 'var(--danger)', fontSize: 13 }}>{`UI 地图加载失败：${uiError}`}</span>
+          <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 8 }}>重试加载</button>
+        </div>
+      ) : null}
+      {uiMsg ? <div role="status" aria-live="polite" style={{ ...card, fontSize: 13, color: uiMsg.startsWith('失败') || uiMsg.startsWith('分析失败') ? 'var(--danger)' : 'var(--text-secondary)' }} data-t06493="ui-map-msg">{uiMsg}</div> : null}
+      {uiActiveId ? (
+        <div style={card} data-t06493="ui-map-detail">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            <strong>{`UI 地图 ${uiActive?.version ?? ''}`}</strong>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`${uiActive?.status ?? '—'} · ${uiNodes.length} 节点`}</span>
+            {uiActive?.status === 'draft' ? <button disabled={uiBusy} onClick={() => void publishUiMap()} style={btn('#12a150')} data-t06493="ui-map-publish">{uiBusy ? '发布中…' : '发布 UI 地图'}</button> : null}
+            <button disabled={uiNodesLoading} onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }}>刷新节点</button>
+          </div>
+          {uiNodesLoading ? <Empty text="UI 地图节点加载中…" /> : uiNodesError ? (
+            <InlineLoadError text={`UI 地图节点加载失败：${uiNodesError}`} retryLabel="重试加载节点" onRetry={() => setTick((n) => n + 1)} attr="ui-map-nodes-error" />
+          ) : uiNodes.length === 0 ? <Empty text="UI 地图暂无节点：重新分析或检查工作空间导航/页面配置。" /> : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>路由/描述</th><th>健康度</th></tr></thead>
+                <tbody>{uiNodes.map((n) => (
+                  <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
+                    <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td>
+                    <td>{n.route || n.description || '—'}</td>
+                    <td style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'green' ? 'var(--success)' : 'var(--text-secondary)' }}>{n.health || 'untested'}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
+      {uiActiveId ? (
+        <div style={{ ...card, display: 'grid', gap: 8 }} data-t06961="ui-map-correction">
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <strong>人工校正 / 版本操作</strong>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>仅 draft 可编辑；published/stale 返回 409</span>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select aria-label="选择校正节点" value={uiSelectedNode} onChange={(e) => { setUiSelectedNode(e.target.value); setUiEditTitle(uiNodes.find((n) => n.id === e.target.value)?.title ?? ''); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit', maxWidth: 320 }}>
+              <option value="">选择节点…</option>
+              {uiNodes.map((n) => <option key={n.id} value={n.id}>{`${n.level} · ${n.code} · ${n.title}`}</option>)}
+            </select>
+            <input aria-label="节点新标题" value={uiEditTitle} onChange={(e) => setUiEditTitle(e.target.value)} placeholder="新标题（改名）" style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', width: 200 }} />
+            <button data-t06961="node-rename" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('rename')} style={btn('#2f6fed')}>改名</button>
+            <button data-t06961="node-merge" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('merge')} style={btn('#8a5a00')}>合并</button>
+            <button data-t06961="node-deprecate" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('deprecate')} style={btn('#d92d20')}>废弃</button>
+            <button data-t06961="tombstones" disabled={uiBusy} onClick={() => void loadUiTombstones()} style={btn('#475467')}>墓碑</button>
+          </div>
+          {uiTombstones.length > 0 ? (
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }} data-t06961="tombstone-list">
+              {uiTombstones.slice(0, 10).map((t) => <div key={t.code}>{`${t.code} → ${t.replaced_by || '已废弃'}（${t.reason || '—'}）`}</div>)}
+            </div>
+          ) : null}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select aria-label="版本差异基线" value={uiDiffBase} onChange={(e) => setUiDiffBase(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+              <option value="">选择基线版本…</option>
+              {uiMaps.filter((m) => m.id !== uiActiveId).map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}`}</option>)}
+            </select>
+            <button data-t06961="diff" disabled={uiBusy || !uiDiffBase} onClick={() => void runUiDiff()} style={btn('#2f6fed')}>版本差异</button>
+            <button data-t06961="reanalyze" disabled={uiBusy} onClick={() => void reanalyzeUiMap()} style={btn('#8a5a00')}>重分析</button>
+            {(['md', 'json', 'csv'] as const).map((fmt) => (
+              <button key={fmt} data-t06961="ui-map-export" disabled={uiBusy} onClick={() => void exportUiMap(fmt)} style={btn('#8a94a6')}>{`导出 ${fmt.toUpperCase()}`}</button>
+            ))}
+          </div>
+          {uiDiff ? <pre data-t06961="diff-result" style={{ maxHeight: 180, overflow: 'auto', fontSize: 12, background: 'var(--surface-2)', padding: 8, borderRadius: 6 }}>{uiDiff}</pre> : null}
+        </div>
+      ) : null}
+      {testType === 'ui' && scope.dimension === 'product' && scope.lastProductKey ? <ProductMapPanel productKey={scope.lastProductKey} /> : null}
       </div>
 
-      {/* T06854（P1）：产品维度展示 rollup 产品地图（状态/重建/节点/变体抽屉） */}
-      {scope.dimension === 'product' && scope.lastProductKey ? <ProductMapPanel productKey={scope.lastProductKey} /> : null}
-
+      <div style={{ display: testType === 'performance' ? 'contents' : 'none' }} data-t06959-section="performance">
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="perf-map-bar">
         <strong>性能地图</strong>
         <select aria-label="性能地图版本" value={activeId} onChange={(e) => chooseMap(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
@@ -841,6 +1076,7 @@ export function TestMapPage() {
           </div>
         )}
       </div>
+      </div>
     </PageShell>
   );
 }
@@ -852,6 +1088,29 @@ interface DraftRow {
   version?: string;
   item_count: number;
   selected_count: number;
+}
+
+interface TestTaskRow {
+  id: string;
+  task_no: string;
+  title: string;
+  status: string;
+  priority?: string;
+  project_id: string;
+  project_name?: string;
+  ai_state?: string | null;
+  test_type?: string;
+  granularity?: string;
+  health?: string;
+  pass_rate?: number | null;
+  run_count?: number;
+  scenario_id?: string | null;
+  scenario_name?: string | null;
+  environment?: string;
+  map_id?: string | null;
+  latest_run_id?: string | null;
+  last_run_at?: string | null;
+  updated_at?: string | null;
 }
 
 interface DraftItem {
@@ -892,6 +1151,7 @@ interface DraftPreflightResult {
 }
 
 interface TestMapRow { id: string; version: string; status: string; is_active: number; node_count?: number }
+interface UiNodeRow { id: string; level: string; code: string; title: string; route?: string; description?: string; health?: string; parent_id?: string }
 interface IncrementalAnalysis {
   available: boolean;
   recommendation: 'full' | 'incremental';
@@ -904,10 +1164,15 @@ interface IncrementalAnalysis {
 }
 
 export function TestTasksPage() {
+  const [testType] = useTestType();
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
   const [activeId, setActiveId] = useState('');
   const [items, setItems] = useState<DraftItem[]>([]);
   const [tick, setTick] = useState(0);
+  const [taskRows, setTaskRows] = useState<TestTaskRow[]>([]);
+  const [tasksError, setTasksError] = useState('');
+  const [taskStatusFilter, setTaskStatusFilter] = useState('');
+  const [taskBusy, setTaskBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [msgTone, setMsgTone] = useState<'ok' | 'warn' | 'error'>('ok');
   const [busy, setBusy] = useState(false);
@@ -942,7 +1207,7 @@ export function TestTasksPage() {
   useEffect(() => {
     if (!scopeProductKey) { setProductProjects([]); setTargetProjectId(''); return undefined; }
     let alive = true;
-    void api.get<{ data: { projectIds?: string[] } }>(`/test/scopes/resolve?dimension=product&testType=ui&productKey=${encodeURIComponent(scopeProductKey as string)}`)
+    void api.get<{ data: { projectIds?: string[] } }>(`/test/scopes/resolve?dimension=product&testType=${testType}&productKey=${encodeURIComponent(scopeProductKey as string)}`)
       .then((r) => {
         if (!alive) return;
         const ids = Array.isArray(r?.data?.projectIds) ? r.data.projectIds : [];
@@ -952,7 +1217,7 @@ export function TestTasksPage() {
       })
       .catch(() => { if (alive) { setProductProjects([]); } });
     return () => { alive = false; };
-  }, [scopeProductKey, projects]);
+  }, [scopeProductKey, projects, testType]);
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:drafts', 'test:maps', 'test:archive'] });
 
   const notify = (text: string, tone: 'ok' | 'warn' | 'error' = 'ok') => {
@@ -960,9 +1225,37 @@ export function TestTasksPage() {
     setMsgTone(tone);
   };
 
+  // T06960：测试任务中心——项目内所有测试任务（不依赖草稿/深链反查）。
   useEffect(() => {
     let alive = true;
-    void api.get<{ data: TestMapRow[] }>(`/test/maps?testType=ui${scopeQs}`)
+    const q = new URLSearchParams({ testType });
+    if (scopeProjectId) q.set('projectId', scopeProjectId);
+    if (scopeProductKey) q.set('productKey', scopeProductKey);
+    if (taskStatusFilter) q.set('status', taskStatusFilter);
+    setTasksError('');
+    void api.get<{ data: TestTaskRow[] }>(`/test/tasks?${q.toString()}`)
+      .then((r) => { if (alive) setTaskRows(Array.isArray(r?.data) ? r.data : []); })
+      .catch((e) => { if (alive) { setTaskRows([]); setTasksError(e instanceof Error ? e.message : String(e)); } });
+    return () => { alive = false; };
+  }, [testType, scopeProjectId, scopeProductKey, taskStatusFilter, tick]);
+
+  const triggerTaskRun = async (row: TestTaskRow) => {
+    setTaskBusy(row.task_no);
+    try {
+      const r = await api.post<{ data: { runId: string } }>(`/test/tasks/${encodeURIComponent(row.task_no)}/runs`, {
+        testType, platform: 'manual-ui', sessionId: `ui-${Date.now()}`,
+      });
+      notify(`已触发 ${row.task_no}，运行 ${r.data.runId}`);
+      openTestDeepLink({ tab: 'test-run-detail', runId: r.data.runId, testType });
+      setTick((n) => n + 1);
+    } catch (e) {
+      notify(`触发失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally { setTaskBusy(''); }
+  };
+
+  useEffect(() => {
+    let alive = true;
+    void api.get<{ data: TestMapRow[] }>(`/test/maps?testType=${testType}${scopeQs}`)
       .then((r) => {
         if (!alive) return;
         const list = Array.isArray(r?.data) ? r.data : [];
@@ -972,11 +1265,11 @@ export function TestTasksPage() {
       })
       .catch((e) => { if (alive) setMapsError(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
-  }, [tick, scopeQs]);
+  }, [tick, scopeQs, testType]);
 
   useEffect(() => {
     let alive = true;
-    void api.get<{ data: DraftRow[] }>(`/test/drafts?testType=ui${scopeQs}`)
+    void api.get<{ data: DraftRow[] }>(`/test/drafts?testType=${testType}${scopeQs}`)
       .then((r) => {
         if (!alive) return;
         const list = Array.isArray(r?.data) ? r.data : [];
@@ -986,17 +1279,17 @@ export function TestTasksPage() {
       })
       .catch((e) => { if (alive) setDraftsError(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
-  }, [tick, scopeQs]);
+  }, [tick, scopeQs, testType]);
 
   useEffect(() => {
     setItemsError('');
     if (!activeId) { setItems([]); return; }
     let alive = true;
-    void api.get<{ data: { draft: DraftRow; items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(activeId)}?testType=ui`)
+    void api.get<{ data: { draft: DraftRow; items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(activeId)}?testType=${testType}`)
       .then((r) => { if (alive) { setItems(Array.isArray(r?.data?.items) ? r.data.items : []); setItemsError(''); } })
       .catch((e) => { if (alive) { setItems([]); setItemsError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
-  }, [activeId, tick]);
+  }, [activeId, tick, testType]);
   useEffect(() => { setPreflight(null); }, [activeId]);
 
   const active = drafts.find((d) => d.id === activeId);
@@ -1014,7 +1307,7 @@ export function TestTasksPage() {
     setAnalysis(null);
     try {
       const r = await api.post<{ data: IncrementalAnalysis }>(`/test/maps/${encodeURIComponent(mapId)}/incremental/analyze`, {
-        testType: 'ui', changedFiles: changedFiles(),
+        testType, changedFiles: changedFiles(),
       });
       setAnalysis(r?.data ?? null);
       notify('');
@@ -1028,7 +1321,7 @@ export function TestTasksPage() {
     setBusy(true);
     try {
       const r = await api.post<{ data: { mapId: string; nodeCount: number; variantCount: number; version: string } }>('/test/maps/rollup', {
-        productKey: scopeProductKey, testType: 'ui',
+        productKey: scopeProductKey, testType,
       });
       notify(`产品地图已重建：${r.data.version} · ${r.data.nodeCount} 节点 / ${r.data.variantCount} 变体`);
       setTick((n) => n + 1);
@@ -1055,7 +1348,7 @@ export function TestTasksPage() {
     setBusy(true);
     try {
       const r = await api.post<{ data: { draft: DraftRow; analysis?: IncrementalAnalysis } }>('/test/drafts', {
-        testType: 'ui', mapId, granularity, coverageMode,
+        testType, mapId, granularity, coverageMode,
         // T06854：产品地图没有 project_id，必须显式指定草稿落到哪个活跃项目
         ...(scopeProductKey && targetProjectId ? { targetProjectId } : {}),
         ...(coverageMode === 'incremental' ? {
@@ -1081,7 +1374,7 @@ export function TestTasksPage() {
     setBusy(true);
     try {
       const r = await api.patch<{ data: { items: DraftItem[] } }>(`/test/drafts/${active.id}`, {
-        testType: 'ui', items: [{ itemId: item.id, rejected: true, rejectCode: code, rejectReason: reason }],
+        testType, items: [{ itemId: item.id, rejected: true, rejectCode: code, rejectReason: reason }],
       });
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
       setPreflight(null);
@@ -1097,7 +1390,7 @@ export function TestTasksPage() {
     setBusy(true);
     try {
       const r = await api.patch<{ data: { items: DraftItem[] } }>(`/test/drafts/${active.id}`, {
-        testType: 'ui',
+        testType,
         items: [{ itemId: item.id, selected }],
       });
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
@@ -1112,7 +1405,7 @@ export function TestTasksPage() {
     if (!active) return;
     setBusy(true);
     try {
-      const r = await api.getDownload(`/test/drafts/${active.id}/export?testType=ui&format=csv`);
+      const r = await api.getDownload(`/test/drafts/${active.id}/export?testType=${testType}&format=csv`);
       saveBlob(r.blob, r.filename || 'test-draft.csv');
       notify(`已导出草稿 CSV：${r.filename}`);
     } catch (e) {
@@ -1126,7 +1419,7 @@ export function TestTasksPage() {
     setBusy(true);
     try {
       const r = await api.post<{ data: { items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}/items/batch`, {
-        testType: 'ui', action: select ? 'select' : 'unselect', itemIds: items.filter((it) => it.status === 'pending').map((it) => it.id),
+        testType, action: select ? 'select' : 'unselect', itemIds: items.filter((it) => it.status === 'pending').map((it) => it.id),
       });
       setItems(Array.isArray(r?.data?.items) ? r.data.items : items);
       setPreflight(null);
@@ -1144,7 +1437,7 @@ export function TestTasksPage() {
     setBusy(true);
     try {
       const r = await api.post<{ data: { updated: number; deleted: number; items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}/items/batch`, {
-        testType: 'ui', action,
+        testType, action,
         itemIds: selectedPending.map((it) => it.id),
         ...(action === 'priority' ? { priority: batchPriority } : {}),
         ...(action === 'target_project' ? { targetProjectId: batchProjectId } : {}),
@@ -1160,7 +1453,7 @@ export function TestTasksPage() {
   const runPreflight = async (): Promise<DraftPreflightResult | null> => {
     if (!active) return null;
     try {
-      const r = await api.get<{ data: DraftPreflightResult }>(`/test/drafts/${encodeURIComponent(active.id)}/preflight?testType=ui`);
+      const r = await api.get<{ data: DraftPreflightResult }>(`/test/drafts/${encodeURIComponent(active.id)}/preflight?testType=${testType}`);
       setPreflight(r?.data ?? null);
       return r?.data ?? null;
     } catch (e) {
@@ -1182,7 +1475,7 @@ export function TestTasksPage() {
       if (!p.requiresConfirmation && !window.confirm(`将创建 ${p.selectedCount} 个任务到 ${targetText}，继续？`)) return;
       const r = await api.post<{ data: { createdCount: number; skippedCount: number; skipped: Array<{ reason: string }> } }>(
         `/test/drafts/${active.id}/confirm`,
-        { testType: 'ui', actor: 'local', acknowledgeWarnings: p.requiresConfirmation },
+        { testType, actor: 'local', acknowledgeWarnings: p.requiresConfirmation },
       );
       notify(`已创建 ${r.data.createdCount} 个任务${r.data.skippedCount ? `，跳过 ${r.data.skippedCount} 条（${r.data.skipped.map((s) => s.reason).join('；')}）` : ''}`);
       setPreflight(null);
@@ -1194,6 +1487,35 @@ export function TestTasksPage() {
 
   return (
     <PageShell title="测试任务" subtitle="拆分草稿、审查、确认、任务清单（事件到达后 300ms 内自动刷新）" icon={<ListChecks size={18} />}>
+      <div style={{ ...card, display: 'grid', gap: 8 }} data-t06960="test-task-center">
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <strong>测试任务中心</strong>
+          <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`${testType === 'ui' ? 'UI 自动化' : '性能测试'}任务 · 共 ${taskRows.length} 条`}</span>
+          <select aria-label="任务状态筛选" value={taskStatusFilter} onChange={(e) => setTaskStatusFilter(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+            <option value="">全部状态</option><option value="todo">待处理</option><option value="done">已完成</option>
+          </select>
+          <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }}>刷新任务</button>
+        </div>
+        {tasksError ? <div role="alert" data-t06960="task-list-error" style={{ color: 'var(--danger)', fontSize: 13 }}>{`任务列表加载失败：${tasksError}`}</div> : null}
+        {taskRows.length === 0 ? <Empty text={tasksError ? '任务列表不可用' : '当前项目暂无测试任务：先从草稿确认生成，或在性能地图中生成任务。'} /> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>任务</th><th>状态</th><th>粒度/健康度</th><th>通过率/运行</th><th>场景/环境</th><th>更新时间</th><th>操作</th></tr></thead>
+              <tbody>{taskRows.map((row) => (
+                <tr key={row.id} style={{ borderTop: '1px solid var(--border)' }} data-task-no={row.task_no}>
+                  <td><button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: row.task_no, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{row.task_no}</button><div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{row.title}</div></td>
+                  <td>{row.status}{row.ai_state ? ` / ${row.ai_state}` : ''}</td>
+                  <td>{`${row.granularity ?? '—'} · ${row.health ?? 'untested'}`}</td>
+                  <td>{`${row.pass_rate == null ? '—' : `${row.pass_rate}%`} / ${row.run_count ?? 0} 次`}</td>
+                  <td>{row.scenario_name ? `${row.scenario_name} · ${row.environment ?? ''}` : '—'}</td>
+                  <td>{row.updated_at ? new Date(row.updated_at).toLocaleString() : '—'}</td>
+                  <td><button data-t06960="task-trigger" disabled={taskBusy === row.task_no || row.status !== 'todo'} title={row.status !== 'todo' ? '仅 todo 任务可触发' : '创建运行并跳转运行详情'} onClick={() => void triggerTaskRun(row)} style={btn(row.status === 'todo' ? '#2f6fed' : '#8a94a6')}>{taskBusy === row.task_no ? '触发中…' : '触发运行'}</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
       <div style={{ ...card, display: 'grid', gap: 8 }} data-t06495="split-bar">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <strong>新建拆分</strong>
@@ -1399,6 +1721,7 @@ function StatusChip({ status }: { status: string }) {
 
 export function TestRunsPage() {
   const [scope] = useActiveScope();
+  const [testType, setTestType] = useTestType();
   const [filter, setFilter] = useState('');
   const [rows, setRows] = useState<RunRow[]>([]);
   const [error, setError] = useState('');
@@ -1406,18 +1729,24 @@ export function TestRunsPage() {
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:issues', 'test:archive', 'test:maps'] });
   useEffect(() => {
     let alive = true;
-    const q = new URLSearchParams({ testType: 'ui' });
+    const q = new URLSearchParams({ testType });
     if (filter) q.set('status', filter);
     if (scope.dimension === 'project' && scope.lastProjectId) q.set('projectId', scope.lastProjectId);
+    if (scope.dimension === 'product' && scope.lastProductKey) q.set('productKey', scope.lastProductKey);
     setError('');
     void api.get<{ data: RunRow[] }>(`/test/runs?${q.toString()}`)
       .then((r) => { if (alive) setRows(Array.isArray(r?.data) ? r.data : []); })
       .catch((e) => { if (alive) { setRows([]); setError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
-  }, [filter, tick, scope.dimension, scope.lastProjectId]);
+  }, [filter, testType, tick, scope.dimension, scope.lastProjectId, scope.lastProductKey]);
   const tabs = [['', '全部'], ['running', '运行中'], ['queued', '排队'], ['passed', '通过'], ['failed', '失败']];
   return (
     <PageShell title="测试运行" subtitle="运行列表/看板；点击详情查看步骤与证据，点击任务标题进入专属监控" icon={<PlayCircle size={18} />}>
+      <div role="group" aria-label="测试类型" style={{ ...card, display: 'flex', gap: 6, alignItems: 'center' }} data-t06483="run-type">
+        {(['ui', 'performance'] as const).map((t) => (
+          <button key={t} aria-pressed={testType === t} onClick={() => setTestType(t)} style={{ ...btn(testType === t ? '#2f6fed' : '#8a94a6'), fontWeight: testType === t ? 700 : 400 }}>{t === 'ui' ? 'UI 自动化' : '性能测试'}</button>
+        ))}
+      </div>
       <div role="group" aria-label="运行状态筛选" style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="run-filters">
         {tabs.map(([key, label]) => (
           <button key={key || 'all'} aria-pressed={filter === key} onClick={() => setFilter(key)} style={{ padding: '4px 12px', borderRadius: 12, border: '1px solid var(--border)', background: filter === key ? '#eef4ff' : 'transparent', color: filter === key ? '#2f6fed' : 'inherit' }}>{label}</button>

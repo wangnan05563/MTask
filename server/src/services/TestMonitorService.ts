@@ -27,6 +27,7 @@ const ACTIVE_PROJECT = "COALESCE(p.history_at,'') = '' AND p.archived = 0";
 export interface RunListFilter {
   testType?: string;
   projectId?: string;
+  productKey?: string;
   platform?: string;
   status?: string;
   taskNo?: string;
@@ -55,6 +56,7 @@ export function listRuns(filter: RunListFilter = {}): unknown[] {
   const args: unknown[] = [testType];
   if (!filter.includeHidden) where.push(`EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id AND ${ACTIVE_PROJECT})`);
   if (filter.projectId) { where.push('r.project_id = ?'); args.push(filter.projectId); }
+  if (filter.productKey) { where.push("p.product_key = ?"); args.push(filter.productKey); }
   if (filter.platform) { where.push('r.platform = ?'); args.push(filter.platform); }
   if (filter.status) { where.push('r.status = ?'); args.push(filter.status); }
   if (filter.taskNo) {
@@ -76,6 +78,37 @@ export function listRuns(filter: RunListFilter = {}): unknown[] {
     )
     .all(...args) as Array<Record<string, unknown> & { passed: number; failed: number }>;
   return rows.map((r) => ({ ...r, pass_rate: passRateOf(r) }));
+}
+
+export interface TestTaskListFilter {
+  testType: TestType;
+  projectId?: string;
+  productKey?: string;
+  status?: string;
+  limit?: number;
+}
+
+/** T06960（FR-MON-02）：测试任务中心列表——test_task_meta 关联任务/项目，按类型隔离。 */
+export function listTestTasks(filter: TestTaskListFilter): unknown[] {
+  const db = getDb();
+  const where: string[] = ['m.test_type = ?', `EXISTS (SELECT 1 FROM projects p2 WHERE p2.id = t.project_id AND ${ACTIVE_PROJECT.replace(/p\./g, 'p2.')})`];
+  const args: unknown[] = [filter.testType];
+  if (filter.projectId) { where.push('t.project_id = ?'); args.push(filter.projectId); }
+  if (filter.productKey) { where.push('m.product_key = ?'); args.push(filter.productKey); }
+  if (filter.status) { where.push('t.status = ?'); args.push(filter.status); }
+  const limit = Math.min(Math.max(Number(filter.limit ?? 100), 1), 300);
+  return db.prepare(
+    `SELECT t.id, t.task_no, t.title, t.status, t.priority, t.project_id, t.ai_state, t.updated_at,
+       m.test_type, m.granularity, m.health, m.pass_rate, m.run_count, m.optimize_rounds,
+       m.scenario_id, m.map_id, m.node_id, m.product_key, m.quality_gate_passed, m.latest_run_id, m.last_run_at,
+       p.name AS project_name, s.name AS scenario_name, s.environment
+     FROM test_task_meta m
+     JOIN tasks t ON t.id = m.task_id
+     LEFT JOIN projects p ON p.id = t.project_id
+     LEFT JOIN test_performance_scenarios s ON s.id = m.scenario_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY t.updated_at DESC LIMIT ?`,
+  ).all(...args, limit);
 }
 
 export interface TaskMonitorView {

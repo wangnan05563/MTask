@@ -34,6 +34,7 @@ import { appendTestStep, attachTestEvidence, listTestRunTimeline } from '../serv
 import { abortRun, finishRun } from '../services/TestRunService'; // T06490/94：运行收口与中止
 import { createIssueFromRun, updateIssueStatus, verifyIssue } from '../services/TestIssueService'; // T06492（M3.5）：缺陷创建与回归闭环
 import { buildPerformanceMap, publishPerformanceMap, validatePerformanceMap, validateScenarioConfig, createPerformanceScenario, publishPerformanceScenario, createTaskFromScenario, listPerformanceScenarios } from '../services/TestPerformanceService'; // T06493（M3.6）：性能地图与场景
+import { startAnalyze } from '../services/TestMapAnalyzeService'; // T06965：UI 地图分析 MCP 入口
 import { createRunReport, generateRunReport, retryRunReport, listRunReports } from '../services/TestRunReportService'; // T06494（M3.7）：性能报告
 import { ESTIMATE_ARTIFACT_FORMATS, buildEstimateArtifact, estimatesSnapshot, parseAudience, parsePhases, parseScope } from '../routes/estimates'; // T02044：与 REST 同一份取数与导出流水线
 import {
@@ -2423,6 +2424,23 @@ ${a.result}`;
       const data = { ...built, published };
       return ok(json(data), data as unknown as Record<string, unknown>);
     } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_PERF_MAP'}: ${(e as Error).message}`); }
+  });
+
+  server.registerTool('mtask_test_analyze_ui_map', {
+    title: '分析 UI 地图',
+    description: '扫描工作空间导航/页面/功能点生成 UI 地图 draft（异步 job）；可传 baseMapId 基于当前版本重分析并继承人工校正；需 test:write。',
+    inputSchema: {
+      projectId: z.string().describe('项目 id（必须为活跃项目）'),
+      baseMapId: z.string().optional().describe('基线 UI 地图 id；重分析时继承 node_code/人工字段'),
+    },
+  }, async (a) => {
+    const denied = testGuard('mtask_test_analyze_ui_map');
+    if (denied) return err(denied);
+    try {
+      const job = startAnalyze({ projectId: a.projectId, testType: 'ui', createdBy: 'mcp', baseMapId: a.baseMapId });
+      const data = { ...job, streamUrl: `/api/test/maps/analyze/${job.jobId}/stream` };
+      return ok(json(data), data as unknown as Record<string, unknown>);
+    } catch (e) { return err(`${(e as { code?: string }).code ?? 'TEST_500_UI_MAP_ANALYZE'}: ${(e as Error).message}`); }
   });
 
   server.registerTool('mtask_test_validate_perf_map', {
