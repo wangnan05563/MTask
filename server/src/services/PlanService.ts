@@ -1364,7 +1364,6 @@ export function finalizePrdParseResult(
   // 2026-11-19：模型自造的「需求追溯与覆盖核对」卡先移除，避免把 normal 总数撑过质量门；
   // 真正的未覆盖需求由 ensurePrdAcceptanceCoverage / ensurePrdRequirementCoverage 统一兜底。
   dropPrdCoveragePlans(drafts);
-  ensurePrdAcceptanceCoverage(requirements, drafts, docText);
   let finalDrafts = consolidatePrdPlanDrafts(drafts);
   // 2026-11-18：骨架路径也由模型生成 plan，实测会偶发输出两套并行 WBS（M1…M5 + P0/P1 标签族），
   // 此时不能只靠「分片合并」里的折叠。收口统一做归一 + 折叠，保证单轮/骨架/分片都只有一套 WBS。
@@ -1378,7 +1377,13 @@ export function finalizePrdParseResult(
   }
   ensurePrdRequirementCoverage(requirements, finalDrafts);
   compactPrdCoveragePlans(finalDrafts, requirements);
+  // T06968：AC 独立验收、§6.5 REST 契约、§7 页面入口必须在合并/裁剪之后生成，
+  // 否则会被 compactPrdCoveragePlans 当作冗余覆盖卡吞掉（AC-13b 消失即此因）。
+  ensurePrdAcceptanceCoverage(requirements, finalDrafts, docText);
+  ensurePrdContractAndEntryPlans(requirements, finalDrafts);
+  ensurePrdEveryRequirementLinked(requirements, finalDrafts);
   fillPlanSourceSectionsFromRequirements(requirements, finalDrafts);
+  ensurePrdExecutableTaskDescriptions(finalDrafts);
   // 2026-11-21：解析预览也必须走与导入相同的 normal 工期归一。否则预览里 M5=18（normal 多为 1 天），
   // 导入时 normal 被改成 1~5 天、M5 变 24，用户看到的计划与最终落库不一致。
   for (const p of finalDrafts) {
@@ -3863,64 +3868,115 @@ function ensurePrdAcceptanceCoverage(
   const normals = drafts.filter((d) => resolvePrdKind(d.title, d.kind, d.wbsCode) === 'normal');
   const mapped = new Set<string>();
   for (const p of normals) {
+    // T06968：只有验收/测试任务能算 AC 已承接；实现任务关联 AC 不能替代独立验收。
+    if (p.taskType !== 'test' && p.taskType !== 'verify' && !/验收|回归/.test(p.title)) continue;
     for (const ref of p.acceptanceRefs ?? []) mapped.add(normalizedReqNoKey(ref));
     for (const ref of p.reqNos ?? []) mapped.add(normalizedReqNoKey(ref));
   }
   const unmapped = acs.map((a) => a.reqNo).filter((no) => !mapped.has(normalizedReqNoKey(no)));
   if (unmapped.length === 0) return;
-  // 优先找一个「验收/回归/全量」任务承接；没有就把最后一条 test/verify 任务升级为全量验收。
-  let target = normals.find((p) => /全量验收|验收与回归|回归验收/.test(p.title))
-    ?? [...normals].reverse().find((p) => p.taskType === 'test' || p.taskType === 'verify');
-  if (!target) {
-    const lastMs = [...drafts].reverse().find((d) => resolvePrdKind(d.title, d.kind, d.wbsCode) === 'milestone');
-    const parent = lastMs?.wbsCode || 'M1';
-    const code = `${parent}.${String(normals.filter((p) => (p.parentCode || '') === parent).length + 1)}`;
-    target = {
-      title: '执行全量验收与回归',
-      description: '按 PRD §11 验收标准逐条执行 AC-01~AC-30 的验收动作，覆盖手动派发、自动调度、异常场景、安全与迁移；完成定义：每条 AC 有实测证据，未通过项登记缺口并给出修复建议。',
-      durationDays: 2,
-      startDate: '',
-      reqNos: [],
-      status: 'todo',
-      kind: 'normal',
-      complexity: 3,
-      wbsCode: code,
-      parentCode: parent,
-      phaseCode: parent,
-      priority: 'p1',
-      sourceSection: '§11 验收标准',
-      deliverable: '全量验收记录与缺口清单',
-      acceptanceRefs: [],
-      taskType: 'test',
-      estimateDays: 2,
-    };
-    drafts.push(target);
-  }
-  // 2026-11-18：不能再把全部未映射 AC 一次性堆到「回归旧通道链路」这类测试卡。
-  // 目标卡按 reqNos ∪ acceptanceRefs 计算容量（上限 6）；放不下的 AC 进入覆盖核对任务分组。
-  const targetRefs = new Set([
-    ...(target.reqNos ?? []).map((x) => normalizedReqNoKey(x)),
-    ...(target.acceptanceRefs ?? []).map((x) => normalizedReqNoKey(x)),
-  ].filter(Boolean));
-  const capacity = Math.max(0, PRD_MAX_REQS_PER_NORMAL - targetRefs.size);
-  const attach = unmapped.slice(0, capacity);
-  const overflow = unmapped.slice(capacity);
-  target.acceptanceRefs = Array.from(new Set([...(target.acceptanceRefs ?? []), ...attach]));
-  // 2026-11-18：全量验收任务是在 normalizePrdPlans 之后新建的，必须同步把 AC 写进 reqNos，
-  // 否则矩阵里 AC 有行、plan.req_ids 为空，反向覆盖仍报「AC 未映射」。
-  for (const no of attach) {
-    const key = normalizedReqNoKey(no);
-    if (key && !(target.reqNos ?? []).includes(key)) target.reqNos.push(key);
-  }
-  for (let i = 0; i < overflow.length; i += PRD_COVERAGE_GROUP_SIZE) {
+  // T06968：每条 AC 必须有可验收任务承接。按 6 条一组生成独立验收任务（合并规则：
+  // 同组最多 6 条 AC，组内逐条列明编号与标题），不再把几十条 AC 堆到一条测试卡。
+  for (let i = 0; i < unmapped.length; i += PRD_COVERAGE_GROUP_SIZE) {
     const group: PrdRequirementLite[] = [];
-    for (const no of overflow.slice(i, i + PRD_COVERAGE_GROUP_SIZE)) {
+    for (const no of unmapped.slice(i, i + PRD_COVERAGE_GROUP_SIZE)) {
       const hit = acMap.get(normalizedReqNoKey(no))
         ?? requirements.find((r) => normalizedReqNoKey(r.reqNo ?? '') === normalizedReqNoKey(no));
       if (hit) group.push(hit);
     }
-    // 验收项溢出必须由真实验收任务承接；覆盖核对卡只会制造「P0 只被覆盖卡承接」的假覆盖。
     if (group.length > 0) createPrdAcceptancePlan(drafts, group);
+  }
+}
+
+/** T06968：§6.5 REST 契约与 §7 页面入口必须有独立可验收任务；
+ *  只承接尚未被任何 normal 任务关联的需求，按 6 条一组生成。 */
+function ensurePrdContractAndEntryPlans(
+  requirements: PrdParsePart['requirements'],
+  drafts: PrdPlanDraft[],
+): void {
+  const pick = (test: (r: PrdParsePart['requirements'][number]) => boolean): PrdRequirementLite[] =>
+    requirements.filter(test) as PrdRequirementLite[];
+  const rest = pick((r) => /^FR-PROT/i.test(String(r.reqNo ?? ''))
+    || /REST|API|接口|端点|契约|协议/i.test(`${r.title ?? ''} ${r.content ?? ''}`));
+  const entry = pick((r) => /页面|入口|看板|列表|详情|导航|sheet/i.test(`${r.title ?? ''}`));
+  if (drafts.some((d) => /契约测试|UI 入口验收/.test(String(d.title ?? '')))) return;
+  const emit = (rows: PrdRequirementLite[], kind: 'contract' | 'entry'): void => {
+    for (let i = 0; i < rows.length; i += PRD_COVERAGE_GROUP_SIZE) {
+      const group = rows.slice(i, i + PRD_COVERAGE_GROUP_SIZE);
+      const row = createPrdAcceptancePlan(drafts, group);
+      const labels = group.map((r) => `${r.reqNo}《${(r.title ?? '').slice(0, 18)}》`).join('、');
+      if (kind === 'contract') {
+        row.title = `契约测试：REST API ${group[0]?.reqNo ?? ''} 等 ${group.length} 项`;
+        row.description = `按 PRD §6.5 逐端点执行契约测试，覆盖：${labels}。做什么：核对 method/path/参数/状态码/错误码/响应字段与旧路径兼容；边界：只验证契约，不改业务实现；验收步骤：①逐条列出端点与期望；②用 curl/脚本请求并记录状态码与响应；③断言语义与错误码；④失败项登记缺陷。证据要求：请求命令、响应体、状态码截图或日志、断言结果。完成定义：每条端点有通过/失败结论与证据。`;
+        row.taskType = 'api';
+        row.deliverable = 'REST 契约测试记录与缺陷清单';
+      } else {
+        row.title = `UI 入口验收：${group[0]?.reqNo ?? ''} 等 ${group.length} 项`;
+        row.description = `按 PRD §7 逐页面入口执行 UI 验收，覆盖：${labels}。做什么：从真实导航进入页面，验证入口可见、数据加载、空态/错误态与关键操作；边界：只验收入口与交互，不扩展实现；验收步骤：①记录入口路径与前置数据；②点击进入并核对页面标题/关键控件；③触发主操作并断言结果；④留存截图与异常日志。证据要求：入口路径、页面截图、关键操作结果、无 JS 异常。完成定义：每个入口有通过/失败结论与截图。`;
+        row.taskType = 'test';
+        row.deliverable = 'UI 入口验收记录与截图';
+      }
+    }
+  };
+  emit(rest, 'contract');
+  emit(entry, 'entry');
+}
+
+/** T06968：导入落库前最后一道需求承接兜底——矩阵中每条需求都必须至少挂到一条 normal 任务，
+ *  避免 P2/P3 或未命中关键词的需求成为「孤儿需求」只留在矩阵里不可执行。 */
+function ensurePrdEveryRequirementLinked(
+  requirements: PrdParsePart['requirements'],
+  drafts: PrdPlanDraft[],
+): void {
+  const linked = new Set<string>();
+  for (const p of drafts) {
+    if (resolvePrdKind(p.title, p.kind, p.wbsCode) !== 'normal') continue;
+    for (const ref of prdPlanReqKeys(p)) linked.add(normalizedReqNoKey(ref));
+  }
+  const unlinked = requirements.filter((r) => !!r.reqNo && !!r.title && !linked.has(normalizedReqNoKey(r.reqNo)));
+  for (let i = 0; i < unlinked.length; i += PRD_COVERAGE_GROUP_SIZE) {
+    const group = unlinked.slice(i, i + PRD_COVERAGE_GROUP_SIZE) as PrdRequirementLite[];
+    const row = createPrdAcceptancePlan(drafts, group);
+    const labels = group.map((r) => `${r.reqNo}《${(r.title ?? '').slice(0, 18)}》`).join('、');
+    row.title = `需求承接验收：${group[0]?.reqNo ?? ''} 等 ${group.length} 项`;
+    row.description = `兜底承接矩阵中尚未关联任何执行任务的需求，覆盖：${labels}。做什么：逐条核对实现现状并补齐验证；边界：只做承接与验收，不臆造未定义功能；验收步骤：①逐条确认对应实现位置或缺失结论；②执行可验证路径；③记录通过/失败与证据；④失败项登记缺陷。证据要求：代码/接口/页面证据或缺失说明、执行记录。完成定义：每条需求有明确归属与结论。`;
+    row.taskType = 'test';
+    row.deliverable = '需求承接核对记录';
+  }
+}
+
+/** T06968：导入生成的执行任务统一补齐验收步骤与证据要求。 */
+function ensurePrdExecutableTaskDescriptions(drafts: PrdPlanDraft[]): void {
+  for (const p of drafts) {
+    if (resolvePrdKind(p.title, p.kind, p.wbsCode) !== 'normal') continue;
+    if (/验收步骤/.test(p.description ?? '')) continue;
+    p.description = `${p.description ? `${p.description}\n\n` : ''}验收步骤：①确认前置条件与测试数据；②执行任务描述中的主流程；③覆盖正常、异常与边界场景；④记录实际结果。证据要求：操作命令/页面截图/接口响应/日志至少一种，失败项需附复现步骤与期望结果。完成定义：所有断言通过或失败项已登记。`;
+  }
+}
+
+/** T06968：导入/预演的最后兜底——payload 中任何未被计划条目引用的需求，
+ *  按 6 条一组补一张「需求承接验收」普通计划，保证矩阵不存在孤儿需求。 */
+function appendUncoveredPrdPlanItems(
+  planItems: PrdImportPlanItem[],
+  reqs: Array<{ reqNo?: string; title: string; priority?: string }>,
+): void {
+  const linked = new Set<string>();
+  for (const p of planItems) {
+    for (const ref of p.reqNos ?? []) linked.add(normalizedReqNoKey(ref));
+    for (const ref of (p as { acceptanceRefs?: string[] }).acceptanceRefs ?? []) linked.add(normalizedReqNoKey(ref));
+  }
+  const missing = reqs.filter((r) => !!r.reqNo && !!r.title && !linked.has(normalizedReqNoKey(r.reqNo)));
+  for (let i = 0; i < missing.length; i += PRD_COVERAGE_GROUP_SIZE) {
+    const group = missing.slice(i, i + PRD_COVERAGE_GROUP_SIZE);
+    const labels = group.map((r) => `${r.reqNo}《${r.title.slice(0, 18)}》`).join('、');
+    planItems.push({
+      title: `需求承接验收：${group[0]?.reqNo ?? ''} 等 ${group.length} 项`,
+      description: `兜底承接矩阵中未被任何计划引用的需求，覆盖：${labels}。做什么：核对实现现状并补齐验证；边界：只承接验收，不臆造未定义功能；验收步骤：①逐条确认实现位置或缺失结论；②执行可验证路径；③记录通过/失败与证据；④失败项登记缺陷。证据要求：代码/接口/页面证据或缺失说明、执行记录。完成定义：每条需求有明确归属与结论。`,
+      durationDays: 2,
+      reqNos: group.map((r) => r.reqNo as string),
+      kind: 'normal',
+      priority: group.some((r) => /p0/i.test(r.priority ?? '')) ? 'P0' : 'P1',
+    });
   }
 }
 
@@ -5614,6 +5670,7 @@ export const PlanService = {
       if (key && !reqByNo.has(key)) reqByNo.set(key, r);
     }
     preparePrdImportPlanRows(planItems, reqs);
+    appendUncoveredPrdPlanItems(planItems, reqs);
     if (reqs.length === 0 && planItems.length === 0) throw new Error('没有可导入的需求或计划条目');
     // 2026-11-17：质量门在落库前二次校验。带 PRD 结构信号（prdDocs/prdMd/wbsCode/parentCode）才启用，
     // 避免把「无需求的普通计划回写」也按 PRD 标准拦掉。
@@ -5885,6 +5942,7 @@ export const PlanService = {
     const reqs = (input.requirements ?? []).filter((r) => r?.title?.trim());
     const planItems = (input.plans ?? []).filter((p) => p?.title?.trim());
     preparePrdImportPlanRows(planItems, reqs);
+    appendUncoveredPrdPlanItems(planItems, reqs);
     if (reqs.length === 0 && planItems.length === 0) throw new Error('没有可导入的需求或计划条目');
     const reuseMode = input.onDuplicatePlan === 'reuse';
     const reqNoMap: Array<{ from: string; to: string }> = [];
