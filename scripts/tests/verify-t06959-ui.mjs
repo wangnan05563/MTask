@@ -98,6 +98,17 @@ db.prepare("INSERT OR REPLACE INTO test_maps (id,test_type,product_key,project_i
   .run('map-ui-t06959-base', ${JSON.stringify(project.id)}, ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_map_nodes (id,test_type,map_id,project_id,level,code,title,route,status,health,sort_order,created_at,updated_at) VALUES (?, 'ui','map-ui-t06959-base',?, 'page','PAGE-LOGIN','登录页','/login','active','untested',1,?,?)")
   .run('node-ui-t06959-base', ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+// T06969：缺陷/证据/草稿单条/报告导出契约种子
+db.prepare("INSERT OR REPLACE INTO test_runs (id,test_type,task_id,project_id,node_id,map_id,status,phase,progress,started_at,ended_at,duration_ms,created_at,updated_at) VALUES ('run-t06969','ui',?,?, 'node-ui-t06959','map-ui-t06959','passed','done',100,?,?,1000,?,?)")
+  .run(${JSON.stringify(task.id)}, ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_evidence (id,test_type,run_id,kind,path,mime,bytes,caption,created_at) VALUES ('ev-t06969','ui','run-t06969','image',?, 'image/png',1,'T06969 证据',?)")
+  .run(${JSON.stringify(join(OUT, '01-test-dashboard-ui.png'))}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_issues (id,test_type,run_id,severity,title,detail,status,created_at,updated_at) VALUES ('iss-t06969','ui','run-t06969','P2','T06969 示例缺陷','契约测试','open',?,?)")
+  .run(${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_drafts (id,test_type,map_id,name,coverage_mode,granularity,base_version,status,rules_json,item_count,selected_count,created_at,updated_at) VALUES ('draft-t06969','ui','map-ui-t06959','T06969 示例草稿','full','page','v1','draft','{}',1,1,?,?)")
+  .run(${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_draft_items (id,test_type,draft_id,node_id,node_path,title,description_md,priority,complexity,dedupe_key,selected,status,created_at,updated_at) VALUES ('item-t06969','ui','draft-t06969','node-ui-t06959','登录页','T06969 示例条目','旧的条目描述','normal',1,'t06969-dedupe',1,'pending',?,?)")
+  .run(${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_task_meta (task_id,test_type,product_key,granularity,test_kind,health,created_at,updated_at) VALUES (?, 'ui','', 'page','ui_e2e','untested',?,?)")
   .run(${JSON.stringify(task.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_archive_batches (id,project_id,product_key,state,archived_at,stats_json,created_at,updated_at) VALUES ('batch-ui-t06962',?, '', 'archived', ?, ?, ?, ?)")
@@ -110,6 +121,8 @@ db.prepare("INSERT OR REPLACE INTO test_map_nodes (id,test_type,map_id,project_i
   .run(${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_performance_scenarios (id,project_id,map_id,name,environment,load_model,concurrency,duration_sec,ramp_up_sec,think_time_ms,dataset_json,thresholds_json,config_snapshot_json,fingerprint,version,status,created_by,created_at,updated_at) VALUES ('scen-t06964',?,'map-perf-t06964','T06964 示例场景','test','constant',5,60,0,0,'{}','{\\"p95Ms\\":800}','{}','fp-t06964',1,'draft','ui-test',?,?)")
   .run(${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_runs (id,test_type,task_id,project_id,node_id,map_id,status,phase,progress,started_at,ended_at,duration_ms,p50_ms,p95_ms,created_at,updated_at) VALUES ('run-t06969-perf','performance',?,?, 'node-perf-api','map-perf-t06964','passed','done',100,?,?,1000,120,800,?,?)")
+  .run(${JSON.stringify(task.id)}, ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.close();
 `, 'utf8');
   execFileSync(launcher.exec, [join(OUT, 'seed.cjs')], { cwd: ROOT, env: { ...process.env, ...launcher.env }, stdio: 'pipe', timeout: 30_000 });
@@ -265,6 +278,22 @@ db.close();
   say('UI-10c 运行详情 timeline/steps REST 返回真实运行', Boolean(timelineApi?.data) && Array.isArray(stepsApi?.data) || Boolean(stepsApi?.data?.steps), { runId, timeline: Boolean(timelineApi?.data), steps: Boolean(stepsApi?.data) });
   await shot('04a-test-run-detail.png');
   await shot('04-test-task-center.png');
+
+  // T06969：缺陷/证据/报表导出/草稿单条 REST 契约
+  const issuesApi = await japi(`/api/test/issues?testType=ui&projectId=${project.id}`);
+  say('UI-21 GET /api/test/issues 按项目返回缺陷', Array.isArray(issuesApi?.data) && issuesApi.data.some((x) => x.id === 'iss-t06969'), { count: issuesApi?.data?.length });
+  const evidenceApi = await japi('/api/test/evidence/ev-t06969');
+  say('UI-22 GET /api/test/evidence/:id 返回元信息', evidenceApi?.data?.id === 'ev-t06969' && evidenceApi?.data?.mime === 'image/png', { id: evidenceApi?.data?.id, path: evidenceApi?.data?.path });
+  const exportResp = await fetch(`${BASE}/api/test/export/report?testType=performance&runId=run-t06969-perf&format=html`);
+  const exportText = await exportResp.text();
+  say('UI-23 GET /api/test/export/report 导出报告', exportResp.status === 200 && exportText.length > 0 && /attachment/i.test(exportResp.headers.get('content-disposition') ?? ''), { status: exportResp.status, bytes: exportText.length });
+  const itemPatch = await japi('/api/test/drafts/draft-t06969/items/item-t06969?testType=ui', { method: 'PATCH', body: JSON.stringify({ title: 'T06969 单条改名', description: '新的条目描述' }) });
+  say('UI-24 PATCH /api/test/drafts/:id/items/:itemId 单条编辑', itemPatch?.data?.items?.some((x) => x.id === 'item-t06969' && x.title === 'T06969 单条改名'), { items: itemPatch?.data?.items?.length });
+  const discardResp = await japi('/api/test/drafts/draft-t06969/discard?testType=ui', { method: 'POST', body: '{}' });
+  say('UI-25 POST /api/test/drafts/:id/discard 放弃草稿', discardResp?.data?.draft?.status === 'discarded', { status: discardResp?.data?.draft?.status });
+  const confirmResp = await fetch(`${BASE}/api/test/drafts/draft-t06969/confirm?testType=ui`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const confirmBody = await confirmResp.json().catch(() => ({}));
+  say('UI-26 放弃后不可再确认', confirmResp.status === 409 && confirmBody?.code === 'TEST_409_DRAFT_DISCARDED', { status: confirmResp.status, code: confirmBody?.code });
 
   // T06963/T06966：运行列表可进入且带类型切换
   await gotoTestTab('test-runs');
