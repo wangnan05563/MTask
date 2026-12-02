@@ -104,6 +104,9 @@ MTask 不是一个待办清单，而是把 **任务 → 代码 → 结论 → �
 - 内网穿透：Cloudflare / Cpolar / Tailscale + 访问令牌
 - 应用自更新：基于 GitHub Releases 的版本检查与断点续传（详见 [GitHub 发布与更新](#github-发布与更新)）
 - 执行会话监督审计、后台日志、项目级 Webhook、SonarQube 质量扫描
+- CI/CD（Jenkins 集成）：设置页维护 Jenkins 连接与 Job 模板，CI/CD 页签查看流水线 KPI、触发构建与轮询、阶段条与 SSE 实时日志、构建历史与产物
+- JMeter 性能测试：AI 工作台卡片发起三段式面板（环境探测 / 场景配置 / 实时指标），原生 JMeter 或 Python 回放自动回退，结果回写性能地图节点
+- 测试执行与报告：测试地图与场景、Agent 领取执行、步骤与证据留痕、运行报告生成与 HTML / JSON / CSV 导出、回归草稿与问题跟踪、审计日志
 - 发布门禁：`scripts/tests/` 下的 `verify-*` 脚本覆盖 HEAD 自洽性、原生模块 ABI、打包壳与各特性回归
 
 **多端接入**
@@ -182,6 +185,7 @@ MTask 不是一个待办清单，而是把 **任务 → 代码 → 结论 → �
 | 数据库 | SQLite（better-sqlite3） | 同步 API、零配置、单文件可移植，WAL 模式 |
 | AI 接入 | `@modelcontextprotocol/sdk` + 自研适配器 | OpenAI 兼容 / Claude / Ollama / WorkBuddy 四类协议 |
 | 报表 | exceljs / docx / pptxgenjs / pdfkit | Worker 线程内合成报表文件，不阻塞主循环 |
+| 实时通道 | SSE（Server-Sent Events） | Jenkins 构建日志、性能指标与看板事件增量推送，带心跳与断线重连 |
 | 加密 | Node `crypto` AES-256-GCM | API Key / 更新 Token 加密落库 |
 | 构建 | electron-builder（NSIS） | Windows 安装包；asar 打包（better-sqlite3 解包） |
 
@@ -191,12 +195,12 @@ MTask 不是一个待办清单，而是把 **任务 → 代码 → 结论 → �
 
 ```
 server/            # 后端：Express + SQLite + AIAdapter（OpenAI 兼容 / Claude / Ollama / WorkBuddy）
-  src/routes/      #   REST 路由（任务、计划、估算、迭代、Git 关联、Webhook、Sonar 等）
-  src/services/    #   业务服务（TaskService / QueueService / ArchiveService / taskGitLinks …）
+  src/routes/      #   REST 路由（任务、计划、估算、迭代、Git 关联、Webhook、Sonar、Jenkins、性能 perf、测试 test 等）
+  src/services/    #   业务服务（TaskService / QueueService / ArchiveService / taskGitLinks / Perf* / TestRunReportService …）
   src/mcp/         #   MCP 服务（向外部 AI Agent 暴露 mtask_* 工具）
   src/db/          #   建表与连接（better-sqlite3，WAL）
 web/               # 前端：React + Vite
-  src/pages/       #   一级页面（任务 / 模型 / 提示词 / 通用需求 / 项目管理 / AI 工作台 / 队列 …）
+  src/pages/       #   一级页面（任务 / 模型 / 提示词 / 通用需求 / 项目管理 / AI 工作台 / 队列 / CI/CD …）
   src/components/  #   抽屉、估算、Git 提交、甘特、图表等组件
   src/mobile/      #   移动端外壳（随手记 / 离线草稿）
 electron/          # 桌面壳主进程（内嵌启动后端、api:// 协议代理、加载前端产物）
@@ -548,6 +552,9 @@ npx electron scripts/make-social-preview.js
 | 迭代与燃尽 | `server/src/routes/iterations.ts`；`web/src/pages/SprintPanel.tsx` |
 | 任务 ↔ Git 提交关联 | `server/src/services/taskGitLinks.ts`；`server/src/routes/gitLinks.ts`；`web/src/components/GitCommitTab.tsx` |
 | 项目级 Webhook | `server/src/routes/webhooks.ts`；`web/src/pages/WebhookPanel.tsx` |
+| 十一期 Jenkins CI/CD 集成 | `server/src/routes/jenkins.ts`、`jenkinsSettings.ts`；`web/src/pages/CicdPage.tsx`（列表 / KPI / 触发 / 阶段条 / SSE 日志 / 产物） |
+| 十一期 JMeter 性能测试 | `server/src/routes/perf.ts`、`perfSettings.ts`；`server/src/services/PerfRunService.ts` 等；`web/src/pages/JmeterPerfPanel.tsx` |
+| 十一期 测试执行与运行报告 | `server/src/routes/test.ts`；`TestRunReportService.ts`（生成 / 重试 / HTML·JSON·CSV 导出）；`web/src/pages/test/` |
 | MCP 工具 | `server/src/mcp/server.ts` |
 
 ---
