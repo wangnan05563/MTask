@@ -102,6 +102,14 @@ db.prepare("INSERT OR REPLACE INTO test_task_meta (task_id,test_type,product_key
   .run(${JSON.stringify(task.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.prepare("INSERT OR REPLACE INTO test_archive_batches (id,project_id,product_key,state,archived_at,stats_json,created_at,updated_at) VALUES ('batch-ui-t06962',?, '', 'archived', ?, ?, ?, ?)")
   .run(${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(JSON.stringify({ maps: 1, nodes: 1, scenarios: 0, drafts: 0, testTasks: 1, runs: 0, reports: 0 }))}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_maps (id,test_type,product_key,project_id,map_scope,scope_key,is_active,status,version,node_count,service_count,api_count,created_by,created_at,updated_at) VALUES ('map-perf-t06964','performance','',?, 'project', ?, 1,'published','v1-perf',1,1,1,'ui-test',?,?)")
+  .run(${JSON.stringify(project.id)}, ${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_map_nodes (id,test_type,map_id,project_id,level,code,title,method,path,environment,status,health,sort_order,created_at,updated_at) VALUES ('node-perf-svc','performance','map-perf-t06964',?, 'service','SVC-DEMO','示例服务','','', 'test','active','untested',1,?,?)")
+  .run(${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_map_nodes (id,test_type,map_id,project_id,level,code,title,method,path,environment,status,health,sort_order,created_at,updated_at) VALUES ('node-perf-api','performance','map-perf-t06964',?, 'api','API-DEMO','示例接口','GET','/api/demo','test','active','untested',2,?,?)")
+  .run(${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
+db.prepare("INSERT OR REPLACE INTO test_performance_scenarios (id,project_id,map_id,name,environment,load_model,concurrency,duration_sec,ramp_up_sec,think_time_ms,dataset_json,thresholds_json,config_snapshot_json,fingerprint,version,status,created_by,created_at,updated_at) VALUES ('scen-t06964',?,'map-perf-t06964','T06964 示例场景','test','constant',5,60,0,0,'{}','{\\"p95Ms\\":800}','{}','fp-t06964',1,'draft','ui-test',?,?)")
+  .run(${JSON.stringify(project.id)}, ${JSON.stringify(now)}, ${JSON.stringify(now)});
 db.close();
 `, 'utf8');
   execFileSync(launcher.exec, [join(OUT, 'seed.cjs')], { cwd: ROOT, env: { ...process.env, ...launcher.env }, stdio: 'pipe', timeout: 30_000 });
@@ -264,6 +272,15 @@ db.close();
   say('UI-11 测试运行页可进入并共享类型切换', runsReady);
   await shot('05-test-runs.png');
 
+  // T06964：性能场景详情/改名/校验 REST（在恢复批次清资产前执行）
+  const scenBefore = await japi('/api/test/performance/scenarios/scen-t06964');
+  say('UI-17 GET /api/test/performance/scenarios/:id 返回详情', scenBefore?.data?.id === 'scen-t06964', { name: scenBefore?.data?.name, status: scenBefore?.data?.status });
+  const scenPatched = await japi('/api/test/performance/scenarios/scen-t06964', { method: 'PATCH', body: JSON.stringify({ name: 'T06964 改名验证' }) });
+  const scenAfter = await japi('/api/test/performance/scenarios/scen-t06964');
+  say('UI-18 PATCH 场景改名生效且 fingerprint 重算', scenPatched?.data?.name === 'T06964 改名验证' && scenAfter?.data?.name === 'T06964 改名验证' && Boolean(scenAfter?.data?.fingerprint), { name: scenAfter?.data?.name, fingerprint: scenAfter?.data?.fingerprint });
+  const scenValidated = await japi('/api/test/performance/scenarios/scen-t06964/validate', { method: 'POST', body: JSON.stringify({}) });
+  say('UI-19 POST 场景校验返回 ok/errors 结构', Array.isArray(scenValidated?.data?.errors), { ok: scenValidated?.data?.ok, errors: scenValidated?.data?.errors?.length });
+
   // T06962：设置→归档页测试资产卡片
   await gotoTestTab('settings');
   await sleep(600);
@@ -299,7 +316,7 @@ db.close();
   const reportProbe = await fetch(`${BASE}/api/test/runs/not-exists/report?testType=ui`);
   say('UI-16 GET /api/test/runs/:runId/report 路由存在（404 而非 500）', reportProbe.status === 404, { status: reportProbe.status });
 
-  say('UI-17 页面无 JS 异常', jsErrors.length === 0, jsErrors);
+  say('UI-20 页面无 JS 异常', jsErrors.length === 0, jsErrors);
   save();
   const failed = checks.filter((x) => !x.ok);
   console.log(`\nT06959 UI: ${checks.length - failed.length} passed, ${failed.length} failed`);

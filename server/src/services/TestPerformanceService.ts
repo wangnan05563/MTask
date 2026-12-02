@@ -371,12 +371,32 @@ export function getPerformanceScenario(id: string): Record<string, unknown> {
   return row;
 }
 
+/** 以库内列值还原场景输入，兼容 config_snapshot_json 为空的旧行。 */
+function rowToScenarioInput(row: Record<string, unknown>): ScenarioInput {
+  return {
+    mapId: String(row.map_id ?? ''),
+    serviceNodeId: row.service_node_id ? String(row.service_node_id) : undefined,
+    apiNodeId: row.api_node_id ? String(row.api_node_id) : undefined,
+    transactionNodeId: row.transaction_node_id ? String(row.transaction_node_id) : undefined,
+    name: String(row.name ?? ''),
+    environment: String(row.environment ?? ''),
+    loadModel: String(row.load_model ?? '') as ScenarioInput['loadModel'],
+    concurrency: Number(row.concurrency ?? 0),
+    durationSec: Number(row.duration_sec ?? 0),
+    rampUpSec: Number(row.ramp_up_sec ?? 0),
+    thinkTimeMs: Number(row.think_time_ms ?? 0),
+    datasetJson: parseJson<Record<string, unknown>>(String(row.dataset_json ?? '{}'), {}),
+    thresholdsJson: parseJson<Record<string, number>>(String(row.thresholds_json ?? '{}'), {}),
+  };
+}
+
 /** T06964：编辑 draft 场景配置（校验通过后原地更新，指纹随配置重算）。 */
 export function updatePerformanceScenario(id: string, patch: Partial<ScenarioInput>): Record<string, unknown> {
   const db = getDb();
   const row = getPerformanceScenario(id);
   if (row.status !== 'draft') throw new TestPerformanceError('TEST_409_SCENARIO_IMMUTABLE', 409, `仅 draft 场景可编辑，当前 ${String(row.status)}`);
-  const current = parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput);
+  const snapshot = parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput);
+  const current: ScenarioInput = { ...rowToScenarioInput(row), ...snapshot };
   const merged: ScenarioInput = { ...current, ...patch, mapId: String(patch.mapId ?? current.mapId) };
   const v = assertScenario(merged);
   const ts = new Date().toISOString();
@@ -397,7 +417,8 @@ export function updatePerformanceScenario(id: string, patch: Partial<ScenarioInp
 /** T06964：仅校验场景当前配置，不启动运行。 */
 export function validatePerformanceScenario(id: string): ScenarioValidation {
   const row = getPerformanceScenario(id);
-  return validateScenarioConfig(parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput));
+  const snapshot = parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput);
+  return validateScenarioConfig({ ...rowToScenarioInput(row), ...snapshot });
 }
 
 /** 合法场景生成性能任务（粒度 scenario，任务 meta 绑 scenario_id）。 */
