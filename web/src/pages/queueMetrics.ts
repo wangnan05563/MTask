@@ -57,6 +57,8 @@ export interface QueueMetrics {
   readonly etaMs: number | null;
   /** 当前最久在途项的已等待时长；无在途为 null */
   readonly oldestSendingMs: number | null;
+  /** T06837：已超过工具超时阈值、疑似发送/回执悬挂的在途项数 */
+  readonly stuckSending: number;
   readonly byTool: readonly ToolStat[];
   readonly byProject: readonly ProjectStat[];
   /** 首个 Job 的开始时刻（毫秒）；从未开始为 null */
@@ -95,6 +97,33 @@ export function jobElapsedMs(job: QueueJob, now = Date.now()): number | null {
   const start = startOf(job);
   if (start == null) return null;
   return Math.max(0, now - start);
+}
+
+/**
+ * T06837：阶段耗时按“当前阶段”的起点算：
+ * - 已受理（有 ticket）从 submitted_at 起算，与后台 poller 的超时基准一致；
+ * - 未受理从 sent_at 起算，覆盖联网检索 + HTTP 发送。
+ * 不要用 sent_at 判断已受理项，否则会把发送前准备时间叠加进去造成误报。
+ */
+export function jobPhaseElapsedMs(job: QueueJob, now = Date.now()): number | null {
+  if (job.status !== 'sending') return null;
+  const start = job.ticket
+    ? (parseTs(job.submitted_at) ?? parseTs(job.sent_at))
+    : (parseTs(job.sent_at) ?? parseTs(job.submitted_at));
+  return start == null ? null : Math.max(0, now - start);
+}
+
+/** 发送/回执阶段的“疑似悬挂”阈值：工具有效超时 + 5s 服务端宽限。 */
+export function jobStaleAfterMs(job: QueueJob): number {
+  const timeout = Number(job.tool_timeout_ms);
+  return (Number.isFinite(timeout) && timeout > 0 ? timeout : 60_000) + 5_000;
+}
+
+/** 在途项是否已超过阈值；服务端会在稍后自动收口，前端先给出可判断的警示。 */
+export function isJobStale(job: QueueJob, now = Date.now()): boolean {
+  if (job.status !== 'sending') return false;
+  const elapsed = jobPhaseElapsedMs(job, now);
+  return elapsed != null && elapsed >= jobStaleAfterMs(job);
 }
 
 function average(values: readonly number[]): number | null {
@@ -141,6 +170,7 @@ export function computeQueueMetrics(jobs: readonly QueueJob[], now = Date.now())
 
   let slowest: { title: string; ms: number } | null = null;
   let oldestSendingMs: number | null = null;
+  let stuckSending = 0;
   let startedAt: number | null = null;
   let lastFinishedAt: number | null = null;
   let completedLast5Min = 0;
@@ -152,6 +182,7 @@ export function computeQueueMetrics(jobs: readonly QueueJob[], now = Date.now())
     if (job.status === 'queued') queued += 1;
     if (job.status === 'sending') {
       sending += 1;
+      if (isJobStale(job, now)) stuckSending += 1;
       const elapsed = jobElapsedMs(job, now);
       if (elapsed != null && (oldestSendingMs == null || elapsed > oldestSendingMs)) oldestSendingMs = elapsed;
     }
@@ -215,6 +246,7 @@ export function computeQueueMetrics(jobs: readonly QueueJob[], now = Date.now())
     completedLast5Min,
     etaMs: avgCostMs == null || queued + sending === 0 ? null : avgCostMs * (queued + sending),
     oldestSendingMs,
+    stuckSending,
     byTool: [...toolAgg.entries()]
       .map(([id, v]) => ({ id, name: v.name, total: v.total, success: v.success, failed: v.failed, avgCostMs: average(costsByTool.get(id) ?? []) }))
       .sort((a, b) => b.total - a.total),

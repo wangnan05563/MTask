@@ -383,6 +383,21 @@ export function QueuePage() {
     }
   }
 
+  /** T06837：上一轮发送悬挂被收口后，继续提交仍在排队的剩余项。 */
+  async function resumeQueue() {
+    if (!active) return;
+    setBusy(true);
+    try {
+      await api.post(`/queues/${active.id}/resume`);
+      await Promise.all([open(active.id), loadQueues({ silent: true })]);
+      flash('已继续发送剩余排队任务；超时/失败项不会自动重发');
+    } catch (e) {
+      flash(`继续发送失败：${errText(e)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function retryFailed() {
     if (!active) return;
     try {
@@ -480,6 +495,20 @@ export function QueuePage() {
       flash(`「${job.task_title ?? job.task_no ?? '任务项'}」已重置为排队中`);
     } catch (e) {
       flash(errText(e), 'error');
+    }
+  }
+
+  /** T06837：发送阶段无 ticket 的悬挂项，允许人工强制超时，避免只能刷新计时。 */
+  async function forceTimeoutJob(job: QueueJob) {
+    if (!active) return;
+    const title = job.task_title ?? job.task_no ?? job.task_id.slice(0, 8);
+    if (!(await askConfirm(`强制结束「${title}」的发送等待？\n\n该任务项会标记为超时，不会写入回执；之后可点重试重新发送，或直接移除。`))) return;
+    try {
+      await api.post(`/queues/${active.id}/jobs/${job.id}/timeout`);
+      await Promise.all([open(active.id), loadQueues({ silent: true })]);
+      flash(`「${title}」已标记超时，可重试或移除`);
+    } catch (e) {
+      flash(`强制超时失败：${errText(e)}`, 'error');
     }
   }
 
@@ -771,6 +800,9 @@ export function QueuePage() {
             updatedAt={activeUpdatedAt}
             onSend={() => void sendQueue()}
             sending={busy}
+            onResume={() => void resumeQueue()}
+            resuming={busy}
+            onForceTimeout={(job) => void forceTimeoutJob(job)}
           />
 
           <div style={{ height: 10 }} />
@@ -816,6 +848,7 @@ export function QueuePage() {
             onCopy={(job) => void copy(job)}
             onRemove={(job) => void removeJob(job)}
             onRetry={(job) => void retryJob(job)}
+            onForceTimeout={(job) => void forceTimeoutJob(job)}
             onBatchRemove={() => void batchRemove()}
             busy={busy}
             now={now}

@@ -6,7 +6,7 @@
  */
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  Activity, AlertTriangle, Braces, Check, ChevronDown, ChevronUp, Clock, Copy,
+  Activity, AlertTriangle, Ban, Braces, Check, ChevronDown, ChevronUp, Clock, Copy,
   Eye, FileText, FolderKanban, Gauge, Layers, ListPlus, Loader2, Pause, Plus, RefreshCw, RotateCcw,
   Search, Trash2, Undo2,
 } from 'lucide-react';
@@ -19,7 +19,7 @@ import { Markdown } from '../ui/Markdown';
 import { BTN_DISABLED, BTN_ICON, BTN_PRIMARY, BTN_SECONDARY, BTN_SECONDARY_MD, FIELD_QUIET, FIELD_SM, PILL, PRIORITY_TOKEN } from '../ui/primitives';
 import { fmtElapsed } from '../ui/runStatus';
 import {
-  computeQueueMetrics, filterJobs, fmtClock, fmtCost, jobCostMs, jobElapsedMs, matchesJobFilter,
+  computeQueueMetrics, filterJobs, fmtClock, fmtCost, isJobStale, jobCostMs, jobElapsedMs, jobPhaseElapsedMs, jobStaleAfterMs, matchesJobFilter,
   type JobFilter, type QueueMetrics,
 } from './queueMetrics';
 import { QueueModelPicker } from './QueueModelPicker';
@@ -27,7 +27,7 @@ import { QueueModelPicker } from './QueueModelPicker';
 /** Job 状态的单源文案与配色（表格、监控、移动端文案口径都以这里为准） */
 const JOB_STATUS_META: Record<string, { label: string; tone: BadgeTone; color: string }> = {
   queued: { label: '排队中', tone: 'neutral', color: 'var(--text-muted)' },
-  sending: { label: '执行中', tone: 'accent', color: 'var(--accent)' },
+  sending: { label: '发送中', tone: 'accent', color: 'var(--accent)' },
   success: { label: '成功', tone: 'success', color: 'var(--success)' },
   failed: { label: '失败', tone: 'danger', color: 'var(--danger)' },
   timeout: { label: '超时', tone: 'warning', color: 'var(--warn)' },
@@ -45,8 +45,24 @@ function queueStatusTone(status: string): BadgeTone {
   return 'neutral';
 }
 
-function jobStatusMeta(status: string) {
-  return JOB_STATUS_META[status] ?? { label: status, tone: 'neutral' as BadgeTone, color: 'var(--text)' };
+/** T06837：sending 不再一律叫「执行中」，按 ticket 与超时阈值区分可判断的阶段。 */
+function jobStatusMeta(job: QueueJob, now: number) {
+  if (job.status === 'sending') {
+    if (isJobStale(job, now)) return { label: '疑似卡死', tone: 'warning' as BadgeTone, color: 'var(--warn)' };
+    if (job.ticket) return { label: '等待回执', tone: 'accent' as BadgeTone, color: 'var(--accent)' };
+    return { label: '发送中', tone: 'accent' as BadgeTone, color: 'var(--accent)' };
+  }
+  return JOB_STATUS_META[job.status] ?? { label: job.status, tone: 'neutral' as BadgeTone, color: 'var(--text)' };
+}
+
+function sendingStageText(job: QueueJob, now: number): string {
+  if (isJobStale(job, now)) {
+    return job.ticket
+      ? `已超过 ${fmtElapsed(jobStaleAfterMs(job))}，等待后台轮询收口`
+      : `已超过 ${fmtElapsed(jobStaleAfterMs(job))}，仍在等待响应`;
+  }
+  if (job.ticket) return '已受理，等待回执';
+  return '正在等待服务端受理';
 }
 
 const cardStyle: CSSProperties = {
@@ -91,9 +107,14 @@ export interface QueueMonitorProps {
   readonly updatedAt: number | null;
   readonly onSend: () => void;
   readonly sending: boolean;
+  /** T06837：running 且无在途时，继续提交剩余 queued 项（不重发 timeout/failed） */
+  readonly onResume: () => void;
+  readonly resuming: boolean;
+  /** T06837：发送阶段无 ticket 的悬挂项允许人工强制超时 */
+  readonly onForceTimeout: (job: QueueJob) => void;
 }
 
-export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshError, updatedAt, onSend, sending }: QueueMonitorProps) {
+export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshError, updatedAt, onSend, sending, onResume, resuming, onForceTimeout }: QueueMonitorProps) {
   const metrics = computeQueueMetrics(jobs, now);
   const sendingJobs = jobs.filter((j) => j.status === 'sending');
   const paused = Boolean(queue.paused);
@@ -152,7 +173,13 @@ export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshE
           <span style={{ fontSize: 'var(--fs-m)', fontWeight: 600 }}>已收口 {metrics.settled}/{metrics.total}</span>
           <span style={hintStyle}>{Math.round(metrics.progress * 100)}%</span>
           {metrics.queued > 0 && <span style={{ ...PILL, color: 'var(--text-muted)' }}>排队 {metrics.queued}</span>}
-          {metrics.sending > 0 && <span style={{ ...PILL, color: 'var(--accent)', borderColor: 'var(--accent)' }}>执行中 {metrics.sending}</span>}
+          {metrics.sending > 0 && <span style={{ ...PILL, color: 'var(--accent)', borderColor: 'var(--accent)' }}>在途 {metrics.sending}</span>}
+          {metrics.stuckSending > 0 && (
+            <span style={{ ...PILL, color: 'var(--warn)', borderColor: 'var(--warn)' }}>
+              <AlertTriangle size={10} style={{ verticalAlign: '-1px', marginRight: 2 }} />
+              疑似卡死 {metrics.stuckSending}
+            </span>
+          )}
         </div>
         <div
           title={`收口进度 ${Math.round(metrics.progress * 100)}%（成功 ${metrics.success} / 失败 ${metrics.failed}）`}
@@ -162,6 +189,30 @@ export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshE
           <span style={{ width: `${(metrics.failed / metrics.total) * 100}%`, background: 'var(--danger)' }} />
         </div>
       </div>
+
+      {metrics.stuckSending > 0 && (
+        <div style={{ marginBottom: 10, border: '1px solid var(--warn)', borderRadius: 8, background: 'var(--warn-soft, rgba(245,158,11,.12))', padding: '7px 10px', fontSize: 'var(--fs-s)', color: 'var(--text)' }}>
+          <AlertTriangle size={12} style={{ color: 'var(--warn)', verticalAlign: '-2px', marginRight: 4 }} />
+          <b>{metrics.stuckSending} 项在途已超过工具超时阈值</b>：服务端会自动标记超时；发送阶段无 ticket 的项也可在下方直接「强制超时」，之后可重试或移除。
+        </div>
+      )}
+
+      {queue.status === 'running' && !paused && metrics.sending === 0 && metrics.queued > 0 && (
+        <div style={{ marginBottom: 10, border: '1px solid var(--accent)', borderRadius: 8, background: 'var(--accent-soft)', padding: '7px 10px', fontSize: 'var(--fs-s)', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Clock size={12} style={{ color: 'var(--accent)' }} />
+          <span style={{ flex: '1 1 240px' }}>
+            <b>当前没有在途项，还有 {metrics.queued} 项排队未提交</b>：上一轮发送已中断，可继续发送剩余任务；只处理排队项，不会自动重发超时/失败项。
+          </span>
+          <button
+            onClick={onResume}
+            disabled={resuming}
+            title="继续发送剩余 — 只提交 queued 项；超时/失败项仍需逐条重试"
+            style={{ ...BTN_SECONDARY_MD, ...(resuming ? BTN_DISABLED : undefined), borderColor: 'var(--accent)', color: 'var(--accent)', flexShrink: 0 }}
+          >
+            {resuming ? <Loader2 size={12} className="aispin" /> : <Gauge size={12} />} {resuming ? '继续中' : '继续发送剩余'}
+          </button>
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
         <Kpi label="任务项" value={String(metrics.total)} note={`${metrics.byTool.length} 个工具 · ${metrics.byProject.length} 个项目`} />
@@ -177,22 +228,38 @@ export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshE
         <div style={{ marginBottom: 10, border: '1px solid var(--accent)', borderRadius: 8, background: 'var(--accent-soft)', padding: '8px 10px' }}>
           <div style={{ ...rowStyle, marginBottom: 4 }}>
             <Loader2 size={12} className="aispin" style={{ color: 'var(--accent)' }} />
-            <span style={{ fontSize: 'var(--fs-s)', fontWeight: 600, color: 'var(--text)' }}>执行中（{sendingJobs.length}）</span>
+            <span style={{ fontSize: 'var(--fs-s)', fontWeight: 600, color: 'var(--text)' }}>在途（{sendingJobs.length}）</span>
             {metrics.oldestSendingMs != null && metrics.oldestSendingMs > 10 * 60 * 1000 && (
               <Badge tone="warning"><AlertTriangle size={10} style={{ verticalAlign: '-1px' }} /> 最久已 {fmtElapsed(metrics.oldestSendingMs)}</Badge>
             )}
           </div>
           {sendingJobs.map((job) => {
             const elapsed = jobElapsedMs(job, now);
+            const phaseElapsed = jobPhaseElapsedMs(job, now);
+            const stale = isJobStale(job, now);
             return (
-              <div key={job.id} style={{ ...rowStyle, gap: 8, fontSize: 'var(--fs-s)', padding: '2px 0' }}>
+              <div key={job.id} style={{ ...rowStyle, gap: 8, fontSize: 'var(--fs-s)', padding: '3px 0' }}>
                 {job.task_no && <span style={{ color: 'var(--accent)', flexShrink: 0 }}>{job.task_no}</span>}
                 <span style={{ flex: '1 1 160px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {job.task_title ?? job.task_id.slice(0, 8)}
                 </span>
                 <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>{job.tool_name ?? '未知工具'}</span>
-                <span style={{ color: 'var(--accent)', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{elapsed == null ? '—' : fmtElapsed(elapsed)}</span>
+                <span title={`阶段起点起算；总等待 ${elapsed == null ? '—' : fmtElapsed(elapsed)}`} style={{ color: stale ? 'var(--warn)' : 'var(--accent)', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                  {phaseElapsed == null ? '—' : fmtElapsed(phaseElapsed)}
+                </span>
+                <span style={{ color: stale ? 'var(--warn)' : 'var(--text-muted)', flexShrink: 0, fontSize: 'var(--fs-xs)' }}>
+                  {sendingStageText(job, now)}
+                </span>
                 {job.ticket && <span title={`回执 ${job.ticket}`} style={{ ...PILL, flexShrink: 0, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>ticket</span>}
+                {stale && !job.ticket && (
+                  <button
+                    onClick={() => onForceTimeout(job)}
+                    title="强制超时 — 发送阶段没有回执标识，标记为超时后可重试或移除（不会影响正在执行的任务）"
+                    style={{ ...BTN_ICON, padding: '2px 5px', color: 'var(--warn)', borderColor: 'var(--warn)', flexShrink: 0, fontSize: 'var(--fs-xs)' }}
+                  >
+                    <Ban size={11} /> 强制超时
+                  </button>
+                )}
               </div>
             );
           })}
@@ -457,6 +524,7 @@ export interface JobTableProps {
   readonly onCopy: (job: QueueJob) => void;
   readonly onRemove: (job: QueueJob) => void;
   readonly onRetry: (job: QueueJob) => void;
+  readonly onForceTimeout: (job: QueueJob) => void;
   readonly onBatchRemove: () => void;
   readonly busy: boolean;
   readonly now: number;
@@ -465,7 +533,7 @@ export interface JobTableProps {
 const FILTERS: Array<{ key: JobFilter; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'queued', label: '排队' },
-  { key: 'running', label: '执行中' },
+  { key: 'running', label: '在途' },
   { key: 'success', label: '成功' },
   { key: 'failed', label: '失败' },
 ];
@@ -473,7 +541,7 @@ const FILTERS: Array<{ key: JobFilter; label: string }> = [
 export function JobTable(props: JobTableProps) {
   const {
     allJobs, filter, onFilterChange, keyword, onKeywordChange, selected, onToggleSelect, onSelectAll,
-    expandedJobId, onToggleExpand, onAdopt, onUnadopt, onCopy, onRemove, onRetry, onBatchRemove, busy, now,
+    expandedJobId, onToggleExpand, onAdopt, onUnadopt, onCopy, onRemove, onRetry, onForceTimeout, onBatchRemove, busy, now,
   } = props;
 
   const visible = filterJobs(allJobs, filter, keyword);
@@ -593,6 +661,7 @@ export function JobTable(props: JobTableProps) {
                 onCopy={onCopy}
                 onRemove={onRemove}
                 onRetry={onRetry}
+                onForceTimeout={onForceTimeout}
               />
             ))}
           </tbody>
@@ -614,17 +683,20 @@ interface JobRowProps {
   readonly onCopy: (job: QueueJob) => void;
   readonly onRemove: (job: QueueJob) => void;
   readonly onRetry: (job: QueueJob) => void;
+  readonly onForceTimeout: (job: QueueJob) => void;
 }
 
 function JobRow(props: JobRowProps) {
-  const { job, now, checked, expanded, onToggleSelect, onToggleExpand, onAdopt, onUnadopt, onCopy, onRemove, onRetry } = props;
-  const meta = jobStatusMeta(job.status);
+  const { job, now, checked, expanded, onToggleSelect, onToggleExpand, onAdopt, onUnadopt, onCopy, onRemove, onRetry, onForceTimeout } = props;
+  const meta = jobStatusMeta(job, now);
+  const stale = isJobStale(job, now);
   const canAdopt = job.status === 'success' && Boolean(job.response_payload) && !job.adopted_at;
   const canCopy = job.status === 'success' && Boolean(job.response_payload);
   const adopted = Boolean(job.adopted_at);
   const canRemove = job.status !== 'sending';
   const canRetry = job.status === 'failed' || job.status === 'timeout';
   const elapsed = job.status === 'sending' ? jobElapsedMs(job, now) : null;
+  const phaseElapsed = job.status === 'sending' ? jobPhaseElapsedMs(job, now) : null;
   const cost = jobCostMs(job);
 
   return (
@@ -666,6 +738,11 @@ function JobRow(props: JobRowProps) {
             {job.status === 'sending' && <Loader2 size={9} className="aispin" style={{ verticalAlign: '-1px', marginRight: 3 }} />}
             {meta.label}
           </Badge>
+          {job.status === 'sending' && (
+            <div title={`阶段起点起算 ${phaseElapsed == null ? '—' : fmtElapsed(phaseElapsed)}；总等待 ${elapsed == null ? '—' : fmtElapsed(elapsed)}`} style={{ fontSize: 'var(--fs-xs)', color: stale ? 'var(--warn)' : 'var(--text-muted)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {sendingStageText(job, now)}
+            </div>
+          )}
           {job.error && (
             <div title={job.error} style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {job.error}
@@ -686,7 +763,7 @@ function JobRow(props: JobRowProps) {
             </div>
           )}
         </td>
-        <td style={{ padding: '5px 4px', fontSize: 'var(--fs-s)', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+        <td style={{ padding: '5px 4px', fontSize: 'var(--fs-s)', color: stale ? 'var(--warn)' : 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
           {job.status === 'sending' ? (elapsed == null ? '—' : `${fmtElapsed(elapsed)}…`) : fmtCost(cost)}
         </td>
         <td style={{ padding: '5px 4px', fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
@@ -719,6 +796,16 @@ function JobRow(props: JobRowProps) {
                 <Copy size={13} />
               </button>
             )}
+            {stale && job.status === 'sending' && !job.ticket && (
+              <button
+                onClick={() => onForceTimeout(job)}
+                style={{ ...BTN_ICON, padding: '2px 4px', color: 'var(--warn)', borderColor: 'var(--warn)' }}
+                title="强制超时 — 该任务项只有发送请求、没有回执 ticket；标记超时后可重试或移除"
+                aria-label="强制超时该任务项"
+              >
+                <Ban size={13} />
+              </button>
+            )}
             {canRetry && (
               <button onClick={() => onRetry(job)} style={{ ...BTN_ICON, padding: '2px 4px', color: 'var(--warn)', borderColor: 'var(--warn)' }}
                 title="重试 — 把这一条重置为排队中，下次发送会重新执行" aria-label="重试该任务项">
@@ -741,6 +828,9 @@ function JobRow(props: JobRowProps) {
               <Meta label="发送时刻" value={fmtClock(job.sent_at)} />
               <Meta label="受理时刻" value={fmtClock(job.submitted_at)} />
               <Meta label="收口时刻" value={fmtClock(job.finished_at)} />
+              <Meta label="阶段" value={job.status === 'sending' ? jobStatusMeta(job, now).label : '已收口'} />
+              {job.status === 'sending' && <Meta label="阶段耗时" value={phaseElapsed == null ? '—' : fmtElapsed(phaseElapsed)} />}
+              {job.tool_timeout_ms != null && <Meta label="超时阈值" value={fmtElapsed(jobStaleAfterMs(job))} />}
               {job.ticket && <Meta label="回执 ticket" value={job.ticket} mono />}
               {job.adopted_at && <Meta label="采纳时刻" value={fmtClock(job.adopted_at)} />}
             </div>

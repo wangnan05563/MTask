@@ -968,6 +968,12 @@ export interface QueueJob {
   task_project_id?: string | null;
   task_project_name?: string | null;
   tool_name?: string | null;
+  /** T06837：工具类型（用于区分同步 HTTP / CLI 长任务） */
+  tool_type?: string | null;
+  /** T06837：服务端折算后的有效超时（发送阶段判定阈值） */
+  tool_timeout_ms?: number | null;
+  /** T06837：服务端阶段（connecting=发送中无 ticket；waiting=已受理有 ticket） */
+  sending_phase?: 'queued' | 'connecting' | 'waiting' | 'done';
 }
 
 /** GET /queues/summary：每个队列的消费汇总（列表进度条数据源） */

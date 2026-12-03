@@ -2653,6 +2653,17 @@ api.post('/queues/:id/submit', async (req, res) => {
   }
 });
 
+// T06837：上一轮发送中断/悬挂收口后，队列仍为 running 且后面还有 queued 项时，
+// 只继续提交 queued，不自动重发 timeout/failed（重试仍由用户逐条决定）。
+api.post('/queues/:id/resume', async (req, res) => {
+  try {
+    const jobs = await QueueService.resumeQueued(req.params.id, AIService.buildSubmitter());
+    res.json(jobs);
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
 // T01434：队列级暂停/继续（移动端半操作）
 api.post('/queues/:id/pause', (req, res) => {
   try {
@@ -2677,6 +2688,15 @@ api.post('/queues/:id/jobs/:jobId/adopt', (req, res) => {
 api.post('/queues/:id/jobs/:jobId/unadopt', (req, res) => {
   try {
     res.json(QueueService.unadoptJob(req.params.id, req.params.jobId));
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// T06837：单 Job 强制超时——只允许“发送中且无 ticket”的悬挂 Job；有 ticket 的异步回执仍由 poller 收口
+api.post('/queues/:id/jobs/:jobId/timeout', (req, res) => {
+  try {
+    res.json(QueueService.forceTimeoutJob(req.params.id, req.params.jobId, req.body?.reason));
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }

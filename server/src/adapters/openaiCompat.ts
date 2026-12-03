@@ -214,37 +214,50 @@ export class OpenAICompatAdapter implements AIAdapter {
 
   /** 通用单轮对话：复用 /chat/completions，供 send 与提示词优化等场景共用 */
   async chat(system: string, user: string, config: ToolConfig, signal?: AbortSignal): Promise<JobResult> {
-    // T00838：把外部取消信号与内部超时信号合并，避免两者竞争覆盖同一个 ctrl.abort
-    const ctrl = signal ? new AbortController() : undefined;
-    if (signal && ctrl) signal.addEventListener('abort', () => ctrl.abort());
     const tms = config.timeoutMs ?? 60000;
+    // T06837：超时必须覆盖“连接 + 响应体读取”整段，而不是只包住 fetch()。
+    // 旧实现 withTimeout(fetch) 在响应头返回后即结束计时，res.text() 若悬挂仍可无限等待。
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const onAbort = () => ctrl.abort();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, tms);
+    if (signal) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener('abort', onAbort);
+    }
     try {
       const url = `${this.baseUrl(config.endpoint)}/chat/completions`;
-      const res = await withTimeout(
-        fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
-          },
-          body: JSON.stringify({
-            model: config.model ?? 'gpt-4o-mini',
-            messages: [
-              { role: 'system', content: system },
-              { role: 'user', content: user },
-            ],
-            temperature: config.temperature ?? 0.2,
-            max_tokens: config.maxTokens ?? 4096,
-          }),
-          ...(ctrl ? { signal: ctrl.signal } : {}),
-          dispatcher: modelDispatcher(tms),
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: config.model ?? 'gpt-4o-mini',
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+          temperature: config.temperature ?? 0.2,
+          max_tokens: config.maxTokens ?? 4096,
         }),
-        tms,
-      );
+        signal: ctrl.signal,
+        dispatcher: modelDispatcher(tms),
+      });
 
       // T02207：先取文本再试解析。原先直接 `res.json()`，厂商返回非 JSON 错误体（网关 HTML/纯文本）时
       // 抛的解析异常会顶替真实原因，错误文案与厂商原文完全无关；正文也只剩一次读取通道可用。
-      const text = await res.text().catch(() => '');
+      let text = '';
+      try {
+        text = await res.text();
+      } catch (e) {
+        // 超时/外部停止导致的读取中断必须抛出，不能被“空正文”吞掉后误判成 HTTP 错误或内容为空。
+        if (timedOut || signal?.aborted || ctrl.signal.aborted) throw e;
+      }
       let data: ChatCompletionResp | null = null;
       try {
         data = text ? JSON.parse(text) as ChatCompletionResp : null;
@@ -261,7 +274,14 @@ export class OpenAICompatAdapter implements AIAdapter {
       // T01289：成功时带出 token 用量（服务商未回传则缺省），供监督器成本预算护栏累加
       return { ok: true, content, usage: readUsage(data?.usage) };
     } catch (e) {
+      if (signal?.aborted) return { ok: false, error: '任务已停止' };
+      if (timedOut || (e instanceof Error && e.name === 'AbortError')) {
+        return { ok: false, error: `连接超时（超过 ${tms}ms），请检查 Endpoint 或网络`, timedOut: true };
+      }
       return failureFromError(e, signal);
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
   }
 
