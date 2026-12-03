@@ -1565,6 +1565,8 @@ interface DraftRow {
   version?: string;
   item_count: number;
   selected_count: number;
+  granularity?: string;
+  description?: string;
 }
 
 interface TestTaskRow {
@@ -1593,8 +1595,11 @@ interface TestTaskRow {
 interface DraftItem {
   id: string;
   title: string;
+  description?: string;
   node_path: string;
   priority: string;
+  complexity?: number;
+  granularity?: string;
   status: 'pending' | 'approved' | 'rejected' | 'skipped' | 'task_created' | 'failed';
   selected: number;
   dedupe_key: string;
@@ -1672,6 +1677,11 @@ export function TestTasksPage() {
   const [preflight, setPreflight] = useState<DraftPreflightResult | null>(null);
   const [batchPriority, setBatchPriority] = useState('normal');
   const [batchProjectId, setBatchProjectId] = useState('');
+  const [draftSearch, setDraftSearch] = useState('');
+  const [itemEdits, setItemEdits] = useState<Record<string, { title?: string; description?: string }>>({});
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmChecked, setConfirmChecked] = useState(false);
+  const [confirmSnapshot, setConfirmSnapshot] = useState<DraftPreflightResult | null>(null);
   const { projects } = useProjectList({ excludeInbox: true });
   const [scope] = useActiveScope();
   // T06854（P1）：产品维度可写——产品地图 rollup 与产品级草稿；聚合态（全部产品/全部项目）仍只读
@@ -1892,7 +1902,50 @@ export function TestTasksPage() {
       notify(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
+  const saveItem = async (item: DraftItem, patch: { title?: string; description?: string }) => {
+    if (!active || !canWrite) return;
+    setBusy(true);
+    try {
+      const r = await api.patch<{ data: { items?: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}/items/${encodeURIComponent(item.id)}`, {
+        testType, ...patch,
+      });
+      if (Array.isArray(r?.data?.items)) setItems(r.data.items);
+      setItemEdits((cur) => {
+        const next = { ...cur };
+        delete next[item.id];
+        return next;
+      });
+      setPreflight(null);
+      notify(`条目已保存：${patch.title ?? item.title}`);
+      setTick((n) => n + 1);
+    } catch (e) {
+      notify(`条目保存失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally { setBusy(false); }
+  };
+  const invertSelection = async () => {
+    if (!active) return;
+    if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
+    const pending = items.filter((it) => it.status === 'pending');
+    if (pending.length === 0) return;
+    setBusy(true);
+    try {
+      const r = await api.patch<{ data: { items?: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}`, {
+        testType, items: pending.map((it) => ({ itemId: it.id, selected: !Boolean(it.selected) })),
+      });
+      if (Array.isArray(r?.data?.items)) setItems(r.data.items);
+      setPreflight(null);
+      notify(`已反选 ${pending.length} 条待确认条目`);
+      setTick((n) => n + 1);
+    } catch (e) {
+      notify(`反选失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally { setBusy(false); }
+  };
   const selectedPending = items.filter((it) => it.status === 'pending' && Boolean(it.selected));
+  const visibleItems = items.filter((it) => {
+    const q = draftSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${it.title} ${it.node_path}`.toLowerCase().includes(q);
+  });
   const toggleAll = async (select: boolean) => {
     if (!active) return;
     if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
@@ -1941,7 +1994,7 @@ export function TestTasksPage() {
       return null;
     }
   };
-  const confirm = async () => {
+  const openConfirm = async () => {
     if (!active) return;
     if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
     setBusy(true);
@@ -1949,21 +2002,36 @@ export function TestTasksPage() {
       const p = await runPreflight();
       if (!p) return;
       if (!p.ok) { notify(`预检未通过：${p.blocking.map((b) => b.message).join('；')}`, 'error'); return; }
-      const targets = Array.from(new Set(selectedPending.map((it) => it.target_project_id ?? '')), (x) => x).filter(Boolean);
-      const targetText = targets.length ? targets.map((id) => projects.find((pr) => pr.id === id)?.name ?? id).join('、') : '目标项目';
-      if (p.requiresConfirmation && !window.confirm(`预检有警告：${p.warnings.map((w) => w.message).join('；')}\n\n仍将创建 ${p.selectedCount} 个任务到 ${targetText}，继续？`)) return;
-      if (!p.requiresConfirmation && !window.confirm(`将创建 ${p.selectedCount} 个任务到 ${targetText}，继续？`)) return;
+      setConfirmSnapshot(p);
+      setConfirmChecked(false);
+      setConfirmOpen(true);
+    } finally { setBusy(false); }
+  };
+  const doConfirm = async () => {
+    if (!active || !confirmSnapshot || !confirmChecked) return;
+    setBusy(true);
+    try {
       const r = await api.post<{ data: { createdCount: number; skippedCount: number; skipped: Array<{ reason: string }> } }>(
         `/test/drafts/${active.id}/confirm`,
-        { testType, actor: 'local', acknowledgeWarnings: p.requiresConfirmation },
+        { testType, actor: 'local', acknowledgeWarnings: confirmSnapshot.requiresConfirmation },
       );
       notify(`已创建 ${r.data.createdCount} 个任务${r.data.skippedCount ? `，跳过 ${r.data.skippedCount} 条（${r.data.skipped.map((s) => s.reason).join('；')}）` : ''}`);
+      setConfirmOpen(false);
+      setConfirmChecked(false);
+      setConfirmSnapshot(null);
       setPreflight(null);
       setTick((n) => n + 1);
     } catch (e) {
       notify(`确认失败：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally { setBusy(false); }
   };
+  const confirmTargets = Array.from(new Set(selectedPending.map((it) => it.target_project_id ?? ''))).filter(Boolean);
+  const confirmTargetText = confirmTargets.length
+    ? confirmTargets.map((id) => projects.find((pr) => pr.id === id)?.name ?? id).join('、')
+    : '目标项目（未指定）';
+  const confirmSkipCount = confirmSnapshot
+    ? confirmSnapshot.warnings.filter((w) => w.requiresConfirm || /占用|已存在|跳过|dedupe/i.test(`${w.code} ${w.message}`)).length
+    : 0;
 
   return (
     <PageShell title="测试任务" subtitle="拆分草稿、审查、确认、任务清单（事件到达后 300ms 内自动刷新）" icon={<ListChecks size={18} />}>
@@ -1999,6 +2067,7 @@ export function TestTasksPage() {
       <div style={{ ...card, display: 'grid', gap: 8 }} data-t06495="split-bar">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <strong>新建拆分</strong>
+          <input type="search" aria-label="搜索草稿条目" value={draftSearch} onChange={(e) => setDraftSearch(e.target.value)} placeholder="搜索标题/节点路径" data-t06495="draft-search" style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', width: 180 }} />
           <select aria-label="拆分地图版本" value={mapId} onChange={(e) => { setMapId(e.target.value); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
             {maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无已发布地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''}`}</option>)}
           </select>
@@ -2063,7 +2132,7 @@ export function TestTasksPage() {
         {active && !canWrite ? <span data-t06485="readonly-hint" style={{ fontSize: 12, color: 'var(--warning)' }}>聚合只读：选择具体项目后可批量/确认</span> : null}
         {active ? <button disabled={busy} onClick={() => void exportDraftNow()} style={{ marginLeft: 'auto', padding: '5px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer' }} data-t06497="draft-export">导出草稿 CSV</button> : null}
         {active && ['draft', 'reviewing'].includes(active.status) ? (
-          <button disabled={busy || !canWrite} title={canWrite ? '' : '聚合/产品维度只读，请先选择具体项目'} onClick={() => void confirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: canWrite ? 'pointer' : 'not-allowed' }} data-t06507="confirm">确认生成任务</button>
+          <button disabled={busy || !canWrite} title={canWrite ? '' : '聚合/产品维度只读，请先选择具体项目'} onClick={() => void openConfirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: canWrite ? 'pointer' : 'not-allowed' }} data-t06507="confirm">确认生成任务</button>
         ) : null}
       </div>
       {active && ['draft', 'reviewing'].includes(active.status) ? (
@@ -2072,6 +2141,7 @@ export function TestTasksPage() {
           <span style={{ color: 'var(--text-secondary)' }}>{`已选 ${selectedPending.length} 条`}</span>
           <button disabled={busy || !canWrite} onClick={() => void toggleAll(true)} style={issueBtn} data-t06507="select-all">全选</button>
           <button disabled={busy || !canWrite} onClick={() => void toggleAll(false)} style={issueBtn} data-t06507="select-none">取消全选</button>
+          <button disabled={busy || !canWrite || items.filter((it) => it.status === 'pending').length === 0} onClick={() => void invertSelection()} style={issueBtn} data-t06507="select-invert">反选</button>
           <select aria-label="批量优先级" value={batchPriority} onChange={(e) => setBatchPriority(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-priority">
             <option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option>
           </select>
@@ -2102,7 +2172,7 @@ export function TestTasksPage() {
             </div>
           ) : null}
           {preflight.ok ? (
-            <button disabled={busy} onClick={() => void confirm()} style={{ justifySelf: 'start', padding: '4px 12px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }} data-t06507="preflight-confirm">按预检结果生成任务</button>
+            <button disabled={busy} onClick={() => void openConfirm()} style={{ justifySelf: 'start', padding: '4px 12px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }} data-t06507="preflight-confirm">按预检结果生成任务</button>
           ) : null}
         </div>
       ) : null}
@@ -2116,22 +2186,100 @@ export function TestTasksPage() {
           {msg}
         </div>
       ) : null}
-      <div style={card} data-t06485="draft-items">
+      {confirmOpen && confirmSnapshot ? (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} data-t06507="confirm-dialog" role="dialog" aria-modal="true" aria-label="确认生成测试任务">
+          <div style={{ ...card, width: 'min(560px, 92vw)', display: 'grid', gap: 10, maxHeight: '85vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <strong style={{ fontSize: 15 }}>确认拆分范围</strong>
+              <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`地图 ${confirmSnapshot.mapVersion} · ${confirmSnapshot.mapStatus}`}</span>
+            </div>
+            <div style={{ fontSize: 13 }}>{`将创建 ${confirmSnapshot.selectedCount} 个任务到 ${confirmTargetText}`}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`已选 ${confirmSnapshot.selectedCount} 条 · 预计跳过/阻断 ${confirmSkipCount} 条 · 地图 ${confirmSnapshot.mapVersion}`}</div>
+            {confirmSnapshot.warnings.length > 0 ? (
+              <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 8, display: 'grid', gap: 4, fontSize: 12, color: '#b26a00' }}>
+                {confirmSnapshot.warnings.map((w) => <div key={`${w.code}-${w.itemId ?? ''}`}>{`${w.code}${w.requiresConfirm ? '（需确认）' : ''}：${w.message}`}</div>)}
+              </div>
+            ) : null}
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+              <input type="checkbox" checked={confirmChecked} onChange={(e) => setConfirmChecked(e.target.checked)} data-t06507="confirm-ack" />
+              我已确认拆分范围（含跳过/占用与目标项目）
+            </label>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button type="button" disabled={busy} onClick={() => { setConfirmOpen(false); setConfirmChecked(false); setConfirmSnapshot(null); }} style={issueBtn} data-t06507="confirm-cancel">取消</button>
+              <button type="button" disabled={busy || !confirmChecked} onClick={() => void doConfirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: confirmChecked ? '#2f6fed' : '#8a94a6', color: '#fff', cursor: confirmChecked ? 'pointer' : 'not-allowed' }} data-t06507="confirm-submit">确认生成任务</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      <div data-t06485="draft-workspace" style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+        <aside data-t06485="draft-list" style={{ width: 280, flex: '0 0 280px', ...card, boxSizing: 'border-box', display: 'grid', gap: 6, maxHeight: 520, overflowY: 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <strong style={{ fontSize: 13 }}>草稿列表</strong>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`${drafts.length} 份`}</span>
+          </div>
+          {draftsError ? <div role="alert" style={{ color: 'var(--danger)', fontSize: 12 }}>{`草稿加载失败：${draftsError}`}</div> : null}
+          {drafts.length === 0 ? <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>暂无草稿</div> : drafts.map((d) => {
+            const current = d.id === activeId;
+            return (
+              <button key={d.id} type="button" data-draft-row-id={d.id} onClick={() => setActiveId(d.id)} style={{
+                textAlign: 'left', padding: '8px 10px', borderRadius: 8, cursor: 'pointer',
+                border: `1px solid ${current ? '#2f6fed' : 'var(--border)'}`,
+                background: current ? 'rgba(47,111,237,0.08)' : 'transparent', color: 'inherit',
+              }}>
+                <div style={{ fontSize: 12, fontWeight: current ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{`${draftStatusLabel(d.status)} · ${d.selected_count}/${d.item_count}`}</div>
+              </button>
+            );
+          })}
+        </aside>
+        <div style={{ ...card, flex: 1, minWidth: 0 }} data-t06485="draft-items">
         {!active ? <Empty text="暂无草稿：先在地图页拆分生成草稿。" /> : itemsError ? (
           <div data-t06485="items-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--danger)', fontSize: 13 }}>
             <span>{`条目加载失败：${itemsError}`}</span>
             <button type="button" onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
           </div>
-        ) : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : (
+        ) : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : visibleItems.length === 0 ? <Empty text={`无匹配条目：${draftSearch}`} /> : (
           <div data-t06485="draft-table-scroll" style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', minWidth: 860, borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th style={{ width: 36 }}>选</th><th>标题</th><th>节点</th><th>优先级</th><th>状态</th><th style={{ width: 150 }}>驳回</th></tr></thead>
-              <tbody>{items.map((it) => {
+            <table style={{ width: '100%', minWidth: 1240, borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th style={{ width: 36 }}>选</th><th style={{ width: 260 }}>标题/描述（可编辑）</th><th>节点</th><th>目标项目</th><th>复杂度</th><th>粒度</th><th>优先级</th><th>去重提示</th><th>状态</th><th style={{ width: 150 }}>驳回</th></tr></thead>
+              <tbody>{visibleItems.map((it) => {
                 const editable = it.status === 'pending' && ['draft', 'reviewing'].includes(active.status);
+                const edit = itemEdits[it.id] ?? {};
+                const targetName = it.target_project_id ? (projects.find((pr) => pr.id === it.target_project_id)?.name ?? it.target_project_id) : '—';
                 return (
                   <tr key={it.id} data-item-status={it.status} style={{ borderTop: '1px solid var(--border)', opacity: editable ? 1 : 0.7 }}>
                     <td><input aria-label={`选择条目：${it.title}`} type="checkbox" checked={Boolean(it.selected)} disabled={!editable || busy || !canWrite} onChange={(e) => void toggle(it, e.target.checked)} /></td>
-                    <td>{it.title}</td><td style={{ color: 'var(--text-secondary)' }}>{it.node_path}</td><td>{it.priority}</td>
+                    <td>
+                      {editable ? (
+                        <div style={{ display: 'grid', gap: 4 }}>
+                          <input
+                            aria-label={`条目标题：${it.title}`}
+                            value={edit.title ?? it.title}
+                            disabled={busy || !canWrite}
+                            onChange={(e) => setItemEdits((cur) => ({ ...cur, [it.id]: { ...cur[it.id], title: e.target.value } }))}
+                            onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== it.title) void saveItem(it, { title: v }); }}
+                            style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}
+                          />
+                          <input
+                            aria-label={`条目描述：${it.title}`}
+                            value={edit.description ?? it.description ?? ''}
+                            placeholder="补充描述（可编辑）"
+                            disabled={busy || !canWrite}
+                            onChange={(e) => setItemEdits((cur) => ({ ...cur, [it.id]: { ...cur[it.id], description: e.target.value } }))}
+                            onBlur={(e) => { const v = e.target.value; if (v !== (it.description ?? '')) void saveItem(it, { description: v }); }}
+                            style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit', fontSize: 12 }}
+                          />
+                        </div>
+                      ) : (
+                        <div><div>{it.title}</div>{it.description ? <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{it.description}</div> : null}</div>
+                      )}
+                    </td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{it.node_path}</td>
+                    <td>{targetName}</td>
+                    <td>{it.complexity ?? '—'}</td>
+                    <td>{it.granularity ?? active.granularity ?? '—'}</td>
+                    <td>{it.priority}</td>
+                    <td style={{ color: it.status === 'skipped' ? '#b26a00' : 'var(--text-secondary)', fontSize: 12 }}>{it.status === 'skipped' ? '已存在（去重命中）' : `键 ${String(it.dedupe_key ?? '').slice(0, 8)}…`}</td>
                     <td>{it.status === 'skipped' ? <span style={{ color: '#b26a00' }}>已存在，占用中</span> : it.status === 'pending' ? (editable ? '可确认' : '待确认') : itemStatusLabel(it.status)}</td>
                     <td>{editable ? (
                       <span style={{ display: 'flex', gap: 4 }}>
@@ -2147,6 +2295,7 @@ export function TestTasksPage() {
             </table>
           </div>
         )}
+        </div>
       </div>
     </PageShell>
   );

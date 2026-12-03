@@ -140,6 +140,11 @@ node('node-tx-order', 'performance', 'map-perf-verify', 'transaction', 'tx:order
 
 db.prepare(\`INSERT OR REPLACE INTO test_drafts (id,test_type,map_id,name,coverage_mode,granularity,base_version,status,rules_json,item_count,selected_count,created_at,updated_at)
   VALUES ('draft-ui-verify','ui','map-ui-verify','四页 UI 草稿','full','page','v20261203-ui','reviewing','{}',2,1,?,?)\`).run(now, now);
+db.prepare(\`INSERT OR REPLACE INTO test_drafts (id,test_type,map_id,name,coverage_mode,granularity,base_version,status,rules_json,item_count,selected_count,created_at,updated_at)
+  VALUES ('draft-ui-verify-alt','ui','map-ui-verify','四页 UI 草稿（备选）','full','function','v20261203-ui','draft','{}',1,0,?,?)\`).run(now, now);
+db.prepare(\`INSERT OR REPLACE INTO test_draft_items (id,test_type,draft_id,node_id,node_path,title,description_md,priority,complexity,dedupe_key,selected,status,target_project_id,created_at,updated_at)
+  VALUES ('item-ui-alt','ui','draft-ui-verify-alt','node-page-run','测试菜单/测试运行','备选草稿运行条目','备选条目描述','normal',1,'dedupe-ui-alt',0,'pending',?,?,?)\`)
+  .run(project, now, now);
 db.prepare(\`INSERT OR REPLACE INTO test_draft_items (id,test_type,draft_id,node_id,node_path,title,description_md,priority,complexity,dedupe_key,selected,status,target_project_id,created_at,updated_at)
   VALUES ('item-ui-dashboard','ui','draft-ui-verify','node-page-dash','测试菜单/测试看板','校验看板 KPI 与趋势','看板条目描述','high',3,'dedupe-ui-dash',1,'pending',?,?,?)\`)
   .run(project, now, now);
@@ -430,8 +435,60 @@ db.close();
   gap('GAP-13 草稿表缺少可编辑标题/描述（仅文本展示）', Boolean((await evl(`Boolean(document.querySelector('[data-t06485="draft-items"] input[aria-label^="条目标题"], [data-t06485="draft-items"] input[aria-label^="标题"]'))`)).value));
   gap('GAP-14 草稿表缺少目标项目/复杂度/粒度列与去重提示', /目标项目.*复杂度|复杂度.*目标项目/.test(await text('[data-t06485="draft-items"]')));
   gap('GAP-15 草稿工具栏缺少搜索框', Boolean((await evl(`Boolean(document.querySelector('[data-t06495="split-bar"] input[type="search"]'))`)).value));
-  gap('GAP-16 确认生成缺少弹窗与「我已确认拆分范围」勾选', Boolean((await evl(`Boolean(document.querySelector('[data-t06507="confirm-dialog"], [role="dialog"] input[type="checkbox"]'))`)).value));
+  const reselected = (await evl(`(() => { const el = document.querySelector('[data-t06485="draft-items"] tbody tr input[type="checkbox"]'); if (!el) return false; if (!el.checked) el.click(); return true; })()`)).value === true;
+  await sleep(600);
+  const confirmClicked = reselected ? await clickSel('[data-t06507="confirm"]') : false;
+  const confirmDialogReady = confirmClicked ? Boolean(await until(`Boolean(document.querySelector('[data-t06507="confirm-dialog"] input[data-t06507="confirm-ack"]'))`, 15_000)) : false;
+  gap('GAP-16 确认生成缺少弹窗与「我已确认拆分范围」勾选', confirmDialogReady);
+  let ackControlled = false;
+  if (confirmDialogReady) {
+    const submitDisabled = (await evl(`document.querySelector('[data-t06507="confirm-submit"]')?.disabled === true`)).value === true;
+    await clickSel('[data-t06507="confirm-ack"]');
+    await sleep(250);
+    const submitEnabled = (await evl(`document.querySelector('[data-t06507="confirm-submit"]')?.disabled === false`)).value === true;
+    ackControlled = submitDisabled && submitEnabled;
+    await shot('05-tasks-confirm.png');
+    await clickSel('[data-t06507="confirm-cancel"]'); await sleep(300);
+  }
+  say('UI-37 确认弹窗含拆分范围勾选与取消', confirmDialogReady, { clicked: confirmClicked });
+  say('UI-42「我已确认拆分范围」控制生成按钮可用性', ackControlled);
   gap('GAP-17 批量条缺少「反选」', Boolean((await evl(`Boolean(document.querySelector('[data-t06507="select-invert"]'))`)).value));
+
+  const draftListWidth = (await evl(`document.querySelector('[data-t06485="draft-list"]')?.getBoundingClientRect().width ?? 0`)).value ?? 0;
+  const draftListRows = (await evl(`document.querySelectorAll('[data-t06485="draft-list"] [data-draft-row-id]').length`)).value ?? 0;
+  const altClicked = draftListRows >= 2 ? await clickSel('[data-draft-row-id="draft-ui-verify-alt"]') : false;
+  await sleep(500);
+  const altRows = altClicked ? ((await evl(`document.querySelectorAll('[data-t06485="draft-items"] tbody tr').length`)).value ?? 0) : -1;
+  const restoredDraft = altClicked ? await setSelect('select[aria-label="当前草稿"]', 'draft-ui-verify') : false;
+  await sleep(500);
+  say('UI-38 左侧草稿列表宽 280px 且可切换', Math.abs(draftListWidth - 280) <= 2 && draftListRows >= 2 && altRows === 1 && restoredDraft, { width: draftListWidth, rows: draftListRows, altRows });
+
+  const searchSet = await setInput('[data-t06495="draft-search"]', '不存在的条目关键字');
+  await sleep(500);
+  const searchRows = (await evl(`document.querySelectorAll('[data-t06485="draft-items"] tbody tr').length`)).value ?? 0;
+  await setInput('[data-t06495="draft-search"]', '');
+  await sleep(500);
+  const restoredRows = (await evl(`document.querySelectorAll('[data-t06485="draft-items"] tbody tr').length`)).value ?? 0;
+  say('UI-39 条目搜索可过滤并可恢复', searchSet && searchRows === 0 && restoredRows === 2, { searchRows, restoredRows });
+
+  const beforeSel = (await evl(`[...document.querySelectorAll('[data-t06485="draft-items"] tbody tr input[type="checkbox"]')].map((el) => el.checked)`)).value;
+  const invertClicked = await clickSel('[data-t06507="select-invert"]');
+  const inverted = invertClicked && Boolean(await until(`(() => {
+    const cur = [...document.querySelectorAll('[data-t06485="draft-items"] tbody tr input[type="checkbox"]')].map((el) => el.checked);
+    return JSON.stringify(cur) === JSON.stringify(${JSON.stringify((beforeSel ?? []).map((v) => !v))});
+  })()`, 12_000));
+  say('UI-40 反选切换所有待确认条目', Boolean(inverted), { before: beforeSel });
+
+  const titleInput = 'input[aria-label^="条目标题"]';
+  const editedTitle = '测试看板条目（人工编辑）';
+  const taskTitleSet = await setInput(titleInput, editedTitle);
+  if (taskTitleSet) {
+    await evl(`(() => { const el = document.querySelector(${JSON.stringify(titleInput)}); if (!el) return false; el.focus(); el.blur(); return true; })()`);
+  }
+  const editMsg = taskTitleSet ? await until(`(() => { const el = document.querySelector('[data-t06485="draft-msg"]'); return el && /条目已保存/.test(el.innerText) ? el.innerText : ''; })()`, 15_000) : '';
+  await sleep(400);
+  const editedValue = (await evl(`document.querySelector(${JSON.stringify(titleInput)})?.value ?? ''`)).value;
+  say('UI-41 条目标题可编辑并落库回显', Boolean(editMsg) && editedValue === editedTitle, { msg: String(editMsg).slice(0, 80), value: editedValue });
 
   await clickSel('[data-test-type="performance"]'); await sleep(900);
   await until(`Boolean(document.querySelector('[data-t06960="test-task-center"]'))`, 15_000);
