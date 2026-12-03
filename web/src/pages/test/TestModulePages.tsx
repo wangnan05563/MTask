@@ -103,7 +103,7 @@ interface OverviewData {
   };
   heatmap: Array<{ id: string; code: string; title: string; level: string; parentId: string | null; health: string; taskCount: number; lastRun: { at: string; status: string } | null; covered: boolean }>;
   trend: Array<{ date: string; passRate: number | null; failed: number; runs: number; fpr: number | null }>;
-  topFailures: Array<{ title: string; nodeId: string | null; nodeTitle: string; failures: number }>;
+  topFailures: Array<{ title: string; nodeId: string | null; nodeTitle: string; runId: string | null; failures: number }>;
   flaky: Array<{ taskId: string; nodeId: string; fingerprint: string; runs: number; passed: number; failed: number; nodeTitle: string }>;
   costs: Array<{ platform: string; model: string; node: string; tokens: number; cost: number; runs: number }>;
   performance: null | { scenarios: number; scenarioCoverage: Array<{ level: string; total: number; covered: number; rate: number | null }>; p95: number | null; throughput: number | null; errorRate: number | null; regressedCount: number; baselineCount: number };
@@ -140,23 +140,117 @@ function KpiCard({ label, k, hint }: { label: string; k: KpiBox | null | undefin
   );
 }
 
+/** T07006：聚合视图只按 testType 分组展示 KPI，禁止混合分母。 */
+function AggregateKpiGroup({ label, data }: { label: string; data: OverviewData | null | undefined }) {
+  return (
+    <div style={{ ...card, display: 'grid', gap: 10 }} data-t06501="aggregate-group" data-t06501-type={label}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <strong>{label}</strong>
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>独立分母 · 不与另一类型混算</span>
+      </div>
+      {data ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 10 }}>
+          <KpiCard label="加权覆盖率" k={data.kpis.coverage.weighted} />
+          <KpiCard label="总体通过率" k={data.kpis.passRate} />
+          <KpiCard label="首次通过率 FPR" k={data.kpis.fpr} />
+          <KpiCard label="Flaky 率" k={data.kpis.flakyRate} hint={`${data.kpis.flakyCount}/${data.kpis.flakyEligible} 组合`} />
+          <KpiCard label="开放缺陷" k={data.kpis.openIssues} />
+          <KpiCard label={`${data.window.days} 日成本`} k={data.kpis.cost} hint={kpiText(data.kpis.tokens)} />
+        </div>
+      ) : <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>加载中…</div>}
+    </div>
+  );
+}
+
+/** T07006：覆盖率热力图按 parentId 递归渲染菜单树，支持展开/折叠。 */
+function CoverageTree({ nodes }: { nodes: OverviewData['heatmap'] }) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const ids = new Set(nodes.map((n) => n.id));
+  const childrenOf = (id: string) => nodes.filter((n) => n.parentId === id);
+  const roots = nodes.filter((n) => !n.parentId || !ids.has(n.parentId));
+  const toggle = (id: string) => setCollapsed((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const renderNode = (n: OverviewData['heatmap'][number], depth: number): ReactNode => {
+    const kids = childrenOf(n.id);
+    const expanded = !collapsed.has(n.id);
+    return (
+      <div key={n.id}>
+        <div
+          title={`${n.code} · 任务 ${n.taskCount} · 最近 ${n.lastRun ? `${n.lastRun.status} ${new Date(n.lastRun.at).toLocaleString()}` : '无运行'}`}
+          style={{ display: 'flex', gap: 6, alignItems: 'center', padding: `3px 0 3px ${depth * 16}px`, fontSize: 12, borderTop: depth === 0 ? '1px solid var(--border)' : 'none' }}
+        >
+          {kids.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={`${expanded ? '收起' : '展开'} ${n.title}`}
+              onClick={() => toggle(n.id)}
+              style={{ width: 18, height: 18, padding: 0, border: 0, background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}
+            >{expanded ? '▾' : '▸'}</button>
+          ) : <span style={{ width: 18 }} />}
+          <span style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[n.health] ?? '#c4c9d2', flex: '0 0 auto' }} />
+          <span style={{ color: n.covered ? 'inherit' : 'var(--text-muted)' }}>{n.title}</span>
+          <span style={{ marginLeft: 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{`${n.level} · ${n.taskCount} 任务`}</span>
+        </div>
+        {kids.length > 0 && expanded ? kids.map((kid) => renderNode(kid, depth + 1)) : null}
+      </div>
+    );
+  };
+  return <div style={{ marginTop: 8, display: 'grid', gap: 0 }} data-t06501="heatmap-tree">{roots.map((n) => renderNode(n, 0))}</div>;
+}
+
+const KNOWN_FLAKY_KEY = 'mtask.test-known-flaky';
+const flakyKey = (f: OverviewData['flaky'][number]): string => `${f.taskId}|${f.nodeId}|${f.fingerprint}`;
+const loadKnownFlaky = (): Record<string, true> => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(KNOWN_FLAKY_KEY) ?? '{}') as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(parsed).filter(([, v]) => v === true)) as Record<string, true>;
+  } catch { return {}; }
+};
+
 export function TestDashboardPage() {
   const [scope] = useActiveScope();
-  const [testType, setTestType] = useTestType();
-  const [data, setData] = useState<OverviewData | null>(null);
+  const [testType, setTestTypeGlobal] = useTestType();
+  const [viewMode, setViewMode] = useState<'aggregate' | 'ui' | 'performance'>(testType);
+  const [days, setDays] = useState<7 | 30>(7);
+  const [dataMap, setDataMap] = useState<Partial<Record<'ui' | 'performance', OverviewData>>>({});
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<{ totalRejects: number; falsePositive: number; falsePositiveRate: number } | null>(null);
   const [budget, setBudget] = useState<BudgetData | null>(null);
   const [tick, setTick] = useState(0);
+  const [costOpen, setCostOpen] = useState(true);
+  const [knownFlaky, setKnownFlaky] = useState<Record<string, true>>(loadKnownFlaky);
+  const [issueBusy, setIssueBusy] = useState('');
+  const [issueMsg, setIssueMsg] = useState('');
+  const [createdIssues, setCreatedIssues] = useState<Record<string, true>>({});
+
+  useEffect(() => {
+    if (viewMode !== 'aggregate') setViewMode(testType);
+  }, [testType]);
+
+  useEffect(() => {
+    if (viewMode !== 'aggregate' && viewMode !== testType) setTestTypeGlobal(viewMode);
+  }, [viewMode]);
 
   useEffect(() => {
     let alive = true;
-    const q = scopeQuery(scope, testType);
-    void api.get<{ data: OverviewData }>(`/test/overview?${q}`)
-      .then((r) => { if (alive) { setData(r.data); setError(''); } })
-      .catch((e) => { if (alive) { setData(null); setError(e instanceof Error ? e.message : String(e)); } });
+    const types: Array<'ui' | 'performance'> = viewMode === 'aggregate' ? ['ui', 'performance'] : [viewMode];
+    Promise.all(types.map(async (t) => {
+      const q = `${scopeQuery(scope, t)}&windowDays=${days}`;
+      const r = await api.get<{ data: OverviewData }>(`/test/overview?${q}`);
+      return [t, r.data] as const;
+    })).then((rows) => {
+      if (!alive) return;
+      setDataMap((prev) => ({ ...prev, ...Object.fromEntries(rows) }));
+      setError('');
+    }).catch((e) => { if (alive) { setError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
-  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey, testType, tick]);
+  }, [scope.dimension, scope.lastProjectId, scope.lastProductKey, viewMode, days, tick]);
+
+  const data = viewMode === 'aggregate' ? null : (dataMap[viewMode] ?? null);
 
   useEffect(() => {
     let alive = true;
@@ -180,6 +274,37 @@ export function TestDashboardPage() {
   }, [scope.dimension, scope.lastProjectId, testType, tick]);
 
   const fpRate = feedback?.falsePositiveRate === undefined ? '—' : `${(feedback.falsePositiveRate * 100).toFixed(1)}%`;
+  const createTopIssue = async (f: OverviewData['topFailures'][number]) => {
+    if (!f.runId) { setIssueMsg('该失败没有可关联的最近运行，无法生成缺陷'); return; }
+    const key = `${f.runId}|${f.title}`;
+    setIssueBusy(key); setIssueMsg('');
+    try {
+      const r = await api.post<{ data: { issue: { id: string }; defectTaskNo?: string | null; created: boolean } }>(
+        `/test/runs/${encodeURIComponent(f.runId)}/issues?testType=${testType}`,
+        { severity: 'P2', title: `${f.title} 失败`, detail: `来源看板 Top 失败：节点 ${f.nodeTitle || f.nodeId || '—'}；窗口 ${days} 天；失败 ${f.failures} 次`, createTask: true },
+      );
+      setCreatedIssues((prev) => ({ ...prev, [key]: true }));
+      setIssueMsg(r.data.created ? `已生成缺陷任务 ${r.data.defectTaskNo ?? r.data.issue.id}` : `已存在缺陷 ${r.data.defectTaskNo ?? r.data.issue.id}`);
+    } catch (e) {
+      setIssueMsg(`生成缺陷失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally { setIssueBusy(''); }
+  };
+  const toggleKnownFlaky = (f: OverviewData['flaky'][number]) => {
+    const key = flakyKey(f);
+    setKnownFlaky((prev) => {
+      const next = { ...prev };
+      if (next[key]) delete next[key]; else next[key] = true;
+      try { localStorage.setItem(KNOWN_FLAKY_KEY, JSON.stringify(next)); } catch { /* localStorage 不可用时仅保留本次会话 */ }
+      return next;
+    });
+  };
+  const exportCosts = () => {
+    if (!data) return;
+    const header = ['平台', '模型', '节点', '运行数', 'tokens', '成本'];
+    const lines = [header, ...data.costs.map((c) => [c.platform, c.model, c.node, String(c.runs), String(c.tokens), c.cost.toFixed(4)])]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','));
+    saveBlob(new Blob([`\ufeff${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' }), `test-costs-${data.window.start.slice(0, 10)}.csv`);
+  };
   const exportWeekly = async (format: 'md' | 'pdf') => {
     try {
       const q = scopeQuery(scope, testType);
@@ -193,16 +318,26 @@ export function TestDashboardPage() {
   return (
     <PageShell title="测试看板" subtitle="覆盖率、通过率、FPR、Flaky、趋势、Top 失败与成本（KPI 服务端单源）" icon={<FlaskConical size={18} />}>
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06501="toolbar">
-        <div role="group" aria-label="测试类型" style={{ display: 'inline-flex', gap: 6 }}>
-          {(['ui', 'performance'] as const).map((t) => (
-            <button key={t} aria-pressed={testType === t} onClick={() => setTestType(t)} style={{ ...btn(testType === t ? '#2f6fed' : '#8a94a6'), fontWeight: testType === t ? 700 : 400 }}>{t === 'ui' ? 'UI 自动化' : '性能测试'}</button>
+        <div role="group" aria-label="看板视图" data-t06501="view" style={{ display: 'inline-flex', gap: 6 }}>
+          {(['aggregate', 'ui', 'performance'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={viewMode === v}
+              onClick={() => { setViewMode(v); if (v !== 'aggregate') setTestTypeGlobal(v); }}
+              style={{ ...btn(viewMode === v ? '#2f6fed' : '#8a94a6'), fontWeight: viewMode === v ? 700 : 400 }}
+            >{v === 'aggregate' ? '聚合' : v === 'ui' ? 'UI 自动化' : '性能测试'}</button>
           ))}
         </div>
-        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`作用域 ${data?.scope.scopeKey ?? '—'} · 窗口 ${data?.window.days ?? 7} 天 · 地图 ${data?.maps.count ?? 0} 个 / 节点 ${data?.maps.nodeCount ?? 0}`}</span>
+        <select aria-label="统计周期" value={days} onChange={(e) => setDays(Number(e.target.value) === 30 ? 30 : 7)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06501="window">
+          <option value={7}>近 7 天</option>
+          <option value={30}>近 30 天</option>
+        </select>
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`作用域 ${data?.scope.scopeKey ?? '—'} · 窗口 ${data?.window.days ?? days} 天 · 地图 ${data?.maps.count ?? 0} 个 / 节点 ${data?.maps.nodeCount ?? 0}`}</span>
         {data?.scope.reason ? <span style={{ fontSize: 12, color: 'var(--warning)' }}>{data.scope.reason}</span> : null}
         <button onClick={() => void exportWeekly('md')} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }} data-t06504="weekly-md">导出周报 MD</button>
         <button onClick={() => void exportWeekly('pdf')} style={btn('#8a94a6')} data-t06504="weekly-pdf">导出周报 PDF</button>
-        <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6') }}>刷新</button>
+        <button onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')}>刷新</button>
       </div>
       {error ? <div style={{ ...card, color: 'var(--danger)' }} data-t06501="error">{`看板加载失败：${error}`}</div> : null}
       {budget ? (
@@ -214,7 +349,16 @@ export function TestDashboardPage() {
           <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{`分析上限 ${budget.config.analysisMaxNodes} 节点 / ${Math.round(budget.config.analysisTimeoutMs / 1000)}s / ${budget.config.analysisMaxTokens.toLocaleString()} tok`}</span>
         </div>
       ) : null}
-      {!data && !error ? <div style={card}>加载中…</div> : null}
+      {!data && viewMode !== 'aggregate' && !error ? <div style={card}>加载中…</div> : null}
+      {viewMode === 'aggregate' ? (
+        <div style={{ display: 'grid', gap: 10 }} data-t06501="aggregate">
+          <AggregateKpiGroup label="UI 自动化" data={dataMap.ui} />
+          <AggregateKpiGroup label="性能测试" data={dataMap.performance} />
+          <div style={{ ...card, fontSize: 12, color: 'var(--text-secondary)' }}>
+            聚合视图按测试类型分组展示 KPI，分母不混合；覆盖率热力图、趋势、Top 失败、Flaky、成本明细请切换到「UI 自动化」或「性能测试」查看。
+          </div>
+        </div>
+      ) : null}
       {data ? (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
@@ -269,18 +413,8 @@ export function TestDashboardPage() {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)', gap: 10 }}>
             <div style={{ ...card, overflow: 'auto', maxHeight: 360 }} data-t06501="heatmap">
-              <strong>覆盖率热力图（节点健康度）</strong>
-              {data.heatmap.length === 0 ? <Empty text="active 地图暂无节点。" /> : (
-                <div style={{ marginTop: 8, display: 'grid', gap: 4 }}>
-                  {data.heatmap.map((n) => (
-                    <div key={n.id} title={`${n.code} · 任务 ${n.taskCount} · 最近 ${n.lastRun ? `${n.lastRun.status} ${new Date(n.lastRun.at).toLocaleString()}` : '无运行'}`} style={{ display: 'flex', gap: 8, alignItems: 'center', paddingLeft: { menu: 0, page: 12, capability: 12, function: 24, service: 0, api: 12, transaction: 24 }[n.level] ?? 0, fontSize: 12 }}>
-                      <span style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[n.health] ?? '#c4c9d2' }} />
-                      <span style={{ color: n.covered ? 'inherit' : 'var(--text-muted)' }}>{n.title}</span>
-                      <span style={{ marginLeft: 'auto', color: 'var(--text-muted)', fontSize: 11 }}>{`${n.level} · ${n.taskCount} 任务`}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <strong>覆盖率热力图（菜单树 · 展开/折叠）</strong>
+              {data.heatmap.length === 0 ? <Empty text="active 地图暂无节点。" /> : <CoverageTree nodes={data.heatmap} />}
             </div>
             <div style={{ ...card, display: 'grid', gap: 6 }} data-t06501="trend">
               <strong>近 {data.window.trendDays} 天通过率</strong>
@@ -300,10 +434,28 @@ export function TestDashboardPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 10 }}>
             <div style={{ ...card, overflow: 'auto', maxHeight: 320 }} data-t06501="top-failures">
               <strong>Top 失败</strong>
+              {issueMsg ? <div role="status" style={{ marginTop: 6, fontSize: 12, color: issueMsg.includes('失败') ? 'var(--danger)' : 'var(--text-secondary)' }}>{issueMsg}</div> : null}
               {data.topFailures.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>窗口内无失败断言。</div> : (
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 8 }}>
-                  <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>断言</th><th>节点</th><th>次数</th></tr></thead>
-                  <tbody>{data.topFailures.map((f, i) => <tr key={`${f.title}-${i}`} style={{ borderTop: '1px solid var(--border)' }}><td>{f.title}</td><td>{f.nodeTitle || '—'}</td><td>{f.failures}</td></tr>)}</tbody>
+                  <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>断言</th><th>节点</th><th>次数</th><th>操作</th></tr></thead>
+                  <tbody>{data.topFailures.map((f, i) => {
+                    const key = `${f.runId ?? ''}|${f.title}`;
+                    return (
+                      <tr key={`${f.title}-${i}`} style={{ borderTop: '1px solid var(--border)' }}>
+                        <td>{f.title}</td><td>{f.nodeTitle || '—'}</td><td>{f.failures}</td>
+                        <td>
+                          <button
+                            type="button"
+                            data-t06501="top-failure-issue"
+                            disabled={!f.runId || issueBusy === key || Boolean(createdIssues[key])}
+                            onClick={() => void createTopIssue(f)}
+                            title={f.runId ? '按最近失败运行生成缺陷' : '无关联失败运行'}
+                            style={{ ...issueBtn, color: createdIssues[key] ? 'var(--success)' : 'inherit', cursor: !f.runId ? 'not-allowed' : 'pointer' }}
+                          >{createdIssues[key] ? '已生成' : issueBusy === key ? '生成中…' : '生成缺陷'}</button>
+                        </td>
+                      </tr>
+                    );
+                  })}</tbody>
                 </table>
               )}
             </div>
@@ -311,16 +463,36 @@ export function TestDashboardPage() {
               <strong>Flaky 组合（7 天）</strong>
               {data.flaky.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>无翻转组合。</div> : (
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 8 }}>
-                  <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>节点</th><th>指纹</th><th>pass/fail</th></tr></thead>
-                  <tbody>{data.flaky.map((f) => <tr key={`${f.taskId}-${f.nodeId}-${f.fingerprint}`} style={{ borderTop: '1px solid var(--border)' }}><td>{f.nodeTitle || f.nodeId.slice(0, 8)}</td><td style={{ fontFamily: 'monospace' }}>{f.fingerprint.slice(0, 10)}…</td><td>{`${f.passed}/${f.failed}`}</td></tr>)}</tbody>
+                  <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>节点</th><th>指纹</th><th>pass/fail</th><th>操作</th></tr></thead>
+                  <tbody>{data.flaky.map((f) => {
+                    const marked = Boolean(knownFlaky[flakyKey(f)]);
+                    return (
+                      <tr key={`${f.taskId}-${f.nodeId}-${f.fingerprint}`} style={{ borderTop: '1px solid var(--border)' }}>
+                        <td>{f.nodeTitle || f.nodeId.slice(0, 8)}{marked ? <span style={{ marginLeft: 6, color: 'var(--warning)' }}>已知不稳定</span> : null}</td>
+                        <td style={{ fontFamily: 'monospace' }}>{f.fingerprint.slice(0, 10)}…</td><td>{`${f.passed}/${f.failed}`}</td>
+                        <td>
+                          <button
+                            type="button"
+                            data-t06501="flaky-known"
+                            onClick={() => toggleKnownFlaky(f)}
+                            style={{ ...issueBtn, cursor: 'pointer', color: marked ? 'var(--warning)' : 'inherit' }}
+                          >{marked ? '取消标记' : '标记为已知不稳定'}</button>
+                        </td>
+                      </tr>
+                    );
+                  })}</tbody>
                 </table>
               )}
             </div>
           </div>
 
           <div style={{ ...card, overflow: 'auto' }} data-t06501="costs">
-            <strong>成本表</strong>
-            {data.costs.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>窗口内暂无成本数据（N/A，不显示 0）。</div> : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <strong>成本表</strong>
+              <button type="button" onClick={() => setCostOpen((v) => !v)} style={{ ...issueBtn, cursor: 'pointer' }} data-t06501="cost-toggle">{costOpen ? '收起' : '展开'}</button>
+              <button type="button" onClick={exportCosts} style={{ ...issueBtn, cursor: 'pointer' }} data-t06501="cost-export">导出 CSV</button>
+            </div>
+            {!costOpen ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>成本表已收起。</div> : data.costs.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>窗口内暂无成本数据（N/A，不显示 0）。</div> : (
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 8 }}>
                 <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>平台</th><th>模型</th><th>节点</th><th>运行</th><th>tokens</th><th>成本</th></tr></thead>
                 <tbody>{data.costs.map((c, i) => <tr key={`${c.platform}-${c.model}-${c.node}-${i}`} style={{ borderTop: '1px solid var(--border)' }}><td>{c.platform || '—'}</td><td>{c.model || '—'}</td><td>{c.node || '—'}</td><td>{c.runs}</td><td>{c.tokens.toLocaleString()}</td><td>{`¥${c.cost.toFixed(2)}`}</td></tr>)}</tbody>
