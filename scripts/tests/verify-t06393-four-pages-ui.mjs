@@ -135,8 +135,8 @@ node('node-base-page', 'ui', 'map-ui-base', 'page', 'page:test-dashboard', '测�
 
 map('map-perf-verify', 'performance', 'published', 1, 'v20261203-perf', { nodeCount: 3, pageCount: 0, serviceCount: 1, apiCount: 1 });
 node('node-svc-order', 'performance', 'map-perf-verify', 'service', 'svc:order', '订单服务', { sortOrder: 1 });
-node('node-api-order', 'performance', 'map-perf-verify', 'api', 'api:order:create', '创建订单', { method: 'POST', path: '/api/order', environment: 'test', sortOrder: 2 });
-node('node-tx-order', 'performance', 'map-perf-verify', 'transaction', 'tx:order:submit', '提交订单事务', { transactionName: 'submitOrder', sortOrder: 3 });
+node('node-api-order', 'performance', 'map-perf-verify', 'api', 'api:order:create', '创建订单', { method: 'POST', path: '/api/order', environment: 'test', parentId: 'node-svc-order', sortOrder: 2 });
+node('node-tx-order', 'performance', 'map-perf-verify', 'transaction', 'tx:order:submit', '提交订单事务', { transactionName: 'submitOrder', parentId: 'node-svc-order', sortOrder: 3 });
 
 db.prepare(\`INSERT OR REPLACE INTO test_drafts (id,test_type,map_id,name,coverage_mode,granularity,base_version,status,rules_json,item_count,selected_count,created_at,updated_at)
   VALUES ('draft-ui-verify','ui','map-ui-verify','四页 UI 草稿','full','page','v20261203-ui','reviewing','{}',2,1,?,?)\`).run(now, now);
@@ -353,6 +353,45 @@ db.close();
   gap('GAP-09 地图缺少节点详情抽屉', Boolean((await evl(`Boolean(document.querySelector('[data-t06493="ui-map-detail"] [role="dialog"], [data-t06961="node-drawer"]'))`)).value));
   gap('GAP-10 地图人工校正缺少「拆分 / 新增节点」按钮', Boolean((await evl(`Boolean(document.querySelector('[data-t06961="node-split"], [data-t06961="node-add"]'))`)).value));
   gap('GAP-11 地图缺少底部状态条（节点总数/覆盖率/置信度/最近分析）', /置信度分布|最近分析/.test(mapText));
+
+  const firstNodeClicked = await clickSel('[data-t06493="map-tree"] [data-node-id]');
+  await sleep(400);
+  const drawerText = await text('[data-t06961="node-drawer"]');
+  say('UI-32 点击菜单树节点打开详情抽屉', firstNodeClicked && /code：/.test(drawerText), { drawer: String(drawerText).slice(0, 80) });
+
+  const splitRect = (await evl(`(() => { const el = document.querySelector('[data-t06493="map-split"]'); const l = document.querySelector('[data-t06493="map-left-pane"]'); if (!el || !l) return null; const r = el.getBoundingClientRect(); const lr = l.getBoundingClientRect(); return { x: r.left + lr.width + 4, y: r.top + 40, before: lr.width }; })()`)).value;
+  let splitAfter = splitRect?.before ?? 0;
+  if (splitRect) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: splitRect.x, y: splitRect.y, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: splitRect.x + 110, y: splitRect.y, button: 'left' });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: splitRect.x + 110, y: splitRect.y, button: 'left', clickCount: 1 });
+    await sleep(500);
+    splitAfter = (await evl(`document.querySelector('[data-t06493="map-left-pane"]')?.getBoundingClientRect().width ?? 0`)).value ?? 0;
+  }
+  say('UI-33 地图左右分栏可拖拽', Boolean(splitRect) && Math.abs(splitAfter - splitRect.before) > 40, { before: splitRect?.before ?? 0, after: splitAfter });
+
+  const addOpened = await clickSel('[data-t06961="node-add"]');
+  await sleep(300);
+  const addTitleSet = addOpened ? await setInput('input[aria-label="新增节点标题"]', '人工新增验证节点') : false;
+  const addSubmitted = addTitleSet ? await clickSel('[data-t06961="node-add-submit"]') : false;
+  const addMsg = addSubmitted ? await until(`(() => { const el = document.querySelector('[data-t06493="ui-map-msg"]'); return el && /已新增节点/.test(el.innerText) ? el.innerText : ''; })()`, 15_000) : '';
+  say('UI-34 人工新增节点成功', Boolean(addMsg), { msg: String(addMsg).slice(0, 100) });
+
+  const splitNodePicked = await setSelect('select[aria-label="选择校正节点"]', 'node-page-dash');
+  await sleep(300);
+  const splitOpened = splitNodePicked ? await clickSel('[data-t06961="node-split"]') : false;
+  await sleep(300);
+  const splitTitlesSet = splitOpened ? await setInput('textarea[aria-label="拆分后节点标题"]', '测试看板（拆分主）\n看板 KPI 子节点') : false;
+  const splitSubmitted = splitTitlesSet ? await clickSel('[data-t06961="node-split-submit"]') : false;
+  const splitMsg = splitSubmitted ? await until(`(() => { const el = document.querySelector('[data-t06493="ui-map-msg"]'); return el && /节点已拆分/.test(el.innerText) ? el.innerText : ''; })()`, 15_000) : '';
+  say('UI-35 拆分节点成功', Boolean(splitMsg), { msg: String(splitMsg).slice(0, 120) });
+  await shot('11-map-ui-fixed.png');
+  const capabilityClicked = await clickSel('[data-t06493="map-view-capability"]');
+  await sleep(400);
+  const capabilityReady = capabilityClicked ? Boolean((await evl(`Boolean(document.querySelector('[data-t06493="capability-graph"]'))`)).value) : false;
+  say('UI-36 能力图视图可切换', capabilityReady);
+  await shot('12-map-capability.png');
+  await clickSel('[data-t06493="map-view-menu"]'); await sleep(300);
 
   // 性能地图
   await clickSel('[data-test-type="performance"]'); await sleep(800);

@@ -2,7 +2,7 @@
  * T06479（M2.1）：测试一级导航的四个二级页 + 两个深链页入口壳。
  * 具体数据/交互由 M2.2+ 逐条补齐；这里保证路由可落、深链可读、侧栏高亮正确。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, XCircle, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, readTestMapType, parseTestDeepLink, openTestDeepLink, type TestDeepLink } from '../../ui/testDeepLink';
@@ -517,7 +517,7 @@ interface PerfNodeHealth {
 }
 interface PerfNodeRow {
   id: string; level: string; code: string; title: string; environment?: string; method?: string; path?: string;
-  transaction_name?: string; source_refs?: string; needs_review?: number;
+  transaction_name?: string; source_refs?: string; needs_review?: number; confidence?: number; fingerprint?: string; parent_id?: string;
   /** T06656：来自 perf_runs.node_code 的「性能体检」只读摘要；null=未跑过。 */
   perf_health?: PerfNodeHealth | null;
 }
@@ -540,6 +540,114 @@ const mapMsgTone = (msg: string): string => {
   if (/[1-9]\d* 项待修/.test(msg) || msg.includes('已存在')) return 'var(--warning)';
   return '#12a150';
 };
+
+type MapViewMode = 'menu' | 'capability' | 'service';
+const MAP_VIEW_LABEL: Record<MapViewMode, string> = { menu: '菜单树', capability: '能力图', service: '服务图' };
+
+function MapViewSwitch({ value, onChange }: { readonly value: MapViewMode; readonly onChange: (v: MapViewMode) => void }) {
+  return (
+    <div role="tablist" aria-label="地图视图" data-t06493="map-view-switch" style={{ display: 'inline-flex', gap: 2, padding: 2, borderRadius: 8, background: 'var(--surface-2)' }}>
+      {(['menu', 'capability', 'service'] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          role="tab"
+          aria-selected={value === v}
+          data-t06493={`map-view-${v}`}
+          onClick={() => onChange(v)}
+          style={{ padding: '3px 9px', borderRadius: 6, border: 0, cursor: 'pointer', fontSize: 12, background: value === v ? 'var(--accent)' : 'transparent', color: value === v ? '#fff' : 'var(--text-secondary)' }}
+        >{MAP_VIEW_LABEL[v]}</button>
+      ))}
+    </div>
+  );
+}
+
+const healthDot = (health?: string) => (
+  <span
+    aria-label={`健康度 ${health || 'untested'}`}
+    style={{
+      display: 'inline-block', width: 8, height: 8, borderRadius: 4, flex: '0 0 auto',
+      background: health === 'green' ? '#12a150' : health === 'red' ? '#d92d20' : health === 'flaky' ? '#f79009' : 'var(--text-muted)',
+    }}
+  />
+);
+
+interface TreeNode { node: UiNodeRow; children: TreeNode[] }
+function buildNodeTree(nodes: UiNodeRow[]): TreeNode[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const children = new Map<string, UiNodeRow[]>();
+  const roots: UiNodeRow[] = [];
+  for (const n of nodes) {
+    if (n.parent_id && byId.has(n.parent_id)) {
+      const list = children.get(n.parent_id) ?? [];
+      list.push(n);
+      children.set(n.parent_id, list);
+    } else roots.push(n);
+  }
+  const walk = (n: UiNodeRow): TreeNode => ({
+    node: n,
+    children: (children.get(n.id) ?? []).slice().sort((a, b) => String(a.title).localeCompare(String(b.title))).map(walk),
+  });
+  return roots.slice().sort((a, b) => String(a.title).localeCompare(String(b.title))).map(walk);
+}
+
+function confidenceSummary(nodes: Array<{ confidence?: number }>): string {
+  let high = 0; let mid = 0; let low = 0;
+  for (const n of nodes) {
+    const c = Number.isFinite(n.confidence) ? Number(n.confidence) : 0;
+    if (c >= 0.8) high += 1; else if (c >= 0.6) mid += 1; else low += 1;
+  }
+  return `高 ${high} / 中 ${mid} / 低 ${low}`;
+}
+
+function MapTreeNode({ item, depth, selectedId, onSelect }: { readonly item: TreeNode; readonly depth: number; readonly selectedId: string; readonly onSelect: (n: UiNodeRow) => void }) {
+  const [open, setOpen] = useState(true);
+  const hasChildren = item.children.length > 0;
+  return (
+    <div style={{ marginLeft: depth ? 14 : 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 6px', borderRadius: 6, background: selectedId === item.node.id ? 'var(--surface-2)' : 'transparent' }}>
+        {hasChildren ? (
+          <button type="button" aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.node.title}`} onClick={() => setOpen((v) => !v)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--text-secondary)', width: 16, padding: 0 }}>{open ? '▾' : '▸'}</button>
+        ) : <span style={{ width: 16 }} />}
+        {healthDot(item.node.health)}
+        <button
+          type="button"
+          data-node-id={item.node.id}
+          onClick={() => onSelect(item.node)}
+          style={{ border: 0, background: 'transparent', textAlign: 'left', cursor: 'pointer', padding: 0, color: 'inherit', fontSize: 13, flex: 1 }}
+        >
+          <span>{item.node.title}</span>
+          <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--text-muted)' }}>{item.node.level}</span>
+        </button>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{Number(item.node.confidence ?? 0) >= 0.8 ? '置信度高' : '置信度待审'}</span>
+      </div>
+      {hasChildren && open ? item.children.map((c) => <MapTreeNode key={c.node.id} item={c} depth={depth + 1} selectedId={selectedId} onSelect={onSelect} />) : null}
+    </div>
+  );
+}
+
+function MapTree({ roots, selectedId, onSelect }: { readonly roots: TreeNode[]; readonly selectedId: string; readonly onSelect: (n: UiNodeRow) => void }) {
+  return (
+    <div data-t06493="map-tree" style={{ padding: 4 }}>
+      {roots.length === 0 ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂无节点</div> : roots.map((r) => <MapTreeNode key={r.node.id} item={r} depth={0} selectedId={selectedId} onSelect={onSelect} />)}
+    </div>
+  );
+}
+
+function MapStatusBar({ nodeCount, pageCount, coveredPages, scenarios, confidence, updatedAt }: {
+  readonly nodeCount: number; readonly pageCount: number; readonly coveredPages: number;
+  readonly scenarios: number; readonly confidence: string; readonly updatedAt?: string;
+}) {
+  return (
+    <div data-t06493="map-status-bar" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', padding: '8px 10px', marginTop: 8, borderRadius: 8, background: 'var(--surface-2)', fontSize: 12, color: 'var(--text-secondary)' }}>
+      <span>{`节点总数 ${nodeCount}`}</span>
+      <span>{`页面 ${pageCount} · 已覆盖 ${coveredPages}`}</span>
+      <span>{`场景覆盖 ${scenarios}`}</span>
+      <span>{`置信度分布 ${confidence}`}</span>
+      <span>{`最近分析 ${updatedAt ? new Date(updatedAt).toLocaleString() : '—'}`}</span>
+    </div>
+  );
+}
 
 /** T06493（M3.6）：性能地图（service/api/transaction）与场景配置入口。 */
 /** T06854（P1 / AC-37）：产品地图面板——rollup 状态、立即重建、节点与变体抽屉。 */
@@ -673,6 +781,16 @@ export function TestMapPage() {
   const [uiTombstones, setUiTombstones] = useState<Array<{ code: string; reason?: string; replaced_by?: string; created_at?: string }>>([]);
   const [uiDiffBase, setUiDiffBase] = useState('');
   const [uiDiff, setUiDiff] = useState<string>('');
+  const [mapView, setMapView] = useState<MapViewMode>('menu');
+  const [splitPct, setSplitPct] = useState(55);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const splitDragging = useRef(false);
+  const [uiAddLevel, setUiAddLevel] = useState('page');
+  const [uiAddTitle, setUiAddTitle] = useState('');
+  const [uiAddParent, setUiAddParent] = useState('');
+  const [uiAddOpen, setUiAddOpen] = useState(false);
+  const [uiSplitTitles, setUiSplitTitles] = useState('');
+  const [uiSplitOpen, setUiSplitOpen] = useState(false);
   const [maps, setMaps] = useState<PerfMapRow[]>([]);
   const [mapsLoading, setMapsLoading] = useState(true);
   const [mapsError, setMapsError] = useState('');
@@ -680,6 +798,7 @@ export function TestMapPage() {
   const [nodes, setNodes] = useState<PerfNodeRow[]>([]);
   const [nodesLoading, setNodesLoading] = useState(false);
   const [nodesError, setNodesError] = useState('');
+  const [perfSelectedNode, setPerfSelectedNode] = useState('');
   const [scenarios, setScenarios] = useState<PerfScenarioRow[]>([]);
   const [scenariosLoading, setScenariosLoading] = useState(false);
   const [scenariosError, setScenariosError] = useState('');
@@ -927,6 +1046,56 @@ export function TestMapPage() {
     } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
   };
 
+  const addUiNode = async () => {
+    if (!uiActiveId) return;
+    const title = uiAddTitle.trim();
+    if (!title) { setUiMsg('失败：新增节点标题不能为空'); return; }
+    setUiBusy(true); setUiMsg('');
+    try {
+      const r = await api.post<{ data: UiNodeRow }>(`/test/maps/${encodeURIComponent(uiActiveId)}/nodes`, {
+        testType: 'ui', level: uiAddLevel, title, parentId: uiAddParent || undefined, actor: 'local',
+      });
+      setUiMsg(`已新增节点：${r.data.level} · ${r.data.code} · ${r.data.title}`);
+      setUiAddTitle('');
+      setUiAddOpen(false);
+      if (r.data?.id) { setUiSelectedNode(r.data.id); setUiEditTitle(r.data.title); }
+      setTick((n) => n + 1);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const splitUiNode = async () => {
+    if (!uiActiveId || !uiSelectedNode) { setUiMsg('失败：请先选择要拆分的节点'); return; }
+    const node = uiNodes.find((n) => n.id === uiSelectedNode);
+    if (!node) { setUiMsg('失败：节点不存在'); return; }
+    const titles = uiSplitTitles.split(/[\n,，]/).map((s) => s.trim()).filter(Boolean);
+    if (titles.length < 2) { setUiMsg('失败：拆分至少填写 2 个标题（第 1 个为主节点新标题）'); return; }
+    setUiBusy(true); setUiMsg('');
+    try {
+      const r = await api.patch<{ data: { node: UiNodeRow; created?: UiNodeRow[] } }>(`/test/maps/${encodeURIComponent(uiActiveId)}/nodes/${encodeURIComponent(node.id)}`, {
+        testType: 'ui', action: 'split', titles, actor: 'local',
+      });
+      setUiMsg(`节点已拆分：${node.code} → 主节点「${r.data.node.title}」+ ${r.data.created?.length ?? 0} 个新节点`);
+      setUiSplitTitles('');
+      setUiSplitOpen(false);
+      setTick((n) => n + 1);
+    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+  };
+
+  const beginSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    splitDragging.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const moveSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitDragging.current || !splitRef.current) return;
+    const rect = splitRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    setSplitPct(Math.max(30, Math.min(70, ((e.clientX - rect.left) / rect.width) * 100)));
+  };
+  const endSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    splitDragging.current = false;
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+  };
+
   const loadUiTombstones = async () => {
     if (!uiActiveId) return;
     setUiBusy(true); setUiMsg('');
@@ -1045,11 +1214,20 @@ export function TestMapPage() {
     setActiveId(id);
   };
 
+  const uiTree = buildNodeTree(uiNodes);
+  const uiDetailNode = uiNodes.find((n) => n.id === uiSelectedNode);
+  const uiPageNodes = uiNodes.filter((n) => n.level === 'page');
+  const uiCoveredPages = uiPageNodes.filter((n) => n.health && n.health !== 'untested').length;
+  const perfServices = nodes.filter((n) => n.level === 'service');
+  const perfDetailNode = nodes.find((n) => n.id === perfSelectedNode);
+  const perfServiceChildren = (svc: PerfNodeRow) => nodes.filter((n) => n.level !== 'service' && (n.parent_id === svc.id || n.code.startsWith(`${svc.code}.`) || n.path?.includes(svc.code)));
+
   return (
     <PageShell title="测试地图" subtitle="双地图生成 / 版本 / 场景 / 基线（UI 与性能按 testType 隔离）" icon={<MapIcon size={18} />}>
       <div style={{ display: testType === 'ui' ? 'contents' : 'none' }} data-t06959-section="ui">
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="ui-map-bar">
         <strong>UI 地图</strong>
+        <MapViewSwitch value={mapView} onChange={setMapView} />
         {uiLoading && uiMaps.length === 0 ? <span style={{ color: 'var(--text-secondary)' }}>加载中…</span> : uiMaps.length === 0 ? (
           <span style={{ color: 'var(--text-secondary)' }}>{uiError ? '地图加载失败' : '暂无 UI 地图'}</span>
         ) : (
@@ -1080,18 +1258,87 @@ export function TestMapPage() {
           {uiNodesLoading ? <Empty text="UI 地图节点加载中…" /> : uiNodesError ? (
             <InlineLoadError text={`UI 地图节点加载失败：${uiNodesError}`} retryLabel="重试加载节点" onRetry={() => setTick((n) => n + 1)} attr="ui-map-nodes-error" />
           ) : uiNodes.length === 0 ? <Empty text="UI 地图暂无节点：重新分析或检查工作空间导航/页面配置。" /> : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>路由/描述</th><th>健康度</th></tr></thead>
-                <tbody>{uiNodes.map((n) => (
-                  <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
-                    <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td>
-                    <td>{n.route || n.description || '—'}</td>
-                    <td style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'green' ? 'var(--success)' : 'var(--text-secondary)' }}>{n.health || 'untested'}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
+            <>
+              <div ref={splitRef} data-t06493="map-split" style={{ display: 'flex', gap: 0, alignItems: 'stretch', minHeight: 360 }}>
+                <div style={{ width: `${splitPct}%`, minWidth: 220, overflow: 'auto', paddingRight: 6 }} data-t06493="map-left-pane">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                    <strong style={{ fontSize: 13 }}>{mapView === 'menu' ? '菜单树' : mapView === 'capability' ? '能力图' : '服务图'}</strong>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{`${uiNodes.length} 节点 · 点击节点查看详情`}</span>
+                  </div>
+                  {mapView === 'menu' ? <MapTree roots={uiTree} selectedId={uiSelectedNode} onSelect={(n) => { setUiSelectedNode(n.id); setUiEditTitle(n.title); }} /> : mapView === 'capability' ? (
+                    <div data-t06493="capability-graph" style={{ display: 'grid', gap: 6, padding: 4 }}>
+                      {uiPageNodes.map((p) => (
+                        <div key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 8, background: 'var(--card-bg)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{healthDot(p.health)}<strong style={{ fontSize: 13 }}>{p.title}</strong><span style={{ fontSize: 11, color: 'var(--text-muted)' }}>page</span></div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                            {uiNodes.filter((n) => n.level === 'function' && n.parent_id === p.id).map((f) => (
+                              <button key={f.id} type="button" data-node-id={f.id} onClick={() => { setUiSelectedNode(f.id); setUiEditTitle(f.title); }} style={{ ...btn('#eef4ff'), color: '#1d4ed8', border: '1px solid #c7d7fe' }}>{f.title}</button>
+                            ))}
+                            {uiNodes.filter((n) => n.level === 'function' && n.parent_id === p.id).length === 0 ? <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>暂无功能点</span> : null}
+                          </div>
+                        </div>
+                      ))}
+                      {uiPageNodes.length === 0 ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂无页面节点，能力图暂不可用。</div> : null}
+                    </div>
+                  ) : (
+                    <div data-t06493="service-graph-placeholder" style={{ fontSize: 12, color: 'var(--text-secondary)', padding: 8 }}>
+                      服务图用于性能地图（service → api/transaction）；UI 地图请切换「菜单树 / 能力图」。
+                    </div>
+                  )}
+                  <details style={{ marginTop: 8 }}>
+                    <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)' }}>节点清单（表格）</summary>
+                    <div style={{ overflowX: 'auto', marginTop: 4 }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                        <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>路由/描述</th><th>健康度</th></tr></thead>
+                        <tbody>{uiNodes.map((n) => (
+                          <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
+                            <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td>
+                            <td>{n.route || n.description || '—'}</td>
+                            <td style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'green' ? 'var(--success)' : 'var(--text-secondary)' }}>{n.health || 'untested'}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </details>
+                </div>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="拖拽调整地图分栏"
+                  data-t06493="map-resizer"
+                  onPointerDown={beginSplitDrag}
+                  onPointerMove={moveSplitDrag}
+                  onPointerUp={endSplitDrag}
+                  onPointerCancel={endSplitDrag}
+                  style={{ width: 8, cursor: 'col-resize', flex: '0 0 8px', background: 'linear-gradient(90deg, transparent 3px, var(--border) 3px, var(--border) 5px, transparent 5px)' }}
+                />
+                <aside role="dialog" aria-label="节点详情抽屉" data-t06961="node-drawer" style={{ flex: 1, minWidth: 220, overflow: 'auto', paddingLeft: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}><strong style={{ fontSize: 13 }}>节点 / 场景详情</strong><span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{uiDetailNode ? '只读预览' : '选择节点后显示'}</span></div>
+                  {uiDetailNode ? (
+                    <div style={{ display: 'grid', gap: 6, fontSize: 12 }} data-t06961="node-detail">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{healthDot(uiDetailNode.health)}<strong>{uiDetailNode.title}</strong><span style={{ color: 'var(--text-muted)' }}>{uiDetailNode.level}</span></div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>code：</span><code>{uiDetailNode.code}</code></div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>路由：</span>{uiDetailNode.route || '—'}</div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>描述：</span>{uiDetailNode.description || '—'}</div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>父节点：</span>{uiNodes.find((n) => n.id === uiDetailNode.parent_id)?.title || '—'}</div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>健康度 / 状态：</span>{`${uiDetailNode.health || 'untested'} / ${uiDetailNode.status || 'active'}`}</div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>置信度 / 来源：</span>{`${uiDetailNode.confidence ?? '—'} / ${uiDetailNode.origin || 'analyze'}`}</div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>指纹：</span><code style={{ wordBreak: 'break-all' }}>{uiDetailNode.fingerprint || '—'}</code></div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>证据：</span>{uiDetailNode.source_refs && uiDetailNode.source_refs !== '[]' ? uiDetailNode.source_refs : (Number(uiDetailNode.confidence ?? 0) >= 0.6 ? '已有来源证据' : '缺失/待审')}</div>
+                      <button type="button" onClick={() => { const el = document.querySelector('[data-t06961="ui-map-correction"]'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>在人工校正区编辑</button>
+                    </div>
+                  ) : <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>点击左侧节点，查看路由、指纹、证据、健康度与编辑入口。</div>}
+                </aside>
+              </div>
+              <MapStatusBar
+                nodeCount={uiNodes.length}
+                pageCount={uiPageNodes.length}
+                coveredPages={uiCoveredPages}
+                scenarios={0}
+                confidence={confidenceSummary(uiNodes)}
+                updatedAt={uiActive?.updated_at}
+              />
+            </>
           )}
         </div>
       ) : null}
@@ -1110,8 +1357,30 @@ export function TestMapPage() {
             <button data-t06961="node-rename" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('rename')} style={btn('#2f6fed')}>改名</button>
             <button data-t06961="node-merge" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('merge')} style={btn('#8a5a00')}>合并</button>
             <button data-t06961="node-deprecate" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('deprecate')} style={btn('#d92d20')}>废弃</button>
+            <button data-t06961="node-add" disabled={uiBusy || uiActive?.status !== 'draft'} onClick={() => setUiAddOpen((v) => !v)} style={btn('#0e9384')}>{uiAddOpen ? '收起新增' : '新增节点'}</button>
+            <button data-t06961="node-split" disabled={uiBusy || !uiSelectedNode || uiActive?.status !== 'draft'} onClick={() => setUiSplitOpen((v) => !v)} style={btn('#7a5af8')}>{uiSplitOpen ? '收起拆分' : '拆分节点'}</button>
             <button data-t06961="tombstones" disabled={uiBusy} onClick={() => void loadUiTombstones()} style={btn('#475467')}>墓碑</button>
           </div>
+          {uiAddOpen ? (
+            <div data-t06961="node-add-form" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
+              <select aria-label="新增节点层级" value={uiAddLevel} onChange={(e) => setUiAddLevel(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+                {['menu', 'page', 'capability', 'function'].map((l) => <option key={l} value={l}>{l}</option>)}
+              </select>
+              <input aria-label="新增节点标题" value={uiAddTitle} onChange={(e) => setUiAddTitle(e.target.value)} placeholder="节点标题" style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', width: 180 }} />
+              <select aria-label="新增节点父节点" value={uiAddParent} onChange={(e) => setUiAddParent(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+                <option value="">无父节点</option>
+                {uiNodes.map((n) => <option key={n.id} value={n.id}>{`${n.level} · ${n.title}`}</option>)}
+              </select>
+              <button data-t06961="node-add-submit" disabled={uiBusy || !uiAddTitle.trim()} onClick={() => void addUiNode()} style={btn('#0e9384')}>{uiBusy ? '提交中…' : '确认新增'}</button>
+            </div>
+          ) : null}
+          {uiSplitOpen ? (
+            <div data-t06961="node-split-form" style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>第 1 行为主节点新标题，其后每行生成一个同层级新节点（1~8 个）。当前节点：{uiNodes.find((n) => n.id === uiSelectedNode)?.title || '未选择'}</div>
+              <textarea aria-label="拆分后节点标题" value={uiSplitTitles} onChange={(e) => setUiSplitTitles(e.target.value)} rows={4} placeholder={'例如：\n测试运行（主）\n运行状态筛选\n运行详情'} style={{ width: '100%', fontSize: 12 }} />
+              <button data-t06961="node-split-submit" disabled={uiBusy || !uiSelectedNode} onClick={() => void splitUiNode()} style={{ ...btn('#7a5af8'), justifySelf: 'start' }}>{uiBusy ? '拆分中…' : '确认拆分'}</button>
+            </div>
+          ) : null}
           {uiTombstones.length > 0 ? (
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }} data-t06961="tombstone-list">
               {uiTombstones.slice(0, 10).map((t) => <div key={t.code}>{`${t.code} → ${t.replaced_by || '已废弃'}（${t.reason || '—'}）`}</div>)}
@@ -1137,6 +1406,7 @@ export function TestMapPage() {
       <div style={{ display: testType === 'performance' ? 'contents' : 'none' }} data-t06959-section="performance">
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06493="perf-map-bar">
         <strong>性能地图</strong>
+        <MapViewSwitch value={mapView} onChange={setMapView} />
         <select aria-label="性能地图版本" value={activeId} onChange={(e) => chooseMap(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
           {mapsLoading && maps.length === 0 ? <option value="">加载中…</option> : maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无性能地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
         </select>
@@ -1173,28 +1443,63 @@ export function TestMapPage() {
         {nodesLoading ? <Empty text="地图节点加载中…" /> : nodesError ? (
           <InlineLoadError text={`地图节点加载失败：${nodesError}`} retryLabel="重试加载节点" onRetry={() => setTick((n) => n + 1)} attr="nodes-error" />
         ) : !active ? <Empty text="暂无性能地图：点击「生成地图」从 OpenAPI/APM/人工证据创建。" /> : nodes.length === 0 ? <Empty text="地图暂无节点。" /> : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>环境</th><th>method / path / 事务</th><th>证据</th><th>性能体检</th></tr></thead>
-              <tbody>{nodes.map((n) => (
-                <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
-                  <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td><td>{n.environment || '—'}</td>
-                  <td>{n.level === 'api' ? `${n.method ?? ''} ${n.path ?? ''}` : n.level === 'transaction' ? n.transaction_name : '—'}</td>
-                  <td style={{ color: Number(n.needs_review) === 1 ? '#d92d20' : 'var(--text-secondary)' }}>{Number(n.needs_review) === 1 ? '缺失/待审' : '已有证据'}</td>
-                  <td data-t06656="perf-health" style={{ fontSize: 12 }} title={n.perf_health ? `${n.perf_health.runId} · ${n.perf_health.createdAt}` : '无可联动的 perf_runs（脚本 phases[] 未配置 node_code）'}>
-                    {n.perf_health ? (
-                      <>
-                        <span style={{ color: n.perf_health.gateResult === 'passed' ? '#12a150' : n.perf_health.gateResult === 'blocked' ? '#d92d20' : 'var(--text-secondary)' }}>
-                          {n.perf_health.gateResult === 'passed' ? '通过' : n.perf_health.gateResult === 'blocked' ? '未过门禁' : '未门禁'}
-                        </span>
-                        <span style={{ color: 'var(--text-secondary)' }}> · P95 {n.perf_health.p95Ms}ms · 缺陷 {n.perf_health.errRateDefectPct}%</span>
-                      </>
-                    ) : <span style={{ color: 'var(--text-muted)' }}>—（未跑 JMeter）</span>}
-                  </td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
+          <>
+            <div data-t06493="service-graph" style={{ display: 'grid', gap: 6, marginBottom: 10 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>服务依赖图（service → API / 事务；点击节点查看详情）</div>
+              {perfServices.length === 0 ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂无 service 根节点，下方表格仍可查看全部节点。</div> : perfServices.map((svc) => (
+                <div key={svc.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 8, background: 'var(--card-bg)' }}>
+                  <button type="button" data-node-id={svc.id} onClick={() => setPerfSelectedNode(svc.id)} style={{ border: 0, background: 'transparent', padding: 0, cursor: 'pointer', color: 'inherit', fontWeight: 600, fontSize: 13 }}>{svc.title}<span style={{ marginLeft: 6, fontSize: 11, color: 'var(--text-muted)' }}>service</span></button>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {perfServiceChildren(svc).map((n) => (
+                      <button key={n.id} type="button" data-node-id={n.id} onClick={() => setPerfSelectedNode(n.id)} style={{ ...btn(n.level === 'api' ? '#eef4ff' : '#f4f3ff'), color: n.level === 'api' ? '#1d4ed8' : '#5b21b6', border: '1px solid var(--border)' }}>
+                        {`${n.level === 'api' ? `${n.method ?? ''} ${n.path ?? n.title}` : (n.transaction_name || n.title)}`}
+                      </button>
+                    ))}
+                    {perfServiceChildren(svc).length === 0 ? <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>暂无 API / 事务子节点</span> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
+              <div style={{ flex: 1, minWidth: 0, overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>环境</th><th>method / path / 事务</th><th>证据</th><th>性能体检</th></tr></thead>
+                  <tbody>{nodes.map((n) => (
+                    <tr key={n.id} style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }} onClick={() => setPerfSelectedNode(n.id)}>
+                      <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td><td>{n.environment || '—'}</td>
+                      <td>{n.level === 'api' ? `${n.method ?? ''} ${n.path ?? ''}` : n.level === 'transaction' ? n.transaction_name : '—'}</td>
+                      <td style={{ color: Number(n.needs_review) === 1 ? '#d92d20' : 'var(--text-secondary)' }}>{Number(n.needs_review) === 1 ? '缺失/待审' : '已有证据'}</td>
+                      <td data-t06656="perf-health" style={{ fontSize: 12 }} title={n.perf_health ? `${n.perf_health.runId} · ${n.perf_health.createdAt}` : '无可联动的 perf_runs（脚本 phases[] 未配置 node_code）'}>
+                        {n.perf_health ? (
+                          <>
+                            <span style={{ color: n.perf_health.gateResult === 'passed' ? '#12a150' : n.perf_health.gateResult === 'blocked' ? '#d92d20' : 'var(--text-secondary)' }}>
+                              {n.perf_health.gateResult === 'passed' ? '通过' : n.perf_health.gateResult === 'blocked' ? '未过门禁' : '未门禁'}
+                            </span>
+                            <span style={{ color: 'var(--text-secondary)' }}> · P95 {n.perf_health.p95Ms}ms · 缺陷 {n.perf_health.errRateDefectPct}%</span>
+                          </>
+                        ) : <span style={{ color: 'var(--text-muted)' }}>—（未跑 JMeter）</span>}
+                      </td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              <aside role="dialog" aria-label="性能节点详情抽屉" data-t06961="perf-node-drawer" style={{ flex: '0 0 280px', borderLeft: '1px solid var(--border)', paddingLeft: 10, fontSize: 12 }}>
+                <strong>节点 / 场景详情</strong>
+                {perfDetailNode ? (
+                  <div style={{ display: 'grid', gap: 5, marginTop: 6 }}>
+                    <div><strong>{perfDetailNode.title}</strong> <span style={{ color: 'var(--text-muted)' }}>{perfDetailNode.level}</span></div>
+                    <div><span style={{ color: 'var(--text-secondary)' }}>code：</span><code>{perfDetailNode.code}</code></div>
+                    <div><span style={{ color: 'var(--text-secondary)' }}>环境：</span>{perfDetailNode.environment || '—'}</div>
+                    <div><span style={{ color: 'var(--text-secondary)' }}>方法 / 路径：</span>{perfDetailNode.level === 'api' ? `${perfDetailNode.method ?? ''} ${perfDetailNode.path ?? ''}` : '—'}</div>
+                    <div><span style={{ color: 'var(--text-secondary)' }}>事务：</span>{perfDetailNode.transaction_name || '—'}</div>
+                    <div><span style={{ color: 'var(--text-secondary)' }}>来源证据：</span>{perfDetailNode.source_refs && perfDetailNode.source_refs !== '[]' ? perfDetailNode.source_refs : (Number(perfDetailNode.needs_review) === 1 ? '缺失/待审' : '已有证据')}</div>
+                    <div><span style={{ color: 'var(--text-secondary)' }}>性能体检：</span>{perfDetailNode.perf_health ? `${perfDetailNode.perf_health.gateResult} · P95 ${perfDetailNode.perf_health.p95Ms}ms` : '未跑 JMeter'}</div>
+                  </div>
+                ) : <div style={{ marginTop: 6, color: 'var(--text-muted)' }}>点击服务图或表格节点查看方法、路径、事务、环境、证据与性能体检。</div>}
+              </aside>
+            </div>
+            <MapStatusBar nodeCount={nodes.length} pageCount={0} coveredPages={0} scenarios={scenarios.length} confidence={confidenceSummary(nodes)} updatedAt={active?.updated_at} />
+          </>
         )}
         <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-muted)' }}>性能体检只读自 JMeter 运行（perf_runs.node_code），不写 test_runs；未配置 node_code 的脚本不联动。</div>
       </div>
@@ -1322,8 +1627,11 @@ interface DraftPreflightResult {
   warnings: DraftPreflightIssue[];
 }
 
-interface TestMapRow { id: string; version: string; status: string; is_active: number; node_count?: number }
-interface UiNodeRow { id: string; level: string; code: string; title: string; route?: string; description?: string; health?: string; parent_id?: string }
+interface TestMapRow { id: string; version: string; status: string; is_active: number; node_count?: number; updated_at?: string }
+interface UiNodeRow {
+  id: string; level: string; code: string; title: string; route?: string; description?: string; health?: string;
+  parent_id?: string; status?: string; origin?: string; confidence?: number; fingerprint?: string; source_refs?: string;
+}
 interface IncrementalAnalysis {
   available: boolean;
   recommendation: 'full' | 'incremental';

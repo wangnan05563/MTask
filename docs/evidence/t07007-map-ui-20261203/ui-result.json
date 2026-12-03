@@ -1,0 +1,331 @@
+{
+  "pass": 39,
+  "fail": 0,
+  "gaps": [
+    {
+      "name": "GAP-13 草稿表缺少可编辑标题/描述（仅文本展示）",
+      "present": false
+    },
+    {
+      "name": "GAP-14 草稿表缺少目标项目/复杂度/粒度列与去重提示",
+      "present": false
+    },
+    {
+      "name": "GAP-15 草稿工具栏缺少搜索框",
+      "present": false
+    },
+    {
+      "name": "GAP-16 确认生成缺少弹窗与「我已确认拆分范围」勾选",
+      "present": false
+    },
+    {
+      "name": "GAP-17 批量条缺少「反选」",
+      "present": false
+    },
+    {
+      "name": "GAP-18 运行列表缺少列表/看板切换与分列卡片",
+      "present": false
+    },
+    {
+      "name": "GAP-19 运行列表缺少平台筛选",
+      "present": false
+    },
+    {
+      "name": "GAP-20 运行列表缺少分页（每页 50）",
+      "present": false
+    },
+    {
+      "name": "GAP-21 运行详情缺少 6 Tab（概览/时间线/断言/证据/缺陷/历史）",
+      "present": false,
+      "detail": {
+        "tabCount": 4
+      }
+    },
+    {
+      "name": "GAP-22 运行详情缺少断言明细区块",
+      "present": false
+    },
+    {
+      "name": "GAP-23 运行详情缺少缺陷区块/回归历史",
+      "present": false
+    },
+    {
+      "name": "GAP-24 性能运行详情缺少条件 Tab（概览/性能指标/时间线/证据/报告/历史）",
+      "present": false
+    },
+    {
+      "name": "GAP-25 证据画廊缺少灯箱预览（仅普通链接）",
+      "present": false
+    }
+  ],
+  "checks": [
+    {
+      "name": "UI-00 隔离后端就绪（不触碰生产 39877）",
+      "ok": true,
+      "extra": {
+        "port": 39913,
+        "data": "D:\\tmp\\mtask-t07007-map-ui6\\data"
+      }
+    },
+    {
+      "name": "UI-01 隔离项目与 UI/性能任务已创建",
+      "ok": true,
+      "extra": {
+        "taskNo": "T00001",
+        "perfNo": "T00002"
+      }
+    },
+    {
+      "name": "UI-02 四页验证种子数据已落隔离库",
+      "ok": true,
+      "extra": {
+        "map": "map-ui-verify",
+        "runs": 3,
+        "draftItems": 2
+      }
+    },
+    {
+      "name": "UI-03 测试看板页可进入",
+      "ok": true
+    },
+    {
+      "name": "UI-04 看板 7 张 KPI 卡完整",
+      "ok": true,
+      "extra": {
+        "matched": 7
+      }
+    },
+    {
+      "name": "UI-05 分层覆盖率 4 项完整",
+      "ok": true,
+      "extra": {
+        "coverage": [
+          "菜单",
+          "页面",
+          "功能",
+          "执行覆盖率"
+        ]
+      }
+    },
+    {
+      "name": "UI-06 覆盖/热力/趋势/Top/Flaky/成本/预算区块存在",
+      "ok": true,
+      "extra": {
+        "matched": 7,
+        "sections": [
+          "分层覆盖率",
+          "覆盖率热力图",
+          "近 14 天通过率",
+          "Top 失败",
+          "Flaky 组合",
+          "成本表",
+          "预算与熔断"
+        ]
+      }
+    },
+    {
+      "name": "UI-07 周报 MD/PDF 导出按钮存在",
+      "ok": true
+    },
+    {
+      "name": "UI-08 切性能类型后性能扩展 KPI 展示",
+      "ok": true
+    },
+    {
+      "name": "UI-06b 趋势图窗口为近 14 天",
+      "ok": true
+    },
+    {
+      "name": "UI-06c Flaky 标记为已知不稳定可写 localStorage 并回显",
+      "ok": true
+    },
+    {
+      "name": "UI-09 测试地图页可进入并渲染 UI 地图",
+      "ok": true
+    },
+    {
+      "name": "UI-10 UI 地图节点表渲染菜单/页面/功能节点",
+      "ok": true,
+      "extra": {
+        "rows": 4,
+        "levels": [
+          "menu",
+          "page",
+          "page",
+          "function"
+        ]
+      }
+    },
+    {
+      "name": "UI-11 地图校正卡片含改名/合并/废弃/墓碑/diff/重分析/导出",
+      "ok": true,
+      "extra": {
+        "controls": 7
+      }
+    },
+    {
+      "name": "UI-12 地图节点改名写链路成功",
+      "ok": true,
+      "extra": {
+        "msg": "节点校正已提交：rename page:test-dashboard（1 字段）"
+      }
+    },
+    {
+      "name": "UI-13 地图版本差异可加载",
+      "ok": true
+    },
+    {
+      "name": "UI-14 地图 MD 导出可用",
+      "ok": true,
+      "extra": {
+        "status": 200
+      }
+    },
+    {
+      "name": "UI-32 点击菜单树节点打开详情抽屉",
+      "ok": true,
+      "extra": {
+        "drawer": "节点 / 场景详情\n只读预览\n测试菜单\nmenu\ncode：menu:test\n路由：test\n描述：—\n父节点：—\n健康度 / 状态：green / acti"
+      }
+    },
+    {
+      "name": "UI-33 地图左右分栏可拖拽",
+      "ok": true,
+      "extra": {
+        "before": 668.1875,
+        "after": 788.1875
+      }
+    },
+    {
+      "name": "UI-34 人工新增节点成功",
+      "ok": true,
+      "extra": {
+        "msg": "已新增节点：page · page:manual:2e655036 · 人工新增验证节点"
+      }
+    },
+    {
+      "name": "UI-35 拆分节点成功",
+      "ok": true,
+      "extra": {
+        "msg": "节点已拆分：page:test-dashboard → 主节点「测试看板（拆分主）」+ 1 个新节点"
+      }
+    },
+    {
+      "name": "UI-36 能力图视图可切换",
+      "ok": true
+    },
+    {
+      "name": "UI-15 性能地图渲染 service/api/transaction 节点与场景",
+      "ok": true,
+      "extra": {
+        "nodes": 3,
+        "scenarios": 1
+      }
+    },
+    {
+      "name": "UI-17 任务状态筛选生效",
+      "ok": true,
+      "extra": {
+        "doneRows": 0
+      }
+    },
+    {
+      "name": "UI-18 草稿条目表渲染 2 条",
+      "ok": true,
+      "extra": {
+        "rows": 2
+      }
+    },
+    {
+      "name": "UI-19 条目勾选即时更新底部已选计数",
+      "ok": true,
+      "extra": {
+        "before": "批量\n已选 1 条\n全选\n取消全选\n低\n普通\n高\n紧急\n应用优先级\n目标项目…\nT06393 四页 UI 34367\n应"
+      }
+    },
+    {
+      "name": "UI-20 批量条含全选/取消/优先级/项目/预检/删除",
+      "ok": true,
+      "extra": {
+        "controls": 6
+      }
+    },
+    {
+      "name": "UI-16 任务中心渲染 UI/性能任务并含筛选与触发",
+      "ok": true,
+      "extra": {
+        "uiRows": 1,
+        "perfRows": 1
+      }
+    },
+    {
+      "name": "UI-21 测试运行列表渲染多条 UI 运行",
+      "ok": true,
+      "extra": {
+        "rows": 4
+      }
+    },
+    {
+      "name": "UI-22 失败状态筛选只保留失败运行",
+      "ok": true,
+      "extra": {
+        "failedRows": 2
+      }
+    },
+    {
+      "name": "UI-23 运行详情渲染状态/进度/心跳/统计",
+      "ok": true,
+      "extra": {
+        "head": "通过\nT00001 T06393 UI 自动化任务\nrun run-ui-p · chrome · ui\n阶段：done\n100%\n当前步骤：#3 截图归档\n● 已结束 · 心跳 无\n租约：无\n耗时：1.2s\n用例\n3/3\n失败\n0\n阻塞/跳过\n0/0\n断言\n5/5\n通过率\n100%"
+      }
+    },
+    {
+      "name": "UI-24 步骤时间线渲染 3 步",
+      "ok": true,
+      "extra": {
+        "steps": 3
+      }
+    },
+    {
+      "name": "UI-25 证据画廊渲染 1 条截图",
+      "ok": true,
+      "extra": {
+        "evidence": "看板截图\n步骤 #3 · image"
+      }
+    },
+    {
+      "name": "UI-26 失败步骤行内「生成缺陷」按钮存在",
+      "ok": true
+    },
+    {
+      "name": "UI-27 点击生成缺陷返回任务编号或已有缺陷提示",
+      "ok": true,
+      "extra": {
+        "msg": "该步骤已有缺陷 iss-ui-fail"
+      }
+    },
+    {
+      "name": "UI-28 性能类型运行列表展示性能运行",
+      "ok": true,
+      "extra": {
+        "rows": 1
+      }
+    },
+    {
+      "name": "UI-29 性能运行详情渲染 P50/P95/P99、吞吐、错误率与回归",
+      "ok": true,
+      "extra": {
+        "text": "性能指标\n最后采样：暂无采样\nP50\n120 ms\nP95\n800 ms\nP99\n1200 ms\n吞吐\n50 req/s\n错误率\n1.00%\n请求\n1/100\n运行状态：通过\n回归：未评估\n健康：健康\n质量门：通过\n基线：尚未建立"
+      }
+    },
+    {
+      "name": "UI-30 性能运行详情报告区块存在（生成/导出入口）",
+      "ok": true
+    },
+    {
+      "name": "UI-31 四页与两个详情页无 JS 异常",
+      "ok": true,
+      "extra": []
+    }
+  ]
+}
