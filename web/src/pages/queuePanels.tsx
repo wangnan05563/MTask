@@ -118,6 +118,8 @@ export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshE
   const metrics = computeQueueMetrics(jobs, now);
   const sendingJobs = jobs.filter((j) => j.status === 'sending');
   const paused = Boolean(queue.paused);
+  // 上一轮发送中断（无在途但仍有 queued）：状态徽标不能继续显示「发送中」
+  const interrupted = queue.status === 'running' && !paused && metrics.sending === 0 && metrics.queued > 0;
 
   if (metrics.total === 0) {
     return (
@@ -140,8 +142,8 @@ export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshE
       <div style={{ ...rowStyle, justifyContent: 'space-between', marginBottom: 10 }}>
         <div style={sectionTitleStyle}>
           <Gauge size={15} style={{ color: 'var(--accent)' }} /> 队列消费监控
-          <Badge tone={queue.status === 'finished' && metrics.failed > 0 ? 'warning' : queueStatusTone(queue.status)}>
-            {queue.status === 'finished' && metrics.failed > 0 ? '已完成 · 含失败' : (QUEUE_STATUS_LABEL[queue.status] ?? queue.status)}
+          <Badge tone={interrupted ? 'warning' : (queue.status === 'finished' && metrics.failed > 0 ? 'warning' : queueStatusTone(queue.status))}>
+            {interrupted ? '发送已中断 · 待继续' : (queue.status === 'finished' && metrics.failed > 0 ? '已完成 · 含失败' : (QUEUE_STATUS_LABEL[queue.status] ?? queue.status))}
           </Badge>
           {paused && <Badge tone="warning">已暂停</Badge>}
         </div>
@@ -197,7 +199,7 @@ export function QueueMonitor({ queue, jobs, now, onRefresh, refreshing, refreshE
         </div>
       )}
 
-      {queue.status === 'running' && !paused && metrics.sending === 0 && metrics.queued > 0 && (
+      {interrupted && (
         <div style={{ marginBottom: 10, border: '1px solid var(--accent)', borderRadius: 8, background: 'var(--accent-soft)', padding: '7px 10px', fontSize: 'var(--fs-s)', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Clock size={12} style={{ color: 'var(--accent)' }} />
           <span style={{ flex: '1 1 240px' }}>

@@ -54,7 +54,7 @@ function errText(e: unknown): string {
 /** 发送按钮的禁用原因（按钮 title 与 aria-label 共用，避免两处文案漂移） */
 function sendHintOf(queue: Queue | null, pending: number, total: number): string {
   if (!queue) return '先选择一个队列';
-  if (queue.status === 'running') return '队列正在发送中，等本批收口后可再次发送';
+  if (queue.status === 'running') return '队列正在发送中；如监控区提示“发送已中断”，可用「继续发送剩余」';
   if (queue.paused) return '队列已暂停：先在工具条点「继续队列」';
   if (total === 0) return '队列还没有任务项：先在「编排队列」选任务和 AI 工具加入';
   if (pending === 0) return '没有待发送的任务项：全部已成功；可继续加入新任务';
