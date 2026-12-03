@@ -2352,6 +2352,9 @@ export function TestRunsPage() {
   const [scope] = useActiveScope();
   const [testType, setTestType] = useTestType();
   const [filter, setFilter] = useState('');
+  const [platform, setPlatform] = useState('');
+  const [view, setView] = useState<'list' | 'board'>('list');
+  const [page, setPage] = useState(1);
   const [rows, setRows] = useState<RunRow[]>([]);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
@@ -2360,14 +2363,22 @@ export function TestRunsPage() {
     let alive = true;
     const q = new URLSearchParams({ testType });
     if (filter) q.set('status', filter);
+    if (platform) q.set('platform', platform);
     if (scope.dimension === 'project' && scope.lastProjectId) q.set('projectId', scope.lastProjectId);
     if (scope.dimension === 'product' && scope.lastProductKey) q.set('productKey', scope.lastProductKey);
+    setPage(1);
     setError('');
     void api.get<{ data: RunRow[] }>(`/test/runs?${q.toString()}`)
       .then((r) => { if (alive) setRows(Array.isArray(r?.data) ? r.data : []); })
       .catch((e) => { if (alive) { setRows([]); setError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
-  }, [filter, testType, tick, scope.dimension, scope.lastProjectId, scope.lastProductKey]);
+  }, [filter, platform, testType, tick, scope.dimension, scope.lastProjectId, scope.lastProductKey]);
+  const pageSize = 50;
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const pageRows = rows.slice((page - 1) * pageSize, page * pageSize);
+  const boardColumns = [
+    ['queued', '排队'], ['running', '运行中'], ['optimizing', '优化中'], ['passed', '通过'], ['failed', '失败'], ['blocked', '阻塞'], ['aborted', '已终止'],
+  ] as Array<[string, string]>;
   const tabs = [['', '全部'], ['running', '运行中'], ['queued', '排队'], ['passed', '通过'], ['failed', '失败']];
   return (
     <PageShell title="测试运行" subtitle="运行列表/看板；点击详情查看步骤与证据，点击任务标题进入专属监控" icon={<PlayCircle size={18} />}>
@@ -2380,7 +2391,14 @@ export function TestRunsPage() {
         {tabs.map(([key, label]) => (
           <button key={key || 'all'} aria-pressed={filter === key} onClick={() => setFilter(key)} style={{ padding: '4px 12px', borderRadius: 12, border: '1px solid var(--border)', background: filter === key ? '#eef4ff' : 'transparent', color: filter === key ? '#2f6fed' : 'inherit' }}>{label}</button>
         ))}
-        <span data-t06483="run-count" style={{ marginLeft: 'auto', color: 'var(--text-secondary)', fontSize: 12 }}>共 {rows.length} 条</span>
+        <select aria-label="平台筛选" value={platform} onChange={(e) => setPlatform(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06483="platform-filter">
+          <option value="">全部平台</option><option value="chrome">chrome</option><option value="chromium">chromium</option><option value="jmeter">压测平台（jmeter）</option>
+        </select>
+        <span role="group" aria-label="运行视图" style={{ display: 'flex', gap: 4 }}>
+          <button aria-pressed={view === 'list'} onClick={() => setView('list')} data-t06483="run-view-list" style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: view === 'list' ? '#eef4ff' : 'transparent', color: view === 'list' ? '#2f6fed' : 'inherit' }}>列表视图</button>
+          <button aria-pressed={view === 'board'} onClick={() => setView('board')} data-t06483="run-view-board" style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: view === 'board' ? '#eef4ff' : 'transparent', color: view === 'board' ? '#2f6fed' : 'inherit' }}>看板视图</button>
+        </span>
+        <span data-t06483="run-count" style={{ marginLeft: 'auto', color: 'var(--text-secondary)', fontSize: 12 }}>共 {rows.length} 条{totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ''}</span>
       </div>
       {error ? (
         <div role="alert" aria-live="assertive" data-t06483="runs-error" style={{ ...card, marginBottom: 10, borderColor: 'var(--danger)', color: 'var(--danger)', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
@@ -2397,12 +2415,12 @@ export function TestRunsPage() {
         ) : (
           <div data-t06483="runs-empty" style={{ color: 'var(--text-muted)', fontSize: 13 }}>暂无运行记录：Agent 认领测试任务并上报后出现。</div>
         )) : (
-          <div data-t06483="list-scroll" style={{ overflowX: 'auto' }}>
+          <div data-t06483="list-scroll" style={{ overflowX: 'auto', display: view === 'list' ? 'block' : 'none' }}>
             <table style={{ width: '100%', minWidth: 900, borderCollapse: 'collapse', fontSize: 13 }}>
               <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}>
                 <th style={{ padding: 6 }}>任务</th><th>状态</th><th>阶段/进度</th><th>通过率</th><th>耗时</th><th>平台</th><th>时间</th><th>操作</th>
               </tr></thead>
-              <tbody>{rows.map((r) => (
+              <tbody>{pageRows.map((r) => (
                 <tr key={r.id} data-run-id={r.id} style={{ borderTop: '1px solid var(--border)' }}>
                   <td style={{ padding: 6 }}>
                     {r.task_no ? <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: r.task_no!, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{r.task_no}</button> : '—'}
@@ -2422,6 +2440,37 @@ export function TestRunsPage() {
             </table>
           </div>
         )}
+        <div data-t06483="run-board" style={{ display: view === 'board' ? 'grid' : 'none', gridTemplateColumns: 'repeat(7,minmax(170px,1fr))', gap: 8, overflowX: 'auto', minWidth: 1220, paddingBottom: 4 }} data-board-columns="7">
+          {boardColumns.map(([status, label]) => {
+            const colRows = pageRows.filter((r) => (r.status || 'running') === status);
+            return (
+              <div key={status} data-run-column={status} style={{ border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)', minHeight: 120, padding: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <strong style={{ fontSize: 12 }}>{label}</strong>
+                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>{colRows.length}</span>
+                </div>
+                <div style={{ display: 'grid', gap: 6 }}>
+                  {colRows.map((r) => (
+                    <button key={r.id} type="button" data-run-id={r.id} onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: r.id, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ textAlign: 'left', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--card-bg)', color: 'inherit', padding: '6px 8px', cursor: 'pointer', fontSize: 11 }}>
+                      <div style={{ fontWeight: 600 }}>{r.task_no || r.id.slice(0, 8)}</div>
+                      <div style={{ color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.task_title || r.node_title || '—'}</div>
+                      <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{`${r.platform || '—'} · ${fmtDur(r.duration_ms)}`}</div>
+                    </button>
+                  ))}
+                  {colRows.length === 0 ? <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>暂无</span> : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div data-t06483="run-pagination" style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', marginTop: 10, fontSize: 12 }}>
+          <span style={{ color: 'var(--text-secondary)' }}>{`共 ${rows.length} 条 · 每页 ${pageSize}`}</span>
+          <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} style={issueBtn}>上一页</button>
+          {Array.from({ length: totalPages }, (_, i) => i + 1).slice(0, 8).map((n) => (
+            <button key={n} type="button" aria-current={page === n ? 'page' : undefined} onClick={() => setPage(n)} style={{ ...issueBtn, fontWeight: page === n ? 700 : 400, color: page === n ? '#2f6fed' : 'inherit' }}>{n}</button>
+          ))}
+          <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} style={issueBtn}>下一页</button>
+        </div>
       </div>
     </PageShell>
   );
@@ -2436,6 +2485,21 @@ interface RunEvidence {
   fileUrl?: string;
   mime?: string;
   caption?: string;
+}
+
+interface RunIssueRow {
+  id: string;
+  run_id: string;
+  step_id?: string | null;
+  severity: string;
+  title: string;
+  detail?: string;
+  status: string;
+  regression_run_id?: string | null;
+  defect_task_id?: string | null;
+  task_no?: string | null;
+  created_at: string;
+  closed_at?: string | null;
 }
 
 interface RunStep {
@@ -2522,6 +2586,11 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   const [busyReport, setBusyReport] = useState('');
   const [runMsg, setRunMsg] = useState('');
   const [busyRun, setBusyRun] = useState('');
+  const [activeTab, setActiveTab] = useState('overview');
+  const [issues, setIssues] = useState<RunIssueRow[]>([]);
+  const [history, setHistory] = useState<RunRow[]>([]);
+  const [lightbox, setLightbox] = useState('');
+  const [evidenceCollapsed, setEvidenceCollapsed] = useState(false);
   useTestRefresh(() => setTick((n) => n + 1), { kinds: ['test:runs', 'test:reports'] });
   useEffect(() => {
     if (!id) return;
@@ -2550,6 +2619,24 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     void load();
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [id, testType, tick]);
+
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    void api.get<{ data: RunIssueRow[] }>(`/test/issues?runId=${encodeURIComponent(id)}&testType=${testType}&limit=100`)
+      .then((r) => { if (alive) setIssues(Array.isArray(r?.data) ? r.data : []); })
+      .catch(() => { if (alive) setIssues([]); });
+    return () => { alive = false; };
+  }, [id, testType, tick]);
+  useEffect(() => {
+    const taskNo = view?.run.taskNo;
+    if (!taskNo) return;
+    let alive = true;
+    void api.get<{ data: RunRow[] }>(`/test/runs?testType=${testType}&taskNo=${encodeURIComponent(taskNo)}&limit=100`)
+      .then((r) => { if (alive) setHistory(Array.isArray(r?.data) ? r.data : []); })
+      .catch(() => { if (alive) setHistory([]); });
+    return () => { alive = false; };
+  }, [testType, tick, view?.run.taskNo]);
 
   const backToRuns = () => globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'test-runs' } }));
   const backBtn = <button data-t06491="run-back" onClick={backToRuns} style={{ ...issueBtn, padding: '5px 12px', fontSize: 'var(--fs-s)' }}>返回运行列表</button>;
@@ -2592,6 +2679,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
         },
       );
       setIssueMsg(r.data.created ? `已生成缺陷任务 ${r.data.defectTaskNo ?? r.data.issue.id}` : `该步骤已有缺陷 ${r.data.defectTaskNo ?? r.data.issue.id}`);
+      setTick((n) => n + 1);
     } catch (e) {
       setIssueMsg(`生成缺陷失败：${e instanceof Error ? e.message : String(e)}`);
     } finally { setBusyStep(''); }
@@ -2643,6 +2731,15 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     } catch { return [] as Array<[string, { p95?: number; peak?: number; unit?: string }]>; }
   })();
   const isPerf = String(run.test_type ?? testType) === 'performance';
+  const detailTabs: Array<[string, string]> = isPerf
+    ? [['overview', '概览'], ['metrics', '性能指标'], ['timeline', '时间线'], ['evidence', '证据'], ['reports', '报告'], ['history', '历史']]
+    : [['overview', '概览'], ['timeline', '时间线'], ['assertions', '断言'], ['evidence', '证据'], ['issues', '缺陷'], ['history', '历史']];
+  const assertionRows = view.steps.filter((s) => s.kind === 'assertion');
+  const issueMttrMs = (() => {
+    const closed = issues.filter((i) => i.closed_at);
+    if (closed.length === 0) return null;
+    return Math.round(closed.reduce((sum, i) => sum + Math.max(0, Date.parse(i.closed_at!) - Date.parse(i.created_at)), 0) / closed.length);
+  })();
   const regressionTone = run.regression_status === 'regressed' ? 'var(--danger)' : run.regression_status === 'within_threshold' ? 'var(--success)' : 'var(--text-muted)';
   return (
     <PageShell title="测试运行详情" subtitle={`${run.taskNo ?? ''} ${run.taskTitle ?? ''} · ${run.projectName ?? ''}`} icon={<FlaskConical size={18} />}>
@@ -2698,8 +2795,40 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
         {issueMsg && <div role={issueMsg.startsWith('生成缺陷失败') ? 'alert' : 'status'} aria-live={issueMsg.startsWith('生成缺陷失败') ? 'assertive' : 'polite'} data-t06492="issue-msg" style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: issueMsg.startsWith('生成缺陷失败') ? 'var(--danger)' : 'var(--success)' }}>{issueMsg}</div>}
       </section>
 
+      <div role="tablist" aria-label="运行详情分区" data-t06508="detail-tabs" style={{ ...card, marginTop: 14, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        {detailTabs.map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            data-detail-tab={key}
+            aria-selected={activeTab === key}
+            onClick={() => setActiveTab(key)}
+            style={{
+              padding: '6px 14px', borderRadius: 8, border: '1px solid var(--border)',
+              background: activeTab === key ? '#eef4ff' : 'transparent',
+              color: activeTab === key ? '#2f6fed' : 'inherit', cursor: 'pointer', fontWeight: activeTab === key ? 600 : 400,
+            }}
+          >{label}</button>
+        ))}
+      </div>
+
+      <section data-t06508="overview" style={{ ...card, marginTop: 14, display: activeTab === 'overview' ? 'block' : 'none' }}>
+        <strong>运行概览</strong>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8, marginTop: 10, fontSize: 'var(--fs-s)' }}>
+          <div>任务：<strong>{run.taskNo ?? '—'}</strong></div>
+          <div>平台：<strong>{run.platform ?? '—'}</strong></div>
+          <div>状态：<strong style={{ color: tone.color }}>{tone.label}</strong></div>
+          <div>当前阶段：<strong>{run.phase || (live ? '等待上报' : '已收口')}</strong></div>
+          <div>步骤：<strong>{view.steps.length}</strong></div>
+          <div>证据：<strong>{allEvidence.length}</strong></div>
+          <div>缺陷：<strong>{issues.length}</strong></div>
+          <div>历史运行：<strong>{history.length}</strong></div>
+        </div>
+        {run.summary ? <div style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)' }}>{`收口摘要：${run.summary}`}</div> : <div style={{ marginTop: 10, fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>暂无收口摘要；按 Tab 查看时间线、断言、证据与缺陷。</div>}
+      </section>
+
       {isPerf ? (
-        <section data-t06494="perf-metrics" style={{ ...card, marginTop: 14 }}>
+        <section data-t06494="perf-metrics" style={{ ...card, marginTop: 14, display: activeTab === 'metrics' ? 'block' : 'none' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <strong>性能指标</strong>
             {Number(run.metrics_incomplete) === 1 && <span style={{ color: 'var(--warning)', fontSize: 'var(--fs-xs)' }}>指标不完整 · 不得建基线/通过质量门</span>}
@@ -2732,7 +2861,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
       ) : null}
 
       {isPerf ? (
-      <section data-t06494="reports" style={{ ...card, marginTop: 14 }}>
+      <section data-t06494="reports" style={{ ...card, marginTop: 14, display: activeTab === 'reports' ? 'block' : 'none' }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <strong>性能报告</strong>
           <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>待生成 → 就绪 / 失败；失败不动运行终态与指标</span>
@@ -2772,6 +2901,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
       </section>
       ) : null}
 
+      <section data-t06508="timeline-pane" style={{ display: activeTab === 'timeline' ? 'block' : 'none' }}>
       <h2 style={{ fontSize: 'var(--fs-l)', margin: '18px 0 8px' }}>{`步骤时间线（${view.steps.length}）`}</h2>
       {view.steps.length === 0 ? <Empty text="暂无步骤。Agent 可通过 mtask_test_append_step 回写动作/断言。" /> : (
         <ol data-t06491="timeline" style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2822,30 +2952,140 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
           })}
         </ol>
       )}
+      </section>
 
-      <h2 style={{ fontSize: 'var(--fs-l)', margin: '18px 0 8px' }}>{`证据画廊（${allEvidence.length}）`}</h2>
-      {allEvidence.length === 0 ? <Empty text="暂无证据。Agent 可通过 mtask_test_attach_evidence 挂截图/录屏/日志/trace。" /> : (
-        <div data-t06491="evidence" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 10 }}>
-          {allEvidence.map((e) => {
-            const href = e.fileUrl || e.url || '';
-            const isImage = e.kind === 'image' && href;
-            const body = (
-              <>
-                {isImage ? <img src={href} alt={e.caption || '证据'} style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 6, background: 'var(--surface-2)' }} /> : (
-                  <div style={{ height: 110, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-2)', borderRadius: 6, color: 'var(--text-muted)' }}><FileText size={24} /></div>
-                )}
-                <div style={{ marginTop: 6, fontSize: 'var(--fs-s)', fontWeight: 600 }}>{e.caption || `${e.kind} 证据`}</div>
-                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`步骤 #${e.seq} · ${e.kind}`}</div>
-              </>
-            );
-            return href ? (
-              <a key={e.id} href={href} target="_blank" rel="noreferrer" style={{ ...card, textDecoration: 'none', color: 'inherit', display: 'block' }}>{body}</a>
-            ) : (
-              <div key={e.id} style={card}>{body}</div>
-            );
-          })}
+      <section data-t06491="assertions" data-t06508="assertions-pane" style={{ ...card, marginTop: 14, display: activeTab === 'assertions' ? 'block' : 'none' }}>
+        <strong>断言明细</strong>
+        {assertionRows.length === 0 ? <div style={{ marginTop: 8 }}><Empty text="本运行没有断言步骤。" /></div> : (
+          <div style={{ overflowX: 'auto', marginTop: 8 }}>
+            <table style={{ width: '100%', minWidth: 820, borderCollapse: 'collapse', fontSize: 'var(--fs-s)' }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>步骤</th><th>断言</th><th>结果</th><th>严重级别</th><th>置信度</th><th>失败分类</th><th>预期 / 实际</th></tr></thead>
+              <tbody>{assertionRows.map((s) => {
+                const failed = s.status === 'failed' || s.status === 'blocked';
+                const confidence = s.evidence.length > 0 ? '高' : (s.expected && s.actual) ? '中' : '低';
+                const failureClass = s.status === 'failed' ? (s.expected && s.actual && s.expected !== s.actual ? '断言不符' : '执行异常') : s.status === 'blocked' ? '环境阻塞' : '—';
+                return (
+                  <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
+                    <td>{`#${s.seq}`}</td>
+                    <td>{s.title}</td>
+                    <td style={{ color: failed ? 'var(--danger)' : 'var(--success)' }}>{STEP_STATUS_LABEL[s.status] ?? s.status}</td>
+                    <td>{failed ? 'P1' : 'P3'}</td>
+                    <td>{confidence}</td>
+                    <td>{failureClass}</td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{`${s.expected || '—'} / ${s.actual || '—'}`}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section data-t06508="evidence-pane" style={{ display: activeTab === 'evidence' ? 'grid' : 'none', gridTemplateColumns: evidenceCollapsed ? 'minmax(0,1fr) 52px' : 'minmax(0,1fr) 300px', gap: 12, marginTop: 14, alignItems: 'start' }}>
+        <div style={card}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h2 style={{ fontSize: 'var(--fs-l)', margin: 0 }}>{`证据画廊（${allEvidence.length}）`}</h2>
+            <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>点击卡片打开灯箱</span>
+          </div>
+          {allEvidence.length === 0 ? <div style={{ marginTop: 8 }}><Empty text="暂无证据。Agent 可通过 mtask_test_attach_evidence 挂截图/录屏/日志/trace。" /></div> : (
+            <div data-t06491="evidence" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 10, marginTop: 10 }}>
+              {allEvidence.map((e) => {
+                const href = e.fileUrl || e.url || '';
+                const isImage = e.kind === 'image' && href;
+                const body = (
+                  <>
+                    {isImage ? <img src={href} alt={e.caption || '证据'} style={{ width: '100%', height: 110, objectFit: 'cover', borderRadius: 6, background: 'var(--surface-2)' }} /> : (
+                      <div style={{ height: 110, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-2)', borderRadius: 6, color: 'var(--text-muted)' }}><FileText size={24} /></div>
+                    )}
+                    <div style={{ marginTop: 6, fontSize: 'var(--fs-s)', fontWeight: 600 }}>{e.caption || `${e.kind} 证据`}</div>
+                    <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`步骤 #${e.seq} · ${e.kind}`}</div>
+                  </>
+                );
+                return href ? (
+                  <button key={e.id} type="button" data-lightbox={href} onClick={() => setLightbox(href)} style={{ ...card, textAlign: 'left', color: 'inherit', display: 'block', cursor: 'zoom-in', padding: 8 }}>{body}</button>
+                ) : (
+                  <div key={e.id} style={card}>{body}</div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
+        <aside data-t06508="evidence-rail" style={{ ...card, display: 'grid', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {!evidenceCollapsed ? <strong style={{ fontSize: 'var(--fs-s)' }}>证据栏</strong> : null}
+            <button type="button" data-t06508="evidence-rail-toggle" aria-label={evidenceCollapsed ? '展开证据栏' : '折叠证据栏'} onClick={() => setEvidenceCollapsed((v) => !v)} style={{ ...issueBtn, marginLeft: 'auto', padding: '2px 8px' }}>{evidenceCollapsed ? '展开' : '折叠'}</button>
+          </div>
+          {!evidenceCollapsed ? (
+            <div style={{ display: 'grid', gap: 6 }}>
+              {allEvidence.length === 0 ? <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>暂无证据</span> : allEvidence.map((e) => (
+                <button key={`rail-${e.id}`} type="button" onClick={() => { const href = e.fileUrl || e.url || ''; if (href) setLightbox(href); }} style={{ textAlign: 'left', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', color: 'inherit', padding: '5px 8px', cursor: 'pointer', fontSize: 'var(--fs-xs)' }}>
+                  <div style={{ fontWeight: 600 }}>{e.caption || `${e.kind} 证据`}</div>
+                  <div style={{ color: 'var(--text-muted)' }}>{`步骤 #${e.seq} · ${e.kind}`}</div>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </aside>
+      </section>
+
+      <section data-t06491="issues" data-t06508="issues-pane" style={{ ...card, marginTop: 14, display: activeTab === 'issues' ? 'block' : 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <strong>缺陷</strong>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`共 ${issues.length} 条 · MTTR ${issueMttrMs === null ? '暂无' : fmtDuration(issueMttrMs)}`}</span>
+        </div>
+        {issues.length === 0 ? <div style={{ marginTop: 8 }}><Empty text="本运行暂无缺陷；失败/阻塞步骤可在时间线行内生成缺陷。" /></div> : (
+          <div style={{ overflowX: 'auto', marginTop: 8 }}>
+            <table style={{ width: '100%', minWidth: 760, borderCollapse: 'collapse', fontSize: 'var(--fs-s)' }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>严重级别</th><th>缺陷</th><th>状态</th><th>回归 run</th><th>创建时间</th></tr></thead>
+              <tbody>{issues.map((i) => (
+                <tr key={i.id} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td>{i.severity}</td>
+                  <td>{i.title}<div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{i.detail || ''}</div></td>
+                  <td>{i.status}</td>
+                  <td>{i.regression_run_id ? <button type="button" onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: i.regression_run_id!, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{i.regression_run_id.slice(0, 8)}</button> : '—'}</td>
+                  <td>{new Date(i.created_at).toLocaleString()}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section data-t06491="history" data-t06508="history-pane" style={{ ...card, marginTop: 14, display: activeTab === 'history' ? 'block' : 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <strong>回归历史</strong>
+          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{`同任务最近 ${history.length} 次运行`}</span>
+        </div>
+        {history.length === 0 ? <div style={{ marginTop: 8 }}><Empty text="暂无历史运行。" /></div> : (
+          <div style={{ overflowX: 'auto', marginTop: 8 }}>
+            <table style={{ width: '100%', minWidth: 720, borderCollapse: 'collapse', fontSize: 'var(--fs-s)' }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>运行</th><th>状态</th><th>通过率</th><th>平台</th><th>耗时</th><th>时间</th></tr></thead>
+              <tbody>{history.map((h) => (
+                <tr key={h.id} style={{ borderTop: '1px solid var(--border)', fontWeight: h.id === run.id ? 600 : 400 }}>
+                  <td><button type="button" onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: h.id, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{h.id.slice(0, 8)}</button>{h.id === run.id ? ' · 当前' : ''}</td>
+                  <td>{h.status}</td>
+                  <td>{h.pass_rate == null ? '—' : `${h.pass_rate}%`}</td>
+                  <td>{h.platform || '—'}</td>
+                  <td>{fmtDuration(h.duration_ms)}</td>
+                  <td>{h.created_at ? new Date(h.created_at).toLocaleString() : '—'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {lightbox ? (
+        <div role="dialog" aria-modal="true" aria-label="证据灯箱" data-t06508="lightbox" onClick={() => setLightbox('')} style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(15,23,42,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: '92vw', maxHeight: '90vh', display: 'grid', gap: 8, justifyItems: 'center' }}>
+            <img src={lightbox} alt="证据灯箱" style={{ maxWidth: '92vw', maxHeight: '82vh', borderRadius: 8, background: '#000' }} />
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <a href={lightbox} target="_blank" rel="noreferrer" style={{ color: '#fff', fontSize: 12 }}>新窗口打开</a>
+              <button type="button" onClick={() => setLightbox('')} style={{ ...issueBtn, padding: '3px 12px' }}>关闭</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {run.taskNo && (
         <div style={{ marginTop: 14 }}>
           <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: run.taskNo!, testType: run.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', background: 'var(--surface)', cursor: 'pointer' }}>返回任务监控</button>
