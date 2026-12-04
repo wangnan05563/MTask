@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { existsSync } from 'node:fs'; // T07153：证据文件先判存在再 sendFile，避免裸 ENOENT 冒到全局错误处理器
 import { getDb } from '../db/connection';
 import { notifyChange } from '../services/ChangeBus';
 import {
@@ -1220,9 +1221,19 @@ testApi.get('/evidence/:id/file', (req, res) => {
   try {
     const ev = getDb().prepare('SELECT path,mime FROM test_evidence WHERE id=?').get(req.params.id) as { path?: string; mime?: string } | undefined;
     if (!ev?.path) { fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件不存在或为外链'); return; }
+    // T07153：先判在不在再 sendFile——证据文件可能在临时目录被回收，直接 sendFile 的快路径会把
+    // 裸 ENOENT 抛到全局错误处理器；这里提前返回可读 404，且响应体不带本机绝对路径。
+    if (!existsSync(ev.path)) {
+      console.warn(`[mtask] evidence file missing: id=${req.params.id} path=${ev.path}`);
+      fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件已被清理或不可访问，请让执行 Agent 重新回写');
+      return;
+    }
     res.type(ev.mime || 'application/octet-stream');
     res.sendFile(ev.path, (err) => {
-      if (err && !res.headersSent) fail(res, 404, 'TEST_404_EVIDENCE_FILE', `证据文件读取失败：${err.message}`);
+      if (err && !res.headersSent) {
+        console.warn(`[mtask] evidence sendFile failed: id=${req.params.id} err=${(err as NodeJS.ErrnoException).code ?? err.message}`);
+        fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件读取失败，请让执行 Agent 重新回写');
+      }
     });
   } catch (e) { handleError(res, e, 'TEST_500_EVIDENCE_FILE'); }
 });
