@@ -1384,6 +1384,9 @@ export function finalizePrdParseResult(
   ensurePrdEveryRequirementLinked(requirements, finalDrafts);
   fillPlanSourceSectionsFromRequirements(requirements, finalDrafts);
   ensurePrdExecutableTaskDescriptions(finalDrafts);
+  // 2026-12-04：计划侧关联兜底必须排在描述补全之后（enabler 判定要求描述 ≥50 字、章节非占位），
+  // 且在 syncPrdPlanLinksFromText 之前——先按语义/章节兜底，再让文本回填做最后补挂。
+  ensurePrdEveryPlanLinked(requirements, finalDrafts);
   // 2026-11-21：解析预览也必须走与导入相同的 normal 工期归一。否则预览里 M5=18（normal 多为 1 天），
   // 导入时 normal 被改成 1~5 天、M5 变 24，用户看到的计划与最终落库不一致。
   for (const p of finalDrafts) {
@@ -1498,9 +1501,9 @@ async function parsePrdSkeleton(
   // 拆成两次小调用：先需求清单，再基于需求清单生成计划，避免「计划整块丢失」。
   const reqSystem = [
     '你是 MTask 的 PRD 需求抽取助手。只输出需求清单，不生成计划。',
-    '输出 JSON：{"requirements":[{"reqNo":"FR-XXX-01","title":"需求简述","type":"FR|NFR|AC|EX","priority":"P0|P1|P2|P3","sourceRef":"§x.y"}]}',
-    '硬性要求：只保留 FR/NFR/AC/EX 四类；最多 160 条；title ≤24 字；AC 与 FR 均不得省略；按 PRD 章节顺序；'
-      + '**reqNo 必须原样沿用原文编号（如 FR-MAP-01、NFR-01、AC-13b）；原文没有编号时才用 REQ-001 起编，禁止把 FR/NFR/AC 改写成 REQ-###**；'
+    '输出 JSON：{"requirements":[{"reqNo":"FR-XXX-01","title":"需求简述","type":"FR|NFR|UX|UI|AC|EX","priority":"P0|P1|P2|P3","sourceRef":"§x.y"}]}',
+    '硬性要求：只保留 FR/NFR/UX/UI/AC/EX 六类（UX=体验需求、UI=界面需求，原文用这两个编号族时必须原样保留）；最多 160 条；title ≤24 字；AC 与 FR 均不得省略；按 PRD 章节顺序；'
+      + '**reqNo 必须原样沿用原文编号（如 FR-MAP-01、NFR-01、UX-03、UI-02、AC-13b）；原文没有编号时才用 REQ-001 起编，禁止把 FR/NFR/AC 改写成 REQ-###**；'
       + '只输出完整闭合 JSON，不要解释或代码围栏。',
   ].join('\n');
   // 2026-11-27 P0：原文已有 FR/NFR/AC/EX 编号时，先确定性重建需求清单，再让模型只生成计划。
@@ -1676,7 +1679,7 @@ function normalizedPrdTitle(raw: string): string {
 
 /** 文本里的需求/验收编号（用于比对计划描述与 req_ids 是否同源）。 */
 function extractPrdRefsFromText(text: string): string[] {
-  return [...(text ?? '').matchAll(/(?:FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/gi)]
+  return [...(text ?? '').matchAll(/(?:UX|UI|NFR|FR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/gi)]
     .map((m) => normalizedReqNoKey(m[0]))
     .filter(Boolean);
 }
@@ -1766,6 +1769,12 @@ function validatePrdSourceTraceability(
   return { errors, warnings };
 }
 
+/** 2026-12-04：行内验收段落计数（`**验收**：…` / `**验收（12a）**：…` / `验收标准：…`）。
+ *  行内验收是合法写法，只是没有 AC 编号；此时不能报「未识别到 AC 类型需求」。 */
+function countInlineAcceptanceLines(docText: string): number {
+  return [...(docText ?? '').matchAll(/(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?验收(?:标准)?(?:\s*[（(][^)）]*[)）])?(?:\*\*)?\s*[：:]/g)].length;
+}
+
 /** 2026-11-17：导入前质量门（服务端二次校验）。
  *  前端预演负责让用户看见问题；这里负责「即使绕开前端/MCP 直调，也不把坏结构落库」。
  *  只对带 PRD 结构信号（wbsCode/parentCode/prdDocs/prdMd）的导入生效，普通计划回写不受影响。 */
@@ -1825,7 +1834,7 @@ function validatePrdImportDraft(
       const code = (p.wbsCode ?? '').trim();
       return `「${p.title}」${code ? `（${code}）` : ''}`;
     }).join('、');
-    errors.push(`有 ${zeroLinkedImplementations.length} 条 normal 未关联任何需求/验收项（${detail}）——请补关联或删除该执行卡`);
+    errors.push(`有 ${zeroLinkedImplementations.length} 条 normal 未关联任何需求/验收项（${detail}）——在「关联需求」列补编号，或取消勾选该执行卡`);
   }
   if (zeroLinkedEnablers.length > 0) {
     warnings.push(`有 ${zeroLinkedEnablers.length} 条设计/运维/工程治理类支撑任务未关联需求（${zeroLinkedEnablers.slice(0, 3).map((p) => `「${p.title}」`).join('、')}）——已按章节溯源或标题语义放行，确认是否本期交付`);
@@ -1901,8 +1910,9 @@ function validatePrdImportDraft(
     if (edges.length === 0) errors.push('0 条真实父子依赖——任务没有挂到任何里程碑，无法按阶段推进');
   }
   // P2/P3 验收项按范围闸门不进入本期计划；它们未映射不是质量缺陷，不能阻断本期导入。
+  // 2026-12-04：第三条改为查 title——旧实现查 sourceRef（只有 §x.y），永远不命中。
   const acReqs = reqs.filter((r) => !/p[23]/i.test(r.priority ?? '')
-    && (r.type === 'AC' || /^AC[-_.]?\d/i.test(r.reqNo ?? '') || /验收标准/.test(r.sourceRef ?? '')));
+    && (r.type === 'AC' || /^AC[-_.]?\d/i.test(r.reqNo ?? '') || /^\s*验收/.test(r.title ?? '')));
   if (acReqs.length > 0) {
     const mapped = new Set<string>();
     for (const p of plans) {
@@ -1911,7 +1921,8 @@ function validatePrdImportDraft(
     }
     const unmapped = acReqs.filter((r) => !!r.reqNo && !mapped.has(normalizedReqNoKey(r.reqNo)));
     if (unmapped.length > 0) errors.push(`AC 未映射：${unmapped.length} 条验收标准没有任何任务承接（${unmapped.slice(0, 5).map((x) => x.reqNo).join('、')}）`);
-  } else {
+  } else if (countInlineAcceptanceLines(docText ?? '') === 0) {
+    // 2026-12-04：行内验收（`**验收**：…`）没有 AC 编号但内容齐全，不算缺口；只在两种写法都没有时才提示。
     warnings.push('未识别到 AC 类型需求——验收标准覆盖无法校验，请确认需求矩阵含 type=AC 的条目');
   }
   const p2p3 = plans.filter((p) => /p[23]/i.test(p.priority ?? ''));
@@ -3102,7 +3113,9 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     if (inFence) continue;
     const sec = prdSectionOfHeading(line);
     if (sec) section = sec;
-    const head = /^\s*#{3,4}\s+((?:FR|NFR|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*)$/i.exec(line);
+    // 2026-12-04：编号族扩到 UX/UI。MorningBrief Android PRD 用 UX-01~UX-12 / UI-01~UI-06 + NFR-01，
+    // 旧口径（FR|NFR|EX）只认出 1 条 NFR，26 条需求里 25 条从未被追溯校验。
+    const head = /^\s*#{3,4}\s+((?:UX|UI|NFR|FR|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*)$/i.exec(line);
     if (head) {
       flush();
       const rawId = head[1].replaceAll(/\s+/g, '');
@@ -3113,11 +3126,27 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
         content: '',
         sourceRef: sec || section || '§4',
         priority: (/P([0-3])/.exec(title)?.[1] ? `p${/P([0-3])/.exec(title)?.[1]}` : 'p1'),
-        type: (/^(FR|NFR|EX)/i.exec(rawId)?.[1] ?? 'FR').toUpperCase(),
+        type: (/^(UX|UI|NFR|FR|EX)/i.exec(rawId)?.[1] ?? 'FR').toUpperCase(),
       };
       continue;
     }
     if (pending && /^\s*#{1,4}\s/.test(line)) { flush(); continue; }
+    // 2026-12-04：列表项里的加粗编号也是需求定义（`- **UX-12a 本机状态（本期，P1）**：…`）。
+    // 标题/表格都抓不到这类拆分条目，UX-12a/12b 会在追溯校验里静默漏掉。
+    const bullet = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(line);
+    if (bullet) {
+      const rawId = bullet[1].replaceAll(/\s+/g, '');
+      const title = cleanPrdCell(bullet[2]).replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
+      add({
+        reqNo: rawId,
+        title: title || rawId,
+        content: line.trim().slice(0, 1000),
+        sourceRef: sec || section || '§4',
+        priority: (/P([0-3])/.exec(bullet[2])?.[1] ? `p${/P([0-3])/.exec(bullet[2])?.[1]}` : 'p1'),
+        type: (/^(UX|UI|NFR|FR|EX|AC)/i.exec(rawId)?.[1] ?? 'FR').toUpperCase(),
+      });
+      continue;
+    }
     if (pending && line.trim()) {
       pending.content = `${pending.content}${pending.content ? '\n' : ''}${line.replace(/^[-*]\s*/gm, '').trim()}`.slice(0, 1000);
     }
@@ -3133,14 +3162,14 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     if (sec) section = sec;
     if (!line.trim().startsWith('|')) continue;
     const cells = splitPrdTableRow(line);
-    const idIdx = cells.findIndex((c) => /^(?:FR|NFR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
+    const idIdx = cells.findIndex((c) => /^(?:UX|UI|NFR|FR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
     if (idIdx < 0) continue;
     const rawId = cells[idIdx].replaceAll(/\s+/g, '');
     const title = cells[idIdx + 1] ?? '';
     if (!title) continue;
     // 跳过路线图/引用表：首列 RN-* 或标题是版本号（v2.1 / v2.2 全量）时，不是需求定义行。
     if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v[0-9]+(?:\.[0-9]+)*/i.test(title))) continue;
-    const type = (/^(FR|NFR|AC|EX)/i.exec(rawId)?.[1] ?? '').toUpperCase();
+    const type = (/^(UX|UI|NFR|FR|AC|EX)/i.exec(rawId)?.[1] ?? '').toUpperCase();
     const priorityCell = cells.find((c, i) => i !== idIdx && i !== idIdx + 1 && /^P[0-3]$/i.test(c));
     const priority = (priorityCell?.toLowerCase() ?? (type === 'AC' ? 'p1' : 'p1'));
     const contentParts = cells.filter((_, i) => i !== idIdx && i !== idIdx + 1 && !/^P[0-3]$/i.test(cells[i] ?? ''));
@@ -3258,7 +3287,7 @@ function remapPrdPlanRefs(drafts: PrdPlanDraft[], remap: Map<string, string>): v
   if (remap.size === 0) return;
   const rewriteText = (text: string): string => {
     if (!text) return text;
-    return text.replace(/(?:REQ|FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g, (raw) => {
+    return text.replace(/(?:UX|UI|REQ|NFR|FR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g, (raw) => {
       const hit = remap.get(normalizedReqNoKey(raw));
       return hit || raw;
     });
@@ -3456,7 +3485,7 @@ function syncPrdPlanLinksFromText(
 /** 去掉描述中不属于本组需求的编号，避免续卡继续引用别组 AC/FR 造成追溯错位。 */
 function prunePrdPlanDescriptionRefs(description: string, allowedKeys: Set<string>): string {
   return (description ?? '').replace(
-    /(?:REQ|FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g,
+    /(?:UX|UI|REQ|NFR|FR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g,
     (raw) => (allowedKeys.has(normalizedReqNoKey(raw)) ? raw : ''),
   ).replace(/\s*[、,，；;]\s*(?=[、,，；;]|$)/g, '').replace(/\s{2,}/g, ' ').trim();
 }
@@ -3954,6 +3983,64 @@ function ensurePrdExecutableTaskDescriptions(drafts: PrdPlanDraft[]): void {
   }
 }
 
+/** 2026-12-04：计划侧关联兜底，与 ensurePrdEveryRequirementLinked 对称。
+ *  需求侧一直有兜底、计划侧没有：骨架模式提示词明确「不要求 description」，模型也就不写 reqNos，
+ *  而 syncPrdPlanLinksFromText 只扫 description/deliverable，对这类输出天然无效，于是
+ *  「实现核心埋点事件管线」这类任务零关联、被前端质量门整批阻断（MorningBrief Android PRD 实测 3 条）。
+ *  三级处置：①标题×需求标题 bigram 相似度回填；②同章节归属回填；③验证/回归类标 enabler 继承章节
+ *  （跨需求工程动作，不臆造业务关联），实现类退回相似度最高的一条，避免整卡丢失。 */
+function ensurePrdEveryPlanLinked(
+  requirements: PrdParsePart['requirements'],
+  drafts: PrdPlanDraft[],
+): void {
+  const reqs = requirements.filter((r) => !!r.reqNo && !!r.title) as PrdRequirementLite[];
+  if (reqs.length === 0) return;
+  const normals = drafts.filter((p) => resolvePrdKind(p.title, p.kind, p.wbsCode) === 'normal');
+  const orphans = normals.filter((p) => prdPlanReqKeys(p).length === 0);
+  if (orphans.length === 0) return;
+  const scored: Array<{ no: string; score: number }> = [];
+  for (const p of orphans) {
+    scored.length = 0;
+    for (const r of reqs) {
+      const score = prdPlanMatchScore(r, p);
+      if (score > 0) scored.push({ no: normalizedReqNoKey(r.reqNo ?? ''), score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    let refs = scored
+      .filter((x) => x.score >= PRD_SEMANTIC_MATCH_MIN)
+      .slice(0, 3)
+      .map((x) => x.no)
+      .filter(Boolean);
+    if (refs.length === 0) {
+      const own = usableSourceSection(p.sourceSection);
+      if (own) {
+        refs = reqs
+          .filter((r) => {
+            const rs = usableSourceSection(r.sourceRef);
+            return !!rs && (rs === own || rs.startsWith(`${own}.`) || own.startsWith(`${rs}.`));
+          })
+          .slice(0, PRD_MAX_REQS_PER_NORMAL)
+          .map((r) => normalizedReqNoKey(r.reqNo ?? ''))
+          .filter(Boolean);
+      }
+    }
+    if (refs.length > 0) {
+      p.reqNos = [...new Set([...(p.reqNos ?? []), ...refs])];
+      continue;
+    }
+    if (/(?:验证|回归|核对|测试|评审|巡检|复核)/.test(p.title)) {
+      if (!p.taskType) p.taskType = 'enabler';
+      if (!usableSourceSection(p.sourceSection)) {
+        p.sourceSection = usableSourceSection(normals.find((x) => prdPlanReqKeys(x).length > 0)?.sourceSection)
+          ?? usableSourceSection(reqs[0]?.sourceRef)
+          ?? '§1 交付范围';
+      }
+      continue;
+    }
+    if (scored.length > 0) p.reqNos = [scored[0].no];
+  }
+}
+
 /** T06968：导入/预演的最后兜底——payload 中任何未被计划条目引用的需求，
  *  按 6 条一组补一张「需求承接验收」普通计划，保证矩阵不存在孤儿需求。 */
 function appendUncoveredPrdPlanItems(
@@ -4283,7 +4370,7 @@ function hydratePlanReqNosFromText(requirements: PrdRequirementLite[], drafts: P
     if (r.reqNo) known.set(normalizedReqNoKey(r.reqNo), r.reqNo);
   }
   if (known.size === 0) return;
-  const refRe = /(?:REQ|FR|NFR|EX|AC)[-_. ]?\d+(?:\.\d+)?/gi;
+  const refRe = /(?:UX|UI|REQ|NFR|FR|EX|AC)[-_. ]?[A-Za-z0-9][A-Za-z0-9._-]*/gi;
   for (const p of drafts) {
     if (resolvePrdKind(p.title, p.kind, p.wbsCode) !== 'normal') continue;
     if ((p.reqNos?.length ?? 0) > 0) continue;
@@ -5326,12 +5413,12 @@ export const PlanService = {
       ' "plans":[{"wbsCode":"M1","parentCode":"","phaseCode":"M1","title":"阶段交付名","description":"阶段目标与完成定义","durationDays":10,"reqNos":[],"kind":"milestone","priority":"P0","sourceSection":"§x","deliverable":"阶段可验收产物","acceptanceRefs":[],"dependsOn":[],"estimateDays":10,"taskType":"phase","complexity":3},',
       '          {"wbsCode":"M1.1","parentCode":"M1","phaseCode":"M1","title":"可交付任务名","description":"做什么/边界/完成定义（≥50字）","durationDays":2,"reqNos":["FR-XXX-01"],"kind":"normal","priority":"P0","sourceSection":"§x.y","deliverable":"代码/接口/页面/文档","acceptanceRefs":["AC-01"],"dependsOn":[],"estimateDays":2,"taskType":"design|backend|frontend|test|verify|ops|enabler","complexity":2}]}',
       '硬性要求：',
-      '1. **先识别 PRD 的真实骨架**：FR（功能需求）、NFR（非功能要求）、AC（验收标准）、EX（异常场景）四类才是需求；RISK（风险）、OPEN（待确认问题）、REF（引用/代码路径/§条目）、CONTEXT（背景）不得生成 requirements，更不得生成 plans。**reqNo 必须原样沿用原文编号：FR/NFR/AC/EX 有编号时禁止改写成 REQ-001；原文完全没有编号时才用 REQ-001 起编。**',
+      '1. **先识别 PRD 的真实骨架**：FR（功能需求）、NFR（非功能要求）、UX（体验需求）、UI（界面需求）、AC（验收标准）、EX（异常场景）六类才是需求；RISK（风险）、OPEN（待确认问题）、REF（引用/代码路径/§条目）、CONTEXT（背景）不得生成 requirements，更不得生成 plans。**reqNo 必须原样沿用原文编号：FR/NFR/UX/UI/AC/EX 有编号时禁止改写成 REQ-001；原文完全没有编号时才用 REQ-001 起编。**',
       '2. **只建一套 WBS，必须正好 5 个里程碑（M1…M5），且全部为 P0/P1**：wbsCode 用 M1…M5，parentCode 为空；每个里程碑下必须挂 6~8 条 normal 明细，P0/P1 的 normal 总数必须达到 30~40 条。M5 固定为「发布验收与回归」阶段（构建、迁移、全量 AC 验收、发布检查），不得把 M5 留给 P2/P3。禁止再出现 1/2/3 章号、P0-1/P1-2/EX/Q/F/R 等第二套编号，禁止把原文的 §x.y 条目直接当任务。',
       '3. **每个 normal 任务必须是一个可交付动作**：标题以动词开头（设计/实现/改造/联调/验证/补测/上线），写清对象与范围；description ≥50 字，必须包含「做什么 + 边界/不做什么 + 完成定义」；不得只写「实现某功能」「开发某模块」。**每个里程碑至少拆到 6 条**；如果你只写出 3~4 条，说明粒度过粗或漏项，必须继续拆到 30~40 条总量。',
       '4. **结构字段必须齐全**：wbsCode（M1/M1.1）、parentCode（明细指向所属里程碑 code）、phaseCode（同 parentCode）、priority（P0/P1；本期禁止 P2/P3 进入 plans）、sourceSection（对应 PRD 章节）、deliverable（可验收产物）、acceptanceRefs（该任务承接的 AC-xx 验收编号，**不是 REQ-xxx**）、dependsOn（前置任务 wbsCode，数组）、estimateDays（1~5 的整数）、taskType、complexity（1~5）。',
       '5. **范围闸门**：只把 P0/P1 放进 plans；P2/P3 只提取 requirements，**不得生成任何 plan，包括里程碑**。PRD §12 明确 P2/P3 的批量、多平台、平台 token 等内容一律不排进当前 WBS；若某个功能只在 P2/P3，只在 requirements 里保留。',
-      '6. **需求关联**：每个 normal 任务只挂它直接实现/验证的 1~3 个 REQ 编号（reqNos）；禁止一个任务挂 4 个以上 REQ，禁止把全部需求挂到里程碑。每条 FR/NFR/EX 尽量被一条 normal 任务覆盖；**每条 AC-xx 必须出现在某条 normal 的 acceptanceRefs 中**；最后一条「全量验收与回归」任务可以承接剩余 AC。无法自然归属的需求不要新建核对任务，解析后由系统统一兜底。',
+      '6. **需求关联**：每个 normal 任务只挂它直接实现/验证的 1~3 个 REQ 编号（reqNos）；禁止一个任务挂 4 个以上 REQ，禁止把全部需求挂到里程碑。每条 FR/NFR/UX/UI/EX 尽量被一条 normal 任务覆盖；**每条 AC-xx 必须出现在某条 normal 的 acceptanceRefs 中**；最后一条「全量验收与回归」任务可以承接剩余 AC。无法自然归属的需求不要新建核对任务，解析后由系统统一兜底。',
       '7. **依赖**：同一里程碑下按执行顺序给 dependsOn 填前一条任务的 wbsCode；跨里程碑只填真实前置。不得编造依赖。',
       '8. **禁止重复**：同一功能/同一交付物只能出现一次；原文在多个章节重复描述时合并为一条任务，在 sourceSection 里列出多个章节。',
       '9. **不要输出 startDate**；status 一律 "todo"；durationDays 与 estimateDays 保持一致，按工作日计。',

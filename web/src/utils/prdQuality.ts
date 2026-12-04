@@ -457,7 +457,17 @@ export function buildSourceCoverage(
     ...activePlans.map((p) => `${p.title ?? ''} ${p.description ?? ''} ${p.sourceSection ?? ''}`),
   ].join('\n');
 
-  const specs: Array<{ label: string; re: RegExp; soft?: boolean; ctx?: RegExp; ctxFor?: (id: string) => RegExp }> = [
+  const specs: Array<{
+    label: string;
+    re: RegExp;
+    soft?: boolean;
+    ctx?: RegExp;
+    ctxFor?: (id: string) => RegExp;
+    /** 上下文判定范围：默认 line + ±60 字窗口；'line' 只看编号所在行。2026-12-04 新增。 */
+    ctxScope?: 'line' | 'window';
+    /** 命中该正则的行直接忽略：用于把「测试任务族」排除在需求条目之外。2026-12-04 新增。 */
+    skipLine?: RegExp;
+  }> = [
     // 章节号用于定位，不是需求条目；解析结果通常只保留「1.3 目标 G1」而不写 §1.3。
     // 把它算成硬缺口会让一份正常 PRD 每次都要求补 20~40 条占位计划（2026-11-17 实测 39 项全为 §）。
     { label: '章节 §x.y（仅定位，不阻断）', re: /(?:§|^|\s)(\d{1,2}\.\d{1,2})(?:[\s\-A-Z]|$)/gm, soft: true },
@@ -466,11 +476,14 @@ export function buildSourceCoverage(
     { label: '设计决策 Dx（仅提示）', re: /\bD[1-7]\b/g, ctx: /设计|决策|方案/, soft: true },
     // 回归场景必须与编号相邻（R1 回归 / 回归场景 R1）；只看 ±60 字窗口会把「功能不回归 … R2」误判成缺口。
     { label: '回归场景 Rx', re: /\bR(?:10|[1-9])\b/g, ctxFor: (id) => new RegExp(`(?:${id}\\s*[：:、-]?\\s*回归)|(?:回归(?:场景|用例)?\\s*[：:、-]?\\s*${id})`) },
-    { label: '核实项 Tx', re: /\bT(?:11|10|[1-9])\b/g, ctx: /核实|验证|测试/ },
+    // 2026-12-04：Tx 改为「行内判定」+ 排除测试任务族。可用性测试章节的
+    // `T1 找到今天节目并播放` 会被章节标题「7.1 可用性测试」的「测试」二字在 ±60 字窗口内命中，
+    // 制造 1 个假硬缺口并卡住导入（MorningBrief Android PRD 实测 Tx 0/1）。
+    { label: '核实项 Tx', re: /\bT(?:11|10|[1-9])\b/g, ctx: /核实|验证|测试/, ctxScope: 'line', skipLine: /(?:任务|用例|场景|步骤|项)\s*T\d|T\d+\s*(?:指标|达标|对照)|\b(?:UT|UC|TC|Case)[-_]\d/i },
     { label: '偏差 N-x', re: /\bN-[1-5]\b/g, ctx: /偏差|差异|偏离/ },
     { label: '开放项 Ox', re: /\bO[1-5]\b/g, ctx: /开放项|待定|待确认|待回复|风险/ },
   ];
-  return specs.map(({ label, re, soft, ctx, ctxFor }) => {
+  return specs.map(({ label, re, soft, ctx, ctxFor, ctxScope, skipLine }) => {
     const ids = new Set<string>();
     let m: RegExpExecArray | null;
     const source = new RegExp(re.source, re.flags);
@@ -484,8 +497,11 @@ export function buildSourceCoverage(
         const lineEndRaw = docText.indexOf('\n', m.index);
         const lineEnd = lineEndRaw < 0 ? docText.length : lineEndRaw;
         const line = docText.slice(lineStart, lineEnd);
-        const win = docText.slice(Math.max(0, m.index - 60), Math.min(docText.length, m.index + m[0].length + 60));
-        if (!testRe.test(`${line}\n${win}`)) continue;
+        if (skipLine?.test(line)) continue;
+        const scopeText = ctxScope === 'line'
+          ? line
+          : `${line}\n${docText.slice(Math.max(0, m.index - 60), Math.min(docText.length, m.index + m[0].length + 60))}`;
+        if (!testRe.test(scopeText)) continue;
       }
       ids.add(raw);
     }
@@ -531,6 +547,15 @@ function splitQualityTableRow(line: string): string[] {
   return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((x) => x.replaceAll('**', '').replaceAll('`', '').trim());
 }
 
+/** 需求编号族：2026-12-04 起纳入 UX-/UI-（体验/界面编号体系）。
+ *  MorningBrief Android PRD 全篇用 UX-01~UX-12 / UI-01~UI-06 + NFR-01，旧口径只认 FR/NFR/AC/EX，
+ *  26 条需求里只抽出 1 条，追溯校验“0 项阻断”属于假通过。 */
+const REQ_ID_PREFIX = 'UX|UI|NFR|FR|AC|EX';
+const REQ_ID_CELL_RE = new RegExp(`^(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*$`, 'i');
+const REQ_ID_TYPE_RE = new RegExp(`^(${REQ_ID_PREFIX})`, 'i');
+const REQ_ID_HEADING_RE = new RegExp(`^\\s*#{3,4}\\s+((?:(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*))\\s*(.*)$`, 'i');
+const REQ_ID_REF_RE = new RegExp(`(?:${REQ_ID_PREFIX})[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*`, 'gi');
+
 /** 从来源文档扫描 `| FR-… | 标题 |` 表格与 `#### FR-… 标题`；只取编号/标题/类型，不重建正文。 */
 export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): SourceReqRef[] {
   const out: SourceReqRef[] = [];
@@ -548,17 +573,21 @@ export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): Sou
       if (inFence) continue;
       if (raw.trim().startsWith('|')) {
         const cells = splitQualityTableRow(raw);
-        const idIdx = cells.findIndex((c) => /^(?:FR|NFR|AC|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*$/i.test(c));
+        const idIdx = cells.findIndex((c) => REQ_ID_CELL_RE.test(c));
         if (idIdx >= 0 && cells[idIdx + 1]) {
           // 2026-11-28：路线图/引用表不是需求定义——`| RN-16/20/21 | FR-11 | v2.1 |`
           // 不能把 FR-11 的标题改成 v2.1；首列 RN-* 或标题是版本号时跳过。
           if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v[0-9]+(?:\.[0-9]+)*/i.test(cells[idIdx + 1]))) continue;
-          add(cells[idIdx], cells[idIdx + 1], (/^(FR|NFR|AC|EX)/i.exec(cells[idIdx])?.[1] ?? '').toUpperCase());
+          add(cells[idIdx], cells[idIdx + 1], (REQ_ID_TYPE_RE.exec(cells[idIdx])?.[1] ?? '').toUpperCase());
           continue;
         }
       }
-      const h = /^\s*#{3,4}\s+((?:FR|NFR|EX)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*)$/i.exec(raw);
-      if (h) add(h[1], h[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (/^(FR|NFR|EX)/i.exec(h[1])?.[1] ?? 'FR').toUpperCase());
+      const h = REQ_ID_HEADING_RE.exec(raw);
+      if (h) add(h[1], h[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(h[1])?.[1] ?? 'FR').toUpperCase());
+      // 2026-12-04：列表项里的加粗编号也是需求定义（`- **UX-12a 本机状态（本期，P1）**：…`），
+      // 标题/表格都抓不到这类拆分条目，追溯校验会静默漏掉 UX-12a/12b。
+      const bullet = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
+      if (bullet) add(bullet[1], bullet[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(bullet[1])?.[1] ?? 'FR').toUpperCase());
     }
   }
   return out;
@@ -573,7 +602,7 @@ function findUnlinkedTextRefs(
   for (const p of plans) {
     const linked = new Set([...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])].map(normalizeReqRefKey).filter(Boolean));
     const refs = [...new Set(
-      [...`${p.title ?? ''}\n${p.description ?? ''}\n${p.deliverable ?? ''}`.matchAll(/(?:FR|NFR|EX|AC)[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/gi)]
+      [...`${p.title ?? ''}\n${p.description ?? ''}\n${p.deliverable ?? ''}`.matchAll(REQ_ID_REF_RE)]
         .map((m) => normalizeReqRefKey(m[0]))
         .filter((x) => reqKeys.has(x) && !linked.has(x)),
     )];
@@ -652,15 +681,24 @@ export function evaluateSourceTraceability(
 
 export type ImportReadiness = 'ready' | 'needs_review' | 'blocked';
 
+/** 2026-12-04：统计原文的行内验收段落（`**验收**：…` / `**验收（12a）**：…` / `验收标准：…`）。 */
+export function countInlineAcceptance(sources: ReadonlyArray<QualitySource>): number {
+  const re = /(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?验收(?:标准)?(?:\s*[（(][^)）]*[)）])?(?:\*\*)?\s*[：:]/g;
+  let n = 0;
+  for (const s of sources) n += [...(s.text ?? '').matchAll(re)].length;
+  return n;
+}
+
 /** 2026-11-17 质量门：与 server/src/services/PlanService.validatePrdImportDraft 同口径的前端只读版本。
  *  前端用它决定「生成可执行计划」是否可点、树形预演列出哪些阻断项；后端仍会二次校验。 */
 export function evaluateImportReadiness(
   reqs: ReadonlyArray<QualityReq>,
   plans: ReadonlyArray<QualityPlan>,
   sources?: ReadonlyArray<QualitySource>,
-): { readiness: ImportReadiness; errors: string[]; warnings: string[] } {
+): { readiness: ImportReadiness; errors: string[]; warnings: string[]; notes: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
+  const notes: string[] = [];
   if (sources && sources.length > 0) {
     const trace = evaluateSourceTraceability(sources, reqs, plans);
     errors.push(...trace.errors);
@@ -691,7 +729,7 @@ export function evaluateImportReadiness(
       const code = (p.wbsCode ?? '').trim();
       return `「${p.title}」${code ? `（${code}）` : ''}`;
     }).join('、');
-    errors.push(`有 ${zeroLinkedImplementations.length} 条任务未关联任何需求/验收项（${detail}）——请补关联或删除`);
+    errors.push(`有 ${zeroLinkedImplementations.length} 条任务未关联任何需求/验收项（${detail}）——在 WBS 表「关联需求」列补编号，或取消勾选该行不导入`);
   }
   if (zeroLinkedEnablers.length > 0) {
     const detail = zeroLinkedEnablers.slice(0, 3).map((p) => `「${p.title}」`).join('、');
@@ -780,8 +818,9 @@ export function evaluateImportReadiness(
     if (withParent === 0) errors.push('0 条真实父子依赖——任务没有挂到任何里程碑，无法按阶段推进');
   }
   // P2/P3 验收项按范围闸门不进入本期计划；它们未映射不是质量缺陷，不能阻断本期导入。
+  // 2026-12-04：第三条改为查 title——旧实现查 sourceRef（只有 §x.y），永远不命中，AC 行全靠 type/编号识别。
   const acReqs = reqs.filter((r) => !/p[23]/i.test(r.priority ?? '')
-    && (r.type === 'AC' || /^AC[-_.]?\d/i.test(r.reqNo ?? '') || /验收标准/.test(r.sourceRef ?? '')));
+    && (r.type === 'AC' || /^AC[-_.]?\d/i.test(r.reqNo ?? '') || /^\s*验收/.test(r.title ?? '')));
   if (acReqs.length > 0) {
     const mapped = new Set<string>();
     for (const p of plans) {
@@ -791,7 +830,15 @@ export function evaluateImportReadiness(
     const unmapped = acReqs.filter((r) => !!r.reqNo && !mapped.has(normalizeReqRefKey(r.reqNo)));
     if (unmapped.length > 0) errors.push(`AC 未映射：${unmapped.length} 条验收标准没有任何任务承接（${unmapped.slice(0, 5).map((x) => x.reqNo).join('、')}）`);
   } else {
-    warnings.push('未识别到 AC 类型需求——验收标准覆盖无法校验');
+    // 2026-12-04：行内验收（`**验收**：…`）是合法写法，只是没有 AC 编号。此时验收内容已随所属需求
+    // 进入矩阵，不存在「无法校验」，不能再按告警处理——MorningBrief Android PRD 全篇 30+ 处行内验收，
+    // 旧逻辑却报「未识别到 AC 类型需求」并让整次导入停在 needs_review。
+    const inlineAc = countInlineAcceptance(sources ?? []);
+    if (inlineAc > 0) {
+      notes.push(`原文采用行内验收段落 ${inlineAc} 处（无 AC 编号），验收内容已随所属需求进入矩阵，无需补 AC 行`);
+    } else {
+      warnings.push('未识别到 AC 类型需求——验收标准覆盖无法校验');
+    }
   }
   const p2p3 = plans.filter((p) => /p[23]/i.test(p.priority ?? ''));
   if (p2p3.length > 0) errors.push(`P2/P3 条目 ${p2p3.length} 条进入了本次排期（如「${p2p3[0].title}」）——请取消勾选或拆到后续批次`);
@@ -827,7 +874,7 @@ export function evaluateImportReadiness(
     warnings.push(`可执行任务 ${normals.length} 条全部为 ${explicitDurations[0]} 天——工期没有体现复杂度差异，建议按 complexity/任务类型拆分 1~5 天`);
   }
   const readiness: ImportReadiness = errors.length > 0 ? 'blocked' : warnings.length > 0 ? 'needs_review' : 'ready';
-  return { readiness, errors, warnings };
+  return { readiness, errors, warnings, notes };
 }
 
 export interface QualitySummary {
@@ -855,6 +902,8 @@ export interface QualitySummary {
   readiness: ImportReadiness;
   qualityErrors: string[];
   qualityWarnings: string[];
+  /** 2026-12-04：中性提示（不改变 readiness，仅供知悉，如行内验收段落计数） */
+  qualityNotes: string[];
   /** 2026-11-27 P2：原文需求目录与矩阵/计划的追溯摘要 */
   sourceReqCount: number;
   sourceAcCount: number;
@@ -904,6 +953,7 @@ export function analyzeImportQuality(input: {
     readiness: gate.readiness,
     qualityErrors: gate.errors,
     qualityWarnings: gate.warnings,
+    qualityNotes: gate.notes,
     sourceReqCount: sourceRefs.length,
     sourceAcCount: sourceRefs.filter((r) => r.type === 'AC').length,
     traceabilityErrors: gate.errors.filter((e) => /原文需求未进入矩阵|原文没有的需求编号|同号不同题|计划引用了|描述与 req_ids|原文 AC 未映射/.test(e)).length,
