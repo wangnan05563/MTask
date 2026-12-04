@@ -49,6 +49,7 @@ import { AiMergeDialog, mergeLimitNotice, mergeSourceList } from '../ui/aiMerge'
 import { AiUnavailableHint, aiBlocked, aiBlockedTitle, useAiReadiness, type AiReadiness } from '../ui/aiReadiness'; // T03176（D-14）：AI 不可用入口可见但禁用 + 原因/修复动作
 import { classifyResultMessage, createClassifyStore, runClassifyBatch, type ClassifyResponse, type ClassifyStoreState } from './tasksClassifyBatch'; // T02307：批量分类三态分流 + 账户级门禁/连续失败熔断
 import { Badge, IconButton, Table, Tooltip, type BadgeTone, type TableColumn } from '../ui/components'; // T06301：表格视图复用 Design System 原语；T06334：摘要入口复用 IconButton + Tooltip
+import { TaskTagBadge } from '../ui/TaskTagBadge'; // T07152：任务标签带颜色与图标（测试/UI/性能测试/缺陷）
 
 /** 顶部 tab 三态：待办 / 已完成 / 搁置（S4323：具名类型别名替代内联联合类型） */
 type ActiveTab = 'todo' | 'done' | 'shelved';
@@ -3109,7 +3110,7 @@ export function TasksPage() {
         key: 'tags', title: '标签', ariaLabel: '标签', width: 130, minWidth: 90,
         render: (t) => (
           t.tags?.length
-            ? <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>{t.tags.map((tag) => <Badge key={tag} tone="neutral">{tag}</Badge>)}</span>
+            ? <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>{t.tags.map((tag) => <TaskTagBadge key={tag} tag={tag} />)}</span>
             : <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>—</span>
         ),
       },

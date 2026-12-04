@@ -923,7 +923,8 @@ export function confirmDraft(draftId: string, testType: TestType, actor = 'local
       db.prepare('INSERT OR IGNORE INTO task_tags (task_id, tag, created_at) VALUES (?,?,?)').run(taskId, '测试', ts);
       db.prepare('INSERT OR IGNORE INTO task_tags (task_id, tag, created_at) VALUES (?,?,?)').run(
         taskId,
-        testType === 'performance' ? '性能测试' : 'UI自动化',
+        testType === 'performance' ? '性能测试' : 'UI', // T07152：UI 地图任务固定「测试」+「UI」两枚标签
+
         ts,
       );
       db.prepare(

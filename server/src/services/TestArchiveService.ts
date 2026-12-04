@@ -369,7 +369,8 @@ export function purgeBatch(batchId: string, actor = 'archive'): {
     for (const taskId of taskIds) {
       db.prepare('DELETE FROM test_task_meta WHERE task_id = ?').run(taskId);
       db.prepare('DELETE FROM test_task_dedupe WHERE task_id = ?').run(taskId);
-      db.prepare("DELETE FROM task_tags WHERE task_id = ? AND tag IN ('测试','UI自动化','性能测试')").run(taskId);
+      // T07152：UI 任务类型标签改用「UI」；旧名「UI自动化」保留在清理清单里，兜住迁移前后可能残留的行
+      db.prepare("DELETE FROM task_tags WHERE task_id = ? AND tag IN ('测试','UI','UI自动化','性能测试')").run(taskId);
     }
     db.prepare('DELETE FROM test_map_node_tombstones WHERE scope_key = ?').run(`project:${projectId}`);
     staleProductMaps(projectId, true);

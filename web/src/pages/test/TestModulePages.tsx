@@ -12,6 +12,7 @@ import { useProjectList } from '../../ui/projectList';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 import { saveBlob } from '../../utils/download';
 import { askInput } from '../../ui/dialogs'; // Electron 不支持 window.prompt，统一走自绘输入弹窗
+import { TaskTagBadge } from '../../ui/TaskTagBadge'; // T07152：任务标签带颜色与图标（测试/UI/性能测试/缺陷）
 
 interface ResolvedScope {
   dimension: 'project' | 'product';
@@ -3223,7 +3224,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
     <PageShell title={view.task.title} subtitle={`${view.task.task_no} · ${view.meta.test_type === 'performance' ? '性能测试' : 'UI 自动化'}`} icon={<Gauge size={18} />}>
       <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="task-header">
         <StatusChip status={view.meta.test_type} />
-        {view.task.tags.map((t) => <span key={t} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '1px 8px', fontSize: 12 }}>{t}</span>)}
+        {view.task.tags.map((t) => <TaskTagBadge key={t} tag={t} />)}
         <span>{view.task.project_name}</span>
         {view.map ? <span style={{ color: view.map.status === 'active' ? '#12a150' : '#b26a00' }}>地图 v{view.map.version}</span> : null}
         <span>粒度 {view.meta.granularity}</span>

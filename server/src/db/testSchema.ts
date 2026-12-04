@@ -479,6 +479,14 @@ export function ensureTestSchema(db: Database.Database = getDb()): void {
   // T06488（M3.1）：老库 read 凭据迁移 test:read（write 保持空，旧脚本行为不变）；
   // 只处理空 scopes，重复执行幂等，不覆盖用户显式配置。
   db.prepare("UPDATE api_tokens SET scopes = '[\"test:read\"]' WHERE scope = 'read' AND COALESCE(scopes,'') IN ('','[]')").run();
+  // T07152：UI 地图任务的类型标签由「UI自动化」收敛为「UI」（任务列表只认「测试」+「UI」两枚 chip）。
+  // 先按主键 (task_id,tag) 补写新名再删旧名：同一任务已有「UI」时 INSERT OR IGNORE 吃掉，不会冲突；
+  // 重复执行幂等（第二次执行旧名已无行，两条语句都是空操作）。
+  db.exec(`
+    INSERT OR IGNORE INTO task_tags (task_id, tag, created_at)
+      SELECT task_id, 'UI', created_at FROM task_tags WHERE tag = 'UI自动化';
+    DELETE FROM task_tags WHERE tag = 'UI自动化';
+  `);
 }
 
 function ensureColumn(db: Database.Database, table: string, column: string, ddl: string): void {
