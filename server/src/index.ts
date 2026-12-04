@@ -31,6 +31,7 @@ import { WebhookService } from './services/WebhookService'; // T03196：PM-401 W
 import { maybeOrganizeMemories } from './services/MemoryMaintenanceService'; // T04150（MEM-307/F9）：记忆月度整理
 import { sweepPerfReportRetention } from './services/PerfArchiveService'; // T06655：性能报告 7 天保留到期清理
 import { startJenkinsReconciler } from './services/jenkins/reconcile'; // T06684：Jenkins 孤儿 Job 定时对账
+import { expireStaleTestRuns } from './services/TestAgentService'; // 测试 run 租约/心跳看门狗
 
 const PORT = Number(process.env.MTask_PORT ?? 39876);
 const HOST = '127.0.0.1';
@@ -434,6 +435,13 @@ app.listen(PORT, HOST, () => {
   DispatchScheduler.startScheduler();
   // T03196（PM-401）：Webhook 待重试投递续跑 + 每日逾期事件扫描（重启后 pending 记录可继续重试）
   WebhookService.startDeliveryTimer();
+  // 测试 run 租约/心跳看门狗：启动 1s 后扫一轮（不阻塞 ready），之后按 30s 周期收口失联 run。
+  setTimeout(() => {
+    try {
+      const swept = expireStaleTestRuns();
+      if (swept > 0) console.log(`[mtask] test-run watchdog: startup swept ${swept}`);
+    } catch (e) { console.error('[mtask] test-run watchdog startup error:', e); }
+  }, 1000);
   // T03312：勾选「后端启动时自动开启隧道」时按 POST /start 同一套门禁自动拉起。
   // 不阻塞就绪、不抛错；结果既写日志，也经 /api/tunnel/status 的 autoStartResult 回显到面板。
   void tryAutoStartTunnel().then(
@@ -457,3 +465,14 @@ setInterval(() => {
     console.error('[mtask] queue poller error:', e),
   );
 }, QUEUE_POLL_INTERVAL_MS);
+
+// 测试 run 租约/心跳看门狗：独立于 supervisor 与队列 poller；单轮异常不终止定时器。
+const TEST_RUN_WATCHDOG_INTERVAL_MS = 30_000;
+setInterval(() => {
+  try {
+    const swept = expireStaleTestRuns();
+    if (swept > 0) console.log(`[mtask] test-run watchdog: swept ${swept} stale run(s)`);
+  } catch (e) {
+    console.error('[mtask] test-run watchdog error:', e);
+  }
+}, TEST_RUN_WATCHDOG_INTERVAL_MS);

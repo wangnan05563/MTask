@@ -11,6 +11,7 @@ import { useTestType } from '../../ui/testType';
 import { useProjectList } from '../../ui/projectList';
 import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 300ms 防抖刷新
 import { saveBlob } from '../../utils/download';
+import { askInput } from '../../ui/dialogs'; // Electron 不支持 window.prompt，统一走自绘输入弹窗
 
 interface ResolvedScope {
   dimension: 'project' | 'product';
@@ -1027,10 +1028,20 @@ export function TestMapPage() {
     if (action === 'rename') {
       if (!title) { setUiMsg('失败：新标题不能为空'); return; }
     } else if (action === 'merge') {
-      targetCode = (window.prompt(`合并 ${node.code} 到目标 code（保留目标节点）`) ?? '').trim();
+      targetCode = (await askInput({
+        title: `合并 ${node.code}`,
+        description: '将当前节点合并到目标 code，保留目标节点；当前节点标记为合并来源。',
+        placeholder: '目标节点 code，如 project.plan.pert',
+        okText: '合并',
+      }) ?? '').trim();
       if (!targetCode) return;
     } else if (action === 'deprecate') {
-      reason = (window.prompt(`废弃 ${node.code} 的原因`) ?? '').trim();
+      reason = (await askInput({
+        title: `废弃 ${node.code}`,
+        description: '废弃后节点进入墓碑态，可在 diff 中追溯；原因必填。',
+        placeholder: '废弃原因，如页面已下线',
+        okText: '废弃',
+      }) ?? '').trim();
       if (!reason) return;
       title = undefined as unknown as string;
     }
@@ -1589,6 +1600,10 @@ interface TestTaskRow {
   map_id?: string | null;
   latest_run_id?: string | null;
   last_run_at?: string | null;
+  active_run_id?: string | null;
+  active_run_status?: string | null;
+  active_run_heartbeat_at?: string | null;
+  active_run_lease_expire_at?: string | null;
   updated_at?: string | null;
 }
 
@@ -1657,7 +1672,6 @@ export function TestTasksPage() {
   const [taskRows, setTaskRows] = useState<TestTaskRow[]>([]);
   const [tasksError, setTasksError] = useState('');
   const [taskStatusFilter, setTaskStatusFilter] = useState('');
-  const [taskBusy, setTaskBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [msgTone, setMsgTone] = useState<'ok' | 'warn' | 'error'>('ok');
   const [busy, setBusy] = useState(false);
@@ -1728,20 +1742,6 @@ export function TestTasksPage() {
       .catch((e) => { if (alive) { setTaskRows([]); setTasksError(e instanceof Error ? e.message : String(e)); } });
     return () => { alive = false; };
   }, [testType, scopeProjectId, scopeProductKey, taskStatusFilter, tick]);
-
-  const triggerTaskRun = async (row: TestTaskRow) => {
-    setTaskBusy(row.task_no);
-    try {
-      const r = await api.post<{ data: { runId: string } }>(`/test/tasks/${encodeURIComponent(row.task_no)}/runs`, {
-        testType, platform: 'manual-ui', sessionId: `ui-${Date.now()}`,
-      });
-      notify(`已触发 ${row.task_no}，运行 ${r.data.runId}`);
-      openTestDeepLink({ tab: 'test-run-detail', runId: r.data.runId, testType });
-      setTick((n) => n + 1);
-    } catch (e) {
-      notify(`触发失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-    } finally { setTaskBusy(''); }
-  };
 
   useEffect(() => {
     let alive = true;
@@ -1858,7 +1858,7 @@ export function TestTasksPage() {
     if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
     const code = rejectCodeByItem[item.id] ?? '误报';
     const reason = code === '其他'
-      ? (window.prompt('请输入驳回原因（必填）') ?? '').trim()
+      ? (await askInput({ title: '驳回原因（必填）', placeholder: '说明为何驳回该草稿条目', okText: '驳回' }) ?? '').trim()
       : code;
     if (!reason) return;
     setBusy(true);
@@ -2048,7 +2048,7 @@ export function TestTasksPage() {
         {taskRows.length === 0 ? <Empty text={tasksError ? '任务列表不可用' : '当前项目暂无测试任务：先从草稿确认生成，或在性能地图中生成任务。'} /> : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>任务</th><th>状态</th><th>粒度/健康度</th><th>通过率/运行</th><th>场景/环境</th><th>更新时间</th><th>操作</th></tr></thead>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>任务</th><th>状态</th><th>粒度/健康度</th><th>通过率/运行</th><th>场景/环境</th><th>更新时间</th><th>执行入口</th></tr></thead>
               <tbody>{taskRows.map((row) => (
                 <tr key={row.id} style={{ borderTop: '1px solid var(--border)' }} data-task-no={row.task_no}>
                   <td><button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: row.task_no, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{row.task_no}</button><div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{row.title}</div></td>
@@ -2057,7 +2057,22 @@ export function TestTasksPage() {
                   <td>{`${row.pass_rate == null ? '—' : `${row.pass_rate}%`} / ${row.run_count ?? 0} 次`}</td>
                   <td>{row.scenario_name ? `${row.scenario_name} · ${row.environment ?? ''}` : '—'}</td>
                   <td>{row.updated_at ? new Date(row.updated_at).toLocaleString() : '—'}</td>
-                  <td><button data-t06960="task-trigger" disabled={taskBusy === row.task_no || row.status !== 'todo'} title={row.status !== 'todo' ? '仅 todo 任务可触发' : '创建运行并跳转运行详情'} onClick={() => void triggerTaskRun(row)} style={btn(row.status === 'todo' ? '#2f6fed' : '#8a94a6')}>{taskBusy === row.task_no ? '触发中…' : '触发运行'}</button></td>
+                  <td data-t06960="task-agent-entry">
+                    {row.active_run_status ? (
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span style={{ color: row.active_run_status === 'running' ? '#2f6fed' : '#8a94a6', fontSize: 12 }}>
+                          {row.active_run_status === 'running' ? 'Agent 执行中' : row.active_run_status === 'optimizing' ? 'Agent 优化中' : 'Agent 排队中'}
+                        </span>
+                        {row.active_run_id ? <button data-t06960="task-run-view" onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: row.active_run_id!, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0, fontSize: 12 }}>查看运行</button> : null}
+                      </div>
+                    ) : row.status === 'todo' ? (
+                      <span title="页面为只读入口，不发起执行；由外部 Agent 通过 mtask_test_claim 领取" style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
+                        等待 Agent 领取
+                      </span>
+                    ) : (
+                      <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>—</span>
+                    )}
+                  </td>
                 </tr>
               ))}</tbody>
             </table>
@@ -2320,6 +2335,7 @@ interface RunRow {
   throughput_rps?: number | null; error_rate?: number | null;
   requests?: number; failed_requests?: number; resource_json?: string | null;
   metrics_at?: string | null; metrics_incomplete?: number;
+  error_code?: string | null;
   regression_status?: string | null; baseline_run_id?: string | null;
 }
 
@@ -2339,8 +2355,10 @@ function fmtDur(ms?: number | null): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 }
 
-function StatusChip({ status }: { status: string }) {
-  const s = RUN_STATUS[status] ?? { label: status, color: '#8a94a6' };
+function StatusChip({ status, errorCode }: { status: string; errorCode?: string | null }) {
+  const s = status === 'blocked' && errorCode === 'TEST_TIMEOUT_LEASE'
+    ? { label: '租约超时', color: '#d92d20' }
+    : (RUN_STATUS[status] ?? { label: status, color: '#8a94a6' });
   return (
     <span style={{ color: s.color, border: `1px solid ${s.color}`, borderRadius: 10, padding: '1px 8px', fontSize: 12 }}>
       {s.label}
@@ -2426,7 +2444,7 @@ export function TestRunsPage() {
                     {r.task_no ? <button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: r.task_no!, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{r.task_no}</button> : '—'}
                     <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{r.task_title || r.node_title || ''}</div>
                   </td>
-                  <td><StatusChip status={r.status} /></td>
+                  <td><StatusChip status={r.status} errorCode={r.error_code} /></td>
                   <td>{r.phase || '—'} {r.progress != null ? `${r.progress}%` : ''}</td>
                   <td>{r.pass_rate == null ? '—' : `${r.pass_rate}%`}</td>
                   <td>{fmtDur(r.duration_ms)}</td>
@@ -2527,6 +2545,7 @@ interface RunDetailView {
     duration_ms?: number; total_cases?: number; passed?: number; failed?: number; blocked?: number; skipped?: number;
     assertions_total?: number; assertions_passed?: number; assertions_failed?: number; summary?: string;
     platform?: string; taskNo?: string; taskTitle?: string; projectName?: string; task_id?: string;
+    error_code?: string | null;
     p50_ms?: number | null; p95_ms?: number | null; p99_ms?: number | null; throughput_rps?: number | null;
     error_rate?: number | null; requests?: number; failed_requests?: number; resource_json?: string;
     metrics_at?: string | null; metrics_incomplete?: number; baseline_run_id?: string | null;
@@ -2543,9 +2562,10 @@ const REPORT_STATUS_LABEL: Record<string, string> = { pending: '待生成', read
 const REGRESSION_LABEL: Record<string, string> = { none: '未评估', no_baseline: '无基线', within_threshold: '阈值内', regressed: '回归' };
 const HEALTH_LABEL: Record<string, string> = { green: '健康', red: '异常', flaky: '不稳定', stale: '陈旧', untested: '未测' };
 
-function runStatusTone(status: string): { color: string; bg: string; label: string } {
+function runStatusTone(status: string, errorCode?: string | null): { color: string; bg: string; label: string } {
   if (status === 'passed') return { color: 'var(--success)', bg: 'var(--success-soft, rgba(22,163,74,.12))', label: '通过' };
   if (status === 'failed') return { color: 'var(--danger)', bg: 'var(--danger-soft, rgba(220,38,38,.12))', label: '失败' };
+  if (status === 'blocked' && errorCode === 'TEST_TIMEOUT_LEASE') return { color: 'var(--danger)', bg: 'var(--danger-soft, rgba(220,38,38,.12))', label: '租约超时' };
   if (status === 'blocked') return { color: 'var(--warning)', bg: 'var(--warning-soft, rgba(245,158,11,.12))', label: '阻塞' };
   if (status === 'aborted') return { color: 'var(--text-muted)', bg: 'var(--surface-2)', label: '已终止' };
   if (status === 'optimizing') return { color: 'var(--accent)', bg: 'var(--accent-soft, rgba(37,99,235,.12))', label: '优化中' };
@@ -2655,7 +2675,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
   if (!view) return <PageShell title="测试运行详情" subtitle={id} icon={<FlaskConical size={18} />}><Empty text="加载中…" /></PageShell>;
 
   const run = view.run;
-  const tone = runStatusTone(run.status);
+  const tone = runStatusTone(run.status, run.error_code);
   const live = RUN_LIVE.has(run.status);
   const current = view.steps.find((s) => s.status === 'running') ?? view.steps.filter((s) => s.status !== 'pending').slice(-1)[0];
   const hbAge = run.heartbeat_at ? Date.now() - Date.parse(run.heartbeat_at) : Infinity;
@@ -2685,11 +2705,21 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
     } finally { setBusyStep(''); }
   };
 
-  const runAction = async (action: 'abort' | 'redispatch' | 'mark-passed') => {
-    const reason = window.prompt(action === 'mark-passed' ? '标记通过原因（必填）' : '操作原因', action === 'abort' ? '人工中止' : '人工重派');
+  const openRunAction = async (action: 'abort' | 'redispatch' | 'mark-passed') => {
+    setRunMsg('');
+    const reason = await askInput({
+      title: action === 'mark-passed' ? '标记通过原因（必填）' : action === 'abort' ? '终止运行原因' : '重派原因',
+      description: action === 'abort'
+        ? '终止后运行收口为已终止，任务可重新领取或重派。'
+        : action === 'redispatch' ? '重派会终止当前 run，并把任务放回 ready。' : '人工覆盖终态为通过，原因必填并写入审计。',
+      defaultValue: action === 'abort' ? '人工中止' : action === 'redispatch' ? '人工重派' : '',
+      placeholder: action === 'mark-passed' ? '如：人工复核关键断言通过' : '可选，留空表示未填原因',
+      okText: action === 'abort' ? '终止' : action === 'redispatch' ? '重派' : '标记通过',
+      allowEmpty: action !== 'mark-passed',
+    });
     if (reason === null) return;
-    if (action === 'mark-passed' && !reason.trim()) { setRunMsg('标记通过必须填写原因'); return; }
-    setBusyRun(action); setRunMsg('');
+    if (action === 'mark-passed' && !reason) { setRunMsg('标记通过必须填写原因'); return; }
+    setBusyRun(action);
     try {
       const r = await api.post<{ data: Record<string, unknown> }>(`/test/runs/${encodeURIComponent(run.id)}/${action}?testType=${testType}`, { reason });
       setRunMsg(action === 'mark-passed' ? `已标记通过（质量门 ${r.data.qualityGatePassed ? '通过' : '未通过'}）` : action === 'abort' ? '运行已终止' : '已重派，任务回到 ready');
@@ -2750,12 +2780,12 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
           <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{`run ${run.id.slice(0, 8)} · ${run.platform ?? ''} · ${run.test_type ?? testType}`}</span>
           {live && (
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }} data-t06498="run-ops">
-              <button disabled={!canWrite || busyRun !== ''} onClick={() => void runAction('abort')} style={issueBtn}>终止</button>
-              <button disabled={!canWrite || busyRun !== ''} onClick={() => void runAction('redispatch')} style={issueBtn}>重派</button>
+              <button disabled={!canWrite || busyRun !== ''} onClick={() => void openRunAction('abort')} style={issueBtn}>终止</button>
+              <button disabled={!canWrite || busyRun !== ''} onClick={() => void openRunAction('redispatch')} style={issueBtn}>重派</button>
             </span>
           )}
           {!live && run.status !== 'passed' && (
-            <button disabled={!canWrite || busyRun !== ''} onClick={() => void runAction('mark-passed')} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06498="run-mark-passed">标记通过</button>
+            <button disabled={!canWrite || busyRun !== ''} onClick={() => void openRunAction('mark-passed')} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06498="run-mark-passed">标记通过</button>
           )}
         </div>
         {!canWrite && <div data-t06491="run-readonly" style={{ marginTop: 8, fontSize: 'var(--fs-s)', color: 'var(--warning)' }}>只读聚合：请在顶栏选择具体项目后执行写操作</div>}
@@ -3203,7 +3233,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
         <span>任务状态 <strong>{view.task.status}</strong></span>
         <span>健康度 <strong style={{ color: view.meta.health === 'green' ? '#12a150' : view.meta.health === 'red' ? '#d92d20' : 'inherit' }}>{view.meta.health}</strong></span>
         <span>质量门 <strong>{view.meta.quality_gate_passed ? '通过' : '未通过'}</strong></span>
-        <span>最近运行 {view.latestRun ? <StatusChip status={view.latestRun.status} /> : '—'}</span>
+        <span>最近运行 {view.latestRun ? <StatusChip status={view.latestRun.status} errorCode={view.latestRun.error_code} /> : '—'}</span>
         {view.latestRun && ['failed', 'blocked', 'timeout'].includes(view.latestRun.status) ? <span style={{ color: '#b26a00' }}>运行结论独立承载，不影响任务状态</span> : null}
         <span style={{ color: 'var(--text-secondary)' }}>节点：{view.nodePath || '—'}</span>
       </div>
@@ -3213,7 +3243,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
 
       {view.runs.length === 0 ? (
         <div style={card} data-t06483="empty">
-          <div>该任务尚未运行。Agent 可通过 mtask_test_claim 领取，或手动触发运行。</div>
+          <div>该任务尚未运行。页面为只读入口，等待外部 Agent 通过 mtask_test_claim 领取。</div>
           <button onClick={() => setTick((n) => n + 1)} style={{ marginTop: 10, padding: '6px 14px', borderRadius: 8, border: '1px solid #2f6fed', color: '#2f6fed', background: '#fff', cursor: 'pointer' }}>重新检查</button>
         </div>
       ) : (
@@ -3221,10 +3251,11 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
           <div style={card} data-t06483="latest-run">
             <strong>最新运行</strong>
             <div style={{ marginTop: 8, display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
-              <StatusChip status={view.latestRun!.status} />
+              <StatusChip status={view.latestRun!.status} errorCode={view.latestRun!.error_code} />
               <span>阶段 {view.latestRun!.phase || '—'}</span>
               <span>进度 {view.latestRun!.progress ?? 0}%</span>
               <span>心跳 {view.latestRun!.heartbeat_at ? new Date(view.latestRun!.heartbeat_at).toLocaleTimeString() : '—'}</span>
+              {view.latestRun!.error_code === 'TEST_TIMEOUT_LEASE' ? <span style={{ color: '#d92d20' }}>租约看门狗已收口</span> : null}
               <button onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: view.latestRun!.id })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer' }}>打开运行详情</button>
             </div>
             {view.meta.test_type === 'performance' ? (
@@ -3246,7 +3277,7 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
               <tbody>{view.runs.map((r) => (
                 <tr key={r.id} style={{ borderTop: '1px solid var(--border)' }}>
                   <td><button onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: r.id })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{String(r.id).slice(0, 8)}</button></td>
-                  <td><StatusChip status={r.status} /></td><td>{r.pass_rate == null ? '—' : `${r.pass_rate}%`}</td>
+                  <td><StatusChip status={r.status} errorCode={r.error_code} /></td><td>{r.pass_rate == null ? '—' : `${r.pass_rate}%`}</td>
                   <td>{fmtDur(r.duration_ms)}</td><td>{r.platform || '—'}</td><td>{r.created_at ? new Date(r.created_at).toLocaleString() : '—'}</td>
                 </tr>
               ))}</tbody>

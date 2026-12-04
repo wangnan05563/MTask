@@ -101,7 +101,11 @@ export function listTestTasks(filter: TestTaskListFilter): unknown[] {
     `SELECT t.id, t.task_no, t.title, t.status, t.priority, t.project_id, t.ai_state, t.updated_at,
        m.test_type, m.granularity, m.health, m.pass_rate, m.run_count, m.optimize_rounds,
        m.scenario_id, m.map_id, m.node_id, m.product_key, m.quality_gate_passed, m.latest_run_id, m.last_run_at,
-       p.name AS project_name, s.name AS scenario_name, s.environment
+       p.name AS project_name, s.name AS scenario_name, s.environment,
+       (SELECT ar.id FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_id,
+       (SELECT ar.status FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_status,
+       (SELECT ar.heartbeat_at FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_heartbeat_at,
+       (SELECT ar.lease_expire_at FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_lease_expire_at
      FROM test_task_meta m
      JOIN tasks t ON t.id = m.task_id
      LEFT JOIN projects p ON p.id = t.project_id

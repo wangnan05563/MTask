@@ -303,6 +303,7 @@ CREATE TABLE IF NOT EXISTS test_runs (
   progress REAL NOT NULL DEFAULT 0 CHECK(progress BETWEEN 0 AND 100),
   heartbeat_at TEXT,
   lease_expire_at TEXT,
+  lease_minutes INTEGER NOT NULL DEFAULT 90,
   live_url TEXT NOT NULL DEFAULT '',
   started_at TEXT,
   ended_at TEXT,
@@ -468,6 +469,7 @@ export function ensureTestSchema(db: Database.Database = getDb()): void {
   ensureColumn(db, 'test_map_nodes', 'variants_json', "variants_json TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, 'test_map_nodes', 'environment', "environment TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_map_nodes', 'needs_review', 'needs_review INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'test_runs', 'lease_minutes', 'lease_minutes INTEGER NOT NULL DEFAULT 90');
   ensureColumn(db, 'test_task_meta', 'product_key', "product_key TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_draft_items', 'template_key', "template_key TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'test_draft_items', 'template_vars_json', "template_vars_json TEXT NOT NULL DEFAULT '{}'");
