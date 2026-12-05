@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, setAccessToken } from '../api/client';
 import { askConfirm } from '../ui/dialogs';
-import { Copy, Network, Pause, Play, Save, ExternalLink, RefreshCw, PlugZap, KeyRound } from 'lucide-react';
+import { Check, Copy, Network, Pause, Play, Save, ExternalLink, RefreshCw, PlugZap, KeyRound } from 'lucide-react';
 import { SettingsHelpIcon } from '../ui/settingsHelp'; // T06019：子页说明文字改为语义图标
 
 /** T02149：tailscale_not_ready 的服务端 reason → 可操作指引文案（if/return 链，不留嵌套三元） */
@@ -68,7 +68,9 @@ export function TunnelPanel() {
   const [notice, setNotice] = useState('');
   const [fieldError, setFieldError] = useState('');
   const [authUrl, setAuthUrl] = useState('');
+  const [copiedKey, setCopiedKey] = useState<'public' | 'token' | ''>('');
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flash = (m: string, isErr = false) => { setNotice(m); setFieldError(isErr ? m : ''); setTimeout(() => { setNotice(''); setFieldError(''); }, 6000); };
 
@@ -93,7 +95,10 @@ export function TunnelPanel() {
     } catch (e) { flash(e instanceof Error ? e.message : String(e), true); }
   };
   useEffect(() => { void loadStatus(); void loadConfig(); }, []);
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+  useEffect(() => () => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   // T01386：配置载荷统一构造——保存与启动共用，保证「启动的就是界面所见」
   const cfgPayload = () => ({
@@ -133,8 +138,15 @@ export function TunnelPanel() {
     try { setStatus(await api.post('/tunnel/stop')); flash('隧道已停止'); } catch (e) { flash(e instanceof Error ? e.message : String(e), true); } finally { setBusy(false); }
   };
 
-  const copy = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); } catch { /* 忽略 */ }
+  const copy = async (text: string, key: 'public' | 'token') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedKey(''), 1500);
+    } catch {
+      flash('复制失败，请手动选择文本', true);
+    }
   };
 
   const resetAccess = async () => {
@@ -181,7 +193,28 @@ export function TunnelPanel() {
 
   return (
     <div data-t06005="layout" style={{ maxWidth: '100%' }}>
-      <style>{`@media (max-width: 900px) { [data-t06005="row-status-token"], [data-t06005="row-config-provider"] { grid-template-columns: 1fr !important; } }`}</style>
+      <style>{`
+        @media (max-width: 900px) { [data-t06005="row-status-token"], [data-t06005="row-config-provider"] { grid-template-columns: 1fr !important; } }
+        /* T06005：复制按钮点击反馈——按下回弹 + 图标弹入，成功态保持 1.5s */
+        @keyframes tunnel-copy-bounce {
+          0% { transform: scale(1); }
+          35% { transform: scale(.88); }
+          70% { transform: scale(1.06); }
+          100% { transform: scale(1); }
+        }
+        @keyframes tunnel-copy-pop {
+          0% { transform: scale(.35) rotate(-10deg); opacity: .4; }
+          65% { transform: scale(1.25) rotate(4deg); opacity: 1; }
+          100% { transform: scale(1) rotate(0); opacity: 1; }
+        }
+        .tunnel-copy-btn { transition: transform .18s ease, color .18s ease, border-color .18s ease; }
+        .tunnel-copy-btn:active:not(:disabled) { transform: scale(.88); }
+        .tunnel-copy-btn.is-copied { animation: tunnel-copy-bounce .36s ease; }
+        .tunnel-copy-btn.is-copied svg { animation: tunnel-copy-pop .3s ease-out; }
+        @media (prefers-reduced-motion: reduce) {
+          .tunnel-copy-btn, .tunnel-copy-btn.is-copied, .tunnel-copy-btn.is-copied svg { animation: none !important; transition: none; }
+        }
+      `}</style>
       <div style={{ marginBottom: 12 }}>
         <SettingsHelpIcon icon={Network} label="内网穿透" ariaDescription="将本机 Web 服务暴露到公网，手机/远程浏览器可通过隧道地址访问使用。支持 Cloudflare / cpolar / Tailscale。" description="将本机 Web 服务暴露到公网，手机/远程浏览器可通过隧道地址访问使用。支持 Cloudflare / cpolar / Tailscale。" />
       </div>
@@ -197,7 +230,15 @@ export function TunnelPanel() {
               {status.publicUrl && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, minWidth: 0 }}>
                   <a href={status.publicUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', fontSize: 'var(--fs-m)', overflowWrap: 'anywhere' }}>{status.publicUrl}</a>
-                  <button onClick={() => void copy(status.publicUrl ?? '')} title="复制 — 复制公网地址" aria-label="复制公网地址" style={{ display: 'inline-flex', alignItems: 'center', padding: '2px', cursor: 'pointer' }}><Copy size={13} /></button>
+                  <button
+                    className={`tunnel-copy-btn${copiedKey === 'public' ? ' is-copied' : ''}`}
+                    onClick={() => void copy(status.publicUrl ?? '', 'public')}
+                    title={copiedKey === 'public' ? '已复制公网地址' : '复制 — 复制公网地址'}
+                    aria-label={copiedKey === 'public' ? '已复制公网地址' : '复制公网地址'}
+                    style={{ display: 'inline-flex', alignItems: 'center', padding: '2px', cursor: 'pointer', color: copiedKey === 'public' ? 'var(--success)' : undefined }}
+                  >
+                    {copiedKey === 'public' ? <Check size={13} /> : <Copy size={13} />}
+                  </button>
                   <a href={status.publicUrl} target="_blank" rel="noreferrer" title="打开 — 在新窗口打开公网地址" aria-label="打开公网地址" style={{ display: 'inline-flex', alignItems: 'center', padding: '2px' }}><ExternalLink size={13} /></a>
                 </div>
               )}
@@ -239,7 +280,16 @@ export function TunnelPanel() {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <code style={{ flex: '1 1 100%', minWidth: 0, padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--surface)', fontSize: 'var(--fs-m)', wordBreak: 'break-all' }}>{tokenVal || '未生成'}</code>
-            <button onClick={() => void copy(tokenVal)} disabled={!tokenVal} title="复制 — 复制访问令牌" aria-label="复制访问令牌" style={ctrl}><Copy size={13} />复制</button>
+            <button
+              className={`tunnel-copy-btn${copiedKey === 'token' ? ' is-copied' : ''}`}
+              onClick={() => void copy(tokenVal, 'token')}
+              disabled={!tokenVal}
+              title={copiedKey === 'token' ? '已复制访问令牌' : '复制 — 复制访问令牌'}
+              aria-label={copiedKey === 'token' ? '已复制访问令牌' : '复制访问令牌'}
+              style={{ ...ctrl, color: copiedKey === 'token' ? 'var(--success)' : 'var(--text)', borderColor: copiedKey === 'token' ? 'var(--success)' : 'var(--border-strong)' }}
+            >
+              {copiedKey === 'token' ? <><Check size={13} />已复制</> : <><Copy size={13} />复制</>}
+            </button>
             <button onClick={() => void resetAccess()} title="重新生成 — 生成新的访问令牌并使旧令牌失效" aria-label="重新生成访问令牌" style={ctrl}><RefreshCw size={13} />重新生成</button>
           </div>
         </div>
