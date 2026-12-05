@@ -218,10 +218,13 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     [settings?.jobPrefix, project?.name, environment],
   );
   const jobPrefix = settings?.jobPrefix || 'MTask-';
+  /** AC-15：非当前前缀的输入必须原样暴露并阻止创建，不能静默补前缀掩盖用户输入。 */
+  const rawJobName = jobName.trim();
+  const nonPrefixInput = Boolean(rawJobName && !rawJobName.startsWith(jobPrefix));
   const resolvedJobFullName = useMemo(() => {
-    const raw = (jobName || defaultJobName).trim();
-    return raw.startsWith(jobPrefix) ? raw : `${jobPrefix}${productSlug(raw)}`;
-  }, [jobName, defaultJobName, jobPrefix]);
+    if (!rawJobName) return defaultJobName;
+    return rawJobName;
+  }, [rawJobName, defaultJobName]);
 
   useEffect(() => {
     void api.get<SettingsView>('/settings/jenkins')
@@ -368,6 +371,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
 
   async function create(): Promise<void> {
     if (!preview || !validation?.ok) return;
+    if (nonPrefixInput) { setError(`Job 名必须以当前前缀「${jobPrefix}」开头，禁止创建非当前前缀 Job`); return; }
     if (crossProductConflict) { setError('该 Job 全名已被其他产品占用，禁止跨产品覆盖'); return; }
     if (environment === 'prod' && !globalThis.confirm('当前环境为 prod。请确认分支、安装目录与 Job 全名无误，继续创建/更新？')) return;
     const epoch = projectEpoch.current;
@@ -532,8 +536,8 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
             <div><label style={LABEL} htmlFor="jenkins-install">安装目录（Windows 绝对路径）</label><input id="jenkins-install" style={FIELD} value={installDir} onChange={(e) => setInstallDir(e.target.value)} placeholder="C:/deploy/product" /></div>
             <div><label style={LABEL} htmlFor="jenkins-script">产物路径（可选）</label><input id="jenkins-script" style={FIELD} value={scriptPath} onChange={(e) => setScriptPath(e.target.value)} placeholder={TEMPLATE_SPECS[template].artifactHint} /></div>
             <div><label style={LABEL} htmlFor="jenkins-node">节点标签</label><input id="jenkins-node" style={FIELD} value={nodeLabel} onChange={(e) => setNodeLabel(e.target.value)} /></div>
-            <div><label style={LABEL} htmlFor="jenkins-jobname">Job 名（可留空自动生成）</label><input id="jenkins-jobname" style={FIELD} value={jobName} onChange={(e) => setJobName(e.target.value)} placeholder={defaultJobName} /></div>
           </div>
+          <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>Job 全名将在第 4 步确认，必须以当前前缀「{jobPrefix}」开头。</div>
           <div style={{ marginTop: 12, fontSize: 'var(--fs-xs)', fontWeight: 600 }}>阶段开关（关闭只跳过执行，保留 stage 定义）</div>
           <div className="jenkins-stage-grid">
             {TEMPLATE_SPECS[template].stages.map((s) => (
@@ -594,6 +598,24 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
 
       {step === 4 && (
         <section data-t06689="step4">
+          <div style={{ marginBottom: 10 }}>
+            <label style={LABEL} htmlFor="jenkins-job-fullname">Job 全名（必须以「{jobPrefix}」开头）</label>
+            <input
+              id="jenkins-job-fullname"
+              data-t06689="job-name"
+              style={FIELD}
+              value={jobName}
+              onChange={(e) => setJobName(e.target.value)}
+              placeholder={defaultJobName}
+              aria-invalid={nonPrefixInput}
+              aria-describedby={nonPrefixInput ? 'jenkins-job-prefix-error' : undefined}
+            />
+            {nonPrefixInput && (
+              <div id="jenkins-job-prefix-error" role="alert" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>
+                Job 名必须以当前前缀「{jobPrefix}」开头，禁止创建或覆盖非当前前缀的 Job。
+              </div>
+            )}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', fontSize: 'var(--fs-s)' }}>
             <span style={{ color: 'var(--text-muted)' }}>产品</span><span>{project?.name}</span>
             <span style={{ color: 'var(--text-muted)' }}>Job 全名</span><span><b>{resolvedJobFullName}</b> <span style={{ color: existingMatch ? '#15803d' : 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{existingMatch ? '（将更新，保留构建历史）' : '（将创建）'}</span></span>
@@ -610,7 +632,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
           {crossProductConflict && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>该 Job 全名已被其他产品占用，禁止跨产品覆盖。请修改 Job 名或返回上一步更换产品。</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" style={BTN} onClick={() => setStep(3)}>上一步</button>
-            <button type="button" style={PRIMARY} data-t06689="create" disabled={busy === 'create' || crossProductConflict} onClick={() => void create()}>{busy === 'create' ? '创建中…' : '确认创建 / 更新'}</button>
+            <button type="button" style={PRIMARY} data-t06689="create" disabled={busy === 'create' || crossProductConflict || nonPrefixInput} onClick={() => void create()}>{busy === 'create' ? '创建中…' : '确认创建 / 更新'}</button>
           </div>
         </section>
       )}

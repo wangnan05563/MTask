@@ -246,6 +246,19 @@ function rowToDto(row: BuildRow): BuildDto {
   };
 }
 
+/** AC-21：失败构建必须落可执行的 error_code/error_hint，详情抽屉与日志页才能给出下一步动作。 */
+function failureDiagnosis(stages: BuildStage[]): Pick<BuildRow, 'error_code' | 'error_message' | 'error_hint'> {
+  const failed = stages.find((stage) => stage.status === 'failure');
+  const stageHint = failed
+    ? `失败阶段「${failed.name}」：查看该阶段日志中的第一条错误，检查命令退出码、依赖下载、路径与目录权限后重试。`
+    : '查看日志尾部第一条错误，检查命令退出码、依赖下载、路径与目录权限后重试。';
+  return {
+    error_code: 'JENKINS_BUILD_FAILED',
+    error_message: '构建失败',
+    error_hint: stageHint,
+  };
+}
+
 function readBuild(id: string): BuildRow | null {
   return (getDb().prepare(`SELECT * FROM jenkins_builds WHERE id = ?`).get(id) as BuildRow | undefined) ?? null;
 }
@@ -480,7 +493,13 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
     // 默认的 9 阶段占位也会让 stages.length > 0；只看长度会永久停在 unknown，
     // 后续拿到日志缓存后也不再重试降级。阶段来源仍为 unknown 时必须继续重算。
     if (mapped === 'running' || stages.length === 0 || stageSource === 'unknown') {
-      const resolved = await resolveStages(client, job.job_full_name, buildNumber, row.log_text || undefined, mapped);
+      // AC-21：部分 Jenkins 未装 workflow-api（wfapi 404），失败终态又可能还没有日志缓存。
+      // 失败时主动拉一次完整日志做阶段降级，才能标红真正失败的阶段并给出阶段级 error_hint。
+      let stageLog = row.log_text || undefined;
+      if (!stageLog && mapped === 'failure') {
+        try { stageLog = (await client.getBuildLog(job.job_full_name, buildNumber)).text; } catch { /* 日志不可用则保留 unknown */ }
+      }
+      const resolved = await resolveStages(client, job.job_full_name, buildNumber, stageLog, mapped);
       stages = resolved.stages;
       stageSource = resolved.source;
     }
@@ -489,6 +508,7 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
       started_at: startedAt, duration_ms: intOrNull(raw.duration),
       finished_at: mapped === 'running' ? null : (row.finished_at ?? finishedAt),
       stages_json: JSON.stringify(stages), stage_source: stageSource,
+      ...(mapped === 'failure' && !row.error_code ? failureDiagnosis(stages) : {}),
       abort_confirmed_at: mapped !== 'running' && row.abort_requested_at && !row.abort_confirmed_at
         ? nowIso() : row.abort_confirmed_at,
     });

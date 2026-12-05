@@ -206,7 +206,6 @@ const updateJobHandler: import('express').RequestHandler = async (req, res) => {
     const stageEnabled = body.stageEnabled && typeof body.stageEnabled === 'object'
       ? body.stageEnabled as Record<string, boolean>
       : currentStages;
-    const currentScript = extractPipelineScript(row.config_xml);
     const result = await createOrUpdateJob({
       productId: row.product_id,
       productName: row.product_name,
@@ -220,8 +219,9 @@ const updateJobHandler: import('express').RequestHandler = async (req, res) => {
       scriptPath: String(body.scriptPath ?? row.script_path),
       nodeLabel: String(body.nodeLabel ?? row.node_label),
       stageEnabled: stageEnabled as CreateJobInput['stageEnabled'],
-      // 未显式传 script 时保留当前脚本，避免编辑参数时静默覆盖用户自定义 Jenkinsfile。
-      script: typeof body.script === 'string' ? body.script : (currentScript || undefined),
+      // T06697：编辑参数时由模板按新参数重新生成 Jenkinsfile（agent/环境/目录/节点随之更新）；
+      // 只有显式传 script 才视为用户自定义脚本并原样保留，避免“改了目录但 config.xml 仍指向旧目录”。
+      script: typeof body.script === 'string' ? body.script : undefined,
       previewHash: typeof body.previewHash === 'string' ? body.previewHash : undefined,
     });
     recordJenkinsAudit('job.edit', row.job_full_name, {
