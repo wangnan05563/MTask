@@ -16,6 +16,7 @@
     "build:web": "npm run build -w mtask-web",
     "typecheck": "npm run typecheck -w mtask-server",
     "verify:prd-import-quality": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-prd-import-quality.mts && node node_modules/tsx/dist/cli.mjs scripts/tests/verify-prd-scope-gate.mts && node node_modules/tsx/dist/cli.mjs scripts/tests/verify-prd-acceptance-fallback.mts",
+    "verify:t05440-prd-r-family": "node scripts/tests/run-tsx-abi.mjs scripts/verify/T05440-prd-import-r-family-gate.mts",
     "verify:t06244": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06244-dispatch.mts",
     "verify:t06273-persist": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06273-policy-persist.mts",
     "verify:t06274-busy": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t06274-busy.mts",
@@ -212,7 +213,8 @@
     "verify:t06056-exec-session-state": "node node_modules/tsx/dist/cli.mjs scripts/verify-t06056-exec-session-state.mts",
     "verify:t06057-redispatch-routing": "node node_modules/tsx/dist/cli.mjs scripts/verify-t06057-redispatch-routing.mts",
     "verify:t06019-settings-help-icons": "node node_modules/tsx/dist/cli.mjs scripts/verify-t06019-settings-help-icons.mts",
-    "verify:t06076-queue-adopt": "node node_modules/tsx/dist/cli.mjs scripts/verify-t06076-queue-adopt.mts"
+    "verify:t06076-queue-adopt": "node node_modules/tsx/dist/cli.mjs scripts/verify-t06076-queue-adopt.mts",
+    "verify:t06926-ruling": "node node_modules/tsx/dist/cli.mjs server/scripts/verify-t06926-ruling.mts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

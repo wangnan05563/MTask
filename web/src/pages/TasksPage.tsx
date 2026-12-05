@@ -3860,8 +3860,10 @@ export function TasksPage() {
             派生自 {t.derived_from}
           </button>
         )}
-        {/* T02949：派生单裁决徽标——待裁决（ accent 实底，点击弹裁决面板）/ 已裁决（灰底点名结果） */}
-        {t.derived_from && t.ruling_state === '待裁决' && (
+        {/* T02949：裁决徽标——待裁决（ accent 实底，点击弹裁决面板）/ 已裁决（灰底点名结果）。
+            不再用 derived_from 门控：服务端 T02963 起把「标题自带裁决徽标 / 描述写有裁决结论」的单
+            也算裁决主体，前端只按 ruling_state 展示，否则非派生单即使标了也看不见（T06926）。 */}
+        {t.ruling_state === '待裁决' && (
           <button type="button" className="tbtn-anim" onClick={() => void openRulingPanel(t)}
             title="待裁决 — 点击打开裁决面板（预设选项或自定义结果）"
             aria-label="待裁决：点击打开裁决面板"
@@ -3869,7 +3871,7 @@ export function TasksPage() {
             待裁决
           </button>
         )}
-        {t.derived_from && t.ruling_state === '已裁决' && (
+        {t.ruling_state === '已裁决' && (
           <span title={`已裁决：${t.ruling_result ?? ''}${rulingAtSuffix(t.ruling_at)}`}
             style={{ fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)', border: '1px solid var(--border-strong)', borderRadius: 4, padding: '0 4px', lineHeight: '16px', flexShrink: 0 }}>
             已裁决
