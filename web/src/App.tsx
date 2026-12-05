@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ProjectSortButton } from './ui/nav/ProjectSortButton'; // T06408：项目排序入口迁到框架顶栏
 import { TasksPage } from './pages/TasksPage';
 import { DashboardPage } from './pages/DashboardPage'; // T06289：Dashboard 从设置页提升为「首页」入口
@@ -23,7 +23,7 @@ import { CommandPalette } from './pages/CommandPalette';
 import { QuickCapture } from './ui/QuickCapture'; // T06297（REQ-034 / PRD §A5）：全局快速捕获
 import { SettingsProvider } from './settings';
 import { MobileShell } from './mobile/MobileShell';
-import { Compass, Loader2, Zap } from 'lucide-react'; // T03184（PM-102）：菜单图标随 TABS 一并迁入 ui/tabs.ts，此处只留命令面板入口图标
+import { Compass, KeyRound, Loader2, Zap } from 'lucide-react'; // T03184（PM-102）：菜单图标随 TABS 一并迁入 ui/tabs.ts，此处只留命令面板入口图标
 import { PageGuideDialog, hasSeenGuide, markGuideSeen } from './pages/PageGuide'; // T00706：通用使用向导
 import { GUIDES } from './pages/guides'; // T00706：各菜单向导内容配置
 import { useReportStream } from './reportStream'; // T01038：AI 工作台运行态（周报生成）
@@ -741,6 +741,104 @@ function resolveUiMode(): 'mobile' | 'desktop' {
   return touch && small ? 'mobile' : 'desktop';
 }
 
+/**
+ * 桌面端公网访问口令闸门。
+ *
+ * 移动端 MobileShell 早就有令牌屏，但桌面 Shell 没有：从 Tailscale/Funnel 打开
+ * `/mtask/` 时，后端按设计只对本机下发明文 accessToken，远端 `/api/tunnel/config`
+ * 返回空串；Shell 启动时拿不到令牌，点任何菜单都是 401 unauthorized。
+ *
+ * 这里在桌面壳挂载前先探测 `/projects`：
+ *  - 本地/已带令牌：直接放行（Electron 与 localhost 行为不变）；
+ *  - 401：显示与移动端一致的口令屏，校验通过后才挂载 Shell；
+ *  - 后端未启动/其他错误：放行，让 Shell 自己的断连态接管，避免误判成鉴权问题。
+ * 同时支持 `?token=xxx` 一次性链接：读取后立即从地址栏移除，避免令牌留在历史记录。
+ */
+function DesktopTokenGate({ children }: { children: ReactNode }) {
+  const [phase, setPhase] = useState<'checking' | 'need' | 'ready'>('checking');
+  const [tokenInput, setTokenInput] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const urlToken = new URLSearchParams(location.search).get('token')?.trim();
+    if (urlToken) {
+      setAccessToken(urlToken);
+      try {
+        const next = new URL(location.href);
+        next.searchParams.delete('token');
+        history.replaceState(null, '', next.toString());
+      } catch { /* 忽略 */ }
+    }
+    (async () => {
+      // 本机访问时后端会把明文令牌回填到 localStorage；公网返回空串，不会覆盖 URL 令牌
+      try {
+        const cfg = await api.get<{ accessToken?: string }>('/tunnel/config');
+        if (!cancelled && cfg.accessToken) setAccessToken(cfg.accessToken);
+      } catch { /* 配置读不到不阻断，交给 /projects 判鉴权 */ }
+      try {
+        await api.get('/projects');
+        if (!cancelled) setPhase('ready');
+      } catch (e) {
+        if (cancelled) return;
+        setPhase(e instanceof Error && e.message === 'unauthorized' ? 'need' : 'ready');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  async function submitToken() {
+    const token = tokenInput.trim();
+    if (!token) return;
+    setAccessToken(token);
+    try {
+      await api.get('/projects');
+      setPhase('ready');
+    } catch (e) {
+      setAccessToken('');
+      setError(e instanceof Error && e.message === 'unauthorized' ? '访问口令不正确，请重新输入' : '暂时无法连接后端，请稍后重试');
+    }
+  }
+
+  if (phase === 'ready') return <>{children}</>;
+  if (phase === 'checking') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 'var(--fs-m)' }}>
+        <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> 正在验证访问权限…
+      </div>
+    );
+  }
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', padding: 16 }}>
+      <div style={{ width: '100%', maxWidth: 420, background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 14, padding: 24, boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-2xl)', fontWeight: 700, marginBottom: 8 }}>
+          <KeyRound size={20} /> 访问口令
+        </div>
+        <div style={{ fontSize: 'var(--fs-m)', color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 16 }}>
+          当前通过公网地址访问，需输入访问口令。可在桌面端「设置 → 内网穿透 → 访问令牌」查看并复制。
+        </div>
+        <input
+          value={tokenInput}
+          onChange={(e) => { setTokenInput(e.target.value); setError(''); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') void submitToken(); }}
+          aria-label="公网访问口令"
+          placeholder="粘贴访问口令"
+          autoFocus
+          style={{ width: '100%', padding: 12, border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 'var(--fs-xl)', boxSizing: 'border-box' }}
+        />
+        {error && <div style={{ color: 'var(--danger)', fontSize: 'var(--fs-s)', marginTop: 8 }}>{error}</div>}
+        <button
+          type="button"
+          onClick={() => void submitToken()}
+          style={{ width: '100%', marginTop: 14, padding: '11px 14px', border: 'none', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 'var(--fs-l)', fontWeight: 600, cursor: 'pointer' }}
+        >
+          进入
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   // T05767：独立置顶监控窗口以 ?view=exec-monitor 打开——不渲染主应用导航/通知铃铛，
   // 只承载执行会话双栏页面，避免独立窗口里再出现一套应用外壳。
@@ -755,7 +853,7 @@ export function App() {
   const ui = resolveUiMode();
   return (
     <SettingsProvider>
-      {ui === 'mobile' ? <MobileShell /> : <Shell />}
+      {ui === 'mobile' ? <MobileShell /> : <DesktopTokenGate><Shell /></DesktopTokenGate>}
     </SettingsProvider>
   );
 }

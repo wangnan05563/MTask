@@ -153,3 +153,6 @@ build/social-preview.jpg
 /.qoder-collab-runtime/
 # 根 skills/ 下技能打包导出件（由 skill 目录打包生成，含 __pycache__ 与临时文件，不入库）
 /skills/*.zip
+
+# 打包隔离暂存目录（构建时临时创建，避免并发构建互相覆盖 dist）
+/.release-stage/
