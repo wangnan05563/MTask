@@ -566,6 +566,7 @@ interface ProbeHttpResult {
   json: unknown;
   timedOut: boolean;
   error: string;
+  versionHeader: string;
 }
 
 async function probeJson(url: string, conn: JenkinsConnection): Promise<ProbeHttpResult> {
@@ -578,13 +579,17 @@ async function probeJson(url: string, conn: JenkinsConnection): Promise<ProbeHtt
     const text = await res.text();
     let json: unknown = null;
     try { json = text ? JSON.parse(text) as unknown : null; } catch { json = null; }
-    return { status: res.status, json, timedOut: false, error: '' };
+    return {
+      status: res.status, json, timedOut: false, error: '',
+      versionHeader: (res.headers.get('x-jenkins') ?? '').trim(),
+    };
   } catch (e) {
     const name = (e as Error)?.name;
     return {
       status: 0, json: null,
       timedOut: name === 'TimeoutError' || name === 'AbortError',
       error: (e as Error)?.message ?? String(e),
+      versionHeader: '',
     };
   }
 }
@@ -597,13 +602,14 @@ function probeValueError(r: ProbeHttpResult): string {
 
 function versionProbe(r: ProbeHttpResult): JenkinsProbe {
   const body = r.json as { version?: unknown } | null;
-  const version = typeof body?.version === 'string' ? body.version.trim() : '';
+  // Jenkins 2.570 的 /api/json 不再返回 version，只在响应头 X-Jenkins 暴露版本。
+  const version = r.versionHeader || (typeof body?.version === 'string' ? body.version.trim() : '');
   if (r.status === 200 && version) {
     return { key: 'version', label: '服务器版本', ok: true, value: `Jenkins ${version}`, hint: '' };
   }
   return {
     key: 'version', label: '服务器版本', ok: false,
-    value: r.status === 200 ? '响应缺少 version' : probeValueError(r),
+    value: r.status === 200 ? '响应缺少 version / X-Jenkins' : probeValueError(r),
     hint: '确认地址与端口；HTTPS 证书是否受信',
   };
 }

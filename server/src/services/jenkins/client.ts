@@ -72,9 +72,25 @@ export interface JenkinsTextResponse {
 
 const CRUMB_TTL_MS = 10 * 60 * 1000;
 const crumbCache = new Map<string, { field: string; crumb: string; expiresAt: number }>();
+const cookieCache = new Map<string, string>();
 
 function cacheKey(conn: JenkinsConnection): string {
   return createHash('sha256').update(`${conn.url}\n${conn.username}\n${conn.token}`).digest('hex');
+}
+
+/** 从 Set-Cookie 中只保留 Jenkins 会话（JSESSIONID）；其余 Cookie 不落内存。 */
+function sessionCookie(headers: Headers): string | null {
+  const getSetCookie = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  const values = typeof getSetCookie === 'function'
+    ? getSetCookie.call(headers)
+    : [headers.get('set-cookie') ?? ''];
+  for (const value of values) {
+    // Jenkins 的 Servlet 容器可能把会话 Cookie 命名为 JSESSIONID.<instance>（如 JSESSIONID.2f3a），
+    // 只匹配精确的 JSESSIONID= 会漏掉会话，导致 crumb 与写请求不在同一 Session 而 403。
+    const match = /(?:^|,\s*)(JSESSIONID(?:\.[^=;,\s]+)?)=([^;,\s]+)/i.exec(value);
+    if (match?.[1] && match[2]) return `${match[1]}=${match[2]}`;
+  }
+  return null;
 }
 
 function basicAuth(conn: JenkinsConnection): string {
@@ -152,12 +168,49 @@ export class JenkinsClient {
     }
   }
 
+  private rememberCookies(headers: Headers): void {
+    const cookie = sessionCookie(headers);
+    if (cookie) cookieCache.set(cacheKey(this.conn), cookie);
+  }
+
+  private cookieHeader(): string | undefined {
+    return cookieCache.get(cacheKey(this.conn));
+  }
+
+  /**
+   * 跟随同源 3xx。Jenkins 的 createItem / config.xml / doDelete / stop 成功后
+   * 常返回 302，旧实现把 302 当 SSO 拦截，导致动作已成功却报 502。
+   * 301/302/303 按浏览器语义把 POST 降级为 GET；307/308 保留方法与 body。
+   */
+  private async fetchFollowing(url: string, init: RequestInit, timeoutMs: number): Promise<JenkinsTextResponse> {
+    let current = url;
+    let method = String(init.method ?? 'GET').toUpperCase();
+    let body = init.body;
+    for (let hop = 0; hop < 5; hop += 1) {
+      const res = await fetchText(current, { ...init, method, body, redirect: 'manual' }, timeoutMs);
+      this.rememberCookies(res.headers);
+      if (res.status < 300 || res.status >= 400) return res;
+      const location = res.headers.get('location');
+      if (!location) return res;
+      const next = new URL(location, current);
+      if (next.origin !== new URL(this.conn.url).origin) {
+        throw new JenkinsApiError('JENKINS_AUTH', 'Jenkins 重定向到非同源地址，已拒绝跟随', res.status, next.toString());
+      }
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+        method = 'GET';
+        body = undefined;
+      }
+      current = next.toString();
+    }
+    throw new JenkinsApiError('JENKINS_HTTP', 'Jenkins 重定向次数超过 5 次');
+  }
+
   private async getCrumb(): Promise<{ field: string; crumb: string } | null> {
     const key = cacheKey(this.conn);
     const cached = crumbCache.get(key);
     if (cached && cached.expiresAt > Date.now()) return { field: cached.field, crumb: cached.crumb };
     try {
-      const res = await fetchText(`${this.conn.url}/crumbIssuer/api/json`, {
+      const res = await this.fetchFollowing(`${this.conn.url}/crumbIssuer/api/json`, {
         method: 'GET',
         headers: { Authorization: basicAuth(this.conn), Accept: 'application/json' },
       }, 5000);
@@ -196,35 +249,31 @@ export class JenkinsClient {
       const crumb = await this.getCrumb();
       if (crumb) headers[crumb.field] = crumb.crumb;
     }
+    const cookie = this.cookieHeader();
+    if (cookie) headers.Cookie = cookie;
 
     let lastError: JenkinsApiError | undefined;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
-        const res = await fetchText(`${this.conn.url}${path}`, { method, headers, body: opts.body ?? undefined }, timeoutMs);
+        const res = await this.fetchFollowing(`${this.conn.url}${path}`, { method, headers, body: opts.body ?? undefined }, timeoutMs);
         if (res.status === 403 && method !== 'GET') crumbCache.delete(cacheKey(this.conn));
-        if (res.status >= 300 && res.status < 400) {
-          throw new JenkinsApiError(
-            'JENKINS_AUTH',
-            `Jenkins 返回重定向（HTTP ${res.status}），可能被 SSO/反向代理拦截`,
-            res.status,
-            res.headers.get('location') ?? res.text,
-          );
-        }
         if (res.status >= 400) {
           const err = mapHttpError(res.status, res.text);
           // 仅 5xx / 网络错误可重试；4xx 立刻失败。
           if (res.status < 500) throw err;
           lastError = err;
         } else {
-          const json = res.text && (res.contentType.includes('json') || (opts.accept ?? '').includes('json'))
+          const text = res.text.trim();
+          const looksJson = text.startsWith('{') || text.startsWith('[');
+          const json = res.text && (res.contentType.includes('json') || ((opts.accept ?? '').includes('json') && looksJson))
             ? parseJson<unknown>(res.text, res.status) : undefined;
           return { status: res.status, text: res.text, json, headers: res.headers };
         }
       } catch (e) {
         const err = e instanceof JenkinsApiError ? e : new JenkinsApiError('JENKINS_UNREACHABLE', (e as Error).message);
-        // 3xx 是认证/代理问题，不应按 5xx 重试。
-        if ((err.status >= 300 && err.status < 500)) throw err;
-        lastError = err;
+        if (err.status >= 300 && err.status < 400) lastError = err;
+        else if (err.status >= 400 && err.status < 500) throw err;
+        else lastError = err;
       }
       if (attempt < attempts - 1) await new Promise((r) => setTimeout(r, attempt === 0 ? 300 : 900));
     }
@@ -278,7 +327,13 @@ export class JenkinsClient {
   }
 
   async deleteJob(jobName: string): Promise<void> {
-    await this.postForm(`${jobPath(jobName)}/doDelete`);
+    try {
+      await this.postForm(`${jobPath(jobName)}/doDelete`);
+    } catch (e) {
+      // doDelete 成功后会 302 到父级；若父级/Job 已不可见，最终 404 仍应视为删除成功。
+      if (e instanceof JenkinsApiError && e.code === 'JENKINS_RESOURCE_NOT_FOUND') return;
+      throw e;
+    }
   }
 
   async buildWithParameters(jobName: string, params: Record<string, string | boolean>): Promise<{ queueUrl: string | null }> {
@@ -350,13 +405,10 @@ export class JenkinsClient {
       // 老版本/代理未开放 progressiveText 时退回 consoleText；只接受 404 降级。
       if (!(e instanceof JenkinsApiError && e.status === 404)) throw e;
     }
-    const res = await fetchText(`${this.conn.url}${jobPath(jobName)}/${buildNumber}/consoleText`, {
+    const res = await this.fetchFollowing(`${this.conn.url}${jobPath(jobName)}/${buildNumber}/consoleText`, {
       method: 'GET',
-      headers: { Authorization: basicAuth(this.conn), Accept: 'text/plain' },
+      headers: { Authorization: basicAuth(this.conn), Accept: 'text/plain', ...(this.cookieHeader() ? { Cookie: this.cookieHeader()! } : {}) },
     }, 30_000);
-    if (res.status >= 300 && res.status < 400) {
-      throw new JenkinsApiError('JENKINS_AUTH', `Jenkins 返回重定向（HTTP ${res.status}），可能被 SSO/反向代理拦截`, res.status, res.headers.get('location') ?? '');
-    }
     if (res.status >= 400) throw mapHttpError(res.status, res.text);
     return { text: res.text, nextStart: null };
   }
