@@ -46,7 +46,7 @@ const CHROME_CANDIDATES = [
 const UPDATE = args.includes('--update');
 const cells = (argOf('--cells') ?? CELLS.join(',')).split(',').filter((c) => CELLS.includes(c));
 const themes = (argOf('--themes') ?? THEMES.join(',')).split(',').filter((t) => THEMES.includes(t));
-const OUT = resolve(argOf('--out') ?? join('D:/tmp', 't03221-shots'));
+const OUT = resolve(argOf('--out') ?? join('C:/pyfix_tmp', 't03221-shots'));
 const WORK = join(OUT, 'build');
 const CDP_PORT = Number(process.env.T03221_CDP_PORT ?? 0);
 

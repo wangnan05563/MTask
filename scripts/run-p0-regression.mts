@@ -130,7 +130,7 @@ for (const item of selected) {
       encoding: 'utf8',
       timeout: TIMEOUT_MS,
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, TMPDIR: 'D:/tmp', TMP: 'D:/tmp', TEMP: 'D:/tmp' },
+      env: { ...process.env, TMPDIR: 'C:/pyfix_tmp', TMP: 'C:/pyfix_tmp', TEMP: 'C:/pyfix_tmp' },
     });
     const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
     const summary = (out.match(/^PASS=\d+.*$/m) ?? [''])[0].trim();

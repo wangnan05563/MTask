@@ -6,7 +6,7 @@
  * 运行：node node_modules/tsx/dist/cli.mjs server/scripts/verify-t03730-html-prd.ts
  */
 import * as fs from 'node:fs';
-process.env.MTask_DATA_DIR = fs.mkdtempSync('D:/tmp/t03730-');
+process.env.MTask_DATA_DIR = fs.mkdtempSync('C:/pyfix_tmp/t03730-');
 process.env.MTask_PORT = '0';
 
 import { htmlToMarkdown, decodeHtmlBuffer } from '../src/services/htmlDoc';

@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 const ROOT = process.cwd();
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39915';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const SCRATCH = 'D:/tmp/t05557/ui';
+const SCRATCH = 'C:/pyfix_tmp/t05557/ui';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = '') => {

@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 const ROOT = process.cwd();
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39915';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const SCRATCH = 'D:/tmp/t05556/ui';
+const SCRATCH = 'C:/pyfix_tmp/t05556/ui';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = '') => {
@@ -122,7 +122,7 @@ if (browser) {
   const task: any = (await post('/api/tasks', { projectId: proj.id, title: 'T05556 未回写任务' })).b;
   await post(`/api/tasks/${task.id}`, { status: 'done' });
   // 绑定工作空间
-  const wsPath = `D:/tmp/t05556/ws-${stamp}`;
+  const wsPath = `C:/pyfix_tmp/t05556/ws-${stamp}`;
   fs.mkdirSync(wsPath, { recursive: true });
   await post(`/api/projects/${proj.id}`, { workspace_path: wsPath });
 

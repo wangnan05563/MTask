@@ -10,7 +10,7 @@
  *   B 组（源码锚）：搜索框 span 不再带 marginLeft:'auto'；工具条容器 gap 收窄到 6。
  *
  * 前置（R-332 不用 vite preview）：先 `cd web && npm run build`，再起隔离后端
- *   `MTask_PORT=39912 MTask_DATA_DIR=D:/tmp/t04592/data MTASK_STATIC_DIR=<repo>/web/dist ... server/src/index.ts`。
+ *   `MTask_PORT=39912 MTask_DATA_DIR=C:/pyfix_tmp/t04592/data MTASK_STATIC_DIR=<repo>/web/dist ... server/src/index.ts`。
  * 全程只碰隔离实例与临时目录，不触生产。
  */
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';

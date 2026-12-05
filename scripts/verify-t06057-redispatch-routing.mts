@@ -14,7 +14,7 @@ import { writeGateResults } from './lib/gate-results.mts';
 
 const ROOT = 'D:/code/otherProjects/MTask';
 const OUT_DIR = join(ROOT, '.workbuddy');
-const TMP = `D:/tmp/t06057-${process.pid}`;
+const TMP = `C:/pyfix_tmp/t06057-${process.pid}`;
 const DATA_DIR = join(TMP, 'data');
 process.env.MTask_DATA_DIR = DATA_DIR;
 

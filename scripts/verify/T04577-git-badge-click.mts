@@ -16,7 +16,7 @@
  * 前置（R-332：不得用 vite preview）：
  *   1) 先构建：`cd web && D:/tools/nodejs24/node.exe ../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && D:/tools/nodejs24/node.exe ../node_modules/vite/bin/vite.js build`
  *   2) 再起隔离后端：
- *      `MTask_DATA_DIR=D:/tmp/t04577/data MTask_PORT=39908 MTASK_STATIC_DIR=<repo>/web/dist \
+ *      `MTask_DATA_DIR=C:/pyfix_tmp/t04577/data MTask_PORT=39908 MTASK_STATIC_DIR=<repo>/web/dist \
  *       D:/tools/nodejs24/node.exe node_modules/tsx/dist/cli.mjs server/src/index.ts`
  *   3) 运行：`D:/tools/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04577-git-badge-click.mts`
  *

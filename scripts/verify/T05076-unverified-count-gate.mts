@@ -35,7 +35,7 @@ const patch = (u: string, b: any) => fetch(BASE + u, { method: 'PATCH', headers:
 const get = (u: string) => fetch(BASE + u).then((r) => r.json());
 
 const stamp = Date.now();
-const ws = path.join('D:/tmp/t05076/ws', String(stamp));
+const ws = path.join('C:/pyfix_tmp/t05076/ws', String(stamp));
 fs.mkdirSync(ws, { recursive: true });
 
 console.log('—— A 组 · 数据级复现口径分叉 ——');

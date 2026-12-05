@@ -35,7 +35,7 @@ import { resolveServerLauncher } from '../isolated-server-launcher.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT_DIR = join(ROOT, '.workbuddy');
-const TMP_ROOT = process.env.T06019_TMP_ROOT ?? 'D:/tmp';
+const TMP_ROOT = process.env.T06019_TMP_ROOT ?? 'C:/pyfix_tmp';
 const TMP = mkdtempSync(join(TMP_ROOT, 't06019-help-'));
 const DATA_DIR = join(TMP, 'data');
 const BUILD_DIR = process.env.T06019_SKIP_BUILD === '1' ? join(TMP_ROOT, 't06019-help-dist') : join(TMP, 'dist');

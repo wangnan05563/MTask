@@ -26,7 +26,7 @@ import { pathToFileURL } from 'node:url';
 
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39909';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const WS = process.env.MTASK_T04584_WS || 'D:/tmp/t04584/ws';
+const WS = process.env.MTASK_T04584_WS || 'C:/pyfix_tmp/t04584/ws';
 const REPO = process.cwd();
 const SHOT = (n: string) => path.join(os.tmpdir(), `t04584-${n.replace(/[^\w]+/g, '-').slice(0, 60)}.png`);
 

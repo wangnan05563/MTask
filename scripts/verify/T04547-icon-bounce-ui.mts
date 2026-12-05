@@ -33,7 +33,7 @@ import { randomUUID } from 'node:crypto';
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39903';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const REPO = process.cwd();
-const DB_FILE = process.env.MTASK_UI_DB || path.join(process.env.MTask_DATA_DIR || 'D:/tmp/t04547/data', 'mtask.db');
+const DB_FILE = process.env.MTASK_UI_DB || path.join(process.env.MTask_DATA_DIR || 'C:/pyfix_tmp/t04547/data', 'mtask.db');
 const SHOT = (n: string) => path.join(os.tmpdir(), `t04547-${n.replace(/[^\w]+/g, '-').slice(0, 60)}.png`);
 
 let pass = 0, fail = 0, blocked = 0;

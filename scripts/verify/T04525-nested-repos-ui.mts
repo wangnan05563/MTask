@@ -4,7 +4,7 @@
  * 单项目 + 目录内子仓库仍然什么都看不到）。
  *
  * 前置（与 `T04525-nested-repos-gate.mts` 同一套隔离实例，不碰用户生产实例）：
- *   1) `MTask_DATA_DIR=D:/tmp/t04525/data MTask_PORT=39907 MTASK_STATIC_DIR=<repo>/web/dist node node_modules/tsx/dist/cli.mjs server/src/index.ts`
+ *   1) `MTask_DATA_DIR=C:/pyfix_tmp/t04525/data MTask_PORT=39907 MTASK_STATIC_DIR=<repo>/web/dist node node_modules/tsx/dist/cli.mjs server/src/index.ts`
  *   2) 本机 Chrome；playwright 不在本仓，用 `PW_ROOT` 指向安装入口
  * 运行：
  *   `PW_ROOT=D:/code/otherProjects/OcrTools/node_modules/playwright/index.js MTASK_UI_BASE=http://127.0.0.1:39907 \
@@ -227,10 +227,10 @@ try {
     ok('U-16 两个仓库都有勾选时确认被拒并给出原因', false, diag);
   }
 
-  await page.screenshot({ path: path.join(process.env.TMP || 'D:/tmp', 't04525-ui-groups.png'), fullPage: false });
+  await page.screenshot({ path: path.join(process.env.TMP || 'C:/pyfix_tmp', 't04525-ui-groups.png'), fullPage: false });
 } catch (e) {
   console.log('EXCEPTION:', String((e as Error)?.stack ?? e).slice(0, 900));
-  await page.screenshot({ path: path.join(process.env.TMP || 'D:/tmp', 't04525-ui-error.png') }).catch(() => {});
+  await page.screenshot({ path: path.join(process.env.TMP || 'C:/pyfix_tmp', 't04525-ui-error.png') }).catch(() => {});
   fail += 1;
 } finally {
   await browser.close();

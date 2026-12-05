@@ -12,7 +12,7 @@
  *  D 组 多选：跨仓库勾选 → 右栏按仓库分组且「跨仓库不可对比」；同仓库两条 → 开放基准选择器，
  *        选基准后出现四段对比分类。
  *
- * 隔离纪律：夹具 git 仓库、DATA_DIR、日志全落 D:/tmp；`web/dist` 由门内构建到临时目录，
+ * 隔离纪律：夹具 git 仓库、DATA_DIR、日志全落 C:/pyfix_tmp；`web/dist` 由门内构建到临时目录，
  * 主仓产物零写入；退出连 Chrome 与本门服务进程树一起回收。
  *
  * 用法：node ./node_modules/tsx/dist/cli.mjs scripts/verify/T05210-git-idea-split-ui.mts
@@ -28,7 +28,7 @@ import { resolveServerLauncher } from '../isolated-server-launcher.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT_DIR = join(ROOT, '.workbuddy');
-const TMP_ROOT = process.env.T05210_TMP_ROOT ?? 'D:/tmp';
+const TMP_ROOT = process.env.T05210_TMP_ROOT ?? 'C:/pyfix_tmp';
 const TMP = mkdtempSync(join(TMP_ROOT, 't05210ui-'));
 const DATA_DIR = join(TMP, 'data');
 const WS = join(TMP, 'ws');

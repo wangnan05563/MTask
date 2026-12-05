@@ -203,7 +203,7 @@ export function reportUrlFor(serverUrl: string, projectKey: string): string {
  * properties 的行长度没有 OS 限制，所以不需要折行——折行反而要求解析侧支持续行。
  */
 /** Java .properties 的值转义：反斜杠在 Properties.load 里是转义符，Windows 路径直接写进去会被吃掉
- *  （`D:\tmp` 的 `\t` 变成制表符 → 扫描器抛 InvalidPathException，整条扫描链在 Windows 上必挂）。 */
+ *  （`C:\tmp` 的 `\t` 变成制表符 → 扫描器抛 InvalidPathException，整条扫描链在 Windows 上必挂）。 */
 export function propertyValue(raw: string): string {
   // 顺序不能变：先转义反斜杠本身，再逐个替换控制字符（否则新生成的反斜杠会被二次转义）
   return String(raw)

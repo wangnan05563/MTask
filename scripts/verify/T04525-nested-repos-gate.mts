@@ -24,7 +24,7 @@
  * 用法：
  *   1) 纯判据（A/B/C）：`node node_modules/tsx/dist/cli.mjs scripts/verify/T04525-nested-repos-gate.mts`
  *   2) 加 D 组：先起隔离后端
- *      `MTask_DATA_DIR=D:/tmp/t04525/data MTask_PORT=39907 MTASK_STATIC_DIR=<repo>/web/dist node node_modules/tsx/dist/cli.mjs server/src/index.ts`
+ *      `MTask_DATA_DIR=C:/pyfix_tmp/t04525/data MTask_PORT=39907 MTASK_STATIC_DIR=<repo>/web/dist node node_modules/tsx/dist/cli.mjs server/src/index.ts`
  *      再带 `MTASK_LIVE_BASE=http://127.0.0.1:39907 MTASK_LIVE_REPO=D:/code/QJ/BEMP5.0DEV` 跑同一条命令。
  *      未传这两个环境变量时 D 组打 `[SKIP]`（不计绿也不计红），避免门在没夹具的机器上假失败。
  */
