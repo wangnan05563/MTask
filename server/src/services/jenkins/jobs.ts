@@ -208,7 +208,7 @@ ${environmentChoices.map((v) => `            <string>${xmlEscape(v)}</string>`).
     )),
   ].join('\n');
 
-  return `<?xml version='1.1' encoding='UTF-8'?>
+  return `<?xml version='1.0' encoding='UTF-8'?>
 <flow-definition plugin="workflow-job">
   <description>${safeDesc}</description>
   <keepDependencies>false</keepDependencies>
@@ -219,7 +219,7 @@ ${parameterDefinitions}
       </parameterDefinitions>
     </hudson.model.ParametersDefinitionProperty>
   </properties>
-  <definition class="org.jenkinsci.plugins.workflow.cx.CpsFlowDefinition" plugin="workflow-cps">
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">
     <script><![CDATA[${safeCdata}]]></script>
     <sandbox>true</sandbox>
   </definition>
@@ -280,6 +280,14 @@ function validateInput(input: CreateJobInput): void {
     if (typeof input.stageEnabled[s.key] !== 'boolean') {
       throw new JenkinsJobValidationError('JOB_STAGE_REQUIRED', `阶段 ${s.title} 缺少开关`);
     }
+  }
+  const branch = (input.branch ?? '').trim();
+  if (!branch || !/^[A-Za-z0-9._/-]+$/.test(branch) || branch.includes('..')) {
+    throw new JenkinsJobValidationError('JOB_BRANCH_INVALID', `分支非法：${input.branch ?? ''}`, '仅允许字母、数字、点、下划线、斜杠与短横线');
+  }
+  const installDir = (input.installDir ?? '').trim().replace(/\\/g, '/');
+  if (!/^[A-Za-z]:\/[^/]/.test(installDir)) {
+    throw new JenkinsJobValidationError('JOB_INSTALL_DIR_INVALID', `安装目录非法：${input.installDir ?? ''}`, '请填写 Windows 绝对路径（例：D:/workspace/mtask）');
   }
 }
 
