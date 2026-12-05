@@ -12,9 +12,9 @@
  * 本门把它前置成一条可随时复跑的判据，且不看工作树一眼。T02321 再把本门接进打包链路：
  * 成为第 [3] 步 **HEAD 自洽性预检**，判红即中止打包（`--skip-head-check` 是显式逃生开关）。
  *
- * 用法（不需要起服务、不读生产数据；只在 D: 上建临时 worktree 副本）：
+ * 用法（不需要起服务、不读生产数据；只在仓库内 tmp/pack 建临时 worktree 副本）：
  *   node node_modules/tsx/dist/cli.mjs scripts/verify-head-selfconsistency.mts
- *   环境变量：T02295_TMP_ROOT（副本根，默认 D:/code/tmp，**勿指 C:**——常年 0 可用会假性失败）、
+ *   环境变量：T02295_TMP_ROOT（副本根，默认 <repo>/tmp/pack，**勿指 C:**——常年 0 可用会假性失败）、
  *             T02295_KEEP=1 保留副本便于排障（默认跑完 `git worktree remove` + prune）。
  *
  * 纪律：`git worktree add --detach` 只读 HEAD 建副本，不动工作树、不动别人的 WIP；
@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { writeGateResults } from './lib/gate-results.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const TMP_ROOT = process.env.T02295_TMP_ROOT || 'D:/code/tmp';
+const TMP_ROOT = process.env.T02295_TMP_ROOT || join(ROOT, 'tmp', 'pack');
 const COPY = join(TMP_ROOT, `t02295-headwt-${process.pid}`);
 const LINES: string[] = [];
 let pass = 0;
