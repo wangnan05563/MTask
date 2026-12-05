@@ -112,7 +112,7 @@ const STAGE_STATUS: Record<string, StageState> = {
   NOT_EXECUTED: 'skipped', SKIPPED: 'skipped', QUEUED: 'pending', UNKNOWN: 'unknown',
 };
 
-function mapStages(raw: unknown, source: StageSource): BuildStage[] {
+function mapStages(raw: unknown): BuildStage[] {
   const list = Array.isArray(raw) ? raw : [];
   const stages: BuildStage[] = [];
   for (const item of list as Array<Record<string, unknown>>) {
@@ -124,25 +124,68 @@ function mapStages(raw: unknown, source: StageSource): BuildStage[] {
     const durationMs = intOrNull(item.durationMillis) ?? intOrNull(item.durationInMillis) ?? undefined;
     stages.push({ name, status, startedAt, durationMs });
   }
-  return source === 'log' ? list.map((name) => ({ name: String(name), status: 'unknown' as const })) : stages;
+  return stages;
+}
+
+/** T06692：日志降级时按“实际执行到的最后一个阶段”推导状态，避免 9 个阶段全 unknown。 */
+function mapLogStages(logText: string, overallStatus: BuildStatus): BuildStage[] {
+  const text = logText.replace(/\x1b\[[0-9;]*m/g, '');
+  const starts = [...text.matchAll(/\[Pipeline\] \{ \(([^)]+)\)/g)];
+  const stages: BuildStage[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    const name = starts[i][1]?.trim() ?? '';
+    if (!name) continue;
+    const segEnd = starts[i + 1]?.index ?? text.length;
+    const segment = text.slice(starts[i].index, segEnd);
+    stages.push({
+      name,
+      status: /skipped due to (when conditional|earlier failure)/.test(segment) ? 'skipped' : 'unknown',
+    });
+  }
+  if (stages.length === 0) return stages;
+
+  // Declarative 的 post actions 在失败后仍会执行，不能拿它当失败阶段。
+  const isPost = (name: string) => /^Declarative:\s*Post Actions$/i.test(name);
+  const executed = stages.map((s, i) => ({ s, i })).filter(({ s }) => s.status !== 'skipped' && !isPost(s.name));
+  const lastExecuted = executed.length > 0 ? executed[executed.length - 1].i : -1;
+
+  for (let i = 0; i < stages.length; i++) {
+    if (stages[i].status === 'skipped') continue;
+    if (isPost(stages[i].name)) {
+      stages[i].status = overallStatus === 'unknown' ? 'unknown' : 'success';
+      continue;
+    }
+    if (overallStatus === 'success') {
+      stages[i].status = 'success';
+    } else if (overallStatus === 'failure' || overallStatus === 'aborted') {
+      if (i < lastExecuted) stages[i].status = 'success';
+      else if (i === lastExecuted) stages[i].status = overallStatus === 'failure' ? 'failure' : 'aborted';
+      else stages[i].status = 'skipped';
+    } else if (overallStatus === 'running') {
+      if (i < lastExecuted) stages[i].status = 'success';
+      else if (i === lastExecuted) stages[i].status = 'running';
+      else stages[i].status = 'skipped';
+    }
+  }
+  return stages;
 }
 
 /** T06692：wfapi → blueocean → 日志三段式降级；每段失败不阻断，最终至少能给出 source。 */
-async function resolveStages(client: JenkinsClient, jobName: string, buildNumber: number, logText?: string): Promise<{ stages: BuildStage[]; source: StageSource }> {
+async function resolveStages(client: JenkinsClient, jobName: string, buildNumber: number, logText?: string, overallStatus: BuildStatus = 'unknown'): Promise<{ stages: BuildStage[]; source: StageSource }> {
   try {
     const wf = await client.getWorkflowStages(jobName, buildNumber) as { stages?: unknown };
-    const stages = mapStages(wf?.stages, 'wfapi');
+    const stages = mapStages(wf?.stages);
     if (stages.length > 0) return { stages, source: 'wfapi' };
   } catch { /* 无 workflow-api 插件，降级 */ }
   try {
     const blue = await client.getBlueOceanStages(jobName, buildNumber);
-    const stages = mapStages(blue, 'blueocean');
+    const stages = mapStages(blue);
     if (stages.length > 0) return { stages, source: 'blueocean' };
   } catch { /* 无 Blue Ocean，降级 */ }
   // 日志来源只使用调用方已缓存的文本；这里不再每次都拉完整 consoleText。
   if (logText) {
-    const names = [...logText.matchAll(/\[Pipeline\] \{ \(([^)]+)\)/g)].map((m) => m[1]?.trim() ?? '').filter(Boolean);
-    if (names.length > 0) return { stages: mapStages(names, 'log'), source: 'log' };
+    const stages = mapLogStages(logText, overallStatus);
+    if (stages.length > 0) return { stages, source: 'log' };
   }
   return {
     stages: SERVED_STAGES.map((s) => ({ name: s.title, status: 'unknown' as const })),
@@ -437,7 +480,7 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
     // 默认的 9 阶段占位也会让 stages.length > 0；只看长度会永久停在 unknown，
     // 后续拿到日志缓存后也不再重试降级。阶段来源仍为 unknown 时必须继续重算。
     if (mapped === 'running' || stages.length === 0 || stageSource === 'unknown') {
-      const resolved = await resolveStages(client, job.job_full_name, buildNumber, row.log_text || undefined);
+      const resolved = await resolveStages(client, job.job_full_name, buildNumber, row.log_text || undefined, mapped);
       stages = resolved.stages;
       stageSource = resolved.source;
     }
@@ -491,7 +534,7 @@ export async function getBuildLog(buildId: string, requestedOffset?: number): Pr
     // 终态轮询早退时日志尚未缓存，pollBuild 只能用空日志探测阶段而落为 unknown。
     // 详情/SSE 拉到日志后必须再降级一次，否则 AC-28 的“日志标记”来源永远不会生效。
     if (row.stage_source === 'unknown') {
-      const resolved = await resolveStages(client, job.job_full_name, row.build_number, clean.text);
+      const resolved = await resolveStages(client, job.job_full_name, row.build_number, clean.text, row.status);
       updateBuild(row.id, {
         stages_json: JSON.stringify(resolved.stages),
         stage_source: resolved.source,
