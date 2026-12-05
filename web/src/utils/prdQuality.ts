@@ -550,7 +550,7 @@ function splitQualityTableRow(line: string): string[] {
 /** 需求编号族：2026-12-04 起纳入 UX-/UI-（体验/界面编号体系）。
  *  MorningBrief Android PRD 全篇用 UX-01~UX-12 / UI-01~UI-06 + NFR-01，旧口径只认 FR/NFR/AC/EX，
  *  26 条需求里只抽出 1 条，追溯校验“0 项阻断”属于假通过。 */
-const REQ_ID_PREFIX = 'UX|UI|NFR|FR|AC|EX';
+const REQ_ID_PREFIX = 'UX|UI|NFR|FR|AC|EX|R(?=[-_])';
 const REQ_ID_CELL_RE = new RegExp(`^(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*$`, 'i');
 const REQ_ID_TYPE_RE = new RegExp(`^(${REQ_ID_PREFIX})`, 'i');
 const REQ_ID_HEADING_RE = new RegExp(`^\\s*#{3,4}\\s+((?:(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*))\\s*(.*)$`, 'i');
@@ -586,8 +586,12 @@ export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): Sou
       if (h) add(h[1], h[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(h[1])?.[1] ?? 'FR').toUpperCase());
       // 2026-12-04：列表项里的加粗编号也是需求定义（`- **UX-12a 本机状态（本期，P1）**：…`），
       // 标题/表格都抓不到这类拆分条目，追溯校验会静默漏掉 UX-12a/12b。
-      const bullet = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC)[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
+      const bullet = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
       if (bullet) add(bullet[1], bullet[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(bullet[1])?.[1] ?? 'FR').toUpperCase());
+      // 2026-12-05：猛剧 MengJu 用「**R-COM-01 标题**：正文」的加粗段落定义需求；
+      // 不是标题/表格/列表项，旧口径整份漏提，矩阵被改写后原文追溯为 0。
+      const para = /^\s*\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\*\*\s+([^*]+?)[：:]/.exec(raw);
+      if (para) add(para[1], para[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(para[1])?.[1] ?? 'FR').toUpperCase());
     }
   }
   return out;
