@@ -534,8 +534,13 @@ function Shell() {
           <header className="mt-top-switcher" aria-label="页面切换">
             <span className="mt-top-group">{activeGroup.label}</span>
             {scopeNotice && <span role="status" data-t06480="scope-collapsed" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warning)' }}>{scopeNotice}</span>}
-            <ScopeSwitcher testGroupActive={activeGroup.key === 'test'} />
-            <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
+            {/* T06628：「项目/产品」维度与作用域下拉只在测试菜单下渲染，其他菜单完全不出现在布局里 */}
+            {activeGroup.key === 'test' && (
+              <>
+                <ScopeSwitcher />
+                <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
+              </>
+            )}
             {visibleNavTabs(activeGroup).length > 1 && (
               <div className="mt-top-tabs" role="tablist" aria-label={`${activeGroup.label}子页面`}>
                 {visibleNavTabs(activeGroup).map((item) => (
