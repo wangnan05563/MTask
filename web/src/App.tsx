@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ProjectSortButton } from './ui/nav/ProjectSortButton'; // T06408：项目排序入口迁到框架顶栏
+import { ProjectSwitcher } from './ui/nav/ProjectSwitcher'; // 非测试菜单保留全局项目/工作区切换
 import { TasksPage } from './pages/TasksPage';
 import { DashboardPage } from './pages/DashboardPage'; // T06289：Dashboard 从设置页提升为「首页」入口
 import { InboxPage } from './pages/InboxPage'; // T06295（REQ-032）：可操作收件箱
@@ -534,13 +535,9 @@ function Shell() {
           <header className="mt-top-switcher" aria-label="页面切换">
             <span className="mt-top-group">{activeGroup.label}</span>
             {scopeNotice && <span role="status" data-t06480="scope-collapsed" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warning)' }}>{scopeNotice}</span>}
-            {/* T06628：「项目/产品」维度与作用域下拉只在测试菜单下渲染，其他菜单完全不出现在布局里 */}
-            {activeGroup.key === 'test' && (
-              <>
-                <ScopeSwitcher />
-                <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
-              </>
-            )}
+            {/* 测试菜单保留「项目/产品」维度切换；其余菜单只保留全局项目/工作区切换 */}
+            {activeGroup.key === 'test' ? <ScopeSwitcher /> : <ProjectSwitcher />}
+            <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
             {visibleNavTabs(activeGroup).length > 1 && (
               <div className="mt-top-tabs" role="tablist" aria-label={`${activeGroup.label}子页面`}>
                 {visibleNavTabs(activeGroup).map((item) => (
