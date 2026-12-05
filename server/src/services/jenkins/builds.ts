@@ -434,7 +434,9 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
       : (row.finished_at ?? nowIso());
     let stages = parseJson<BuildStage[]>(row.stages_json, []);
     let stageSource = row.stage_source;
-    if (mapped === 'running' || stages.length === 0) {
+    // 默认的 9 阶段占位也会让 stages.length > 0；只看长度会永久停在 unknown，
+    // 后续拿到日志缓存后也不再重试降级。阶段来源仍为 unknown 时必须继续重算。
+    if (mapped === 'running' || stages.length === 0 || stageSource === 'unknown') {
       const resolved = await resolveStages(client, job.job_full_name, buildNumber, row.log_text || undefined);
       stages = resolved.stages;
       stageSource = resolved.source;
@@ -486,6 +488,15 @@ export async function getBuildLog(buildId: string, requestedOffset?: number): Pr
       log_start_line: startLine,
       log_redacted_count: clean.redacted,
     });
+    // 终态轮询早退时日志尚未缓存，pollBuild 只能用空日志探测阶段而落为 unknown。
+    // 详情/SSE 拉到日志后必须再降级一次，否则 AC-28 的“日志标记”来源永远不会生效。
+    if (row.stage_source === 'unknown') {
+      const resolved = await resolveStages(client, job.job_full_name, row.build_number, clean.text);
+      updateBuild(row.id, {
+        stages_json: JSON.stringify(resolved.stages),
+        stage_source: resolved.source,
+      });
+    }
   } catch (e) {
     if (row.log_text) {
       return {
