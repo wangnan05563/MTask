@@ -15,7 +15,7 @@
  *   E 组：单源守卫——工具直接复用服务端 findMergedSections / mergedContentMatches，锚定词在位。
  *
  * 前置：门自建临时 SQLite 夹具库（只含 projects/tasks 两表），不启后端、不触碰用户库。
- * 运行：node D:/code/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04573-derived-snapshot-audit-gate.mts
+ * 运行：node D:/UserData/Data_node/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04573-derived-snapshot-audit-gate.mts
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -34,7 +34,7 @@ const ok = (name: string, cond: boolean, extra?: unknown) => {
 const group = (t: string) => console.log(`\n—— ${t} ——`);
 
 const REPO = process.cwd();
-const NODE = process.env.MTASK_NODE || (existsSync('D:/code/nodejs24/node.exe') ? 'D:/code/nodejs24/node.exe' : process.execPath);
+const NODE = process.env.MTASK_NODE || (existsSync('D:/UserData/Data_node/nodejs24/node.exe') ? 'D:/UserData/Data_node/nodejs24/node.exe' : process.execPath);
 const TOOL = path.join(REPO, 'scripts', 'audit-derived-snapshots.mts');
 const KEEP = process.env.T04573_KEEP === '1';
 const root = mkdtempSync(path.join(os.tmpdir(), 't04573-gate-'));

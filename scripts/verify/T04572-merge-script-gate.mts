@@ -15,7 +15,7 @@
  *
  * 前置：隔离后端（MTask_DATA_DIR=<tmp>/data、MTask_PORT=<空闲端口>），脚本经
  *       MTASK_MCP_URL / MTASK_SESSION_FILE 指向该临时实例，不触碰用户生产库与生产会话。
- * 运行：node D:/code/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04572-merge-script-gate.mts
+ * 运行：node D:/UserData/Data_node/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04572-merge-script-gate.mts
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -35,7 +35,7 @@ const ok = (name: string, cond: boolean, extra?: unknown) => {
 const group = (t: string) => console.log(`\n—— ${t} ——`);
 
 const REPO = process.cwd();
-const NODE = process.env.MTASK_NODE || (existsSync('D:/code/nodejs24/node.exe') ? 'D:/code/nodejs24/node.exe' : process.execPath);
+const NODE = process.env.MTASK_NODE || (existsSync('D:/UserData/Data_node/nodejs24/node.exe') ? 'D:/UserData/Data_node/nodejs24/node.exe' : process.execPath);
 const PY = process.env.MTASK_PYTHON || 'python';
 const SCRIPT = process.env.MTASK_MERGE_SCRIPT
   || path.join(os.homedir(), '.qoder-cn', 'skills', 'mtask', 'scripts', 'mcp-direct-call.py');

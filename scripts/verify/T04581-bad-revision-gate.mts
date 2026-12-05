@@ -20,7 +20,7 @@
  *
  * 用法（R-327：绝对 Node 路径 + 明确工作目录）：
  *   cd /d/code/otherProjects/MTask
- *   D:/code/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04581-bad-revision-gate.mts
+ *   D:/UserData/Data_node/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04581-bad-revision-gate.mts
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
