@@ -17,7 +17,7 @@
  *   D 组（执行）：`runExtract` 逐仓库 cat-file，产物 zip 里子仓库文件带仓库前缀。
  *
  * 用法（R-327）：在仓库根目录执行
- *   `D:/code/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04576-repo-scope-link-gate.mts`
+ *   `D:/tools/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04576-repo-scope-link-gate.mts`
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';

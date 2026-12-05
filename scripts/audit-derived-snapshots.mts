@@ -9,7 +9,7 @@
  * `readonly + query_only` 打开，回灌动作逐单交回用户决定。
  *
  * 用法：
- *   node D:/code/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/audit-derived-snapshots.mts
+ *   node D:/tools/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/audit-derived-snapshots.mts
  *   ... --db <mtask.db> --project <项目id或名称> --json
  *
  * 报告分类（每条派生单只出现一次）：

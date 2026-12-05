@@ -17,7 +17,7 @@
  *   F 组 源码单源 + 发布新鲜度：四个源文件关键标记齐全；当前 dist 含本轮标记（非旧包）。
  *
  * 前置：隔离后端 MTask_DATA_DIR=<tmp>/t04595/data MTask_PORT=39913 MTASK_STATIC_DIR=<repo>/web/dist
- * 运行：D:/code/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04595-git-card-ui.mts
+ * 运行：D:/tools/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04595-git-card-ui.mts
  * 夹具自建：临时 git 仓库（本地分支 master/feature/local-a + 远端跟踪 origin/* + 轻量/注解标签），经 API 绑定项目。
  */
 import path from 'node:path';
