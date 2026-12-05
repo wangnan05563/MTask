@@ -205,13 +205,189 @@ export function parseTabs(source: string): NavTabDef[] {
   return tabs;
 }
 
+/* ---------------- Vue 3 + vue-router 适配（MorningBrief 二期） ---------------- */
+
+export interface VuePageDef {
+  /** 稳定短键：route 去前导斜杠、斜杠/冒号转 - */
+  key: string;
+  label: string;
+  route: string;
+  /** import() 原始路径（相对 router 文件，或 @/ 别名） */
+  componentFile: string;
+}
+
+export interface VueGroupDef {
+  key: string;
+  label: string;
+  pages: VuePageDef[];
+}
+
+/** 从 `from` 处的开括号做配对，跳过字符串与注释；用于截取 routes/meta/children 字面量。 */
+function sliceBalanced(text: string, from: number, open: string, close: string): string {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      const nl = text.indexOf('\n', i);
+      if (nl < 0) break;
+      i = nl;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) break;
+      i = end + 1;
+      continue;
+    }
+    if (ch === open) depth += 1;
+    else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) return text.slice(from, i + 1);
+    }
+  }
+  return '';
+}
+
+/** 数组字面量里的顶层 `{...}` 路由对象（children 内的对象不算顶层）。 */
+function topLevelObjects(literal: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let quote: string | null = null;
+  for (let i = 0; i < literal.length; i += 1) {
+    const ch = literal[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '/' && literal[i + 1] === '/') {
+      const nl = literal.indexOf('\n', i);
+      if (nl < 0) break;
+      i = nl;
+      continue;
+    }
+    if (ch === '/' && literal[i + 1] === '*') {
+      const end = literal.indexOf('*/', i + 2);
+      if (end < 0) break;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        out.push(literal.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  return out;
+}
+
+function joinVuePath(parent: string, child: string): string {
+  if (child.startsWith('/')) return child;
+  const base = parent.replace(/\/+$/, '');
+  return `${base}/${child}`.replace(/\/{2,}/g, '/') || '/';
+}
+
+const vuePageKey = (route: string) =>
+  route
+    .replace(/^\//, '')
+    .replace(/[/:]+/g, '-')
+    .replace(/[^\w-]/g, '') || 'home';
+
+/**
+ * 解析 vue-router 静态路由（`const routes = [...]`）：只取有 meta.title 且非 hidden 的记录。
+ * 分组优先用 meta.group（Element Plus 后台侧栏约定），无分组归「其他页面」；
+ * 支持主布局 children 嵌套；动态详情页（hidden: true）不建页面节点，避免把 :id 当页面。
+ */
+export function parseVueRoutes(source: string): VueGroupDef[] {
+  const routesAt = source.search(/const\s+routes\s*(?::[^=]+)?=\s*\[/);
+  if (routesAt < 0) return [];
+  const openAt = source.indexOf('[', routesAt);
+  const literal = sliceBalanced(source, openAt, '[', ']');
+  if (!literal) return [];
+
+  const pages: Array<{ route: string; title: string; group: string; component: string }> = [];
+  const walk = (obj: string, parentPath: string) => {
+    // children 是嵌套路由，不是当前路由的字段；先摘掉，避免父路由误取子路由的 meta/component
+    const childAt = /\bchildren:\s*\[/.exec(obj);
+    let childLiteral = '';
+    let own = obj;
+    if (childAt) {
+      const childOpen = obj.indexOf('[', childAt.index);
+      childLiteral = sliceBalanced(obj, childOpen, '[', ']');
+      own = obj.slice(0, childAt.index) + obj.slice(childAt.index + childLiteral.length);
+    }
+    const pathM = /\bpath:\s*['"]([^'"]*)['"]/.exec(own);
+    const fullPath = pathM ? joinVuePath(parentPath, pathM[1]) : parentPath;
+    const metaAt = /\bmeta:\s*\{/.exec(own);
+    const meta = metaAt ? sliceBalanced(own, own.indexOf('{', metaAt.index), '{', '}') : '';
+    const title = /(?:^|[,{\s])title:\s*['"]([^'"]+)['"]/.exec(meta)?.[1] ?? '';
+    const group = /(?:^|[,{\s])group:\s*['"]([^'"]+)['"]/.exec(meta)?.[1] ?? '';
+    const hidden = /\bhidden:\s*true/.test(meta);
+    const component =
+      /component:\s*(?:\(\s*\)\s*=>\s*)?import\(\s*['"]([^'"]+)['"]\s*\)/.exec(own)?.[1] ?? '';
+    if (pathM && title && !hidden && component) {
+      pages.push({ route: fullPath, title, group: group || '其他页面', component });
+    }
+    if (childLiteral) {
+      for (const child of topLevelObjects(childLiteral)) walk(child, fullPath);
+    }
+  };
+  for (const obj of topLevelObjects(literal)) walk(obj, '');
+
+  const groups: VueGroupDef[] = [];
+  const byLabel = new Map<string, VueGroupDef>();
+  for (const p of pages) {
+    let group = byLabel.get(p.group);
+    if (!group) {
+      group = { key: `vue-${sha1(p.group).slice(0, 8)}`, label: p.group, pages: [] };
+      byLabel.set(p.group, group);
+      groups.push(group);
+    }
+    group.pages.push({
+      key: vuePageKey(p.route),
+      label: p.title,
+      route: p.route,
+      componentFile: p.component,
+    });
+  }
+  return groups;
+}
+
+/** import() 路径 → 绝对文件；支持 `@/` 别名并补 .vue 后缀。 */
+export function resolveVueComponent(routerFile: string, srcRoot: string, importPath: string): string {
+  let abs = importPath.startsWith('@/')
+    ? path.join(srcRoot, importPath.slice(2))
+    : path.resolve(path.dirname(routerFile), importPath);
+  if (!path.extname(abs)) abs += '.vue';
+  return abs;
+}
+
 const PASCAL = (key: string) =>
   key
     .split(/[-_]/)
     .filter(Boolean)
     .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
     .join('');
-
 /** 从页面文件中提取交互功能点（按钮/输入/选择/菜单项），只取有可见文案或 aria-label 的。 */
 export function extractFunctions(fileRel: string, content: string): Array<{ title: string; symbol: string; semanticKey: string; text: string }> {
   const out: Array<{ title: string; symbol: string; semanticKey: string; text: string }> = [];
@@ -227,19 +403,20 @@ export function extractFunctions(fileRel: string, content: string): Array<{ titl
     out.push({ title: clean, symbol, semanticKey, text });
   };
 
-  // 按钮：可见文本 / aria-label / title 兜底
-  for (const m of content.matchAll(/<button\b([^>]*)>([\s\S]{0,160}?)<\/button>/g)) {
-    const attrs = m[1] ?? '';
-    const inner = m[2] ?? '';
+  // 按钮：可见文本 / aria-label / title 兜底；兼容 Vue 的 el-button 与 @click
+  for (const m of content.matchAll(/<(el-button|button)\b([^>]*)>([\s\S]{0,160}?)<\/\1>/g)) {
+    const attrs = m[2] ?? '';
+    const inner = m[3] ?? '';
     const aria = /aria-label=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ?? '';
-    const text = inner.replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
-    const handler = /onClick=\{([^}]+)\}/.exec(attrs)?.[1]?.trim();
+    const text = inner.replace(/<[^>]+>/g, ' ').replace(/\{\{[^}]*\}\}/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+    const handler =
+      /(?:onClick|@click)=(?:\{([^}]+)\}|"([^"]+)"|'([^']+)')/.exec(attrs)?.slice(1).find(Boolean)?.trim() ?? '';
     const symbol = handler && /^[A-Za-z_$][\w$]*$/.test(handler) ? handler : `button:${text || aria || 'action'}`;
     push(aria || text, symbol, `${attrs}${inner}`);
   }
 
-  // 输入/选择：placeholder 或 aria-label 作为功能点
-  for (const m of content.matchAll(/<(input|textarea|select)\b([^>]*)\/?>/g)) {
+  // 输入/选择：placeholder 或 aria-label 作为功能点；兼容 Element Plus 的 el-input/el-select
+  for (const m of content.matchAll(/<(input|textarea|select|el-input|el-select)\b([^>]*)\/?>/g)) {
     const attrs = m[2] ?? '';
     const label =
       /placeholder=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ??
@@ -423,7 +600,7 @@ export function validateEvidenceAgainstWorkspace(
     }
     node.sourceRefs = validRefs.map(({ file, symbol }) => (symbol ? `${file}#${symbol}` : file));
     for (const { file, symbol } of validRefs) {
-      if (!symbol || /^(button|input|select|textarea|menu):/.test(symbol)) continue;
+      if (!symbol || /^(?:el-)?(?:button|input|select|textarea|menu):/.test(symbol)) continue;
       if (!/^[A-Za-z_$][\w$]*$/.test(symbol)) continue;
       const content = readFile(path.resolve(workspacePath, file));
       if (content && !content.includes(symbol)) {
@@ -440,23 +617,71 @@ export function validateEvidenceAgainstWorkspace(
 
 interface RepoWebApp {
   repo: NestedRepo;
+  /** react：web/src/pages + nav；vue：src/views + vue-router 静态路由 */
+  kind: 'react' | 'vue';
   webRoot: string; // 绝对路径
   navFile: string;
   tabsFile: string;
   pagesDir: string;
+  /** Vue：vue-router 配置文件绝对路径（src/router/index.js|ts） */
+  routerFile?: string;
+  /** Vue：`@/` 别名根（webRoot/src） */
+  srcRoot?: string;
+}
+
+const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory()).catch(() => false);
+const isFile = (p: string) => fs.stat(p).then((s) => s.isFile()).catch(() => false);
+
+async function firstFile(candidates: string[]): Promise<string> {
+  for (const p of candidates) if (await isFile(p)) return p;
+  return '';
 }
 
 async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
   const apps: RepoWebApp[] = [];
   for (const repo of repos) {
-    const candidates = [path.join(repo.absPath, 'web'), path.join(repo.absPath, 'frontend'), path.join(repo.absPath, 'client')];
+    const candidates = new Set<string>([
+      path.join(repo.absPath, 'web'),
+      path.join(repo.absPath, 'frontend'),
+      path.join(repo.absPath, 'client'),
+      repo.absPath,
+    ]);
+    // 单仓多前端（monorepo）：apps/* 下的 admin-web / web 等独立前端
+    const appsDir = path.join(repo.absPath, 'apps');
+    for (const entry of await fs.readdir(appsDir, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory()) candidates.add(path.join(appsDir, entry.name));
+    }
     for (const webRoot of candidates) {
       const navFile = path.join(webRoot, 'src', 'ui', 'nav', 'primaryNavGroups.ts');
       const tabsFile = path.join(webRoot, 'src', 'ui', 'tabs.ts');
       const pagesDir = path.join(webRoot, 'src', 'pages');
-      const hasPages = await fs.stat(pagesDir).then((s) => s.isDirectory()).catch(() => false);
-      const hasNav = await fs.stat(navFile).then((s) => s.isFile()).catch(() => false);
-      if (hasPages || hasNav) apps.push({ repo, webRoot, navFile, tabsFile, pagesDir });
+      const hasPages = await isDir(pagesDir);
+      const hasNav = await isFile(navFile);
+      if (hasPages || hasNav) {
+        apps.push({ repo, kind: 'react', webRoot, navFile, tabsFile, pagesDir });
+        continue;
+      }
+      // Vue 3 + vue-router 口径：src/views 页面目录 + src/router 静态路由
+      const viewsDir = path.join(webRoot, 'src', 'views');
+      const routerFile = await firstFile([
+        path.join(webRoot, 'src', 'router', 'index.ts'),
+        path.join(webRoot, 'src', 'router', 'index.js'),
+        path.join(webRoot, 'src', 'router', 'index.mjs'),
+        path.join(webRoot, 'src', 'router.ts'),
+        path.join(webRoot, 'src', 'router.js'),
+      ]);
+      if (routerFile && (await isDir(viewsDir))) {
+        apps.push({
+          repo,
+          kind: 'vue',
+          webRoot,
+          navFile: '',
+          tabsFile: '',
+          pagesDir: viewsDir,
+          routerFile,
+          srcRoot: path.join(webRoot, 'src'),
+        });
+      }
     }
   }
   return apps;
@@ -537,6 +762,8 @@ export function buildCapabilities(nodes: ParsedNode[]): ParsedEdge[] {
   for (const group of groups) {
     const pages = nodes.filter((n) => {
       if (n.level !== 'page') return false;
+      // React：group → tab → page；Vue：group → page（无二级页签）
+      if (n.parentCode === group.code) return true;
       const tab = n.parentCode ? byCode.get(n.parentCode) : undefined;
       return tab?.parentCode === group.code;
     });
@@ -571,7 +798,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
 
   const discovery = await discoverNestedRepos(workspacePath, { maxDepth: 2, maxCount: 40 });
   const webApps = await findWebApps(discovery.repos);
-  if (webApps.length === 0) throw new Error('未在工作空间内发现前端工程（web/src/pages 或导航配置），无法生成 UI 地图');
+  if (webApps.length === 0) throw new Error('未在工作空间内发现前端工程（React 的 web/src/pages，或 Vue 的 src/views + src/router，或导航配置），无法生成 UI 地图');
 
   const nodes: ParsedNode[] = [];
   const fileHashes: string[] = [];
@@ -581,6 +808,78 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
 
   for (const app of webApps) {
     if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
+
+    // Vue 3 + vue-router：group → page（无二级页签），页面证据直接取 import() 的 .vue 文件
+    if (app.kind === 'vue' && app.routerFile) {
+      const routerSource = await fs.readFile(app.routerFile, 'utf8').catch(() => '');
+      if (!routerSource) throw new Error(`Vue 路由配置不可读：${app.routerFile}`);
+      const groups = parseVueRoutes(routerSource);
+      if (groups.length === 0) throw new Error('未能解析 Vue 路由配置（src/router/index.js 无静态路由或 meta.title）');
+      fileHashes.push(sha1(routerSource));
+      const routerRel = posix(path.relative(workspacePath, app.routerFile));
+      const srcRoot = app.srcRoot ?? path.join(app.webRoot, 'src');
+
+      for (const group of groups) {
+        const groupCode = `menu:${group.key}`;
+        nodes.push({
+          code: groupCode,
+          level: 'menu',
+          title: group.label,
+          parentCode: null,
+          route: '',
+          entry: group.label,
+          description: `${group.label}（导航分组）`,
+          sourceRefs: [`${routerRel}#routes`],
+          fingerprint: sha1(`menu|${group.key}|${group.label}|${routerSource.length}`),
+          confidence: 0.9,
+          sortOrder: sort++,
+        });
+
+        for (const page of group.pages) {
+          const abs = resolveVueComponent(app.routerFile, srcRoot, page.componentFile);
+          const rel = path.relative(workspacePath, abs);
+          if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+          const content = await fs.readFile(abs, 'utf8').catch(() => '');
+          if (!content) continue; // 硬规则：无页面文件 = 无证据，不生成页面节点
+
+          fileHashes.push(sha1(content));
+          const relFile = posix(rel);
+          const pageCode = `page:${page.key}`;
+          nodes.push({
+            code: pageCode,
+            level: 'page',
+            title: page.label,
+            parentCode: groupCode,
+            route: page.route,
+            entry: `${group.label} → ${page.label}`,
+            description: `${page.label}页面`,
+            sourceRefs: [relFile],
+            fingerprint: sha1(`page|${page.route}|${relFile}|${sha1(content)}`),
+            confidence: 0.9,
+            sortOrder: sort++,
+            headings: extractHeadings(content),
+          });
+
+          const fns = extractFunctions(relFile, content);
+          for (const fn of fns) {
+            nodes.push({
+              code: `fn:${pageCode.replace(/^page:/, '')}:${fn.semanticKey}`,
+              level: 'function',
+              title: fn.title,
+              parentCode: pageCode,
+              route: page.route,
+              entry: `${group.label} → ${page.label} → ${fn.title}`,
+              description: `${page.label}页面功能点：${fn.title}`,
+              sourceRefs: [`${relFile}#${fn.symbol}`],
+              fingerprint: sha1(`fn|${page.route}|${fn.semanticKey}|${fn.title}`),
+              confidence: fn.title ? 0.72 : 0.45,
+              sortOrder: sort++,
+            });
+          }
+        }
+      }
+      break; // 首个前端工程即产品主地图（与 React 分支口径一致）
+    }
 
     const navSource = await fs.readFile(app.navFile, 'utf8').catch(() => '');
     const tabsSource = await fs.readFile(app.tabsFile, 'utf8').catch(() => '');

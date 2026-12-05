@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+/**
+ * Vue 3（vue-router）UI 地图解析回归门禁。
+ *
+ * 背景：MorningBrief 二期前端在 apps/admin-web（Vue 3 + vue-router + src/views），
+ * UI 地图分析器原先只认 React 的 web/src/pages + primaryNavGroups.ts，直接报
+ * 「未在工作空间内发现前端工程」。本脚本锁定三条口径：
+ *  1. 只取 `meta.title` 且非 `hidden` 的路由，public/login、动态详情不建页面节点；
+ *  2. `meta.group` 作为一级导航分组，未分组归「其他页面」；
+ *  3. `@/` 别名与相对 import 都能解析到真实 .vue 文件。
+ */
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {
+  extractFunctions,
+  parseVueRoutes,
+  resolveVueComponent,
+} from '../src/services/TestMapAnalyzeService.ts';
+
+const ROUTER = `
+import { createRouter, createWebHistory } from 'vue-router';
+
+const routes = [
+  { path: '/login', component: () => import('../views/login/Login.vue'), meta: { public: true } },
+  {
+    path: '/',
+    component: Layout,
+    children: [
+      { path: '', redirect: '/review' },
+      { path: 'review', component: () => import('../views/review/ReviewList.vue'), meta: { title: '内容审核', group: '内容运营' } },
+      { path: 'channels', component: () => import('@/views/channel/ChannelManagement.vue'), meta: { title: '频道管理', group: '内容运营' } },
+      { path: 'channels/:id', component: () => import('../views/channel/ChannelDetail.vue'), meta: { title: '频道详情', hidden: true } },
+      { path: 'about', component: () => import('../views/about/About.vue'), meta: { title: '关于' } },
+    ],
+  },
+];
+
+export default createRouter({ history: createWebHistory(), routes });
+`;
+
+const groups = parseVueRoutes(ROUTER);
+assert.equal(groups.length, 2, '应解析出「内容运营」和「其他页面」两个分组');
+assert.deepEqual(
+  groups.map((g) => g.label),
+  ['内容运营', '其他页面'],
+  '分组顺序应与路由出现顺序一致',
+);
+assert.deepEqual(
+  groups[0].pages.map((p) => `${p.route}|${p.label}`),
+  ['/review|内容审核', '/channels|频道管理'],
+  '嵌套在布局 children 下的路由应拼成绝对路径',
+);
+assert.deepEqual(
+  groups[1].pages.map((p) => p.label),
+  ['关于'],
+  '无 meta.group 的页面归入「其他页面」',
+);
+assert.ok(
+  !groups.some((g) => g.pages.some((p) => p.route === '/login')),
+  'public 登录页不建页面节点',
+);
+assert.ok(
+  !groups.some((g) => g.pages.some((p) => p.label === '频道详情')),
+  'hidden 动态详情页不建页面节点',
+);
+
+// import() 路径解析：相对路径与 @/ 别名都要落到真实文件
+const routerFile = 'D:/repo/apps/admin-web/src/router/index.js';
+const srcRoot = 'D:/repo/apps/admin-web/src';
+assert.equal(
+  path.normalize(resolveVueComponent(routerFile, srcRoot, '../views/review/ReviewList.vue')),
+  path.normalize('D:/repo/apps/admin-web/src/views/review/ReviewList.vue'),
+);
+assert.equal(
+  path.normalize(resolveVueComponent(routerFile, srcRoot, '@/views/about/About.vue')),
+  path.normalize('D:/repo/apps/admin-web/src/views/about/About.vue'),
+);
+
+// Vue 模板的功能点提取：el-button @click + el-input placeholder
+const fns = extractFunctions(
+  'apps/admin-web/src/views/review/ReviewList.vue',
+  `<el-button type="primary" @click="handleSave">保存</el-button>
+   <el-input v-model="keyword" placeholder="搜索频道" />`,
+);
+assert.deepEqual(
+  fns.map((f) => `${f.title}|${f.symbol}`),
+  ['保存|handleSave', '填写搜索频道|el-input:搜索频道'],
+  'el-button 的 @click 与 el-input 的 placeholder 都应成为功能点',
+);
+
+console.log('[OK] Vue UI 地图解析 3 组断言通过');
