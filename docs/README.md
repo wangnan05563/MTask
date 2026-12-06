@@ -85,12 +85,14 @@
 
 4. PRD 与 DEMO 共用任务号和主题词：`PRD-<主题>-Txxxxx.md` + `<主题>-DEMO-Txxxxx.html`；PRD+DEMO 整合单按 `<主题>-PRD与DEMO-Txxxxx.html` 保留，视为同一交付物。
 5. 成品文档优先单文件、可离线打开；跨文档引用使用相对链接，避免绝对路径。
-6. 批量整理必须保留归档清单与恢复脚本，确保可回溯：归档目录 `.workbuddy/docs-archive-<YYYYMMDD>/`，内含 `manifest.csv`（原路径、字节数、SHA256、归档原因）与 `restore.ps1`。
+6. 批量整理必须保留归档清单与恢复脚本，确保可回溯：归档目录 `D:\code\otherProjects\MTask-archive\docs-<YYYYMMDD>\`（仓库外；`.workbuddy/` 会被工作区体积治理清理，不能长期存放），内含 `manifest.csv`（原路径、字节数、SHA256、归档原因）与 `restore.ps1`。
 
 ## 八、整理记录
 
 ### 2026-12-06
 
-- 移出 78 个过程文件：8 份任务级实现/验收/质量报告、1 张孤立配图、69 份 `evidence/` 测试与评审证据（含截图、日志、ui-result.json）。其中 49 份曾入库文件已归档到 `.workbuddy/docs-archive-20261206/`（清单 `manifest.csv`，可整包恢复）；29 份未入库的临时截图/JSON 与单任务梳理稿不保留。`docs/evidence/` 已整体移出并加入 `.gitignore`。
+- 移出 78 个过程文件（5.34 MB）：8 份任务级实现/验收/质量报告、1 张孤立配图、69 份 `evidence/` 测试与评审证据（含截图、日志、ui-result.json）。
+- 78 份全部归档到仓库外 `D:\code\otherProjects\MTask-archive\docs-20261206\`：`manifest.csv` 记录原路径、字节数、SHA256 与归档原因，附 `restore.ps1`。原先放在 `.workbuddy/docs-archive-20261206/` 的暂存副本被工作区体积治理清理，已从回收站完整还原，78 个文件与体积核对一致。
 - 统一 7 个同类文档命名：`技术方案-` 归并原 `方案设计-`、`技术预研-`、`T0xxxx-` 三种写法；`PRD-mtask` → `PRD-MTask`；`PRD-九期-B0…` → `PRD-B0…-九期`；`MTask产品介绍-功能截图版` → `产品介绍-MTask-功能截图版`。
-- 恢复方式：`pwsh .workbuddy/docs-archive-20261206/restore.ps1`（默认全量还原，`-List` 仅列清单）。
+- `docs/evidence/` 已整体移出并加入 `.gitignore`，后续测试证据不再入库。
+- 恢复方式：`pwsh D:\code\otherProjects\MTask-archive\docs-20261206\restore.ps1`（默认全量还原，`-List` 仅列清单，`-Renames` 反向还原改名）。
