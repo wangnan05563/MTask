@@ -259,6 +259,16 @@ if (existsSync(path.join(webDist, 'index.html'))) {
 }
 
 // 统一错误兜底
+/** 兜底 500 不把本机绝对路径/超长内部细节原样回给调用方；详细错误只进服务端日志。 */
+function safePublicErrorMessage(err: Error): string {
+  const raw = typeof err.message === 'string' ? err.message.trim() : '';
+  if (!raw || raw.length > 500) return '服务内部错误，请稍后重试';
+  if (/(?:^|[\s("'=])(?:[A-Za-z]:[\\/]|\/(?:Users|home|root|var|tmp|opt|etc|private)\/)/.test(raw)) {
+    return '服务内部错误，请稍后重试';
+  }
+  return raw;
+}
+
 app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
   // 响应头已发出时不能直接 return：Express 不会再走默认错误处理，连接会悬挂到超时。
   if (res.headersSent) return next(err);
@@ -286,7 +296,7 @@ app.use((err: Error, req: express.Request, res: express.Response, next: express.
     return res.status(500).json({ error: '文件读取失败，请稍后重试', code: 'FILE_READ_FAILED' });
   }
   console.error('[mtask] unhandled error:', err);
-  res.status(500).json({ error: err.message ?? 'internal error' });
+  res.status(500).json({ error: safePublicErrorMessage(err) });
 });
 
 /** 启动计时：冷启动曾把首包 /app.js 拖到 30s，分项耗时用于回归对比（见 docs/ui-review 评审报告 P0-1） */

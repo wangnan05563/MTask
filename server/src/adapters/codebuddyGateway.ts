@@ -298,7 +298,6 @@ function cleanupRunStates(): void {
 
 /** T07003：队列控制台读取当前 run 的流式片段；只读内存，不触发新的网关请求。 */
 export interface CodeBuddyRunSnapshot {
-  status: RunState['status'];
   partial: string;
   content?: string;
   error?: string;
@@ -308,7 +307,6 @@ export function getCodeBuddyRunSnapshot(ticket: string): CodeBuddyRunSnapshot | 
   const state = runStates.get(ticket);
   if (!state) return null;
   return {
-    status: state.status,
     partial: state.partial,
     content: state.content,
     error: state.error,

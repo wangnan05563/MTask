@@ -228,7 +228,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
   const jobSuffix = rawJobName.startsWith(jobPrefix) ? rawJobName.slice(jobPrefix.length) : '';
   const invalidJobSuffix = Boolean(rawJobName && !nonPrefixInput && (!jobSuffix || !/^[A-Za-z0-9_-]{1,100}$/.test(jobSuffix)));
   const invalidJobName = nonPrefixInput || invalidJobSuffix;
-  const resolvedJobFullName = useMemo(() => {
+  const effectiveJobFullName = useMemo(() => {
     if (!rawJobName) return defaultJobName;
     return rawJobName;
   }, [rawJobName, defaultJobName]);
@@ -398,7 +398,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     try {
       const r = await api.post<CreateResponse>('/jenkins/jobs', {
         productId: projectId, productName: project?.name ?? '',
-        environment, jobName: resolvedJobFullName,
+        environment, jobName: effectiveJobFullName,
         repoUrl: selectedRepo?.repoUrl ?? '', branch, installDir, scriptPath, nodeLabel,
         template, stageEnabled, script, previewHash: script === preview.script ? preview.configHash : undefined, confirmedPreview: true,
       });
@@ -442,7 +442,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
   }
 
   const gate = !settings || !settings.configured || !settings.healthy;
-  const existingMatch = existingJobs.find((j) => j.jobFullName === resolvedJobFullName) ?? null;
+  const existingMatch = existingJobs.find((j) => j.jobFullName === effectiveJobFullName) ?? null;
   const crossProductConflict = Boolean(existingMatch && existingMatch.productId !== projectId);
 
   if (gate) {
@@ -641,7 +641,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', fontSize: 'var(--fs-s)' }}>
             <span style={{ color: 'var(--text-muted)' }}>产品</span><span>{project?.name}</span>
-            <span style={{ color: 'var(--text-muted)' }}>Job 全名</span><span><b>{resolvedJobFullName}</b> <span style={{ color: existingMatch ? '#15803d' : 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{existingJobsLoading ? '（正在检查同名 Job…）' : existingJobsError ? '（检查失败）' : existingMatch ? '（将更新，保留构建历史）' : '（将创建）'}</span></span>
+            <span style={{ color: 'var(--text-muted)' }}>Job 全名</span><span><b>{effectiveJobFullName}</b> <span style={{ color: existingMatch ? '#15803d' : 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{existingJobsLoading ? '（正在检查同名 Job…）' : existingJobsError ? '（检查失败）' : existingMatch ? '（将更新，保留构建历史）' : '（将创建）'}</span></span>
             <span style={{ color: 'var(--text-muted)' }}>环境</span><span>{environment}</span>
             <span style={{ color: 'var(--text-muted)' }}>分支</span><span>{branch}</span>
             <span style={{ color: 'var(--text-muted)' }}>安装目录</span><span style={{ wordBreak: 'break-all' }}>{installDir}</span>

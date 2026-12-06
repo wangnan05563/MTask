@@ -273,6 +273,10 @@ function hasTerminalStage(stages: BuildStage[]): boolean {
   return stages.some((stage) => stage.status === 'failure' || stage.status === 'aborted');
 }
 
+/** 失败日志回源有成本；同一构建 60s 内只尝试一次，避免日志 SSE 每 2s 重拉整份 consoleText。 */
+const fullLogStageParseAt = new Map<string, number>();
+const FULL_LOG_STAGE_PARSE_COOLDOWN_MS = 60_000;
+
 function readBuild(id: string): BuildRow | null {
   return (getDb().prepare(`SELECT * FROM jenkins_builds WHERE id = ?`).get(id) as BuildRow | undefined) ?? null;
 }
@@ -590,7 +594,12 @@ export async function getBuildLog(buildId: string, requestedOffset?: number): Pr
       // combined 可能是“旧尾 500 行 + 本次增量”，阶段标记仍在更早的历史里；
       // 终态失败且缓存无标记时回源完整 consoleText，仅用于解析，不落库。
       let parseLog = combined;
-      if (['failure', 'aborted'].includes(row.status) && !hasStageMarkers(parseLog)) {
+      const lastFullLogParse = fullLogStageParseAt.get(row.id) ?? 0;
+      if (['failure', 'aborted'].includes(row.status)
+        && !hasStageMarkers(parseLog)
+        && Date.now() - lastFullLogParse > FULL_LOG_STAGE_PARSE_COOLDOWN_MS) {
+        fullLogStageParseAt.set(row.id, Date.now());
+        if (fullLogStageParseAt.size > 512) fullLogStageParseAt.clear();
         try { parseLog = (await client.getBuildLog(job.job_full_name, row.build_number, 0)).text; } catch { /* 保留 combined */ }
       }
       const resolved = await resolveStages(client, job.job_full_name, row.build_number, parseLog, row.status);
