@@ -76,6 +76,9 @@ __pycache__/
 .t0*-shots/
 .gate-shots/
 
+# docs 过程证据：按 docs/README 维护约定归档到 .workbuddy/，不再入库
+/docs/evidence/
+
 # ---------- AI 待办任务生成过程文件（统一归纳至 tmp/ai-scratch/，不入库） ----------
 # 根目录过程产物：.t<编号>-* 文件与目录
 # （arch/queue/launcher/result/patch/diff/chrome 配置/data 副本/app 副本 等）

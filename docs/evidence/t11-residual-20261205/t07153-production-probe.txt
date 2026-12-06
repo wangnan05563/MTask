@@ -1,8 +1,0 @@
-time=2026-12-05T23:22:42.0898185+08:00
-deployed_version=0.1.1205.306
-fix_commit=6c789e2 (ancestor of HEAD 50f3474)
-local_health={"ok":true,"service":"mtask-server","time":"2026-12-05T15:22:42.192Z"}
-local_missing_status=404 body={"error":"证据文件不存在或为外链","code":"TEST_404_EVIDENCE_FILE"}
-funnel_missing_status=404 body={"error":"证据文件不存在或为外链","code":"TEST_404_EVIDENCE_FILE"}
-local_tmp_status=200
-funnel_tmp_status=200
