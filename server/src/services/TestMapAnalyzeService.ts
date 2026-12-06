@@ -445,13 +445,36 @@ const PASCAL = (key: string) =>
     .filter(Boolean)
     .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
     .join('');
+/** 从 JSX/Vue 属性串里取属性原值（支持 :aria-label="t('key')" 这类表达式）。 */
+function readUiAttr(attrs: string, name: string): string {
+  const re = new RegExp(`(?:^|\\s):?${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{([^{}]*)\\}|\\{?\\x60([^\\x60]*)\\x60\\}?)`, 'i');
+  const m = re.exec(attrs);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? m?.[4] ?? '').trim();
+}
+
+/** 把 t('key') / {{ t('key') }} 解析为中文；拿不到译文时返回空串，避免把表达式当功能名。 */
+function resolveUiText(raw: string, translate?: (key: string) => string | undefined): string {
+  const key = /\bt\(\s*['"]([^'"]+)['"]\s*\)/.exec(raw)?.[1] ?? '';
+  if (key) return (translate?.(key) ?? '').trim();
+  if (/^t\s*\(/.test(raw) || /[{}]|===|&&|\?/.test(raw)) return '';
+  // 纯 ASCII 且带函数调用/成员访问/箭头等代码符号的，视为表达式而非文案
+  if (!/[\u4e00-\u9fa5]/.test(raw) && /[()[\]$=<>|]/.test(raw)) return '';
+  if (!/[\u4e00-\u9fa5]/.test(raw) && /^[a-z][A-Za-z0-9]*[A-Z]/.test(raw)) return '';
+  return raw.split('｜')[0].trim();
+}
+
 /** 从页面文件中提取交互功能点（按钮/输入/选择/菜单项），只取有可见文案或 aria-label 的。 */
-export function extractFunctions(fileRel: string, content: string): Array<{ title: string; symbol: string; semanticKey: string; text: string }> {
+export function extractFunctions(
+  fileRel: string,
+  content: string,
+  translate?: (key: string) => string | undefined,
+): Array<{ title: string; symbol: string; semanticKey: string; text: string }> {
   const out: Array<{ title: string; symbol: string; semanticKey: string; text: string }> = [];
   const seen = new Set<string>();
   const push = (title: string, symbol: string, text: string) => {
     const clean = title.replace(/\s+/g, ' ').trim();
     if (!clean || clean.length > 60) return;
+    if (/^t\s*\(|===|&&|\{\{|\}\}/.test(clean)) return;
     const key = `${symbol}|${clean}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -460,26 +483,42 @@ export function extractFunctions(fileRel: string, content: string): Array<{ titl
     out.push({ title: clean, symbol, semanticKey, text });
   };
 
-  // 按钮：可见文本 / aria-label / title 兜底；兼容 Vue 的 el-button 与 @click
-  for (const m of content.matchAll(/<(el-button|button)\b([^>]*)>([\s\S]{0,160}?)<\/\1>/g)) {
+  // 按钮：可见文本 / aria-label / title / data-tip 兜底；兼容 Vue 的 el-button、原生 button 与 Ant Design Button
+  for (const m of content.matchAll(/<(el-button|button|Button|IconButton|ButtonGroup)\b([^>]*)>([\s\S]{0,200}?)<\/\1>/g)) {
     const attrs = m[2] ?? '';
     const inner = m[3] ?? '';
-    const aria = /aria-label=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ?? '';
-    const text = inner.replace(/<[^>]+>/g, ' ').replace(/\{\{[^}]*\}\}/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+    const attrText = readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'data-tip') || readUiAttr(attrs, 'title');
+    const innerText = inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const title = resolveUiText(attrText, translate) || resolveUiText(innerText, translate);
     const handler =
       /(?:onClick|@click)=(?:\{([^}]+)\}|"([^"]+)"|'([^']+)')/.exec(attrs)?.slice(1).find(Boolean)?.trim() ?? '';
-    const symbol = handler && /^[A-Za-z_$][\w$]*$/.test(handler) ? handler : `button:${text || aria || 'action'}`;
-    push(aria || text, symbol, `${attrs}${inner}`);
+    const symbol = handler && /^[A-Za-z_$][\w$]*$/.test(handler) ? handler : `button:${title || 'action'}`;
+    push(title, symbol, `${attrs}${inner}`);
   }
 
-  // 输入/选择：placeholder 或 aria-label 作为功能点；兼容 Element Plus 的 el-input/el-select
-  for (const m of content.matchAll(/<(input|textarea|select|el-input|el-select)\b([^>]*)\/?>/g)) {
+  // 业务自定义按钮组件：TipButton / IconActionButton 等（Ant Design Button 已在上方处理）
+  for (const m of content.matchAll(/<([A-Z][\w.]*(?:Button|Btn))\b/g)) {
+    const tag = m[1];
+    if (/^(Button|IconButton|ButtonGroup)$/.test(tag)) continue;
+    const openAt = m.index ?? 0;
+    const end = findJsxTagEnd(content, openAt);
+    if (end < 0) continue;
+    const attrs = content.slice(openAt + m[0].length, end);
+    const attrText = readUiAttr(attrs, 'tip') || readUiAttr(attrs, 'label')
+      || readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'title');
+    const title = resolveUiText(attrText, translate);
+    if (!title) continue;
+    const handler =
+      /(?:onClick|@click)=(?:\{([^}]+)\}|"([^"]+)"|'([^']+)')/.exec(attrs)?.slice(1).find(Boolean)?.trim() ?? '';
+    const symbol = handler && /^[A-Za-z_$][\w$]*$/.test(handler) ? handler : `button:${tag}`;
+    push(title, symbol, attrs);
+  }
+
+  // 输入/选择：placeholder 或 aria-label 作为功能点；兼容 Element Plus 与 Ant Design
+  for (const m of content.matchAll(/<(input|textarea|select|el-input|el-select|Input|InputNumber|Input\.Search|Select|DatePicker|RangePicker)\b([^>]*)\/?>/g)) {
     const attrs = m[2] ?? '';
-    const label =
-      /placeholder=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ??
-      /aria-label=\{?['"`]([^'"`]+)['"`]/i.exec(attrs)?.[1] ??
-      /name=['"]([^'"]+)['"]/i.exec(attrs)?.[1] ??
-      '';
+    const raw = readUiAttr(attrs, 'placeholder') || readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'name');
+    const label = resolveUiText(raw, translate);
     if (!label) continue;
     const tag = m[1];
     push(`填写${label}`.replace(/^填写填写/, '填写'), `${tag}:${label}`, attrs);
@@ -674,8 +713,12 @@ export function validateEvidenceAgainstWorkspace(
 
 interface RepoWebApp {
   repo: NestedRepo;
-  /** react：web/src/pages + nav；vue：src/views + vue-router 静态路由 */
-  kind: 'react' | 'vue';
+  /**
+   * react：web/src/pages + nav；vue：src/views + vue-router 静态路由；
+   * 其余为无统一框架约定的界面形态（React Router、单文件 React、组件式 Vue、
+   * 静态 HTML、Android、Python Tk）。
+   */
+  kind: 'react' | 'vue' | 'react-router' | 'react-views' | 'vue-components' | 'static-html' | 'android' | 'python-tk';
   webRoot: string; // 绝对路径
   navFile: string;
   tabsFile: string;
@@ -686,6 +729,19 @@ interface RepoWebApp {
   menuFile?: string;
   /** Vue：`@/` 别名根（webRoot/src） */
   srcRoot?: string;
+  /** React Router：含 <Routes>/<Route> 的入口文件（src/App.tsx） */
+  routerAppFile?: string;
+  /** React 单文件多视图：用 type View / viewTitles / VALID_VIEWS 切页的 App.tsx */
+  viewsAppFile?: string;
+  /** 组件式 Vue：src/components 目录 */
+  componentsDir?: string;
+  /** 静态/Electron HTML：入口 index.html */
+  htmlFile?: string;
+  /** Android：app/src/main 目录（含 AndroidManifest.xml） */
+  androidRoot?: string;
+  manifestFile?: string;
+  /** Python Tk：主窗口入口 .py */
+  entryFile?: string;
 }
 
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory()).catch(() => false);
@@ -696,6 +752,42 @@ async function firstFile(candidates: string[]): Promise<string> {
   return '';
 }
 
+async function readPackageJson(webRoot: string): Promise<Record<string, unknown> | null> {
+  const raw = await fs.readFile(path.join(webRoot, 'package.json'), 'utf8').catch(() => '');
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function packageHas(pkg: Record<string, unknown> | null, name: string): boolean {
+  if (!pkg) return false;
+  for (const key of ['dependencies', 'devDependencies', 'peerDependencies']) {
+    const deps = pkg[key];
+    if (deps && typeof deps === 'object' && name in (deps as Record<string, unknown>)) return true;
+  }
+  return false;
+}
+
+/** 递归找工作空间内的 UI 入口文件（限制深度，避免扫 node_modules）。 */
+async function walkUiFiles(root: string, depth: number, accept: (name: string) => boolean): Promise<string[]> {
+  if (depth < 0) return [];
+  const out: string[] = [];
+  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist' || entry.name === 'build') continue;
+    const abs = path.join(root, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...(await walkUiFiles(abs, depth - 1, accept)));
+    } else if (accept(entry.name)) {
+      out.push(abs);
+    }
+  }
+  return out;
+}
+
 async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
   const apps: RepoWebApp[] = [];
   for (const repo of repos) {
@@ -703,6 +795,10 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
       path.join(repo.absPath, 'web'),
       path.join(repo.absPath, 'frontend'),
       path.join(repo.absPath, 'client'),
+      path.join(repo.absPath, 'webui'),
+      path.join(repo.absPath, 'console'),
+      path.join(repo.absPath, 'desktop-app'),
+      path.join(repo.absPath, 'app-chat-reply-tool'),
       repo.absPath,
     ]);
     // 单仓多前端（monorepo）：apps/* 下的 admin-web / web 等独立前端
@@ -710,29 +806,46 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
     for (const entry of await fs.readdir(appsDir, { withFileTypes: true }).catch(() => [])) {
       if (entry.isDirectory()) candidates.add(path.join(appsDir, entry.name));
     }
+    // 一层子目录中的前端（如 BempDiff 的 bempdiff/webui），只取常见 UI 目录名
+    for (const entry of await fs.readdir(repo.absPath, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      for (const uiName of ['webui', 'web', 'frontend', 'client', 'console', 'desktop-app', 'app-chat-reply-tool']) {
+        candidates.add(path.join(repo.absPath, entry.name, uiName));
+      }
+    }
     for (const webRoot of candidates) {
-      const navFile = path.join(webRoot, 'src', 'ui', 'nav', 'primaryNavGroups.ts');
-      const tabsFile = path.join(webRoot, 'src', 'ui', 'tabs.ts');
-      const pagesDir = path.join(webRoot, 'src', 'pages');
+      if (!(await isDir(webRoot))) continue;
+      const srcRoot = path.join(webRoot, 'src');
+      const navFile = path.join(srcRoot, 'ui', 'nav', 'primaryNavGroups.ts');
+      const tabsFile = path.join(srcRoot, 'ui', 'tabs.ts');
+      const pagesDir = path.join(srcRoot, 'pages');
       const hasPages = await isDir(pagesDir);
       const hasNav = await isFile(navFile);
       if (hasPages || hasNav) {
-        apps.push({ repo, kind: 'react', webRoot, navFile, tabsFile, pagesDir });
+        const pkg = await readPackageJson(webRoot);
+        const appFile = await firstFile([
+          path.join(srcRoot, 'App.tsx'),
+          path.join(srcRoot, 'App.jsx'),
+          path.join(srcRoot, 'App.ts'),
+          path.join(srcRoot, 'App.js'),
+        ]);
+        const routerAppFile = hasPages && packageHas(pkg, 'react-router-dom') && appFile ? appFile : '';
+        apps.push({ repo, kind: routerAppFile ? 'react-router' : 'react', webRoot, navFile, tabsFile, pagesDir, routerAppFile });
         continue;
       }
       // Vue 3 口径：src/views + vue-router 静态路由，或无 router 的 src/config/menu.ts 菜单
-      const viewsDir = path.join(webRoot, 'src', 'views');
+      const viewsDir = path.join(srcRoot, 'views');
       const hasViews = await isDir(viewsDir);
       const routerFile = await firstFile([
-        path.join(webRoot, 'src', 'router', 'index.ts'),
-        path.join(webRoot, 'src', 'router', 'index.js'),
-        path.join(webRoot, 'src', 'router', 'index.mjs'),
-        path.join(webRoot, 'src', 'router.ts'),
-        path.join(webRoot, 'src', 'router.js'),
+        path.join(srcRoot, 'router', 'index.ts'),
+        path.join(srcRoot, 'router', 'index.js'),
+        path.join(srcRoot, 'router', 'index.mjs'),
+        path.join(srcRoot, 'router.ts'),
+        path.join(srcRoot, 'router.js'),
       ]);
       const menuFile = await firstFile([
-        path.join(webRoot, 'src', 'config', 'menu.ts'),
-        path.join(webRoot, 'src', 'config', 'menu.js'),
+        path.join(srcRoot, 'config', 'menu.ts'),
+        path.join(srcRoot, 'config', 'menu.js'),
       ]);
       if (hasViews && routerFile) {
         apps.push({
@@ -743,9 +856,11 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
           tabsFile: '',
           pagesDir: viewsDir,
           routerFile,
-          srcRoot: path.join(webRoot, 'src'),
+          srcRoot,
         });
-      } else if (hasViews && menuFile) {
+        continue;
+      }
+      if (hasViews && menuFile) {
         apps.push({
           repo,
           kind: 'vue',
@@ -754,8 +869,55 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
           tabsFile: '',
           pagesDir: viewsDir,
           menuFile,
-          srcRoot: path.join(webRoot, 'src'),
+          srcRoot,
         });
+        continue;
+      }
+      // React 单文件视图切换（Tauri/Electron 常见）：type View = 'monitor' | ...，无 src/pages
+      const viewsAppFile = await firstFile([path.join(srcRoot, 'App.tsx'), path.join(srcRoot, 'App.jsx')]);
+      if (viewsAppFile) {
+        const source = await fs.readFile(viewsAppFile, 'utf8').catch(() => '');
+        if (/\btype\s+\w*View\s*=/.test(source) && /(viewTitles|VALID_VIEWS|setView\s*\()/.test(source)) {
+          apps.push({ repo, kind: 'react-views', webRoot, navFile: '', tabsFile: '', pagesDir: '', viewsAppFile });
+          continue;
+        }
+      }
+      // Vue 组件式单页（无 views/router）：App.vue + src/components/*.vue
+      const vueAppFile = path.join(srcRoot, 'App.vue');
+      const componentsDir = path.join(srcRoot, 'components');
+      if ((await isFile(vueAppFile)) && (await isDir(componentsDir))) {
+        apps.push({ repo, kind: 'vue-components', webRoot, navFile: '', tabsFile: '', pagesDir: componentsDir, componentsDir });
+        continue;
+      }
+      // 静态 HTML / Electron renderer：入口 index.html 直接承载可见界面（非 <div id="root"> 壳）
+      const htmlFile = path.join(webRoot, 'index.html');
+      if (await isFile(htmlFile)) {
+        const html = await fs.readFile(htmlFile, 'utf8').catch(() => '');
+        const hasVisibleShell = /<h1\b/i.test(html) || /data-page\s*=/i.test(html);
+        const hasControls = /<button\b/i.test(html);
+        const isViteShell = /<div\s+id=["']root["']\s*>\s*<\/div>/i.test(html) && !hasVisibleShell;
+        if (hasVisibleShell && hasControls && !isViteShell) {
+          apps.push({ repo, kind: 'static-html', webRoot, navFile: '', tabsFile: '', pagesDir: '', htmlFile });
+          continue;
+        }
+      }
+      // Android 原生（Kotlin/Java + Manifest）：Activity 即页面
+      const androidRoot = path.join(webRoot, 'app', 'src', 'main');
+      const manifestFile = path.join(androidRoot, 'AndroidManifest.xml');
+      if (await isFile(manifestFile)) {
+        apps.push({ repo, kind: 'android', webRoot, navFile: '', tabsFile: '', pagesDir: '', androidRoot, manifestFile });
+        continue;
+      }
+      // Python Tk 桌面应用：入口文件中的 _create_page / nav_buttons 即页签
+      const pyEntries = (await fs.readdir(webRoot, { withFileTypes: true }).catch(() => []))
+        .filter((e) => e.isFile() && e.name.endsWith('.py'))
+        .map((e) => path.join(webRoot, e.name));
+      for (const pyFile of pyEntries) {
+        const source = await fs.readFile(pyFile, 'utf8').catch(() => '');
+        if (/\btk\.Tk\s*\(/.test(source) && (/_create_page\s*\(/.test(source) || /nav_buttons\s*=/.test(source))) {
+          apps.push({ repo, kind: 'python-tk', webRoot, navFile: '', tabsFile: '', pagesDir: '', entryFile: pyFile });
+          break;
+        }
       }
     }
   }
@@ -864,6 +1026,760 @@ export function buildCapabilities(nodes: ParsedNode[]): ParsedEdge[] {
   return edges;
 }
 
+/* ------------------------------------------------------------------ *
+ * 非标准前端形态的 UI 地图适配
+ *
+ * 现实项目并不都遵循 React `src/pages + NAV_GROUPS` 或 Vue `src/views + router`：
+ *  - React Router 项目把页面路径写在 `<Route path element>` 里；
+ *  - Tauri/Electron 用 `type View = ...` + 条件渲染切页；
+ *  - 单页 Vue 把界面拆成 `src/components/*.vue`；
+ *  - 静态 HTML/Electron renderer 没有构建期路由；
+ *  - Android 以 Activity 为页面；
+ *  - Python Tk 以 `_create_page` + 左侧导航为页签。
+ * 这些形态统一映射为「分组 → 页面 → 功能点」，证据仍只取真实源文件。
+ * ------------------------------------------------------------------ */
+
+interface UiPageSpec {
+  key: string;
+  label: string;
+  route: string;
+  fileAbs: string;
+  fileRel: string;
+  content: string;
+  symbol?: string;
+  headings?: string[];
+}
+
+interface UiGroupSpec {
+  key: string;
+  label: string;
+  pages: UiPageSpec[];
+  sourceRef: string;
+}
+
+function humanizeUiName(name: string): string {
+  const clean = name.replace(/\.(vue|tsx|jsx|ts|js|kt|java|py)$/i, '').replace(/(Page|View|Activity|Dialog)$/i, '');
+  const spaced = clean
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .trim();
+  return spaced || name;
+}
+
+const UI_NAME_ZH: Record<string, string> = {
+  Dashboard: '总览',
+  Opportunities: '机会中心',
+  OpportunitiesPage: '机会中心',
+  TaskList: '任务列表',
+  TaskEditor: '任务编辑',
+  TaskDetail: '任务详情',
+  ItemList: '商品库',
+  Orders: '订单',
+  Evaluations: '评估记录',
+  Timeline: '时间线',
+  PriceDashboard: '价格行情',
+  PriceStrategy: '价格策略',
+  EvalRules: '评估规则',
+  NotifierChannels: '通知渠道',
+  DevicePairing: '设备配对',
+  VersionManager: '版本管理',
+  AIConfig: 'AI 配置',
+  SearchConfig: '搜索配置',
+  BuyerStrategy: '买家策略',
+  Maintenance: '维护中心',
+  DatabaseAdmin: '数据库维护',
+  BatchRefresh: '批量刷新',
+  Tunnel: '隧道管理',
+  AntiCrawl: '风控中心',
+  AccountMatrix: '账号矩阵',
+  Notifications: '通知中心',
+  Chatbot: 'AI 副驾',
+  ChatbotConfig: '客服配置',
+  MenuAdmin: '菜单管理',
+  Export: '数据导出',
+  Proposals: '提案审批',
+  ConfirmBuy: '确认抢单',
+  Inbox: '行动收件箱',
+  Login: '登录',
+  Onboarding: '新手引导',
+  Help: '帮助文档',
+  About: '关于',
+  Logs: '日志',
+  ErrorLogs: '错误日志',
+  NotFound: '未找到',
+  // Vue 组件式单页（BempDiff）
+  ToolBar: '主工具栏',
+  CompareBar: '对比操作栏',
+  DiffTree: '差异树',
+  DiffView: '差异内容',
+  InfoPanel: '信息面板',
+  InsightPanel: 'AI 洞察面板',
+  Launchpad: '启动台',
+  StatusBar: '状态栏',
+  ConfigDialog: '配置中心',
+  CompareOverlay: '对比浮层',
+  ReportPreview: '报告预览',
+  CostGateDialog: '成本确认',
+  PreflightDialog: '预检确认',
+  GuideOverlay: '新手引导',
+  ShortcutHelp: '快捷键帮助',
+  DragDropOverlay: '拖拽导入',
+  AiAnalysisDialog: 'AI 分析',
+  AiConsole: 'AI 控制台',
+  Downloads: '下载中心',
+  HelpDoc: '帮助文档',
+  ThemeStudio: '主题工作室',
+  ReviewNoteEditor: '评审备注',
+  // Android Activity
+  MainActivity: '主界面',
+  SenderActivity: '发送端',
+  ReceiverActivity: '接收端',
+  AboutActivity: '关于',
+};
+
+function uiName(name: string): string {
+  return UI_NAME_ZH[name] ?? humanizeUiName(name);
+}
+
+function sliceFunction(source: string, index: number): string {
+  if (index < 0) return '';
+  const next = source.indexOf('\nfunction ', index + 1);
+  return next > index ? source.slice(index, next) : source.slice(index);
+}
+
+async function appendUiGroups(
+  nodes: ParsedNode[],
+  groups: UiGroupSpec[],
+  workspacePath: string,
+  fileHashes: string[],
+  sortRef: { value: number },
+  description: string,
+  translate?: (key: string) => string | undefined,
+): Promise<void> {
+  for (const group of groups) {
+    const pages = group.pages.filter((p) => p.content);
+    if (pages.length === 0) continue;
+    const groupCode = `menu:${group.key}`;
+    nodes.push({
+      code: groupCode,
+      level: 'menu',
+      title: group.label,
+      parentCode: null,
+      route: '',
+      entry: group.label,
+      description: `${group.label}（${description}）`,
+      sourceRefs: [group.sourceRef],
+      fingerprint: sha1(`menu|${group.key}|${group.label}|${pages.length}`),
+      confidence: 0.85,
+      sortOrder: sortRef.value++,
+    });
+
+    for (const page of pages) {
+      fileHashes.push(sha1(page.content));
+      const pageCode = `page:${page.key}`;
+      nodes.push({
+        code: pageCode,
+        level: 'page',
+        title: page.label,
+        parentCode: groupCode,
+        route: page.route,
+        entry: `${group.label} → ${page.label}`,
+        description: `${page.label}页面（${description}）`,
+        sourceRefs: [page.symbol ? `${page.fileRel}#${page.symbol}` : page.fileRel],
+        fingerprint: sha1(`page|${page.route}|${page.fileRel}|${sha1(page.content)}`),
+        confidence: 0.85,
+        sortOrder: sortRef.value++,
+        headings: page.headings ?? extractHeadings(page.content),
+      });
+
+      for (const fn of extractFunctions(page.fileRel, page.content, translate).slice(0, 30)) {
+        nodes.push({
+          code: `fn:${page.key}:${fn.semanticKey}`,
+          level: 'function',
+          title: fn.title,
+          parentCode: pageCode,
+          route: page.route,
+          entry: `${group.label} → ${page.label} → ${fn.title}`,
+          description: `${page.label}页面功能点：${fn.title}`,
+          sourceRefs: [`${page.fileRel}#${fn.symbol}`],
+          fingerprint: sha1(`fn|${page.route}|${fn.semanticKey}|${fn.title}`),
+          confidence: fn.title ? 0.7 : 0.45,
+          sortOrder: sortRef.value++,
+        });
+      }
+    }
+  }
+}
+
+async function resolveUiModule(webRoot: string, fromFile: string, spec: string): Promise<string> {
+  if (!spec.startsWith('.') && !spec.startsWith('@/')) return '';
+  const base = spec.startsWith('@/')
+    ? path.join(webRoot, 'src', spec.slice(2))
+    : path.resolve(path.dirname(fromFile), spec);
+  const candidates = [
+    base,
+    `${base}.tsx`, `${base}.jsx`, `${base}.ts`, `${base}.js`, `${base}.vue`,
+    path.join(base, 'index.tsx'), path.join(base, 'index.jsx'),
+    path.join(base, 'index.ts'), path.join(base, 'index.js'),
+  ];
+  return firstFile(candidates);
+}
+
+/** 找到 JSX 标签的结束位置，跳过 element={<...>} 里的 `>`。 */
+function findJsxTagEnd(source: string, start: number): number {
+  let brace = 0;
+  let quote = '';
+  for (let i = start; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === quote && source[i - 1] !== '\\') quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+    if (ch === '{') brace += 1;
+    else if (ch === '}') brace -= 1;
+    else if (ch === '>' && brace === 0) return i;
+  }
+  return -1;
+}
+
+interface ReactRouteDef { route: string; component: string; fileAbs: string; }
+
+async function parseReactRouterRoutes(app: RepoWebApp): Promise<ReactRouteDef[]> {
+  const appFile = app.routerAppFile ?? '';
+  const source = await fs.readFile(appFile, 'utf8').catch(() => '');
+  if (!source) return [];
+
+  const imports = new Map<string, string>();
+  for (const m of source.matchAll(/const\s+(\w+)\s*=\s*(?:lazyRetry|lazy)\s*\(\s*\(\s*\)\s*=>\s*import\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    imports.set(m[1], m[2]);
+  }
+  for (const m of source.matchAll(/import\s+(\w+)\s+from\s+['"]([^'"]*\/pages\/[^'"]+)['"]/g)) {
+    imports.set(m[1], m[2]);
+  }
+  for (const m of source.matchAll(/import\s+(\w+)\s+from\s+['"](\.\/pages\/[^'"]+)['"]/g)) {
+    imports.set(m[1], m[2]);
+  }
+
+  const resolved = new Map<string, string>();
+  for (const [component, spec] of imports) {
+    const abs = await resolveUiModule(app.webRoot, appFile, spec);
+    if (abs) resolved.set(component, abs);
+  }
+
+  const routes: ReactRouteDef[] = [];
+  const seen = new Set<string>();
+  let pos = 0;
+  while (pos < source.length) {
+    const open = source.indexOf('<Route', pos);
+    if (open < 0) break;
+    const end = findJsxTagEnd(source, open);
+    if (end < 0) break;
+    const rawTag = source.slice(open, end + 1);
+    pos = end + 1;
+    if (!/\/\s*>$/.test(rawTag)) continue; // 只取自闭合叶子路由，父级布局由子路由表达
+    const attrs = rawTag.slice(6, -2);
+    if (/<Navigate\b/.test(attrs)) continue;
+    const pathMatch = /path\s*=\s*["']([^"']*)["']/.exec(attrs);
+    const isIndex = /\bindex\b/.test(attrs) && !pathMatch;
+    if (!pathMatch && !isIndex) continue;
+    const routePath = isIndex ? '/' : (pathMatch?.[1] ?? '');
+    if (!routePath || routePath.includes('*') || routePath.includes(':')) continue;
+    if (routePath.startsWith('/m')) continue;
+    const component = [...attrs.matchAll(/<([A-Z]\w*)/g)]
+      .map((m) => m[1])
+      .find((name) => resolved.has(name));
+    if (!component) continue;
+    const route = routePath.startsWith('/') ? routePath : `/${routePath}`;
+    const fileAbs = resolved.get(component) ?? '';
+    if (!fileAbs || seen.has(component)) continue;
+    seen.add(component);
+    routes.push({ route, component, fileAbs });
+  }
+  return routes;
+}
+
+function routeGroupOf(route: string): { key: string; label: string } {
+  if (/^\/(login|onboarding)/.test(route)) return { key: 'access', label: '登录与引导' };
+  if (route === '/' || /^\/(overview|dashboard)/.test(route)) return { key: 'overview', label: '总览' };
+  if (/^\/(opportunities|items|orders|evaluations|timeline|price|export|proposals|confirm-buy)/.test(route)) {
+    return { key: 'trading', label: '交易运营' };
+  }
+  if (/^\/tasks/.test(route)) return { key: 'tasks', label: '任务中心' };
+  if (/^\/(accounts|inbox|notifications|copilot|chatbot|anticrawl|menu-admin)/.test(route)) {
+    return { key: 'growth', label: '账号与增长' };
+  }
+  if (/^\/config/.test(route)) return { key: 'config', label: '系统配置' };
+  if (/^\/(maintenance|logs|batch-refresh)/.test(route)) return { key: 'ops', label: '运维治理' };
+  if (/^\/(help|about)/.test(route)) return { key: 'help', label: '帮助与关于' };
+  return { key: 'other', label: '其他页面' };
+}
+
+async function parseReactRouterGroups(app: RepoWebApp, workspacePath: string): Promise<UiGroupSpec[]> {
+  const routes = await parseReactRouterRoutes(app);
+  if (routes.length === 0) return [];
+  const order = ['overview', 'trading', 'tasks', 'growth', 'config', 'ops', 'access', 'help', 'other'];
+  const groups = new Map<string, UiGroupSpec>();
+  const usedKeys = new Set<string>();
+
+  for (const item of routes) {
+    const content = await fs.readFile(item.fileAbs, 'utf8').catch(() => '');
+    if (!content) continue;
+    const rel = posix(path.relative(workspacePath, item.fileAbs));
+    const groupDef = routeGroupOf(item.route);
+    if (!groups.has(groupDef.key)) {
+      groups.set(groupDef.key, {
+        key: `router-${groupDef.key}`,
+        label: groupDef.label,
+        pages: [],
+        sourceRef: `${posix(path.relative(workspacePath, app.routerAppFile ?? ''))}#Routes`,
+      });
+    }
+    const headerTitle = /<PageHeader\b[\s\S]{0,800}?title\s*=\s*["']([^"']+)["']/.exec(content)?.[1]
+      ?? /<DsPageHeader\b[\s\S]{0,800}?title\s*=\s*["']([^"']+)["']/.exec(content)?.[1]
+      ?? '';
+    const directChinese = /(?:title|aria-label)\s*=\s*["']([^"']{2,30}[\u4e00-\u9fa5][^"']*)["']/.exec(content.slice(0, 12000))?.[1] ?? '';
+    const label = (UI_NAME_ZH[item.component] || headerTitle || directChinese || humanizeUiName(item.component)).trim().slice(0, 40);
+    let key = item.route === '/' ? 'dashboard' : item.route.replace(/^\/+|\/+$/g, '').replace(/[^\w]+/g, '-');
+    if (!key) key = 'root';
+    if (usedKeys.has(key)) key = `${key}-${item.component.toLowerCase()}`;
+    usedKeys.add(key);
+    groups.get(groupDef.key)!.pages.push({
+      key,
+      label,
+      route: item.route,
+      fileAbs: item.fileAbs,
+      fileRel: rel,
+      content,
+      symbol: item.component,
+    });
+  }
+
+  return [...groups.values()].sort((a, b) => {
+    const ai = order.indexOf(a.key.replace(/^router-/, ''));
+    const bi = order.indexOf(b.key.replace(/^router-/, ''));
+    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+  });
+}
+
+async function parseReactViewsGroups(app: RepoWebApp, workspacePath: string): Promise<UiGroupSpec[]> {
+  const appFile = app.viewsAppFile ?? '';
+  const source = await fs.readFile(appFile, 'utf8').catch(() => '');
+  if (!source) return [];
+  const typeBlock = /type\s+\w*View\s*=\s*([^;]+);/.exec(source)?.[1] ?? '';
+  let keys = [...typeBlock.matchAll(/["']([\w-]+)["']/g)].map((m) => m[1]);
+  if (keys.length === 0) {
+    const validBlock = /VALID_VIEWS[^=]*=\s*\[([\s\S]*?)\]/.exec(source)?.[1] ?? '';
+    keys = [...validBlock.matchAll(/["']([\w-]+)["']/g)].map((m) => m[1]);
+  }
+  keys = [...new Set(keys)];
+  if (keys.length === 0) return [];
+
+  const titlesBlock = /viewTitles[^=]*=\s*\{([\s\S]*?)\}/.exec(source)?.[1] ?? '';
+  const titles = new Map<string, string>();
+  for (const m of titlesBlock.matchAll(/(\w+)\s*:\s*["']([^"']+)["']/g)) titles.set(m[1], m[2]);
+  const navLabels = [...source.matchAll(/<NavButton\b[^>]*\blabel=["']([^"']+)["']/g)].map((m) => m[1]);
+
+  const rel = posix(path.relative(workspacePath, appFile));
+  const pages: UiPageSpec[] = [];
+  keys.forEach((key, index) => {
+    const fnName = `${PASCAL(key)}Page`;
+    const fnStart = source.search(new RegExp(`function\\s+${fnName}\\s*\\(`));
+    let section = fnStart >= 0 ? sliceFunction(source, fnStart) : '';
+    if (!section) {
+      const marker = new RegExp(`view\\s*===\\s*["']${key}["']`);
+      const at = source.search(marker);
+      if (at >= 0) {
+        const next = source.slice(at + 1).search(/view\s*===\s*["']/);
+        section = next > 0 ? source.slice(at, at + 1 + next) : source.slice(at, at + 6000);
+      }
+    }
+    pages.push({
+      key,
+      label: titles.get(key) ?? navLabels[index] ?? uiName(key),
+      route: `#/${key}`,
+      fileAbs: appFile,
+      fileRel: rel,
+      content: section || source,
+      symbol: fnStart >= 0 ? fnName : `view:${key}`,
+      headings: extractHeadings(section || source).slice(0, 12),
+    });
+  });
+
+  return [{
+    key: 'console-views',
+    label: '控制台导航',
+    pages,
+    sourceRef: `${rel}#VALID_VIEWS`,
+  }];
+}
+
+function componentGroupOf(name: string): { key: string; label: string } {
+  if (/^(ToolBar|CompareBar|PathBar|StatusBar|MoreMenu)$/.test(name)) return { key: 'shell', label: '工作台框架' };
+  if (/^(DiffTree|DiffView|InfoPanel|InsightPanel|CompareOverlay|ReviewNoteEditor)$/.test(name)) {
+    return { key: 'diff', label: '差异分析' };
+  }
+  if (/^(Launchpad|DragDropOverlay)$/.test(name)) return { key: 'launch', label: '启动与导入' };
+  if (/^(ConfigDialog|PreflightDialog|CostGateDialog|AiAnalysisDialog|AiConsole)$/.test(name)) {
+    return { key: 'config', label: '配置与诊断' };
+  }
+  if (/^(ReportPreview|Downloads|ExportPanel)$/.test(name)) return { key: 'report', label: '报告与导出' };
+  if (/^(ThemeStudio)$/.test(name)) return { key: 'appearance', label: '外观主题' };
+  if (/^(HelpDoc|ShortcutHelp|About|GuideOverlay)$/.test(name)) return { key: 'help', label: '帮助与关于' };
+  return { key: 'others', label: '其他组件' };
+}
+
+/** 轻量读取 Vue 项目的中文字典（BempDiff 的 src/lib/i18n.js 为 `zh-CN: { 'key': '文案' }`）。 */
+async function loadVueZhDictionary(webRoot: string): Promise<Map<string, string>> {
+  const dict = new Map<string, string>();
+  const file = await firstFile([
+    path.join(webRoot, 'src', 'lib', 'i18n.js'),
+    path.join(webRoot, 'src', 'lib', 'i18n.ts'),
+    path.join(webRoot, 'src', 'i18n.ts'),
+    path.join(webRoot, 'src', 'i18n', 'zh-CN.ts'),
+    path.join(webRoot, 'src', 'locales', 'zh-CN.ts'),
+  ]);
+  if (!file) return dict;
+  const source = await fs.readFile(file, 'utf8').catch(() => '');
+  if (!source) return dict;
+  const start = source.search(/['"]zh(?:-CN)?['"]\s*:\s*\{/);
+  if (start < 0) return dict;
+  const open = source.indexOf('{', start);
+  let depth = 0;
+  let end = source.length;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  const block = source.slice(open + 1, end);
+  // 只取扁平 key（业务文案），嵌套命名空间由调用方按前缀自行命中
+  for (const m of block.matchAll(/^\s*['"]?([\w.-]+)['"]?\s*:\s*(['"])([\s\S]*?)\2\s*,?\s*$/gm)) {
+    const value = m[3]?.replace(/\\n/g, ' ').trim();
+    if (value) dict.set(m[1], value);
+  }
+  return dict;
+}
+
+async function parseVueComponentsGroups(app: RepoWebApp, workspacePath: string): Promise<UiGroupSpec[]> {
+  const componentsDir = app.componentsDir ?? app.pagesDir;
+  const appFile = path.join(app.webRoot, 'src', 'App.vue');
+  const appSource = await fs.readFile(appFile, 'utf8').catch(() => '');
+  const dict = await loadVueZhDictionary(app.webRoot);
+  const translate = (key: string) => dict.get(key);
+  const importFiles = new Map<string, string>();
+  for (const m of appSource.matchAll(/import\s+(\w+)\s+from\s+['"]\.\/components\/([^'"]+\.vue)['"]/g)) {
+    importFiles.set(m[1], path.join(componentsDir, m[2]));
+  }
+  let files = [...new Set(importFiles.values())];
+  if (files.length === 0) {
+    files = (await fs.readdir(componentsDir).catch(() => []))
+      .filter((f) => f.endsWith('.vue'))
+      .map((f) => path.join(componentsDir, f));
+  }
+
+  const order = ['shell', 'diff', 'launch', 'config', 'report', 'appearance', 'help', 'others'];
+  const groups = new Map<string, UiGroupSpec>();
+  for (const fileAbs of files) {
+    const rawContent = await fs.readFile(fileAbs, 'utf8').catch(() => '');
+    if (!rawContent) continue;
+    const content = rawContent
+      .replace(/\{\{\s*t\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}/g, (m, key: string) => dict.get(key) ?? '')
+      .replace(/\bt\(\s*['"]([^'"]+)['"]\s*\)/g, (m, key: string) => dict.get(key) ?? '');
+    const name = path.basename(fileAbs, '.vue');
+    const heading = /<h[1-3]\b[^>]*>([\s\S]{0,80}?)<\/h[1-3]>/.exec(content)?.[1] ?? '';
+    const aria = /(?:aria-label|title)\s*=\s*["']([^"']{2,30}[\u4e00-\u9fa5][^"']*)["']/.exec(content)?.[1] ?? '';
+    const label = uiName(name) || stripHtml(heading) || aria || name;
+    const groupDef = componentGroupOf(name);
+    if (!groups.has(groupDef.key)) {
+      groups.set(groupDef.key, {
+        key: `vue-component-${groupDef.key}`,
+        label: groupDef.label,
+        pages: [],
+        sourceRef: `${posix(path.relative(workspacePath, appFile))}#template`,
+      });
+    }
+    groups.get(groupDef.key)!.pages.push({
+      key: `component-${name.toLowerCase()}`,
+      label,
+      route: `component:${name}`,
+      fileAbs,
+      fileRel: posix(path.relative(workspacePath, fileAbs)),
+      content,
+      symbol: name,
+      headings: extractHeadings(content),
+    });
+  }
+  return [...groups.values()].sort((a, b) => {
+    const ai = order.indexOf(a.key.replace(/^vue-component-/, ''));
+    const bi = order.indexOf(b.key.replace(/^vue-component-/, ''));
+    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+  });
+}
+
+function htmlLabel(inner: string, attrs = ''): string {
+  const aria = /aria-label=["']([^"']+)["']/i.exec(attrs)?.[1]
+    ?? /data-tip=["']([^"']+)["']/i.exec(attrs)?.[1]
+    ?? '';
+  const text = stripHtml(inner);
+  return (aria || text).split('｜')[0].trim().slice(0, 40);
+}
+
+function extractHtmlBlock(source: string, ids: string[]): string {
+  for (const id of ids) {
+    const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const main = new RegExp(`<main\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/main>`, 'i').exec(source);
+    if (main) return main[1];
+    const section = new RegExp(`<section\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/section>`, 'i').exec(source);
+    if (section) return section[1];
+    const dialog = new RegExp(`<dialog\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/dialog>`, 'i').exec(source);
+    if (dialog) return dialog[1];
+  }
+  return '';
+}
+
+async function parseStaticHtmlGroups(app: RepoWebApp, workspacePath: string): Promise<UiGroupSpec[]> {
+  const htmlFile = app.htmlFile ?? '';
+  const source = await fs.readFile(htmlFile, 'utf8').catch(() => '');
+  if (!source) return [];
+  const rel = posix(path.relative(workspacePath, htmlFile));
+  const groups: UiGroupSpec[] = [];
+  const navPages: UiPageSpec[] = [];
+  const seen = new Set<string>();
+
+  for (const m of source.matchAll(/<button\b([^>]*\bdata-page=["']([\w-]+)["'][^>]*)>([\s\S]*?)<\/button>/gi)) {
+    const attrs = m[1] ?? '';
+    const key = m[2] ?? '';
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const content = extractHtmlBlock(source, [`pg-${key}`, `v-${key}`, key]);
+    if (!content) continue;
+    navPages.push({
+      key: `html-${key}`,
+      label: htmlLabel(m[3] ?? '', attrs) || uiName(key),
+      route: `#/${key}`,
+      fileAbs: htmlFile,
+      fileRel: rel,
+      content,
+      symbol: `data-page=${key}`,
+      headings: extractHeadings(content),
+    });
+  }
+  if (navPages.length > 0) {
+    groups.push({ key: 'html-nav', label: '页面导航', pages: navPages, sourceRef: `${rel}#nav` });
+  }
+
+  // 同一页面内的视图分区（如 Evaluation 的 history/upload/review/result）
+  const viewPages: UiPageSpec[] = [];
+  const viewLabels: Record<string, string> = {
+    history: '历史记录',
+    upload: '上传评估',
+    review: '评审工作台',
+    result: '评估结果',
+    edit: '编辑',
+    gen: '生成',
+    in: '录入',
+  };
+  for (const m of source.matchAll(/<section\b[^>]*\bid=["']v-([\w-]+)["'][^>]*>([\s\S]*?)<\/section>/gi)) {
+    const key = m[1] ?? '';
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    viewPages.push({
+      key: `html-view-${key}`,
+      label: viewLabels[key] ?? uiName(key),
+      route: `#/v-${key}`,
+      fileAbs: htmlFile,
+      fileRel: rel,
+      content: m[2] ?? '',
+      symbol: `view:${key}`,
+      headings: extractHeadings(m[2] ?? ''),
+    });
+  }
+  if (viewPages.length >= 2) {
+    groups.push({ key: 'html-flow', label: '业务流程', pages: viewPages, sourceRef: `${rel}#views` });
+  }
+
+  if (navPages.length === 0) {
+    const titleMatch = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(source);
+    const mainTitle = titleMatch ? stripHtml(titleMatch[1]).slice(0, 40) : '';
+    const pages: UiPageSpec[] = [{
+      key: 'html-main',
+      label: mainTitle || '主界面',
+      route: '#/',
+      fileAbs: htmlFile,
+      fileRel: rel,
+      content: source,
+      symbol: 'main',
+      headings: extractHeadings(source),
+    }];
+    const settings = /<dialog\b([^>]*id=["']settings\w*["'][^>]*)>([\s\S]*?)<\/dialog>/i.exec(source);
+    if (settings) {
+      pages.push({
+        key: 'html-settings',
+        label: htmlLabel('', settings[1] ?? '') || '设置中心',
+        route: '#/settings',
+        fileAbs: htmlFile,
+        fileRel: rel,
+        content: settings[2] ?? '',
+        symbol: 'settings',
+        headings: extractHeadings(settings[2] ?? ''),
+      });
+    }
+    groups.push({ key: 'html-pages', label: '桌面端页面', pages, sourceRef: `${rel}#main` });
+  }
+  return groups;
+}
+
+function extractAndroidFunctions(fileRel: string, content: string) {
+  const out: Array<{ title: string; symbol: string; semanticKey: string; text: string }> = [];
+  const seen = new Set<string>();
+  const push = (title: string, symbol: string, text: string) => {
+    const clean = title.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push({
+      title: clean,
+      symbol,
+      semanticKey: `button:${clean.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '-')}`,
+      text,
+    });
+  };
+  // 开源 UiKit.button(context, "文案", ...)
+  for (const m of content.matchAll(/UiKit\.button\s*\([^,]+,\s*["']([^"']{1,40})["']/g)) {
+    push(m[1], `button:${m[1]}`, m[0]);
+  }
+  // Compose Button { Text("文案") } / contentDescription
+  for (const m of content.matchAll(/(?:OutlinedButton|TextButton|IconButton|Button)\s*\(/g)) {
+    const start = m.index ?? 0;
+    const block = content.slice(start, start + 600);
+    const title = /Text\s*\(\s*["']([^"']{1,40})["']/.exec(block)?.[1]
+      ?? /contentDescription\s*=\s*["']([^"']{1,40})["']/.exec(block)?.[1]
+      ?? '';
+    push(title, `button:${title}`, block);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+async function parseAndroidGroups(app: RepoWebApp, workspacePath: string): Promise<UiGroupSpec[]> {
+  const manifestFile = app.manifestFile ?? '';
+  const manifest = await fs.readFile(manifestFile, 'utf8').catch(() => '');
+  if (!manifest) return [];
+  const javaRoot = path.join(app.androidRoot ?? '', 'java');
+  const sourceFiles = await walkUiFiles(javaRoot, 10, (n) => n.endsWith('.kt') || n.endsWith('.java'));
+  const bySimple = new Map<string, string>();
+  for (const file of sourceFiles) bySimple.set(path.basename(file).replace(/\.(kt|java)$/, ''), file);
+
+  const pages: UiPageSpec[] = [];
+  for (const m of manifest.matchAll(/<activity\b([\s\S]*?)>/g)) {
+    const attrs = m[1] ?? '';
+    const fullName = /android:name=["']([^"']+)["']/.exec(attrs)?.[1] ?? '';
+    const simple = fullName.split('.').pop() ?? '';
+    if (!simple) continue;
+    const fileAbs = bySimple.get(simple) ?? '';
+    if (!fileAbs) continue;
+    const content = await fs.readFile(fileAbs, 'utf8').catch(() => '');
+    if (!content) continue;
+    const texts = [...content.matchAll(/Text\s*\(\s*["']([^"']{2,30}[\u4e00-\u9fa5][^"']*)["']/g)]
+      .map((x) => x[1])
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .slice(0, 12);
+    pages.push({
+      key: `android-${simple.toLowerCase()}`,
+      label: uiName(simple),
+      route: `android://${simple}`,
+      fileAbs,
+      fileRel: posix(path.relative(workspacePath, fileAbs)),
+      content,
+      symbol: simple,
+      headings: texts,
+    });
+  }
+  if (pages.length === 0) return [];
+  const extraFns = new Map<string, ReturnType<typeof extractAndroidFunctions>>();
+  for (const p of pages) extraFns.set(p.key, extractAndroidFunctions(p.fileRel, p.content));
+  // appendUiGroups 只调用 extractFunctions；Android 的 Compose 按钮通过临时映射补充
+  const group: UiGroupSpec = { key: 'android-pages', label: '移动端页面（Android）', pages, sourceRef: posix(path.relative(workspacePath, manifestFile)) };
+  // 把 Android 按钮先塞进 content 的通用按钮语法，避免改动 appendUiGroups 的签名
+  for (const p of pages) {
+    const fns = extraFns.get(p.key) ?? [];
+    if (fns.length === 0) continue;
+    p.content += `\n${fns.map((f) => `<button>${f.title}</button>`).join('\n')}`;
+  }
+  return [group];
+}
+
+function extractTkFunctions(fileRel: string, content: string) {
+  const out: Array<{ title: string; symbol: string; semanticKey: string; text: string }> = [];
+  const seen = new Set<string>();
+  for (const m of content.matchAll(/(?:ttk|tk)\.(?:Button|Checkbutton|Radiobutton)\s*\(([\s\S]{0,500}?)\)/g)) {
+    const args = m[1] ?? '';
+    const title = /\btext\s*=\s*["']([^"']{1,40})["']/.exec(args)?.[1] ?? '';
+    const clean = title.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push({
+      title: clean,
+      symbol: `button:${clean}`,
+      semanticKey: `button:${clean.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '-')}`,
+      text: args,
+    });
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
+async function parsePythonTkGroups(app: RepoWebApp, workspacePath: string): Promise<UiGroupSpec[]> {
+  const entryFile = app.entryFile ?? '';
+  const source = await fs.readFile(entryFile, 'utf8').catch(() => '');
+  if (!source) return [];
+  const pagesMeta: Array<{ key: string; attr: string; index: number }> = [];
+  for (const m of source.matchAll(/self\.(\w+)\s*=\s*self\._create_page\s*\([^,]+,\s*["']([\w-]+)["']/g)) {
+    pagesMeta.push({ attr: m[1], key: m[2], index: m.index ?? 0 });
+  }
+  if (pagesMeta.length === 0) return [];
+
+  const labels = new Map<string, string>();
+  for (const m of source.matchAll(/\bkey,\s*label\s+in\s*\(([\s\S]*?)\)\s*:/g)) {
+    for (const pair of (m[1] ?? '').matchAll(/\(\s*["']([\w-]+)["']\s*,\s*["']([^"']+)["']\s*\)/g)) {
+      labels.set(pair[1], pair[2]);
+    }
+  }
+  const fallback: Record<string, string> = { run: '运行台', rules: '规则', records: '记录', settings: '设置' };
+  const rel = posix(path.relative(workspacePath, entryFile));
+  const pages: UiPageSpec[] = [];
+  pagesMeta.sort((a, b) => a.index - b.index);
+  pagesMeta.forEach((meta, i) => {
+    const usage = source.indexOf(`self.${meta.attr}.`, meta.index);
+    const nextStart = i + 1 < pagesMeta.length
+      ? source.indexOf(`self.${pagesMeta[i + 1].attr}.`, meta.index)
+      : -1;
+    const nextMethod = usage >= 0 ? source.indexOf('\n    def ', usage + 1) : -1;
+    const endCandidates = [nextStart, nextMethod].filter((v) => v > (usage >= 0 ? usage : meta.index));
+    const end = endCandidates.length ? Math.min(...endCandidates) : undefined;
+    const section = usage >= 0 ? source.slice(usage, end) : source.slice(meta.index, nextMethod > meta.index ? nextMethod : undefined);
+    const headings = [...section.matchAll(/LabelFrame\s*\([\s\S]{0,200}?text\s*=\s*["']([^"']{2,30})["']/g)]
+      .map((m) => m[1])
+      .filter((v, idx, arr) => arr.indexOf(v) === idx)
+      .slice(0, 12);
+    const tkFns = extractTkFunctions(rel, section);
+    const content = `${section}\n${tkFns.map((f) => `<button>${f.title}</button>`).join('\n')}`;
+    pages.push({
+      key: `tk-${meta.key}`,
+      label: labels.get(meta.key) ?? fallback[meta.key] ?? uiName(meta.key),
+      route: `tk://${meta.key}`,
+      fileAbs: entryFile,
+      fileRel: rel,
+      content,
+      symbol: meta.attr,
+      headings,
+    });
+  });
+  return [{ key: 'tk-nav', label: '桌面端导航', pages, sourceRef: `${rel}#nav_buttons` }];
+}
+
 /** 解析工作空间并生成节点（纯函数式：不写库，便于单测）。 */
 export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   const project = loadProject(projectId);
@@ -873,7 +1789,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
 
   const discovery = await discoverNestedRepos(workspacePath, { maxDepth: 2, maxCount: 40 });
   const webApps = await findWebApps(discovery.repos);
-  if (webApps.length === 0) throw new Error('未在工作空间内发现前端工程（React 的 web/src/pages，或 Vue 的 src/views + src/router|src/config/menu.ts，或导航配置），无法生成 UI 地图');
+  if (webApps.length === 0) throw new Error('未在工作空间内发现可识别的界面入口（React pages/React Router、Vue views 或组件、静态 HTML、Android Manifest、Python Tk），无法生成 UI 地图');
 
   const nodes: ParsedNode[] = [];
   const fileHashes: string[] = [];
@@ -987,6 +1903,39 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
         }
       }
       break; // 首个前端工程即产品主地图（与 React 分支口径一致）
+    }
+
+    // 以下为无统一 NAV_GROUPS/views 约定的界面形态，逐个适配为「分组 → 页面 → 功能点」
+    if (app.kind === 'react-router' || app.kind === 'react-views' || app.kind === 'vue-components'
+      || app.kind === 'static-html' || app.kind === 'android' || app.kind === 'python-tk') {
+      const sortRef = { value: sort };
+      let groups: UiGroupSpec[] = [];
+      let description = '';
+      if (app.kind === 'react-router') {
+        groups = await parseReactRouterGroups(app, workspacePath);
+        description = 'React Router 路由';
+      } else if (app.kind === 'react-views') {
+        groups = await parseReactViewsGroups(app, workspacePath);
+        description = 'React 视图切换';
+      } else if (app.kind === 'vue-components') {
+        groups = await parseVueComponentsGroups(app, workspacePath);
+        description = 'Vue 组件';
+      } else if (app.kind === 'static-html') {
+        groups = await parseStaticHtmlGroups(app, workspacePath);
+        description = '静态 HTML';
+      } else if (app.kind === 'android') {
+        groups = await parseAndroidGroups(app, workspacePath);
+        description = 'Android Activity';
+      } else {
+        groups = await parsePythonTkGroups(app, workspacePath);
+        description = 'Python Tk 页签';
+      }
+      if (groups.length === 0) {
+        throw new Error(`已识别到 ${description} 界面，但未能解析出页面结构（无可见页面/页签/Activity）`);
+      }
+      await appendUiGroups(nodes, groups, workspacePath, fileHashes, sortRef, description);
+      sort = sortRef.value;
+      break;
     }
 
     const navSource = await fs.readFile(app.navFile, 'utf8').catch(() => '');

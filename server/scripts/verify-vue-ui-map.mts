@@ -117,3 +117,39 @@ assert.deepEqual(
 assert.equal(menuGroups[1].pages[0].route, '#/config', '系统分组页面 route 应正确');
 
 console.log('[OK] Vue 菜单配置解析断言通过');
+
+// 非标准按钮/输入写法：Ant Design Button、自定义 TipButton、Vue i18n 属性表达式
+const antdFns = extractFunctions(
+  'frontend/src/pages/Tasks/TaskList.tsx',
+  `<Button type="primary" onClick={handleCreate}>新建任务</Button>
+   <Input placeholder="搜索任务" />`,
+);
+assert.deepEqual(
+  antdFns.map((f) => `${f.title}|${f.symbol}`),
+  ['新建任务|handleCreate', '填写搜索任务|Input:搜索任务'],
+  'Ant Design Button/Input 应成为功能点',
+);
+
+const dict = new Map([['tb.compare', '开始比对'], ['tb.compareTip', '加载两个包并生成差异']]);
+const vueI18nFns = extractFunctions(
+  'webui/src/components/ToolBar.vue',
+  `<button @click="doCompare" :aria-label="t('tb.compare')" :title="t('tb.compareTip')"></button>`,
+  (key) => dict.get(key),
+);
+assert.deepEqual(
+  vueI18nFns.map((f) => `${f.title}|${f.symbol}`),
+  ['开始比对|doCompare'],
+  'Vue 的 :aria-label="t(key)" 应解析成中文，而不是把 t( 当标题',
+);
+
+const tipFns = extractFunctions(
+  'frontend/src/pages/Dashboard/index.tsx',
+  `<TipButton icon={<RobotOutlined />} onClick={openCopilot} tip="打开只读副驾" />`,
+);
+assert.deepEqual(
+  tipFns.map((f) => `${f.title}|${f.symbol}`),
+  ['打开只读副驾|openCopilot'],
+  '业务自定义 TipButton 的 tip 文案应成为功能点',
+);
+
+console.log('[OK] 非标准按钮与 i18n 文案提取断言通过');
