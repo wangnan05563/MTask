@@ -147,25 +147,11 @@ export function TunnelPanel() {
     try { setStatus(await api.post('/tunnel/stop')); flash('隧道已停止'); } catch (e) { flash(e instanceof Error ? e.message : String(e), true); } finally { setBusy(false); }
   };
 
-  const copy = async (text: string, key: 'public' | 'token', button?: HTMLButtonElement) => {
+  const copy = async (text: string, key: 'public' | 'token') => {
     try {
       await navigator.clipboard.writeText(text);
-      // 每次点击都重放按钮回弹；只依赖 is-copied class 时，1.5s 内连续点击状态值不变，
-      // CSS animation 不会重新开始。事件对象在异步复制后可能已释放 currentTarget，
-      // 因此再用 data-copy-key 兜底取当前按钮。
-      const target = button ?? document.querySelector<HTMLButtonElement>(`.tunnel-copy-btn[data-copy-key="${key}"]`);
-      if (target && typeof target.animate === 'function'
-        && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
-        target.animate(
-          [
-            { transform: 'scale(1)' },
-            { transform: 'scale(.88)' },
-            { transform: 'scale(1.06)' },
-            { transform: 'scale(1)' },
-          ],
-          { duration: 360, easing: 'ease' },
-        );
-      }
+      // 每次成功复制都自增 copyTick，并让 CSS 在 pulse-0/pulse-1 两套等价动画间切换；
+      // 只改 is-copied 时，1.5s 内连续点击 class 不变，CSS animation 不会重新开始。
       setCopiedKey(key);
       setCopyTick((n) => n + 1);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
@@ -229,7 +215,19 @@ export function TunnelPanel() {
     <div data-t06005="layout" style={{ maxWidth: '100%' }}>
       <style>{`
         @media (max-width: 900px) { [data-t06005="row-status-token"], [data-t06005="row-config-provider"] { grid-template-columns: 1fr !important; } }
-        /* T06005：复制按钮点击反馈——按钮回弹由 WAAPI 重放，图标用 key 重放入场动画 */
+        /* T06005：复制按钮点击反馈——pulse-0/pulse-1 两套等价动画交替，保证连续点击也重放 */
+        @keyframes tunnel-copy-bounce-a {
+          0% { transform: scale(1); }
+          35% { transform: scale(.88); }
+          70% { transform: scale(1.06); }
+          100% { transform: scale(1); }
+        }
+        @keyframes tunnel-copy-bounce-b {
+          0% { transform: scale(1); }
+          35% { transform: scale(.88); }
+          70% { transform: scale(1.06); }
+          100% { transform: scale(1); }
+        }
         @keyframes tunnel-copy-pop {
           0% { transform: scale(.35) rotate(-10deg); opacity: .4; }
           65% { transform: scale(1.25) rotate(4deg); opacity: 1; }
@@ -237,6 +235,8 @@ export function TunnelPanel() {
         }
         .tunnel-copy-btn { transition: transform .18s ease, color .18s ease, border-color .18s ease; }
         .tunnel-copy-btn:active:not(:disabled) { transform: scale(.88); }
+        .tunnel-copy-btn.is-copied.pulse-0 { animation: tunnel-copy-bounce-a .36s ease; }
+        .tunnel-copy-btn.is-copied.pulse-1 { animation: tunnel-copy-bounce-b .36s ease; }
         .tunnel-copy-btn.is-copied svg { animation: tunnel-copy-pop .3s ease-out; }
         @media (prefers-reduced-motion: reduce) {
           .tunnel-copy-btn, .tunnel-copy-btn.is-copied, .tunnel-copy-btn.is-copied svg { animation: none !important; transition: none; }
@@ -260,8 +260,8 @@ export function TunnelPanel() {
                   <button
                     type="button"
                     data-copy-key="public"
-                    className={`tunnel-copy-btn${copiedKey === 'public' ? ' is-copied' : ''}`}
-                    onClick={(e) => void copy(status.publicUrl ?? '', 'public', e.currentTarget)}
+                    className={`tunnel-copy-btn${copiedKey === 'public' ? ` is-copied pulse-${copyTick % 2}` : ''}`}
+                    onClick={() => void copy(status.publicUrl ?? '', 'public')}
                     title={copiedKey === 'public' ? '已复制公网地址' : '复制 — 复制公网地址'}
                     aria-label={copiedKey === 'public' ? '已复制公网地址' : '复制公网地址'}
                     style={{ display: 'inline-flex', alignItems: 'center', padding: '2px', cursor: 'pointer', color: copiedKey === 'public' ? 'var(--success)' : undefined }}
@@ -312,8 +312,8 @@ export function TunnelPanel() {
             <button
               type="button"
               data-copy-key="token"
-              className={`tunnel-copy-btn${copiedKey === 'token' ? ' is-copied' : ''}`}
-              onClick={(e) => void copy(tokenVal, 'token', e.currentTarget)}
+              className={`tunnel-copy-btn${copiedKey === 'token' ? ` is-copied pulse-${copyTick % 2}` : ''}`}
+              onClick={() => void copy(tokenVal, 'token')}
               disabled={!tokenVal}
               title={tokenVal ? (copiedKey === 'token' ? '已复制访问令牌' : '复制 — 复制访问令牌') : '公网不回显令牌，请在本机桌面端复制'}
               aria-label={copiedKey === 'token' ? '已复制访问令牌' : '复制访问令牌'}
