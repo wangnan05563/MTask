@@ -60,6 +60,23 @@ ok('A-02 R-* 视为 FR，包含 R-P-01 / R-O-05', rReqs.every((r) => (r.type ?? 
 ok('A-03 行内「验收：」不被臆造成 AC 行', rReqs.every((r) => (r.type ?? '').toUpperCase() !== 'AC'),
   JSON.stringify(rReqs.map((r) => `${r.reqNo}:${r.type}`)));
 
+// A-07：编号和标题整体加粗、列表项只加粗编号，都必须与 ID 单独加粗同口径。
+const docRWhole = `# 测试 PRD
+
+## 6. 功能需求
+
+**R-COM-01 任务状态**：任务需支持排队、执行、失败重试。
+
+**R-P-01 剧集创建**：支持创建剧集并绑定角色。
+
+- **R-P-02** 素材上传：支持上传素材并回显进度。
+`;
+const rWhole = finalizePrdParseResult([], [], docRWhole);
+ok('A-07 整体加粗与列表 ID-only 的 R-* 不再漏提',
+  rWhole.requirements.length === 3
+  && rWhole.requirements.every((r) => (r.type ?? '').toUpperCase() === 'FR'),
+  JSON.stringify(rWhole.requirements.map((r) => `${r.reqNo}:${r.type}`)));
+
 const modelMisnumbered: any[] = [
   {
     title: 'M1 入口与校验', description: '完成入口与校验阶段的交付与验收，覆盖正常、异常与边界场景。', durationDays: 5, startDate: '', reqNos: [], status: 'todo', kind: 'milestone',
@@ -132,6 +149,21 @@ ok('B-05 每条任务的需求引用不超过 6 个（防止导入侧再拆回�
   quotaNormals.every((p) => new Set(refsOf(p)).size <= 6),
   JSON.stringify(quotaNormals.map((p) => new Set(refsOf(p)).size).filter((n) => n > 6)));
 
+// B-06：P2/P3 计划行即使没有任何 P2 引用，也必须被配额清掉；否则质量门仍报范围违规。
+const p2PriorityOnly = finalizePrdParseResult(
+  [{ reqNo: 'R-A-01', title: '任务状态', content: '任务需支持排队、执行、失败重试。', sourceRef: '§6', priority: 'P0', type: 'FR' }] as never,
+  [
+    { title: 'M1 阶段', description: '完成阶段交付与验收，覆盖正常、异常与边界场景。', durationDays: 5, startDate: '', reqNos: [], status: 'todo', kind: 'milestone', wbsCode: 'M1', parentCode: '', priority: 'P0', sourceSection: '§6' },
+    { title: '维护 P2 范围清单', description: '整理后续批次的 P2 范围与依赖，不纳入本期交付。', durationDays: 1, startDate: '', reqNos: [], status: 'todo', kind: 'normal', wbsCode: 'M1.9', parentCode: 'M1', priority: 'P2', sourceSection: '§9', taskType: 'ops' },
+  ] as never,
+  '# 测试 PRD\n',
+);
+const p2PriorityNormals = normalsOf(p2PriorityOnly.drafts);
+ok('B-06 P2/P3 计划行无 P2 引用时也被配额移除',
+  p2PriorityNormals.every((p) => !/p[23]/i.test(p.priority ?? ''))
+  && !p2PriorityNormals.some((p) => p.title === '维护 P2 范围清单'),
+  JSON.stringify(p2PriorityNormals.map((p) => `${p.title}:${p.priority}`)));
+
 // ── C 组 · 零关联跨需求验收任务 ──────────────────────────────────────
 const zeroDoc = `# 测试 PRD\n\n## 10. 验收\n\n**FR-COM-01** 任务状态：支持排队、执行、失败重试。\n\n**验收**：状态可在列表实时看到。\n`;
 const zeroDrafts: any[] = [
@@ -155,16 +187,22 @@ ok('C-04 单功能零关联测试仍按孤儿阻断（放行只针对跨需求�
     { title: '录制模块回归测试', description: '对录制模块执行回归测试并输出报告，覆盖正常与异常场景，完成定义：测试通过并留档。', durationDays: 2, startDate: '', reqNos: [], status: 'todo', kind: 'normal', wbsCode: 'M1.1', parentCode: 'M1', priority: 'P1', sourceSection: '§1.1', taskType: 'test' },
   ] as never, '# 测试\n');
   const badTask = bad.drafts.find((p) => p.title === '录制模块回归测试');
-  return !badTask || badTask.taskType === 'test';
+  return !!badTask && badTask.taskType === 'test';
 })());
-ok('C-05 零关联性能压测按跨需求 enabler 放行', (() => {
+ok('C-05 单模块压测不能靠 enabler 放行，仍按零关联阻断', (() => {
   const pressureDoc = '# 测试\n\n**R-P-01** 剧集创建：支持创建剧集并绑定角色。\n';
   const pressure = finalizePrdParseResult([], [
     { title: 'M4 阶段', description: '完成阶段交付与验收，覆盖正常、异常与边界场景。', durationDays: 5, startDate: '', reqNos: [], status: 'todo', kind: 'milestone', wbsCode: 'M4', priority: 'P0', sourceSection: '§4' },
     { title: '配置Provider并发压测', description: '配置 Provider 并发压测环境与负载模型，执行峰值压测并输出容量结论与瓶颈清单，完成定义：压测报告可复核。', durationDays: 4, startDate: '', reqNos: [], status: 'todo', kind: 'normal', wbsCode: 'M4.5', parentCode: 'M4', priority: 'P1', sourceSection: '', taskType: 'test' },
   ] as never, pressureDoc);
   const pressureTask = pressure.drafts.find((p) => p.title === '配置Provider并发压测');
-  return !!pressureTask && pressureTask.taskType === 'enabler';
+  const readiness = evaluateImportReadiness(
+    pressure.requirements as unknown as QualityReq[],
+    pressure.drafts as unknown as QualityPlan[],
+    [{ name: '测试', text: pressureDoc }],
+  );
+  return !!pressureTask && pressureTask.taskType === 'test'
+    && readiness.errors.some((e) => /未关联任何需求/.test(e));
 })());
 
 // ── D 组 · 兜底骨架 ────────────────────────────────────────────────
@@ -192,10 +230,10 @@ const svc = src('server/src/services/PlanService.ts');
 const web = src('web/src/utils/prdQuality.ts');
 ok('E-01 后端编号族包含 R(?=[-_])（不吃 REST 等单词）', svc.includes('R(?=[-_])'));
 ok('E-02 后端扫描加粗段落定义的需求（**R-xxx** …）',
-  svc.includes('const para = /^\\s*\\*\\*(') && /加粗段落/.test(svc));
+  svc.includes('paraIdOnly') && svc.includes('paraWholeBold') && /加粗段落/.test(svc));
 ok('E-03 前后端编号族同口径', /REQ_ID_PREFIX[\s\S]{0,200}R\(\?=\[-_\]\)/.test(web));
 ok('E-04 45 条配额在所有兜底之后执行',
-  /ensurePrdEveryPlanLinked\(requirements, finalDrafts\);[\s\S]{0,320}ensurePrdExecutableQuota\(finalDrafts[,)]/.test(svc));
+  /ensurePrdEveryPlanLinked\(requirements, finalDrafts\);[\s\S]{0,900}ensurePrdExecutableQuota\(finalDrafts[,)]/.test(svc));
 ok('E-05 导入准备阶段在 splitOverloaded 之后再次收口',
   /splitOverloadedPrdPlans\([\s\S]{0,320}ensurePrdExecutableQuota\(rows[,)]/.test(svc));
 ok('E-06 空壳验收卡在剪掉自造 AC 之后清理',

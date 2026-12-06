@@ -556,6 +556,12 @@ const REQ_ID_TYPE_RE = new RegExp(`^(${REQ_ID_PREFIX})`, 'i');
 const REQ_ID_HEADING_RE = new RegExp(`^\\s*#{3,4}\\s+((?:(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*))\\s*(.*)$`, 'i');
 const REQ_ID_REF_RE = new RegExp(`(?:${REQ_ID_PREFIX})[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*`, 'gi');
 
+/** R-* 是 FR 的简写族；对外统一按 FR 展示，避免前后端类型口径不一致。 */
+function sourceReqType(id: string): string {
+  const type = (REQ_ID_TYPE_RE.exec(id)?.[1] ?? '').toUpperCase();
+  return type === 'R' ? 'FR' : (type || 'FR');
+}
+
 /** 从来源文档扫描 `| FR-… | 标题 |` 表格与 `#### FR-… 标题`；只取编号/标题/类型，不重建正文。 */
 export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): SourceReqRef[] {
   const out: SourceReqRef[] = [];
@@ -578,20 +584,24 @@ export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): Sou
           // 2026-11-28：路线图/引用表不是需求定义——`| RN-16/20/21 | FR-11 | v2.1 |`
           // 不能把 FR-11 的标题改成 v2.1；首列 RN-* 或标题是版本号时跳过。
           if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v[0-9]+(?:\.[0-9]+)*/i.test(cells[idIdx + 1]))) continue;
-          add(cells[idIdx], cells[idIdx + 1], (REQ_ID_TYPE_RE.exec(cells[idIdx])?.[1] ?? '').toUpperCase());
+          add(cells[idIdx], cells[idIdx + 1], sourceReqType(cells[idIdx]));
           continue;
         }
       }
       const h = REQ_ID_HEADING_RE.exec(raw);
-      if (h) add(h[1], h[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(h[1])?.[1] ?? 'FR').toUpperCase());
+      if (h) add(h[1], h[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(h[1]));
       // 2026-12-04：列表项里的加粗编号也是需求定义（`- **UX-12a 本机状态（本期，P1）**：…`），
       // 标题/表格都抓不到这类拆分条目，追溯校验会静默漏掉 UX-12a/12b。
-      const bullet = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
-      if (bullet) add(bullet[1], bullet[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(bullet[1])?.[1] ?? 'FR').toUpperCase());
+      const bulletTitleBold = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
+      const bulletIdOnly = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\*\*\s+([^*]+?)[：:]/.exec(raw);
+      const bullet = bulletTitleBold ?? bulletIdOnly;
+      if (bullet) add(bullet[1], bullet[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(bullet[1]));
       // 2026-12-05：猛剧 MengJu 用「**R-COM-01 标题**：正文」的加粗段落定义需求；
       // 不是标题/表格/列表项，旧口径整份漏提，矩阵被改写后原文追溯为 0。
-      const para = /^\s*\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\*\*\s+([^*]+?)[：:]/.exec(raw);
-      if (para) add(para[1], para[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), (REQ_ID_TYPE_RE.exec(para[1])?.[1] ?? 'FR').toUpperCase());
+      const paraIdOnly = /^\s*\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\*\*\s+([^*]+?)[：:]/.exec(raw);
+      const paraWholeBold = /^\s*\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
+      const para = paraWholeBold ?? paraIdOnly;
+      if (para) add(para[1], para[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(para[1]));
     }
   }
   return out;

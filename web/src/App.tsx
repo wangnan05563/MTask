@@ -16,7 +16,7 @@ import { PlanPage } from './pages/PlanPage';
 import { NotifyBell } from './ui/NotifyBell'; // T01064-FR1.4：全局通知中心
 import { InboxBell } from './ui/InboxBell'; // T06295（REQ-032）：收件箱顶栏入口（角标=open）
 import { focusTaskByNo } from './ui/focusTask'; // T01057 建议：通知点击跨项目定位（写齐 focusId/项目/tab）
-import { api, apiBase, setAccessToken } from './api/client';
+import { api, apiBase, isAuthError, setAccessToken } from './api/client';
 import { HoverCard } from './ui/HoverCard'; // T06084：后端连接状态悬浮显示地址与端口
 import { desktopApi } from './ui/desktop'; // T02976：菜单通道下载进度的桌面桥（浏览器环境无此桥）
 import { MarkdownStyles } from './ui/Markdown';
@@ -747,38 +747,42 @@ function resolveUiMode(): 'mobile' | 'desktop' {
  *
  * 这里在桌面壳挂载前先探测 `/projects`：
  *  - 本地/已带令牌：直接放行（Electron 与 localhost 行为不变）；
- *  - 401：显示与移动端一致的口令屏，校验通过后才挂载 Shell；
+ *  - 401/403：显示与移动端一致的口令屏，校验通过后才挂载 Shell；
  *  - 后端未启动/其他错误：放行，让 Shell 自己的断连态接管，避免误判成鉴权问题。
- * 同时支持 `?token=xxx` 一次性链接：读取后立即从地址栏移除，避免令牌留在历史记录。
+ * 出于安全考虑，不支持 `?token=`：页面 URL 会进入 Funnel/反向代理访问日志和浏览器历史，
+ * 令牌只能从本机配置自动回填或由用户手工粘贴。
  */
 function DesktopTokenGate({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<'checking' | 'need' | 'ready'>('checking');
   const [tokenInput, setTokenInput] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    const urlToken = new URLSearchParams(location.search).get('token')?.trim();
-    if (urlToken) {
-      setAccessToken(urlToken);
-      try {
-        const next = new URL(location.href);
-        next.searchParams.delete('token');
-        history.replaceState(null, '', next.toString());
-      } catch { /* 忽略 */ }
-    }
+    const probeSignal = () => {
+      const controller = new AbortController();
+      const timer = globalThis.setTimeout(() => controller.abort(), 4000);
+      return { signal: controller.signal, done: () => globalThis.clearTimeout(timer) };
+    };
     (async () => {
-      // 本机访问时后端会把明文令牌回填到 localStorage；公网返回空串，不会覆盖 URL 令牌
+      // 本机访问时后端会把明文令牌回填到 localStorage；公网返回空串，不会覆盖已有令牌。
+      const cfgProbe = probeSignal();
       try {
-        const cfg = await api.get<{ accessToken?: string }>('/tunnel/config');
+        const cfg = await api.get<{ accessToken?: string }>('/tunnel/config', cfgProbe.signal);
         if (!cancelled && cfg.accessToken) setAccessToken(cfg.accessToken);
-      } catch { /* 配置读不到不阻断，交给 /projects 判鉴权 */ }
+      } catch { /* 配置读不到/超时不阻断，交给 /projects 判鉴权 */ } finally {
+        cfgProbe.done();
+      }
+      const probe = probeSignal();
       try {
-        await api.get('/projects');
+        await api.get('/projects', probe.signal);
         if (!cancelled) setPhase('ready');
       } catch (e) {
         if (cancelled) return;
-        setPhase(e instanceof Error && e.message === 'unauthorized' ? 'need' : 'ready');
+        setPhase(isAuthError(e) ? 'need' : 'ready');
+      } finally {
+        probe.done();
       }
     })();
     return () => { cancelled = true; };
@@ -786,14 +790,25 @@ function DesktopTokenGate({ children }: { children: ReactNode }) {
 
   async function submitToken() {
     const token = tokenInput.trim();
-    if (!token) return;
+    if (!token || submitting) return;
+    setSubmitting(true);
     setAccessToken(token);
+    const probe = new AbortController();
+    const timer = globalThis.setTimeout(() => probe.abort(), 4000);
     try {
-      await api.get('/projects');
+      await api.get('/projects', probe.signal);
       setPhase('ready');
     } catch (e) {
-      setAccessToken('');
-      setError(e instanceof Error && e.message === 'unauthorized' ? '访问口令不正确，请重新输入' : '暂时无法连接后端，请稍后重试');
+      if (isAuthError(e)) {
+        setAccessToken('');
+        setError('访问口令不正确，请重新输入');
+      } else {
+        // 网络/5xx 不清除已有令牌，避免一次瞬断把用户踢回口令屏。
+        setError('暂时无法连接后端，请稍后重试');
+      }
+    } finally {
+      globalThis.clearTimeout(timer);
+      setSubmitting(false);
     }
   }
 
@@ -827,9 +842,10 @@ function DesktopTokenGate({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={() => void submitToken()}
-          style={{ width: '100%', marginTop: 14, padding: '11px 14px', border: 'none', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 'var(--fs-l)', fontWeight: 600, cursor: 'pointer' }}
+          disabled={submitting}
+          style={{ width: '100%', marginTop: 14, padding: '11px 14px', border: 'none', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 'var(--fs-l)', fontWeight: 600, cursor: submitting ? 'wait' : 'pointer', opacity: submitting ? 0.7 : 1 }}
         >
-          进入
+          {submitting ? '验证中…' : '进入'}
         </button>
       </div>
     </div>
@@ -843,7 +859,7 @@ export function App() {
   if (standaloneMonitor) {
     return (
       <SettingsProvider>
-        <ExecSessionsPage standalone />
+        <DesktopTokenGate><ExecSessionsPage standalone /></DesktopTokenGate>
       </SettingsProvider>
     );
   }

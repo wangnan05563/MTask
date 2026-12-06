@@ -5,7 +5,7 @@
  * - 顶部常驻连接状态与「待同步」草稿角标；恢复联网自动补提离线草稿（§3.4）。
  */
 import { useCallback,  useEffect, useRef, useState } from 'react';
-import { api, setAccessToken } from '../api/client';
+import { api, isAuthError, setAccessToken } from '../api/client';
 import { ListTodo, Plus, ListOrdered, ScrollText, MoreHorizontal, KeyRound, Wifi, WifiOff, Smartphone } from 'lucide-react'; // T03655：PWA 引导标题改 lucide，不再用 emoji
 import { MobileHome } from './MobileHome';
 import { QuickNote } from './QuickNote';
@@ -52,7 +52,7 @@ export function MobileShell() {
   // /projects 只读、廉价、移动端必消费。
   useEffect(() => {
     api.get('/projects').then(() => setNeedToken(false)).catch((e) => {
-      if (e instanceof Error && e.message === 'unauthorized') setNeedToken(true);
+      if (isAuthError(e)) setNeedToken(true);
     });
   }, []);
 
@@ -88,8 +88,12 @@ export function MobileShell() {
       await api.get('/projects');
       setNeedToken(false);
     } catch (e) {
-      setAccessToken('');
-      notify(e instanceof Error ? e.message : '令牌校验失败');
+      if (isAuthError(e)) {
+        setAccessToken('');
+        notify('访问口令不正确，请重新输入');
+      } else {
+        notify(e instanceof Error ? e.message : '暂时无法连接后端，请稍后重试');
+      }
     }
   }
 
@@ -109,7 +113,7 @@ export function MobileShell() {
             placeholder="粘贴访问口令"
             style={{ width: '100%', padding: 12, border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 'var(--fs-xl)', boxSizing: 'border-box' }}
           />
-          <button onClick={() => void submitToken()} style={tokenBtn}>进入</button>
+          <button type="button" onClick={() => void submitToken()} style={tokenBtn}>进入</button>
         </div>
       </div>
     );
