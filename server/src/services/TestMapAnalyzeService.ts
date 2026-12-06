@@ -373,13 +373,70 @@ export function parseVueRoutes(source: string): VueGroupDef[] {
   return groups;
 }
 
-/** import() 路径 → 绝对文件；支持 `@/` 别名并补 .vue 后缀。 */
+/** 解析 Vue 路由/菜单：vue-router 静态路由，或 src/config/menu.ts 的 menuItems。 */
 export function resolveVueComponent(routerFile: string, srcRoot: string, importPath: string): string {
   let abs = importPath.startsWith('@/')
     ? path.join(srcRoot, importPath.slice(2))
     : path.resolve(path.dirname(routerFile), importPath);
   if (!path.extname(abs)) abs += '.vue';
   return abs;
+}
+
+/** 取 `export const NAME ... = [...]` 的数组字面量并切成顶层对象。 */
+function exportArrayObjects(source: string, name: string): string[] {
+  const at = new RegExp(`export\\s+const\\s+${name}\\b[^=]*=\\s*\\[`).exec(source);
+  if (!at) return [];
+  // 类型注解也可能含 `[]`（MenuGroupDef[]），必须从赋值号之后找数组字面量
+  const eqAt = source.indexOf('=', at.index);
+  const openAt = source.indexOf('[', eqAt);
+  const literal = sliceBalanced(source, openAt, '[', ']');
+  return literal ? topLevelObjects(literal) : [];
+}
+
+const tsString = (obj: string, field: string) =>
+  new RegExp(`\\b${field}:\\s*['"]([^'"]+)['"]`).exec(obj)?.[1] ?? '';
+
+/**
+ * 解析无 vue-router 的 Vue SPA 菜单配置（`src/config/menu.ts`）：
+ * menuGroupDefs 提供分组顺序与中文名，menuItems 提供页面 key/label/group；
+ * 视图文件由调用方按 key 匹配 `src/views/<Name>.vue`（大小写不敏感）。
+ */
+export function parseVueMenu(source: string): VueGroupDef[] {
+  const groupLabel = new Map<string, string>();
+  const groupOrder: string[] = [];
+  for (const obj of exportArrayObjects(source, 'menuGroupDefs')) {
+    const key = tsString(obj, 'key');
+    const label = tsString(obj, 'label');
+    if (!key) continue;
+    if (!groupLabel.has(key)) groupOrder.push(key);
+    if (label) groupLabel.set(key, label);
+  }
+
+  const byGroup = new Map<string, VuePageDef[]>();
+  for (const obj of exportArrayObjects(source, 'menuItems')) {
+    const key = tsString(obj, 'key');
+    const label = tsString(obj, 'label');
+    if (!key || !label) continue;
+    const group = tsString(obj, 'group') || '其他页面';
+    if (!byGroup.has(group)) {
+      byGroup.set(group, []);
+      if (!groupOrder.includes(group)) groupOrder.push(group);
+    }
+    byGroup.get(group)!.push({
+      key,
+      label,
+      route: `#/${key}`,
+      componentFile: '',
+    });
+  }
+
+  return groupOrder
+    .filter((key) => (byGroup.get(key)?.length ?? 0) > 0)
+    .map((key) => ({
+      key: `vue-menu-${sha1(key).slice(0, 8)}`,
+      label: groupLabel.get(key) ?? key,
+      pages: byGroup.get(key) ?? [],
+    }));
 }
 
 const PASCAL = (key: string) =>
@@ -625,6 +682,8 @@ interface RepoWebApp {
   pagesDir: string;
   /** Vue：vue-router 配置文件绝对路径（src/router/index.js|ts） */
   routerFile?: string;
+  /** Vue（无 router）：菜单配置文件绝对路径（src/config/menu.ts） */
+  menuFile?: string;
   /** Vue：`@/` 别名根（webRoot/src） */
   srcRoot?: string;
 }
@@ -661,8 +720,9 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
         apps.push({ repo, kind: 'react', webRoot, navFile, tabsFile, pagesDir });
         continue;
       }
-      // Vue 3 + vue-router 口径：src/views 页面目录 + src/router 静态路由
+      // Vue 3 口径：src/views + vue-router 静态路由，或无 router 的 src/config/menu.ts 菜单
       const viewsDir = path.join(webRoot, 'src', 'views');
+      const hasViews = await isDir(viewsDir);
       const routerFile = await firstFile([
         path.join(webRoot, 'src', 'router', 'index.ts'),
         path.join(webRoot, 'src', 'router', 'index.js'),
@@ -670,7 +730,11 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
         path.join(webRoot, 'src', 'router.ts'),
         path.join(webRoot, 'src', 'router.js'),
       ]);
-      if (routerFile && (await isDir(viewsDir))) {
+      const menuFile = await firstFile([
+        path.join(webRoot, 'src', 'config', 'menu.ts'),
+        path.join(webRoot, 'src', 'config', 'menu.js'),
+      ]);
+      if (hasViews && routerFile) {
         apps.push({
           repo,
           kind: 'vue',
@@ -679,6 +743,17 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
           tabsFile: '',
           pagesDir: viewsDir,
           routerFile,
+          srcRoot: path.join(webRoot, 'src'),
+        });
+      } else if (hasViews && menuFile) {
+        apps.push({
+          repo,
+          kind: 'vue',
+          webRoot,
+          navFile: '',
+          tabsFile: '',
+          pagesDir: viewsDir,
+          menuFile,
           srcRoot: path.join(webRoot, 'src'),
         });
       }
@@ -798,7 +873,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
 
   const discovery = await discoverNestedRepos(workspacePath, { maxDepth: 2, maxCount: 40 });
   const webApps = await findWebApps(discovery.repos);
-  if (webApps.length === 0) throw new Error('未在工作空间内发现前端工程（React 的 web/src/pages，或 Vue 的 src/views + src/router，或导航配置），无法生成 UI 地图');
+  if (webApps.length === 0) throw new Error('未在工作空间内发现前端工程（React 的 web/src/pages，或 Vue 的 src/views + src/router|src/config/menu.ts，或导航配置），无法生成 UI 地图');
 
   const nodes: ParsedNode[] = [];
   const fileHashes: string[] = [];
@@ -809,16 +884,48 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   for (const app of webApps) {
     if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
 
-    // Vue 3 + vue-router：group → page（无二级页签），页面证据直接取 import() 的 .vue 文件
-    if (app.kind === 'vue' && app.routerFile) {
-      const routerSource = await fs.readFile(app.routerFile, 'utf8').catch(() => '');
-      if (!routerSource) throw new Error(`Vue 路由配置不可读：${app.routerFile}`);
-      const groups = parseVueRoutes(routerSource);
-      if (groups.length === 0) throw new Error('未能解析 Vue 路由配置（src/router/index.js 无静态路由或 meta.title）');
-      fileHashes.push(sha1(routerSource));
-      const routerRel = posix(path.relative(workspacePath, app.routerFile));
-      const srcRoot = app.srcRoot ?? path.join(app.webRoot, 'src');
+    // Vue 3：group → page（无二级页签）。有 router 走静态路由，无 router 走 src/config/menu.ts
+    if (app.kind === 'vue') {
+      const routerFile = app.routerFile ?? '';
+      const menuFile = app.menuFile ?? '';
+      if (!routerFile && !menuFile) throw new Error('Vue 工程缺少路由或菜单配置，无法生成 UI 地图');
 
+      let groups: VueGroupDef[] = [];
+      const configFile = routerFile || menuFile;
+      let configAnchor = 'routes';
+      let configLength = 0;
+      let resolvePageFile: (page: VuePageDef) => string;
+
+      if (routerFile) {
+        const source = await fs.readFile(routerFile, 'utf8').catch(() => '');
+        if (!source) throw new Error(`Vue 路由配置不可读：${routerFile}`);
+        configLength = source.length;
+        fileHashes.push(sha1(source));
+        groups = parseVueRoutes(source);
+        const srcRoot = app.srcRoot ?? path.join(app.webRoot, 'src');
+        resolvePageFile = (page) => resolveVueComponent(routerFile, srcRoot, page.componentFile);
+      } else {
+        const source = await fs.readFile(menuFile, 'utf8').catch(() => '');
+        if (!source) throw new Error(`Vue 菜单配置不可读：${menuFile}`);
+        configLength = source.length;
+        fileHashes.push(sha1(source));
+        groups = parseVueMenu(source);
+        configAnchor = 'menuItems';
+        const entries = await fs.readdir(app.pagesDir).catch(() => []);
+        const viewByKey = new Map<string, string>();
+        for (const file of entries) {
+          if (!file.toLowerCase().endsWith('.vue')) continue;
+          viewByKey.set(file.slice(0, -4).toLowerCase(), path.join(app.pagesDir, file));
+        }
+        resolvePageFile = (page) => viewByKey.get(page.key.toLowerCase()) ?? '';
+      }
+      if (groups.length === 0) {
+        throw new Error(routerFile
+          ? '未能解析 Vue 路由配置（src/router/index.js 无静态路由或 meta.title）'
+          : '未能解析 Vue 菜单配置（src/config/menu.ts 无 menuItems）');
+      }
+
+      const configRel = posix(path.relative(workspacePath, configFile));
       for (const group of groups) {
         const groupCode = `menu:${group.key}`;
         nodes.push({
@@ -829,14 +936,15 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
           route: '',
           entry: group.label,
           description: `${group.label}（导航分组）`,
-          sourceRefs: [`${routerRel}#routes`],
-          fingerprint: sha1(`menu|${group.key}|${group.label}|${routerSource.length}`),
+          sourceRefs: [`${configRel}#${configAnchor}`],
+          fingerprint: sha1(`menu|${group.key}|${group.label}|${configLength}`),
           confidence: 0.9,
           sortOrder: sort++,
         });
 
         for (const page of group.pages) {
-          const abs = resolveVueComponent(app.routerFile, srcRoot, page.componentFile);
+          const abs = resolvePageFile(page);
+          if (!abs) continue;
           const rel = path.relative(workspacePath, abs);
           if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
           const content = await fs.readFile(abs, 'utf8').catch(() => '');

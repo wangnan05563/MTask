@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
   extractFunctions,
+  parseVueMenu,
   parseVueRoutes,
   resolveVueComponent,
 } from '../src/services/TestMapAnalyzeService.ts';
@@ -89,3 +90,30 @@ assert.deepEqual(
 );
 
 console.log('[OK] Vue UI 地图解析 3 组断言通过');
+
+// 无 vue-router 的菜单配置型 Vue（KarpathyWiki 四期）：menuGroupDefs + menuItems
+const MENU = `
+export const menuGroupDefs: MenuGroupDef[] = [
+  { key: 'knowledge', label: '知识' },
+  { key: 'system', label: '系统' },
+];
+export const menuItems: MenuItemDef[] = [
+  { key: 'dashboard', label: '仪表盘', group: 'knowledge' },
+  { key: 'browse', label: '知识浏览', group: 'knowledge' },
+  { key: 'config', label: '配置中心', group: 'system' },
+];
+`;
+const menuGroups = parseVueMenu(MENU);
+assert.deepEqual(
+  menuGroups.map((g) => g.label),
+  ['知识', '系统'],
+  '菜单分组应按 menuGroupDefs 顺序输出',
+);
+assert.deepEqual(
+  menuGroups[0].pages.map((p) => `${p.route}|${p.label}`),
+  ['#/dashboard|仪表盘', '#/browse|知识浏览'],
+  '菜单页 route 应为 #/<key>，且按 menuItems 顺序挂到分组下',
+);
+assert.equal(menuGroups[1].pages[0].route, '#/config', '系统分组页面 route 应正确');
+
+console.log('[OK] Vue 菜单配置解析断言通过');
