@@ -151,10 +151,12 @@ export function TunnelPanel() {
     try {
       await navigator.clipboard.writeText(text);
       // 每次点击都重放按钮回弹；只依赖 is-copied class 时，1.5s 内连续点击状态值不变，
-      // CSS animation 不会重新开始。
-      if (button && typeof button.animate === 'function'
+      // CSS animation 不会重新开始。事件对象在异步复制后可能已释放 currentTarget，
+      // 因此再用 data-copy-key 兜底取当前按钮。
+      const target = button ?? document.querySelector<HTMLButtonElement>(`.tunnel-copy-btn[data-copy-key="${key}"]`);
+      if (target && typeof target.animate === 'function'
         && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
-        button.animate(
+        target.animate(
           [
             { transform: 'scale(1)' },
             { transform: 'scale(.88)' },
@@ -257,6 +259,7 @@ export function TunnelPanel() {
                   <a href={status.publicUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', fontSize: 'var(--fs-m)', overflowWrap: 'anywhere' }}>{status.publicUrl}</a>
                   <button
                     type="button"
+                    data-copy-key="public"
                     className={`tunnel-copy-btn${copiedKey === 'public' ? ' is-copied' : ''}`}
                     onClick={(e) => void copy(status.publicUrl ?? '', 'public', e.currentTarget)}
                     title={copiedKey === 'public' ? '已复制公网地址' : '复制 — 复制公网地址'}
@@ -308,6 +311,7 @@ export function TunnelPanel() {
             <code style={{ flex: '1 1 100%', minWidth: 0, padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--surface)', fontSize: 'var(--fs-m)', wordBreak: 'break-all' }}>{tokenDisplay}</code>
             <button
               type="button"
+              data-copy-key="token"
               className={`tunnel-copy-btn${copiedKey === 'token' ? ' is-copied' : ''}`}
               onClick={(e) => void copy(tokenVal, 'token', e.currentTarget)}
               disabled={!tokenVal}
