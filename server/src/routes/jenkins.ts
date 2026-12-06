@@ -6,7 +6,7 @@ import { getDb } from '../db/connection.js';
 import { getJenkinsConnection, getJenkinsConfigView, recordJenkinsAudit, JenkinsNotReadyError } from '../services/jenkinsSettings.js';
 import { JenkinsApiError } from '../services/jenkins/client.js';
 import {
-  createOrUpdateJob, deleteJob, extractPipelineScript, getJobById, getJobRowById, listJobs, templateSpec,
+  createOrUpdateJob, deleteJob, extractPipelineScript, getJobById, getJobRowById, isCustomScriptRow, listJobs, templateSpec,
   JenkinsJobValidationError, type CreateJobInput,
 } from '../services/jenkins/jobs.js';
 import {
@@ -182,7 +182,12 @@ jenkinsApi.get('/jenkins/jobs/:id', (req, res) => {
     const row = getJobRowById(req.params.id);
     const script = extractPipelineScript(row?.config_xml ?? '');
     const builds = listBuilds({ jobId: req.params.id, limit: 20 });
-    res.json({ job, script, audit: listBuildAudit({ target: job.jobFullName, limit: 20 }), builds: builds.builds, kpi: builds.kpi });
+    res.json({
+      job, script,
+      // 编辑弹窗据此区分“模板生成的脚本”和“用户自定义脚本”，避免无提示覆盖。
+      scriptCustomized: row ? isCustomScriptRow(row) : false,
+      audit: listBuildAudit({ target: job.jobFullName, limit: 20 }), builds: builds.builds, kpi: builds.kpi,
+    });
   } catch (e) { fail(res, e); }
 });
 
@@ -202,31 +207,102 @@ const updateJobHandler: import('express').RequestHandler = async (req, res) => {
     const row = getJobRowById(req.params.id);
     if (!row) { res.status(404).json({ error: 'Job 不存在', code: 'JENKINS_JOB_NOT_FOUND' }); return; }
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.script !== undefined && typeof body.script !== 'string') {
+      res.status(400).json({ error: 'Jenkinsfile 必须是字符串', code: 'JOB_SCRIPT_INVALID' });
+      return;
+    }
     const currentStages = JSON.parse(row.stages_json || '{}') as Record<string, boolean>;
     const stageEnabled = body.stageEnabled && typeof body.stageEnabled === 'object'
       ? body.stageEnabled as Record<string, boolean>
       : currentStages;
+    const nextBranch = String(body.branch ?? row.branch);
+    const nextRepoUrl = String(body.repoUrl ?? row.repo_url);
+    const nextInstallDir = String(body.installDir ?? row.install_dir);
+    const nextScriptPath = String(body.scriptPath ?? row.script_path);
+    const nextNodeLabel = String(body.nodeLabel ?? row.node_label);
+    const nextEnvironment = String(body.environment ?? row.environment);
+    const stableStages = (value: Record<string, boolean>) => JSON.stringify(
+      Object.keys(value).sort().map((key) => [key, value[key] === true]),
+    );
+    const paramsChanged = nextBranch !== row.branch
+      || nextRepoUrl !== row.repo_url
+      || nextInstallDir.replace(/\\/g, '/') !== row.install_dir
+      || nextScriptPath !== row.script_path
+      || nextNodeLabel !== row.node_label
+      || nextEnvironment !== row.environment
+      || stableStages(stageEnabled) !== stableStages(currentStages);
+
+    const rawScriptMode = body.scriptMode;
+    if (rawScriptMode !== undefined && rawScriptMode !== 'custom' && rawScriptMode !== 'regenerate') {
+      res.status(400).json({
+        error: 'scriptMode 仅支持 custom / regenerate',
+        code: 'JOB_SCRIPT_MODE_INVALID',
+        hint: '自定义脚本传 scriptMode=custom；按新参数重渲染传 scriptMode=regenerate',
+      });
+      return;
+    }
+    let scriptMode = rawScriptMode as 'custom' | 'regenerate' | undefined;
+    let script = typeof body.script === 'string' && body.script.trim() ? body.script : undefined;
+    const existingScript = extractPipelineScript(row.config_xml ?? '');
+    const customScript = isCustomScriptRow(row);
+
+    // 没传脚本也没声明模式时，先判断库内脚本是否仍等于模板生成结果：
+    // - 模板脚本：参数变了直接重渲染；
+    // - 自定义脚本：参数没变就原样保留；参数变了必须显式确认，禁止静默覆盖。
+    if (!script && !scriptMode) {
+      if (customScript) {
+        if (paramsChanged && body.confirmOverwriteScript !== true) {
+          res.status(409).json({
+            error: '该 Job 使用自定义 Jenkinsfile，修改参数会覆盖自定义内容',
+            code: 'JOB_SCRIPT_CUSTOM_CONFIRM',
+            hint: '确认覆盖请传 confirmOverwriteScript:true；否则先传 script 合并自定义内容',
+          });
+          return;
+        }
+        if (paramsChanged) {
+          scriptMode = 'regenerate';
+        } else {
+          script = existingScript;
+          scriptMode = 'custom';
+        }
+      } else {
+        scriptMode = 'regenerate';
+      }
+    } else if (scriptMode === 'custom' && !script) {
+      // custom 必须显式提交要保留的脚本；不再用库内原文兜底，
+      // 否则外部调用方可在参数已变化时不带脚本、绕过“配置漂移”确认。
+      res.status(400).json({ error: '自定义脚本模式必须提供 Jenkinsfile 内容', code: 'JOB_SCRIPT_REQUIRED' });
+      return;
+    }
+    if (scriptMode === 'custom' && !script?.trim()) {
+      res.status(400).json({ error: '自定义脚本模式必须提供 Jenkinsfile 内容', code: 'JOB_SCRIPT_REQUIRED' });
+      return;
+    }
+
     const result = await createOrUpdateJob({
       productId: row.product_id,
       productName: row.product_name,
       // T06857：编辑必须沿用 Job 自己的模板，否则前端模板 Job 一编辑就被 served 规则覆盖
       template: row.template === 'frontend' ? 'frontend' : 'served',
-      environment: String(body.environment ?? row.environment) as JenkinsEnvironment,
+      environment: nextEnvironment as JenkinsEnvironment,
       jobName: row.job_full_name,
-      repoUrl: String(body.repoUrl ?? row.repo_url),
-      branch: String(body.branch ?? row.branch),
-      installDir: String(body.installDir ?? row.install_dir),
-      scriptPath: String(body.scriptPath ?? row.script_path),
-      nodeLabel: String(body.nodeLabel ?? row.node_label),
+      repoUrl: nextRepoUrl,
+      branch: nextBranch,
+      installDir: nextInstallDir,
+      scriptPath: nextScriptPath,
+      nodeLabel: nextNodeLabel,
       stageEnabled: stageEnabled as CreateJobInput['stageEnabled'],
       // T06697：编辑参数时由模板按新参数重新生成 Jenkinsfile（agent/环境/目录/节点随之更新）；
-      // 只有显式传 script 才视为用户自定义脚本并原样保留，避免“改了目录但 config.xml 仍指向旧目录”。
-      script: typeof body.script === 'string' ? body.script : undefined,
+      // scriptMode 显式区分“自定义脚本”和“按参数重生成”，不再只靠 script 是否存在猜测。
+      script,
+      scriptMode,
       previewHash: typeof body.previewHash === 'string' ? body.previewHash : undefined,
     });
     recordJenkinsAudit('job.edit', row.job_full_name, {
-      environment: String(body.environment ?? row.environment),
-      fields: Object.keys(body).filter((k) => k !== 'script' && k !== 'previewHash'),
+      environment: nextEnvironment,
+      scriptMode: scriptMode ?? 'custom',
+      paramsChanged,
+      fields: Object.keys(body).filter((k) => k !== 'script' && k !== 'previewHash' && k !== 'confirmOverwriteScript'),
     });
     res.json(result);
   } catch (e) { fail(res, e); }

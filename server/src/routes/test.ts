@@ -1228,12 +1228,20 @@ testApi.get('/evidence/:id/file', (req, res) => {
       fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件已被清理或不可访问，请让执行 Agent 重新回写');
       return;
     }
-    res.type(ev.mime || 'application/octet-stream');
+    // T07153-security：HTML/SVG 等主动内容不能在同源下 inline 渲染，否则证据文件可读取
+    // localStorage 中的访问令牌；仅图片/视频/JSON 允许内联，其余强制附件下载。
+    const mime = ev.mime || 'application/octet-stream';
+    const baseMime = mime.split(';', 1)[0].trim().toLowerCase();
+    res.type(mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (!/^(image\/(png|jpeg|webp)|video\/mp4|application\/json)$/.test(baseMime)) {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
     res.sendFile(ev.path, (err) => {
-      if (err && !res.headersSent) {
-        console.warn(`[mtask] evidence sendFile failed: id=${req.params.id} err=${(err as NodeJS.ErrnoException).code ?? err.message}`);
-        fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件读取失败，请让执行 Agent 重新回写');
-      }
+      if (!err) return;
+      if (res.headersSent) { res.destroy(); return; }
+      console.warn(`[mtask] evidence sendFile failed: id=${req.params.id} err=${(err as NodeJS.ErrnoException).code ?? err.message}`);
+      fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件读取失败，请让执行 Agent 重新回写');
     });
   } catch (e) { handleError(res, e, 'TEST_500_EVIDENCE_FILE'); }
 });

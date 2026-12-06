@@ -2716,16 +2716,61 @@ api.post('/queues/:id/jobs/:jobId/retry', (req, res) => {
 
 // T07003：队列执行控制台——按 job 订阅 CodeBuddy 网关 SSE 片段；其他工具至少回传阶段变化。
 // 只读内存态与 queue_jobs，不重复触发网关请求，也不把 prompt/凭据写进事件流。
+const queueStreamConnections = new Map<string, number>();
+let queueStreamTotal = 0;
+const MAX_QUEUE_STREAM_TOTAL = 32;
+const MAX_QUEUE_STREAM_PER_JOB = 4;
+
+/** 事件流里的错误可能来自网关响应体；截断并遮掉 token/Authorization 形式的值。 */
+function sanitizeQueueStreamError(value: unknown): string {
+  const raw = typeof value === 'string'
+    ? value
+    : value instanceof Error
+      ? value.message
+      : String(value ?? '');
+  return raw
+    // Authorization 可能带 Basic/Bearer/Digest scheme；整段值一次遮掉，避免只遮 scheme。
+    .replace(/\bAuthorization\s*:\s*(?:(?:Bearer|Basic|Digest)\s+)?\S+/gi, 'Authorization: ***')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer ***')
+    .replace(/((?:access[_-]?token|api[_-]?token|token|password|secret|api[_-]?key)\s*[:=]\s*)(?:(?:Bearer|Basic|Digest)\s+)?(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500);
+}
+
 api.post('/queues/jobs/:jobId/stream', (req, res) => {
-  const initial = QueueService.getJob(req.params.jobId);
+  const jobId = req.params.jobId;
+  const initial = QueueService.getJob(jobId);
   if (!initial) return res.status(404).json({ error: '任务项不存在' });
 
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders?.();
-  startSseKeepalive(res);
+  const current = queueStreamConnections.get(jobId) ?? 0;
+  if (queueStreamTotal >= MAX_QUEUE_STREAM_TOTAL || current >= MAX_QUEUE_STREAM_PER_JOB) {
+    return res.status(429).json({ error: '执行控制台连接过多，请关闭其他窗口后重试', code: 'QUEUE_STREAM_LIMIT' });
+  }
+  queueStreamTotal += 1;
+  queueStreamConnections.set(jobId, current + 1);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    queueStreamTotal = Math.max(0, queueStreamTotal - 1);
+    const next = (queueStreamConnections.get(jobId) ?? 1) - 1;
+    if (next <= 0) queueStreamConnections.delete(jobId);
+    else queueStreamConnections.set(jobId, next);
+  };
+
+  try {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    startSseKeepalive(res);
+  } catch {
+    release();
+    try { res.end(); } catch { /* 连接已断 */ }
+    return;
+  }
 
   let closed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -2733,24 +2778,33 @@ api.post('/queues/jobs/:jobId/stream', (req, res) => {
   let lastPhase = '';
   let lastText = '';
   let lastError = '';
-  const send = (event: string, payload: unknown) => {
-    if (closed || res.writableEnded) return;
-    res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
+  let sentAny = false;
+
   const finish = () => {
     if (closed) return;
     closed = true;
     if (timer) clearInterval(timer);
-    if (!res.writableEnded) res.end();
+    try { if (!res.writableEnded && !res.destroyed) res.end(); } catch { /* 连接已断 */ }
+    release();
+  };
+
+  const send = (event: string, payload: unknown) => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    try {
+      // 慢客户端/半开连接不能让 400ms tick 继续堆积内存：write 返回 false 直接收口，客户端可重连。
+      if (!res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)) finish();
+    } catch {
+      finish();
+    }
   };
 
   const tick = () => {
     if (closed) return;
     let job: ReturnType<typeof QueueService.getJob>;
     try {
-      job = QueueService.getJob(initial.id);
+      job = QueueService.getJob(jobId);
     } catch (e) {
-      send('error', { error: `读取任务项失败：${e instanceof Error ? e.message : String(e)}` });
+      send('error', { error: `读取任务项失败：${sanitizeQueueStreamError(e)}` });
       finish();
       return;
     }
@@ -2764,28 +2818,43 @@ api.post('/queues/jobs/:jobId/stream', (req, res) => {
     const text = snapshot?.partial ?? '';
     const status = job.status;
     const phase = status === 'sending' ? (job.ticket ? 'waiting' : 'connecting') : status;
-    const error = job.error ?? snapshot?.error ?? '';
+    const error = sanitizeQueueStreamError(job.error ?? snapshot?.error ?? '');
+    const textChanged = text !== lastText;
+    // 首帧、文本被清空/替换时发全量并带 reset；正常增长只发 chunk，避免每 400ms 重传全文。
+    const reset = !sentAny || !text.startsWith(lastText);
+    const chunk = reset ? text : text.slice(lastText.length);
 
-    if (status !== lastStatus || phase !== lastPhase || text !== lastText || error !== lastError) {
+    if (status !== lastStatus || phase !== lastPhase || textChanged || error !== lastError) {
       lastStatus = status;
       lastPhase = phase;
-      lastText = text;
       lastError = error;
-      send('snapshot', { status, phase, text, error: error || null });
+      if (textChanged) lastText = text;
+      sentAny = true;
+      send('snapshot', {
+        status,
+        phase,
+        reset,
+        ...(reset ? { text } : { chunk }),
+        error: error || null,
+      });
     }
 
     if (status !== 'sending' && status !== 'queued') {
-      send('done', { status, text: snapshot?.content ?? text, error: error || null });
+      // content 可能为空串（网关只回 partial），此时回退到最后一次流式文本，不要清空控制台。
+      const finalText = snapshot?.content?.trim() ? snapshot.content : text;
+      send('done', { status, reset: true, text: finalText, error: error || null });
       finish();
     }
   };
 
-  timer = setInterval(tick, 400);
-  tick();
+  res.on('error', finish);
   res.on('close', () => {
     closed = true;
     if (timer) clearInterval(timer);
+    release();
   });
+  timer = setInterval(tick, 400);
+  tick();
 });
 
 api.post('/queues/:id/reset', (req, res) => {

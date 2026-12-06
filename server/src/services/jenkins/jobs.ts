@@ -63,8 +63,13 @@ export interface CreateJobInput {
   template?: JenkinsTemplateKind;
   jobName?: string;
   previewHash?: string;
-  /** T06688：脚本预览中被用户显式编辑后的全文；缺省用模板渲染结果 */
+  /**
+   * T06688：脚本预览中被用户显式编辑后的全文；缺省用模板渲染结果。
+   * T07153-followup：scriptMode 显式区分“按参数重新生成”和“保留自定义脚本”，
+   * 避免只靠 script 是否存在推断用户意图。
+   */
   script?: string;
+  scriptMode?: 'custom' | 'regenerate';
 }
 
 export interface JobRow {
@@ -145,8 +150,8 @@ export function assertJobNameAllowed(prefix: string, jobName: string): void {
     throw new JenkinsJobValidationError('JOB_PREFIX_INVALID', `Job 名必须以配置前缀「${prefix}」开头`, '非当前前缀的 Job 不允许由 MTask 创建或覆盖');
   }
   const rest = jobName.slice(prefix.length);
-  if (!rest || !/^[A-Za-z0-9_-]+$/.test(rest)) {
-    throw new JenkinsJobValidationError('JOB_NAME_INVALID', 'Job 名仅允许字母、数字、下划线与短横线', '请使用「前缀 + 产品 + 环境」格式');
+  if (!rest || rest.length > 100 || !/^[A-Za-z0-9_-]+$/.test(rest)) {
+    throw new JenkinsJobValidationError('JOB_NAME_INVALID', 'Job 名前缀后仅允许字母、数字、下划线与短横线，且长度 1-100', '请使用「前缀 + 产品 + 环境」格式');
   }
 }
 
@@ -237,6 +242,48 @@ export function extractPipelineScript(configXml: string): string {
     .join('');
 }
 
+/** 模板首行带生成时间，比较“是否模板生成”时必须先剥掉，否则每次渲染都会被判成自定义脚本。 */
+function normalizeGeneratedScript(content: string): string {
+  return (content ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^\/\/ 由 MTask 生成[^\n]*\n/, '')
+    .trim();
+}
+
+/**
+ * 判断库内 config.xml 的 Jenkinsfile 是否仍与“当前模板 + 当前参数”的渲染结果一致。
+ * 用于编辑 Job 时保护手工定制的 Jenkinsfile，避免省略 script 的 PATCH 静默覆盖。
+ * 参数不合法/模板无法渲染时按“自定义脚本”保守处理，宁可要求确认也不误删。
+ */
+export function isCustomScriptRow(row: JobRow): boolean {
+  const stored = extractPipelineScript(row.config_xml ?? '');
+  if (!stored.trim()) return false;
+  let stages: Record<string, boolean> = {};
+  try {
+    stages = JSON.parse(row.stages_json || '{}') as Record<string, boolean>;
+  } catch {
+    return true;
+  }
+  const render = (() => {
+    try {
+      return templateSpec(row.template).render({
+        productName: row.product_name,
+        repoUrl: row.repo_url,
+        branch: row.branch,
+        installDir: row.install_dir,
+        scriptPath: row.script_path,
+        nodeLabel: row.node_label,
+        environment: row.environment as JenkinsEnvironment,
+        stageEnabled: stages,
+      });
+    } catch {
+      return null;
+    }
+  })();
+  if (!render || !render.validation.ok) return true;
+  return normalizeGeneratedScript(stored) !== normalizeGeneratedScript(render.content);
+}
+
 function rowToDto(row: JobRow): JobDto {
   let stages: Record<string, boolean> = {};
   try { stages = JSON.parse(row.stages_json) as Record<string, boolean>; } catch { stages = {}; }
@@ -311,10 +358,19 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
     installDir: input.installDir, scriptPath: input.scriptPath, nodeLabel: input.nodeLabel || conn.nodeLabel,
     environment: input.environment, stageEnabled,
   });
-  const finalScript = (input.script ?? '').replace(/\r\n/g, '\n').trim() === ''
-    ? render.content
-    : (input.script ?? '').replace(/\r\n/g, '\n');
-  if ((input.script ?? '').trim() === '' && !render.validation.ok) {
+  if (input.scriptMode !== undefined && input.scriptMode !== 'custom' && input.scriptMode !== 'regenerate') {
+    throw new JenkinsJobValidationError('JOB_SCRIPT_MODE_INVALID', `脚本模式非法：${String(input.scriptMode)}`, '仅支持 custom / regenerate');
+  }
+  const submittedScript = (input.script ?? '').replace(/\r\n/g, '\n');
+  const hasSubmittedScript = submittedScript.trim() !== '';
+  if (input.scriptMode === 'custom' && !hasSubmittedScript) {
+    throw new JenkinsJobValidationError('JOB_SCRIPT_REQUIRED', '自定义脚本模式必须提供 Jenkinsfile 内容');
+  }
+  // regenerate 明确要求按参数重渲染；未传 script 的旧调用方也保持“模板生成”语义；
+  // 只有显式 custom（或传了非空 script 且未指定模式）才原样使用用户脚本。
+  const useTemplateScript = input.scriptMode === 'regenerate' || !hasSubmittedScript;
+  const finalScript = useTemplateScript ? render.content : submittedScript;
+  if (useTemplateScript && !render.validation.ok) {
     throw new JenkinsJobValidationError(
       'JOB_SCRIPT_INVALID',
       `模板参数校验失败：${render.validation.errors.map((e) => e.message).join('；')}`,

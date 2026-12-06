@@ -240,12 +240,17 @@ if (existsSync(path.join(webDist, 'index.html'))) {
       else if (/\/(index\.html|sw\.js)$/.test(posix)) res.setHeader('Cache-Control', 'no-cache');
     },
   }));
-  // SPA 兜底：非 /api、未命中静态文件的 GET 一律回显 index.html
-  app.get(/^\/(?!api(?:\/|$)).*/, (_req, res) => {
+  // SPA 兜底：非 /api、未命中静态文件的 GET 回显 index.html。
+  // T07153-followup：缺失的 .js/.css/图片等静态资源不能也回 200 HTML，否则浏览器只报 MIME 错误、页面白屏。
+  const staticAssetPath = /\.(?:js|mjs|css|map|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|wasm|pdf|txt|xml)$/i;
+  app.get(/^\/(?!api(?:\/|$)).*/, (req, res, next) => {
+    if (staticAssetPath.test(req.path)) return next();
     res.setHeader('Cache-Control', 'no-cache');
     // T07153：补齐 sendFile 回调——入口文档缺失时回 503 可读提示，不再冒 500 + 本机绝对路径
     res.sendFile(path.join(webDist, 'index.html'), (err) => {
-      if (err && !res.headersSent) res.status(503).json({ error: '前端资源缺失，请重新安装或重新构建 web/dist' });
+      if (!err) return;
+      if (res.headersSent) { res.destroy(); return; }
+      res.status(503).json({ error: '前端资源缺失，请重新安装或重新构建 web/dist' });
     });
   });
   console.log(`[mtask] web 静态已伺服: ${webDist}`);
@@ -254,7 +259,9 @@ if (existsSync(path.join(webDist, 'index.html'))) {
 }
 
 // 统一错误兜底
-app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  // 响应头已发出时不能直接 return：Express 不会再走默认错误处理，连接会悬挂到超时。
+  if (res.headersSent) return next(err);
   // T00711（D-3 修复）：请求体超限（如 PRD 上传 > 30mb）映射 413 + 可操作中文提示，不再冒 500
   const payloadErr = err as Error & { type?: string; status?: number; statusCode?: number };
   if (payloadErr?.type === 'entity.too.large' || payloadErr?.status === 413 || payloadErr?.statusCode === 413) {
@@ -264,15 +271,19 @@ app.use((err: Error, req: express.Request, res: express.Response, _next: express
     || (payloadErr instanceof SyntaxError && (payloadErr.status === 400 || payloadErr.statusCode === 400))) {
     return res.status(400).json({ error: '请求体不是合法 JSON', code: 'INVALID_JSON' });
   }
-  // T07153：文件系统类异常（ENOENT/EISDIR/EACCES）统一收口为 404 + 固定文案。
-  // 旧行为是把 err.message 原样塞进 500 响应体——隧道曝露时等于把本机绝对路径（如 C:\...\<uuid>.tmp.html）
-  // 连同目录结构一起吐给外部；同时把「文件已被清理」误报成服务端故障。这里只把请求路径与真实 path
-  // 写进服务端日志（定位端点用），响应体不回显任何本机路径。
+  // T07153：文件系统类异常统一收口，响应体不回显本机绝对路径。
+  // T07153-followup：只对证据文件路由做 404/403 映射；全局把所有 ENOENT 都当 404
+  // 会把数据库/配置/模板缺失伪装成“资源不存在”，掩盖真实服务端故障。
   const fsErr = err as NodeJS.ErrnoException;
   if (fsErr?.code === 'ENOENT' || fsErr?.code === 'EISDIR' || fsErr?.code === 'EACCES') {
-    console.warn(`[mtask] file ${fsErr.code} -> 404 ${req.method} ${req.originalUrl} path=${fsErr.path ?? ''}`);
-    if (res.headersSent) return;
-    return res.status(404).json({ error: '文件不存在或已被清理', code: `FILE_${fsErr.code}` });
+    console.warn(`[mtask] file ${fsErr.code} ${req.method} ${req.originalUrl} path=${fsErr.path ?? ''}`);
+    if (req.path.startsWith('/api/test/evidence/')) {
+      if (fsErr.code === 'EACCES') {
+        return res.status(403).json({ error: '证据文件无读取权限，请联系管理员检查数据目录 ACL', code: 'FILE_EACCES' });
+      }
+      return res.status(404).json({ error: '文件不存在或已被清理', code: `FILE_${fsErr.code}` });
+    }
+    return res.status(500).json({ error: '文件读取失败，请稍后重试', code: 'FILE_READ_FAILED' });
   }
   console.error('[mtask] unhandled error:', err);
   res.status(500).json({ error: err.message ?? 'internal error' });
