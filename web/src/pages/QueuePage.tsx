@@ -25,6 +25,7 @@ import { useActiveProject } from '../ui/activeProject'; // T06329：编排区项
 import { computeQueueMetrics, type JobFilter } from './queueMetrics';
 import { DispatchRecordsPanel } from './DispatchRecordsPanel'; // T06266：内部派发队列只读视图
 import { PendingDispatchPanel } from './PendingDispatchPanel'; // FR-1.5：待派发任务选择器 + B0 批量入队
+import { QueueConsole } from './QueueConsole'; // T07003：执行中的默认收起控制台
 import { withContextCapacity } from '../utils/modelContext';
 import {
   JobTable, PoolPanel, QueueComposer, QueueEmptyState, QueueHeadline, QueueMonitor,
@@ -829,6 +830,10 @@ export function QueuePage() {
             onAdd={() => void addJobs()}
             adding={adding}
           />
+
+          <div style={{ height: 10 }} />
+
+          <QueueConsole jobs={activeJobs} now={now} />
 
           <div style={{ height: 10 }} />
 

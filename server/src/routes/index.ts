@@ -33,6 +33,7 @@ import { AIProviderService } from '../services/AIProviderService'; // T05784：�
 import { ConsoleJobService } from '../services/ConsoleJobService';
 import { renderPromptTemplate } from '../services/PromptTemplate'; // T03247（AI-104①）：模板变量渲染（服务端单源）
 import { QueueService } from '../services/QueueService';
+import { getCodeBuddyRunSnapshot } from '../adapters/codebuddyGateway'; // T07003：队列执行控制台读取 CodeBuddy SSE 片段
 import { AIService } from '../services/AIService';
 import { cardCoverage, currentMonthStr } from '../services/AiCardStats'; // T03172：G-2 卡片覆盖率出数（/ai/coverage）
 import { usageJobBreakdown } from '../services/AiUsageStats'; // T04085：ai_usage 的 job/段维度回看
@@ -2711,6 +2712,80 @@ api.post('/queues/:id/jobs/:jobId/retry', (req, res) => {
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
+});
+
+// T07003：队列执行控制台——按 job 订阅 CodeBuddy 网关 SSE 片段；其他工具至少回传阶段变化。
+// 只读内存态与 queue_jobs，不重复触发网关请求，也不把 prompt/凭据写进事件流。
+api.post('/queues/jobs/:jobId/stream', (req, res) => {
+  const initial = QueueService.getJob(req.params.jobId);
+  if (!initial) return res.status(404).json({ error: '任务项不存在' });
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  startSseKeepalive(res);
+
+  let closed = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let lastStatus = '';
+  let lastPhase = '';
+  let lastText = '';
+  let lastError = '';
+  const send = (event: string, payload: unknown) => {
+    if (closed || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    if (timer) clearInterval(timer);
+    if (!res.writableEnded) res.end();
+  };
+
+  const tick = () => {
+    if (closed) return;
+    let job: ReturnType<typeof QueueService.getJob>;
+    try {
+      job = QueueService.getJob(initial.id);
+    } catch (e) {
+      send('error', { error: `读取任务项失败：${e instanceof Error ? e.message : String(e)}` });
+      finish();
+      return;
+    }
+    if (!job) {
+      send('error', { error: '任务项已被移除' });
+      finish();
+      return;
+    }
+
+    const snapshot = job.ticket ? getCodeBuddyRunSnapshot(job.ticket) : null;
+    const text = snapshot?.partial ?? '';
+    const status = job.status;
+    const phase = status === 'sending' ? (job.ticket ? 'waiting' : 'connecting') : status;
+    const error = job.error ?? snapshot?.error ?? '';
+
+    if (status !== lastStatus || phase !== lastPhase || text !== lastText || error !== lastError) {
+      lastStatus = status;
+      lastPhase = phase;
+      lastText = text;
+      lastError = error;
+      send('snapshot', { status, phase, text, error: error || null });
+    }
+
+    if (status !== 'sending' && status !== 'queued') {
+      send('done', { status, text: snapshot?.content ?? text, error: error || null });
+      finish();
+    }
+  };
+
+  timer = setInterval(tick, 400);
+  tick();
+  res.on('close', () => {
+    closed = true;
+    if (timer) clearInterval(timer);
+  });
 });
 
 api.post('/queues/:id/reset', (req, res) => {
