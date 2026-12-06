@@ -718,7 +718,7 @@ interface RepoWebApp {
    * 其余为无统一框架约定的界面形态（React Router、单文件 React、组件式 Vue、
    * 静态 HTML、Android、Python Tk）。
    */
-  kind: 'react' | 'vue' | 'react-router' | 'react-views' | 'vue-components' | 'static-html' | 'android' | 'python-tk';
+  kind: 'react' | 'vue' | 'vue-pages' | 'react-router' | 'react-views' | 'vue-components' | 'static-html' | 'android' | 'python-tk';
   webRoot: string; // 绝对路径
   navFile: string;
   tabsFile: string;
@@ -806,11 +806,13 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
     for (const entry of await fs.readdir(appsDir, { withFileTypes: true }).catch(() => [])) {
       if (entry.isDirectory()) candidates.add(path.join(appsDir, entry.name));
     }
-    // 一层子目录中的前端（如 BempDiff 的 bempdiff/webui），只取常见 UI 目录名
+    // 一层子目录中的前端（如 BempDiff 的 bempdiff/webui、MengJu 的 manju-client）
     for (const entry of await fs.readdir(repo.absPath, { withFileTypes: true }).catch(() => [])) {
       if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const child = path.join(repo.absPath, entry.name);
+      if (await isFile(path.join(child, 'package.json'))) candidates.add(child);
       for (const uiName of ['webui', 'web', 'frontend', 'client', 'console', 'desktop-app', 'app-chat-reply-tool']) {
-        candidates.add(path.join(repo.absPath, entry.name, uiName));
+        candidates.add(path.join(child, uiName));
       }
     }
     for (const webRoot of candidates) {
@@ -821,8 +823,36 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
       const pagesDir = path.join(srcRoot, 'pages');
       const hasPages = await isDir(pagesDir);
       const hasNav = await isFile(navFile);
+      const routerFile = await firstFile([
+        path.join(srcRoot, 'router', 'index.ts'),
+        path.join(srcRoot, 'router', 'index.js'),
+        path.join(srcRoot, 'router', 'index.mjs'),
+        path.join(srcRoot, 'router.ts'),
+        path.join(srcRoot, 'router.js'),
+      ]);
+      const menuFile = await firstFile([
+        path.join(srcRoot, 'config', 'menu.ts'),
+        path.join(srcRoot, 'config', 'menu.js'),
+      ]);
+      const pkg = await readPackageJson(webRoot);
+      const vueAppFile = path.join(srcRoot, 'App.vue');
+      const isVueProject = packageHas(pkg, 'vue') || (await isFile(vueAppFile));
+      // Vue 2 常见的 src/pages + router 结构（MengJu）：页面目录不一定叫 views
+      if (hasPages && isVueProject && (routerFile || menuFile)) {
+        apps.push({
+          repo,
+          kind: 'vue-pages',
+          webRoot,
+          navFile: '',
+          tabsFile: '',
+          pagesDir,
+          routerFile: routerFile || undefined,
+          menuFile: menuFile || undefined,
+          srcRoot,
+        });
+        continue;
+      }
       if (hasPages || hasNav) {
-        const pkg = await readPackageJson(webRoot);
         const appFile = await firstFile([
           path.join(srcRoot, 'App.tsx'),
           path.join(srcRoot, 'App.jsx'),
@@ -836,17 +866,6 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
       // Vue 3 口径：src/views + vue-router 静态路由，或无 router 的 src/config/menu.ts 菜单
       const viewsDir = path.join(srcRoot, 'views');
       const hasViews = await isDir(viewsDir);
-      const routerFile = await firstFile([
-        path.join(srcRoot, 'router', 'index.ts'),
-        path.join(srcRoot, 'router', 'index.js'),
-        path.join(srcRoot, 'router', 'index.mjs'),
-        path.join(srcRoot, 'router.ts'),
-        path.join(srcRoot, 'router.js'),
-      ]);
-      const menuFile = await firstFile([
-        path.join(srcRoot, 'config', 'menu.ts'),
-        path.join(srcRoot, 'config', 'menu.js'),
-      ]);
       if (hasViews && routerFile) {
         apps.push({
           repo,
@@ -883,7 +902,6 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
         }
       }
       // Vue 组件式单页（无 views/router）：App.vue + src/components/*.vue
-      const vueAppFile = path.join(srcRoot, 'App.vue');
       const componentsDir = path.join(srcRoot, 'components');
       if ((await isFile(vueAppFile)) && (await isDir(componentsDir))) {
         apps.push({ repo, kind: 'vue-components', webRoot, navFile: '', tabsFile: '', pagesDir: componentsDir, componentsDir });
@@ -1297,6 +1315,140 @@ async function parseReactRouterRoutes(app: RepoWebApp): Promise<ReactRouteDef[]>
     routes.push({ route, component, fileAbs });
   }
   return routes;
+}
+
+/** Vue 2 的 src/pages + 静态 import 路由（MengJu）：没有 meta.title 时用路由 name / 页面 h1 兜底。 */
+async function parseVuePageGroups(app: RepoWebApp, workspacePath: string): Promise<UiGroupSpec[]> {
+  const routerFile = app.routerFile ?? '';
+  const source = await fs.readFile(routerFile, 'utf8').catch(() => '');
+  if (!source) return [];
+  const imports = new Map<string, string>();
+  for (const m of source.matchAll(/import\s+(\w+)\s+from\s+['"]([^'"]+\.vue)['"]/g)) {
+    imports.set(m[1], m[2]);
+  }
+  const routesAt = source.search(/const\s+routes\s*(?::[^=]+)?=\s*\[/);
+  if (routesAt < 0) return [];
+  const openAt = source.indexOf('[', routesAt);
+  const literal = sliceBalanced(source, openAt, '[', ']');
+  if (!literal) return [];
+
+  const groupLabels: Record<string, string> = {
+    home: '首页',
+    promo: '推广中心',
+    quick: '快速创作',
+    voices: '声音库',
+    courses: '课程中心',
+    dedup: '去重工具',
+    accounts: '账号管理',
+    channels: '渠道管理',
+    profile: '个人中心',
+    login: '登录',
+  };
+  const pageLabels: Record<string, string> = {
+    Home: '首页',
+    HomePage: '首页',
+    Promo: '爆款引流视频',
+    PromoPage: '爆款引流视频',
+    Drama: '剧集详情',
+    DramaPage: '剧集详情',
+    Video: '视频项目',
+    VideoPage: '视频项目',
+    QuickList: '快速任务列表',
+    QuickListPage: '快速任务列表',
+    QuickReplace: '快速替换',
+    QuickReplacePage: '快速替换',
+    Quick: '快速创作',
+    QuickPage: '快速创作',
+    QuickIp: 'IP 创作',
+    QuickIpPage: 'IP 创作',
+    Voices: '声音库',
+    VoiceLibraryPage: '声音库',
+    Courses: '课程中心',
+    CoursesPage: '课程中心',
+    Dedup: '去重工具',
+    DedupPage: '去重工具',
+    Accounts: '账号管理',
+    AccountsPage: '账号管理',
+    Channels: '渠道管理',
+    ChannelsPage: '渠道管理',
+    Profile: '个人中心',
+    ProfilePage: '个人中心',
+    Login: '登录',
+  };
+
+  const pages = new Map<string, UiPageSpec>();
+  const walk = (obj: string) => {
+    const pathM = /\bpath:\s*['"]([^'"]*)['"]/.exec(obj);
+    const redirectOnly = /\bredirect\s*:/.test(obj) && !/\bcomponent\s*:/.test(obj);
+    const metaAt = /\bmeta:\s*\{/.exec(obj);
+    const meta = metaAt ? sliceBalanced(obj, obj.indexOf('{', metaAt.index), '{', '}') : '';
+    const metaTitle = /(?:^|[,{\s])title:\s*['"]([^'"]+)['"]/.exec(meta)?.[1] ?? '';
+    const componentExpr =
+      /component:\s*\(\s*\)\s*=>\s*import\(\s*['"]([^'"]+)['"]\s*\)/.exec(obj)?.[1]
+      ?? /\bcomponent:\s*([A-Z]\w*)/.exec(obj)?.[1]
+      ?? '';
+    const childAt = /\bchildren:\s*\[/.exec(obj);
+    if (pathM && componentExpr && !redirectOnly) {
+      const route = joinVuePath('', pathM[1]);
+      if (route !== '/' && route !== '*' && !route.includes('*')) {
+        const importPath = imports.get(componentExpr) ?? componentExpr;
+        const abs = importPath.includes('/')
+          ? resolveVueComponent(routerFile, app.srcRoot ?? path.join(app.webRoot, 'src'), importPath)
+          : '';
+        if (abs) {
+          const key = vuePageKey(route);
+          if (!pages.has(key)) pages.set(key, {
+            key: `vue-page-${key}`,
+            label: metaTitle,
+            route,
+            fileAbs: abs,
+            fileRel: '',
+            content: '',
+            symbol: componentExpr,
+          });
+        }
+      }
+    }
+    if (childAt) {
+      const childOpen = obj.indexOf('[', childAt.index);
+      const childLiteral = sliceBalanced(obj, childOpen, '[', ']');
+      for (const child of topLevelObjects(childLiteral)) walk(child);
+    }
+  };
+  for (const obj of topLevelObjects(literal)) walk(obj);
+
+  const groups = new Map<string, UiGroupSpec>();
+  for (const page of pages.values()) {
+    const content = await fs.readFile(page.fileAbs, 'utf8').catch(() => '');
+    if (!content) continue;
+    const seg = page.route.replace(/^\//, '').split('/')[0] || 'home';
+    const groupLabel = groupLabels[seg] ?? uiName(seg);
+    if (!groups.has(seg)) {
+      groups.set(seg, {
+        key: `vue-pages-${seg}`,
+        label: groupLabel,
+        pages: [],
+        sourceRef: `${posix(path.relative(workspacePath, routerFile))}#routes`,
+      });
+    }
+    const h1 = /<h1\b[^>]*>([\s\S]{0,100}?)<\/h1>/i.exec(content)?.[1] ?? '';
+    const h1Text = stripHtml(h1).trim();
+    const h1Label = /[\u4e00-\u9fa5]/.test(h1Text) && !/[{}?]/.test(h1Text) ? h1Text.slice(0, 30) : '';
+    const label = page.label || pageLabels[page.symbol ?? ''] || h1Label || uiName(page.symbol ?? '');
+    groups.get(seg)!.pages.push({
+      ...page,
+      label: label.slice(0, 40),
+      fileRel: posix(path.relative(workspacePath, page.fileAbs)),
+      content,
+      headings: extractHeadings(content),
+    });
+  }
+  const order = ['home', 'promo', 'quick', 'voices', 'courses', 'dedup', 'accounts', 'channels', 'profile', 'login'];
+  return [...groups.values()].sort((a, b) => {
+    const ai = order.indexOf(a.key.replace(/^vue-pages-/, ''));
+    const bi = order.indexOf(b.key.replace(/^vue-pages-/, ''));
+    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+  });
 }
 
 function routeGroupOf(route: string): { key: string; label: string } {
@@ -1906,12 +2058,15 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
     }
 
     // 以下为无统一 NAV_GROUPS/views 约定的界面形态，逐个适配为「分组 → 页面 → 功能点」
-    if (app.kind === 'react-router' || app.kind === 'react-views' || app.kind === 'vue-components'
+    if (app.kind === 'vue-pages' || app.kind === 'react-router' || app.kind === 'react-views' || app.kind === 'vue-components'
       || app.kind === 'static-html' || app.kind === 'android' || app.kind === 'python-tk') {
       const sortRef = { value: sort };
       let groups: UiGroupSpec[] = [];
       let description = '';
-      if (app.kind === 'react-router') {
+      if (app.kind === 'vue-pages') {
+        groups = await parseVuePageGroups(app, workspacePath);
+        description = 'Vue 路由页面';
+      } else if (app.kind === 'react-router') {
         groups = await parseReactRouterGroups(app, workspacePath);
         description = 'React Router 路由';
       } else if (app.kind === 'react-views') {
