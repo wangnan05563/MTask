@@ -153,3 +153,53 @@ assert.deepEqual(
 );
 
 console.log('[OK] 非标准按钮与 i18n 文案提取断言通过');
+
+// KarpathyWiki 四期暴露的占位/条件节点：表达式 placeholder、script/注释假按钮、label 关联
+const weakFns = extractFunctions(
+  'frontend/src/views/Config.vue',
+  `<template>
+     <el-input :placeholder="p.placeholder" />
+     <el-input :placeholder="aiModelPlaceholder" />
+     <el-input :placeholder="matchedSharedPreset?.model ?? '请输入模型名称'" />
+     <label for="modelName">模型名称</label>
+     <el-input id="modelName" :placeholder="aiModelPlaceholder" />
+     <div class="filter-label">来源</div>
+     <el-select placeholder="来源筛选" />
+     <input type="file" placeholder="选择导出文件（.json）" />
+     <IconActionButton :label="testRunning ? '停止' : '试运行'" />
+   </template>
+   <script setup>const fake = '<el-button>脚本假按钮</el-button>';</script>`,
+);
+assert.deepEqual(
+  weakFns.map((f) => `${f.title}|${f.symbol}|${f.quality}`),
+  ['填写模型名称|el-input:模型名称|strong', '选择来源|el-select:来源|strong', '选择导出文件（.json）|input:选择导出文件（.json）|fallback'],
+  '表达式 placeholder 必须丢弃；有 label 的输入框用 label，选择器/文件框用「选择」而不是「填写」',
+);
+
+const fakeFns = extractFunctions(
+  'frontend/src/views/Browse.vue',
+  `<!-- <el-button>注释假按钮</el-button> -->
+   <template><el-button>真实保存</el-button></template>
+   <script setup>const fake = '<el-button>脚本假按钮</el-button>';</script>`,
+);
+assert.deepEqual(
+  fakeFns.map((f) => f.title),
+  ['真实保存'],
+  'HTML 注释与 <script> 内的按钮不得进入 UI 地图',
+);
+
+const stateFns = extractFunctions(
+  'frontend/src/views/Browse.vue',
+  `<el-button>保存</el-button>
+   <div v-if="mode === 'draft'"><el-button>批量发布</el-button></div>
+   <el-tab-pane label="AI 配置"><el-button>测试连接</el-button></el-tab-pane>
+   <el-dialog title="高级设置"><el-button>确认</el-button></el-dialog>`,
+);
+const stateOf = (title: string) => stateFns.find((f) => f.title === title);
+assert.equal(stateOf('保存')?.requiresState, false, '默认可见按钮不应被标记依赖状态');
+assert.equal(stateOf('批量发布')?.requiresState, true, 'v-if 模式分支按钮应标记需前置状态');
+assert.match(stateOf('批量发布')?.context ?? '', /草稿审核/, 'mode === draft 应生成可读的切换模式提示');
+assert.match(stateOf('测试连接')?.context ?? '', /AI 配置.*页签/, 'el-tab-pane 应生成切换页签提示');
+assert.match(stateOf('确认')?.context ?? '', /高级设置.*弹层/, 'el-dialog 应生成打开弹层提示');
+
+console.log('[OK] 占位表达式、script/注释、条件上下文断言通过');

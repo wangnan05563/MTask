@@ -1838,7 +1838,7 @@ export function TestTasksPage() {
     }
     setBusy(true);
     try {
-      const r = await api.post<{ data: { draft: DraftRow; analysis?: IncrementalAnalysis } }>('/test/drafts', {
+      const r = await api.post<{ data: { draft: DraftRow; analysis?: IncrementalAnalysis; stats?: { weakSkipped?: number } } }>('/test/drafts', {
         testType, mapId, granularity, coverageMode,
         // T06854：产品地图没有 project_id，必须显式指定草稿落到哪个活跃项目
         ...(scopeProductKey && targetProjectId ? { targetProjectId } : {}),
@@ -1846,7 +1846,8 @@ export function TestTasksPage() {
           incremental: { changedFiles: changedFiles(), force: forceIncremental, reason: forceReason },
         } : {}),
       });
-      notify(`已生成草稿：${r.data.draft.name}（${draftStatusLabel(r.data.draft.status)}）`);
+      const weakSkipped = Number(r.data.stats?.weakSkipped ?? 0);
+      notify(`已生成草稿：${r.data.draft.name}（${draftStatusLabel(r.data.draft.status)}）${weakSkipped ? `；已跳过 ${weakSkipped} 个占位/依赖前置状态的功能点` : ''}`);
       setAnalysis(r.data.analysis ?? analysis);
       setActiveId(r.data.draft.id);
       setTick((n) => n + 1);

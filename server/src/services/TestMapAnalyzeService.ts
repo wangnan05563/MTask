@@ -452,58 +452,259 @@ function readUiAttr(attrs: string, name: string): string {
   return (m?.[1] ?? m?.[2] ?? m?.[3] ?? m?.[4] ?? '').trim();
 }
 
+/** 把模板里的引号字面量还原成文案；`${...}` 插值直接清空，避免把表达式拼进标题。 */
+function normalizeUiText(raw: string): string {
+  let text = String(raw ?? '').trim();
+  const quoted = /^(['"`])([\s\S]*)\1$/.exec(text);
+  if (quoted) text = quoted[2];
+  text = text.replace(/\$\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
+  return text;
+}
+
+/**
+ * 是否是源码表达式（而非人类可读文案）。
+ * 典型误报：`:placeholder="p.placeholder"`、`:placeholder="matchedSharedPreset?.model ??"`、
+ * `:placeholder="aiModelPlaceholder"`；这些值在运行时根本不存在，不能生成功能点任务。
+ */
+function isUiExpression(text: string): boolean {
+  const value = normalizeUiText(text);
+  if (!value) return true;
+  if (/^t\s*\(/.test(value)) return true;
+  if (/[{}]|===|!==|&&|\|\||\?\?|\?\.|=>/.test(value)) return true;
+  // 三元表达式：testRunning ? '停止' : '试运行'
+  if (/\?[^?]*:/.test(value)) return true;
+  // 成员访问/裸变量：p.placeholder、matchedSharedPreset、aiModelPlaceholder
+  if (/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)+$/.test(value)) return true;
+  if (/^[a-z_$][\w$]*$/.test(value)) return true;
+  // 纯 ASCII 且带函数调用/成员访问/箭头等代码符号的，视为表达式而非文案
+  if (!/[\u4e00-\u9fa5]/.test(value) && /[()[\]$=<>|]/.test(value)) return true;
+  if (!/[\u4e00-\u9fa5]/.test(value) && /^[a-z][A-Za-z0-9]*[A-Z]/.test(value)) return true;
+  return false;
+}
+
 /** 把 t('key') / {{ t('key') }} 解析为中文；拿不到译文时返回空串，避免把表达式当功能名。 */
 function resolveUiText(raw: string, translate?: (key: string) => string | undefined): string {
   const key = /\bt\(\s*['"]([^'"]+)['"]\s*\)/.exec(raw)?.[1] ?? '';
   if (key) return (translate?.(key) ?? '').trim();
-  if (/^t\s*\(/.test(raw) || /[{}]|===|&&|\?/.test(raw)) return '';
-  // 纯 ASCII 且带函数调用/成员访问/箭头等代码符号的，视为表达式而非文案
-  if (!/[\u4e00-\u9fa5]/.test(raw) && /[()[\]$=<>|]/.test(raw)) return '';
-  if (!/[\u4e00-\u9fa5]/.test(raw) && /^[a-z][A-Za-z0-9]*[A-Z]/.test(raw)) return '';
-  return raw.split('｜')[0].trim();
+  const value = normalizeUiText(raw);
+  if (!value || isUiExpression(value)) return '';
+  return value.split('｜')[0].trim();
 }
 
-/** 从页面文件中提取交互功能点（按钮/输入/选择/菜单项），只取有可见文案或 aria-label 的。 */
+/** Vue 只解析模板；script/style/HTML 注释里的字符串不是界面事实，必须排除。 */
+function uiMarkupOf(fileRel: string, content: string): string {
+  let text = content;
+  if (/\.vue$/i.test(fileRel)) {
+    text = text
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  } else if (/\.(tsx|jsx)$/i.test(fileRel)) {
+    text = text.replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, '');
+  }
+  return text.replace(/<!--[\s\S]*?-->/g, '');
+}
+
+const stripUiTags = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** 输入框/选择器优先取关联 label；placeholder 只是提示语，不能当控件名。 */
+function readControlLabel(content: string, index: number, attrs: string, translate?: (key: string) => string | undefined): string {
+  const aria = resolveUiText(readUiAttr(attrs, 'aria-label'), translate);
+  if (aria) return aria.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+
+  const id = readUiAttr(attrs, 'id');
+  if (id) {
+    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const label = new RegExp(`<label\\b[^>]*\\bfor\\s*=\\s*["']${escaped}["'][^>]*>([\\s\\S]*?)<\\/label>`, 'i').exec(content);
+    const text = label ? resolveUiText(stripUiTags(label[1]), translate) : '';
+    if (text) return text.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+  }
+
+  const before = content.slice(Math.max(0, index - 800), index);
+  const formItems = [...before.matchAll(/<el-form-item\b([^>]*)>/gi)];
+  const lastForm = formItems[formItems.length - 1];
+  if (lastForm && before.lastIndexOf('</el-form-item>') < (lastForm.index ?? 0)) {
+    const text = resolveUiText(readUiAttr(lastForm[1] ?? '', 'label'), translate);
+    if (text) return text.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+  }
+
+  const labelCandidates: Array<{ index: number; end: number; attrs: string; inner: string }> = [];
+  for (const m of before.matchAll(/<(label|span)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+    labelCandidates.push({ index: m.index ?? 0, end: (m.index ?? 0) + m[0].length, attrs: m[2] ?? '', inner: m[3] ?? '' });
+  }
+  for (const m of before.matchAll(/<div\b([^>]*(?:filter-label|form-label|field-label)[^>]*)>([\s\S]*?)<\/div>/gi)) {
+    labelCandidates.push({ index: m.index ?? 0, end: (m.index ?? 0) + m[0].length, attrs: m[1] ?? '', inner: m[2] ?? '' });
+  }
+  labelCandidates.sort((a, b) => a.index - b.index);
+  for (let i = labelCandidates.length - 1; i >= 0; i -= 1) {
+    const candidate = labelCandidates[i];
+    if (!/(?:filter-label|form-label|field-label|\blabel\b)/i.test(candidate.attrs)) continue;
+    // label 与控件之间如果已经隔着另一个输入控件，说明这个 label 不属于当前控件
+    if (/<(?:input|textarea|select|el-input|el-select|Input|Select|DatePicker|RangePicker)\b/i.test(before.slice(candidate.end))) continue;
+    const text = resolveUiText(stripUiTags(candidate.inner), translate);
+    if (text) return text.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+  }
+  return '';
+}
+
+/** placeholder 去掉“请输入/选填/如”等提示语后，作为无 label 控件的兜底名称。 */
+function readPlaceholderLabel(raw: string, translate?: (key: string) => string | undefined): string {
+  const text = resolveUiText(raw, translate);
+  if (!text) return '';
+  if (/^(如|例如|比如|示例|eg\.?|e\.g\.?)/i.test(text)) return '';
+  const cleaned = text
+    .replace(/^(请输入|请填写|输入|填写|选填|留空|显示)\s*[，,：:]?\s*/, '')
+    .replace(/[，,（(]\s*(?:如|例如|比如|示例).*$/, '')
+    .replace(/^[*＊\s]+|[:：\s]+$/g, '')
+    .trim();
+  if (!cleaned || !/[\u4e00-\u9fa5]/.test(cleaned)) return '';
+  return cleaned;
+}
+
+interface UiStateHint {
+  requiresState: boolean;
+  context: string;
+}
+
+const UI_VOID_TAGS = new Set(['input', 'img', 'br', 'hr', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr']);
+
+/** 用轻量标签栈找出控件所在的弹层/页签/v-if/v-for，作为任务前置条件。 */
+function uiStateHintOf(content: string, index: number, attrs: string): UiStateHint {
+  const stack: Array<{ tag: string; attrs: string }> = [];
+  const prefix = content.slice(0, index);
+  for (const m of prefix.matchAll(/<(\/?)([A-Za-z][\w:.-]*)\b([^>]*)>/g)) {
+    const closing = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    const raw = m[0];
+    if (closing) {
+      const at = [...stack].reverse().findIndex((t) => t.tag === tag);
+      if (at >= 0) stack.splice(stack.length - 1 - at, 1);
+      continue;
+    }
+    if (raw.endsWith('/>') || UI_VOID_TAGS.has(tag)) continue;
+    stack.push({ tag, attrs: m[3] ?? '' });
+  }
+
+  const reasons: string[] = [];
+  const add = (reason: string) => {
+    if (reason && !reasons.includes(reason)) reasons.push(reason);
+  };
+  const conditionReason = (expr: string): string => {
+    const value = expr.trim();
+    if (!value || /^(true|false)$/i.test(value) || /\b(loading|error|ready|mounted|destroyed)\b/i.test(value)) return '';
+    if (/\bisAdmin\b/.test(value)) return '需管理员账号';
+    const mode = /mode\s*===\s*['"]([^'"]+)['"]/.exec(value)?.[1] ?? '';
+    if (mode) {
+      const label: Record<string, string> = { knowledge: '知识浏览', draft: '草稿审核', tags: 'AI 标签' };
+      return `需切换到「${label[mode] ?? mode}」模式`;
+    }
+    if (/\b(selected|current|active|detail|row|item|draft|tag|page|node|record|target)\b/i.test(value)) return '需先准备或选中对应数据';
+    if (/\.length\b|\bempty\b|\bnoData\b|\blist\b|\bdata\b/i.test(value)) return '需对应列表有数据';
+    if (/\b(editing|edit)\b/i.test(value)) return '需先进入编辑态';
+    if (/\b(visible|open|show|dialog|modal|popover|drawer)\b/i.test(value)) return '需先打开对应弹层';
+    return '';
+  };
+
+  for (const tag of [...stack].reverse()) {
+    if (/^(el-dialog|el-drawer|a-modal|modal|appmodal|el-popover|el-tooltip)$/i.test(tag.tag)) {
+      const title = readUiAttr(tag.attrs, 'title') || readUiAttr(tag.attrs, 'label');
+      add(title ? `需先打开「${title}」弹层` : '需先打开对应弹层');
+    } else if (tag.tag === 'el-tab-pane') {
+      const label = readUiAttr(tag.attrs, 'label');
+      add(label ? `需切换到「${label}」页签` : '需先切换到对应页签');
+    }
+    if (/\bv-for\b/.test(tag.attrs)) add('需对应列表有数据');
+    const condition = /\b(v-if|v-show|v-else-if)\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag.attrs);
+    if (condition) add(conditionReason(condition[2] ?? condition[3] ?? ''));
+  }
+  const ownCondition = /\b(v-if|v-show|v-else-if)\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+  if (ownCondition) add(conditionReason(ownCondition[2] ?? ownCondition[3] ?? ''));
+
+  const context = reasons.filter(Boolean).join('；');
+  const requiresState = reasons.some((r) => /需先|需切换|需对应|需满足/.test(r) && !/管理员/.test(r));
+  return { requiresState, context };
+}
+
+/** 从页面文件中提取交互功能点（按钮/输入/选择/菜单项），只取有可见文案或可访问名称的。 */
+export interface ExtractedUiFunction {
+  title: string;
+  symbol: string;
+  semanticKey: string;
+  text: string;
+  kind: 'button' | 'input' | 'select';
+  /** strong：控件自身有可访问名称；fallback：只能从 placeholder 等提示语推断 */
+  quality: 'strong' | 'fallback';
+  /** 依赖弹层/页签/选中行/列表数据等前置状态，默认视图不一定渲染 */
+  requiresState: boolean;
+  context: string;
+}
+
 export function extractFunctions(
   fileRel: string,
   content: string,
   translate?: (key: string) => string | undefined,
-): Array<{ title: string; symbol: string; semanticKey: string; text: string }> {
-  const out: Array<{ title: string; symbol: string; semanticKey: string; text: string }> = [];
+): ExtractedUiFunction[] {
+  const markup = uiMarkupOf(fileRel, content);
+  const out: ExtractedUiFunction[] = [];
   const seen = new Set<string>();
-  const push = (title: string, symbol: string, text: string) => {
-    const clean = title.replace(/\s+/g, ' ').trim();
+  const push = (
+    title: string,
+    symbol: string,
+    text: string,
+    kind: ExtractedUiFunction['kind'],
+    quality: ExtractedUiFunction['quality'],
+    index: number,
+    attrs: string,
+  ) => {
+    const clean = normalizeUiText(title)
+      .replace(/\s+/g, ' ')
+      .replace(/[：:]\s*$/, '')
+      .trim();
     if (!clean || clean.length > 60) return;
-    if (/^t\s*\(|===|&&|\{\{|\}\}/.test(clean)) return;
+    if (/^(?:填写|选择|请输入|请选择)$/.test(clean)) return;
+    if (isUiExpression(clean)) return;
+    if (/[「『“"][」』”"]/.test(clean)) return;
+    if (/^[\s×xX+\-—…·.]+$/.test(clean)) return;
     const key = `${symbol}|${clean}`;
     if (seen.has(key)) return;
     seen.add(key);
+    const state = uiStateHintOf(markup, index, attrs);
     const i18n = /\bt\(\s*['"]([^'"]+)['"]\s*\)/.exec(text)?.[1];
-    const semanticKey = i18n || `button:${clean.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '-')}`;
-    out.push({ title: clean, symbol, semanticKey, text });
+    const semanticKey = i18n || symbol;
+    out.push({
+      title: clean,
+      symbol,
+      semanticKey,
+      text,
+      kind,
+      quality,
+      requiresState: state.requiresState,
+      context: state.context,
+    });
   };
 
   // 按钮：可见文本 / aria-label / title / data-tip 兜底；兼容 Vue 的 el-button、原生 button 与 Ant Design Button
-  for (const m of content.matchAll(/<(el-button|button|Button|IconButton|ButtonGroup)\b([^>]*)>([\s\S]{0,200}?)<\/\1>/g)) {
+  for (const m of markup.matchAll(/<(el-button|button|Button|IconButton|ButtonGroup)\b([^>]*)>([\s\S]{0,200}?)<\/\1>/g)) {
     const attrs = m[2] ?? '';
     const inner = m[3] ?? '';
     const attrText = readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'data-tip') || readUiAttr(attrs, 'title');
     const innerText = inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    const title = resolveUiText(attrText, translate) || resolveUiText(innerText, translate);
+    const attrLabel = resolveUiText(attrText, translate);
+    const innerLabel = resolveUiText(innerText, translate);
+    const title = attrLabel || innerLabel;
     const handler =
       /(?:onClick|@click)=(?:\{([^}]+)\}|"([^"]+)"|'([^']+)')/.exec(attrs)?.slice(1).find(Boolean)?.trim() ?? '';
     const symbol = handler && /^[A-Za-z_$][\w$]*$/.test(handler) ? handler : `button:${title || 'action'}`;
-    push(title, symbol, `${attrs}${inner}`);
+    push(title, symbol, `${attrs}${inner}`, 'button', attrLabel || innerLabel ? 'strong' : 'fallback', m.index ?? 0, attrs);
   }
 
   // 业务自定义按钮组件：TipButton / IconActionButton 等（Ant Design Button 已在上方处理）
-  for (const m of content.matchAll(/<([A-Z][\w.]*(?:Button|Btn))\b/g)) {
+  for (const m of markup.matchAll(/<([A-Z][\w.]*(?:Button|Btn))\b/g)) {
     const tag = m[1];
     if (/^(Button|IconButton|ButtonGroup)$/.test(tag)) continue;
     const openAt = m.index ?? 0;
-    const end = findJsxTagEnd(content, openAt);
+    const end = findJsxTagEnd(markup, openAt);
     if (end < 0) continue;
-    const attrs = content.slice(openAt + m[0].length, end);
+    const attrs = markup.slice(openAt + m[0].length, end);
     const attrText = readUiAttr(attrs, 'tip') || readUiAttr(attrs, 'label')
       || readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'title');
     const title = resolveUiText(attrText, translate);
@@ -511,17 +712,23 @@ export function extractFunctions(
     const handler =
       /(?:onClick|@click)=(?:\{([^}]+)\}|"([^"]+)"|'([^']+)')/.exec(attrs)?.slice(1).find(Boolean)?.trim() ?? '';
     const symbol = handler && /^[A-Za-z_$][\w$]*$/.test(handler) ? handler : `button:${tag}`;
-    push(title, symbol, attrs);
+    push(title, symbol, attrs, 'button', 'strong', openAt, attrs);
   }
 
-  // 输入/选择：placeholder 或 aria-label 作为功能点；兼容 Element Plus 与 Ant Design
-  for (const m of content.matchAll(/<(input|textarea|select|el-input|el-select|Input|InputNumber|Input\.Search|Select|DatePicker|RangePicker)\b([^>]*)\/?>/g)) {
+  // 输入/选择：优先关联 label；没有 label 时才回退到中文 placeholder，表达式型 placeholder 直接丢弃
+  for (const m of markup.matchAll(/<(input|textarea|select|el-input|el-select|Input|InputNumber|Input\.Search|Select|DatePicker|RangePicker)\b([^>]*)\/?>/g)) {
     const attrs = m[2] ?? '';
-    const raw = readUiAttr(attrs, 'placeholder') || readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'name');
-    const label = resolveUiText(raw, translate);
-    if (!label) continue;
     const tag = m[1];
-    push(`填写${label}`.replace(/^填写填写/, '填写'), `${tag}:${label}`, attrs);
+    const isFile = /type\s*=\s*["']file["']/i.test(attrs);
+    const kind: ExtractedUiFunction['kind'] = isFile || /select|DatePicker|RangePicker/i.test(tag) ? 'select' : 'input';
+    const label = readControlLabel(markup, m.index ?? 0, attrs, translate);
+    const placeholder = readPlaceholderLabel(readUiAttr(attrs, 'placeholder'), translate);
+    const name = label || placeholder;
+    if (!name) continue;
+    const action = kind === 'select' ? '选择' : '填写';
+    const actionName = kind === 'select' ? name.replace(/^选择\s*/, '') : name;
+    const title = `${action}${actionName}`.replace(/^填写填写/, '填写');
+    push(title, `${tag}:${name}`, attrs, kind, label ? 'strong' : 'fallback', m.index ?? 0, attrs);
   }
   return out.slice(0, 80);
 }
@@ -1218,10 +1425,11 @@ async function appendUiGroups(
           parentCode: pageCode,
           route: page.route,
           entry: `${group.label} → ${page.label} → ${fn.title}`,
-          description: `${page.label}页面功能点：${fn.title}`,
+          description: `${page.label}页面功能点：${fn.title}${fn.context ? `；前置：${fn.context}` : ''}`,
           sourceRefs: [`${page.fileRel}#${fn.symbol}`],
           fingerprint: sha1(`fn|${page.route}|${fn.semanticKey}|${fn.title}`),
-          confidence: fn.title ? 0.7 : 0.45,
+          confidence: fn.quality === 'strong' ? 0.82 : 0.66,
+          needsReview: fn.requiresState,
           sortOrder: sortRef.value++,
         });
       }
@@ -2045,10 +2253,11 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
               parentCode: pageCode,
               route: page.route,
               entry: `${group.label} → ${page.label} → ${fn.title}`,
-              description: `${page.label}页面功能点：${fn.title}`,
+              description: `${page.label}页面功能点：${fn.title}${fn.context ? `；前置：${fn.context}` : ''}`,
               sourceRefs: [`${relFile}#${fn.symbol}`],
               fingerprint: sha1(`fn|${page.route}|${fn.semanticKey}|${fn.title}`),
-              confidence: fn.title ? 0.72 : 0.45,
+              confidence: fn.quality === 'strong' ? 0.82 : 0.66,
+              needsReview: fn.requiresState,
               sortOrder: sort++,
             });
           }
@@ -2174,10 +2383,11 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
             parentCode: pageCode,
             route: tab.key,
             entry: `${group.label} → ${tab.label} → ${fn.title}`,
-            description: `${tab.label}页面功能点：${fn.title}`,
+            description: `${tab.label}页面功能点：${fn.title}${fn.context ? `；前置：${fn.context}` : ''}`,
             sourceRefs: [`${relFile}#${fn.symbol}`],
             fingerprint: sha1(`fn|${tab.key}|${fn.semanticKey}|${fn.title}`),
-            confidence: fn.title ? 0.72 : 0.45,
+            confidence: fn.quality === 'strong' ? 0.82 : 0.66,
+            needsReview: fn.requiresState,
             sortOrder: sort++,
           });
         }

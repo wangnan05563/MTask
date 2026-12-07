@@ -83,9 +83,10 @@ check('页面级节点路径含菜单', pageDraft.items.every((i) => i.node_path
 
 // ---- 功能点级 ----
 const fnDraft = createDraft({ mapId: job.mapId, testType: 'ui', granularity: 'function' });
-check('功能点级条目数 = active function 节点数', fnDraft.stats.itemCount === counts.function, `${fnDraft.stats.itemCount}/${counts.function}`);
+check('功能点级条目数 = 可执行 function 节点数', fnDraft.stats.itemCount === counts.function - (fnDraft.stats.weakSkipped ?? 0), `${fnDraft.stats.itemCount}/${counts.function} weak=${fnDraft.stats.weakSkipped}`);
 const fnItems = getDraft(String(fnDraft.draft.id), 'ui').items as Array<{ description_md: string; complexity: number; node_level: string }>;
 check('功能点级模板含正向/反向/边界', fnItems.every((i) => i.description_md.includes('正向用例') && i.description_md.includes('反向用例') && i.description_md.includes('边界用例')), '');
+check('功能点级模板含控件证据/页面上下文', fnItems.every((i) => i.description_md.includes('## 控件证据') && i.description_md.includes('## 页面上下文')), '');
 check('功能点级复杂度=1', fnItems.every((i) => i.complexity === 1), '');
 check('功能点级每条挂 function 节点', fnItems.every((i) => i.node_level === 'function'), '');
 
@@ -101,7 +102,7 @@ db.prepare(
 ).run(targetFn.dedupe_key, taskId, 'ui', targetFn.node_id, 'function', 'p1', 'mtask', t0);
 const fnDraft2 = createDraft({ mapId: job.mapId, testType: 'ui', granularity: 'function' });
 check('占用条目默认不勾选并标已存在', fnDraft2.items.some((i) => i.dedupe_key === targetFn.dedupe_key && i.selected === 0 && i.title.includes('T91001')), '');
-check('占用统计正确', fnDraft2.stats.occupied === 1 && fnDraft2.stats.selectedCount === counts.function - 1, JSON.stringify(fnDraft2.stats));
+check('占用统计正确', fnDraft2.stats.occupied === 1 && fnDraft2.stats.selectedCount === counts.function - (fnDraft.stats.weakSkipped ?? 0) - 1, JSON.stringify(fnDraft2.stats));
 
 // ---- 类型/粒度校验 ----
 try {
