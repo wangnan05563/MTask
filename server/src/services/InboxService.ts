@@ -14,7 +14,8 @@ import { TaskService, type TaskInput, type TaskView } from './TaskService';
  *
  * 同一事件按 event_key 去重；event_version 记录本次事件实例，同一来源再次发生（重新失败/再次待验证/再次停滞）
  * 时允许终态条目重开，避免被旧事件键永久吞掉。
- * 每次列表读取做一次幂等同步，源事件消失后 open 条目自动收敛为 resolved。
+ * 同步移出读路径：由后台定时器每分钟做一次幂等同步，源事件消失后 open 条目自动收敛为 resolved；
+ * 读接口只查库，仅在进程内尚未完成首次同步时兜底同步一次（保证首次打开不为空）。
  * 认领只写 assignee/claimed_at，status 仍是 open（否则「已认领」会从待处理统计里消失）；
  * 认领是排他的、可取消的，并写 inbox_audit，为后续团队模式保留操作者语义。
  * 转任务只允许没有 task_id 的条目，避免把已有任务复制成第二份；创建走 TaskService，编号/事件与普通建单一致。
@@ -164,12 +165,46 @@ const RETENTION_DAYS = 90;
 const REMARK_AFTER_MS = 2 * 60_000;
 /** 超过 10 分钟未见到的 open 源条目视为源事件已消失，自动 resolved。 */
 const STALE_AFTER_MS = 10 * 60_000;
+/** 后台同步间隔：读接口不再每次触发同步，60s 一次足够覆盖收件箱轮询节奏。 */
+const INBOX_SYNC_INTERVAL_MS = 60_000;
 
 export class InboxService {
+  private scheduler: NodeJS.Timeout | null = null;
+  /** 进程内首次同步是否已成功；读接口只在该值为 false 时兜底一次，之后完全只读。 */
+  private primed = false;
+
   constructor(
     private readonly db: Database.Database = getDb(),
     private readonly createTask: TaskCreator = (input) => TaskService.create(input),
   ) {}
+
+  /** 启动后台同步：先同步一轮保证首屏有数据，之后按 interval 定时刷新。 */
+  startScheduler(intervalMs = INBOX_SYNC_INTERVAL_MS): void {
+    if (this.scheduler) return;
+    this.runSyncSafely();
+    this.scheduler = setInterval(() => this.runSyncSafely(), Math.max(15_000, intervalMs));
+    this.scheduler.unref?.();
+  }
+
+  stopScheduler(): void {
+    if (!this.scheduler) return;
+    clearInterval(this.scheduler);
+    this.scheduler = null;
+  }
+
+  private runSyncSafely(): void {
+    try {
+      this.sync();
+    } catch (e) {
+      console.error('[inbox] 后台同步失败:', e);
+    }
+  }
+
+  /** 读路径兜底：只在本进程尚未成功同步过时执行一次；正常启动时 scheduler 已预热。 */
+  private ensurePrimed(): void {
+    if (this.primed) return;
+    this.runSyncSafely();
+  }
 
   /** 幂等同步：新增源事件条目，标记仍存在的事件，自动收敛长期未见的 open 条目。 */
   sync(): void {
@@ -250,6 +285,12 @@ export class InboxService {
          OR event_version <> excluded.event_version
          OR last_seen_at < ?
     `);
+    // 每条候选都要先查一次旧条目；把 prepare 提到循环外，避免 800+ 次重复编译。
+    const priorStmt = this.db.prepare(`
+      SELECT id, status, assignee, event_version, last_seen_at
+        FROM inbox_items
+       WHERE event_key = ?
+    `);
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -318,25 +359,25 @@ export class InboxService {
         if (taskRows.length === 0) break;
         for (const task of taskRows) {
           if (task.status === 'todo' && task.ai_state === 'failed') {
-            this.upsertEvent(upsert, {
+            this.upsertEvent(upsert, priorStmt, {
               type: 'ai_failed', source: 'task', taskId: task.id, runId: null, projectId: task.project_id,
               title: task.title, body: 'AI 执行失败，需要人工排查原因或重试。', severity: 'danger',
               eventKey: `task_ai_failed:${task.id}`, eventVersion: eventVersionOf(task.ai_state_at),
-            }, now, remarkCutoff);
+            }, now, remarkCutoff, staleCutoff);
           }
           if (task.ruling_state === '待裁决') {
-            this.upsertEvent(upsert, {
+            this.upsertEvent(upsert, priorStmt, {
               type: 'decision', source: 'task', taskId: task.id, runId: null, projectId: task.project_id,
               title: task.title, body: '任务结论待裁决，需要你选择采纳、不采纳或补充信息。', severity: 'warning',
               eventKey: `task_ruling:${task.id}`, eventVersion: eventVersionOf(task.ruling_at),
-            }, now, remarkCutoff);
+            }, now, remarkCutoff, staleCutoff);
           }
           if (task.status === 'done' && task.verified === 0) {
-            this.upsertEvent(upsert, {
+            this.upsertEvent(upsert, priorStmt, {
               type: 'verify_pending', source: 'task', taskId: task.id, runId: null, projectId: task.project_id,
               title: task.title, body: '任务已完成，等待人工验证结果。', severity: 'warning',
               eventKey: `task_verify:${task.id}`, eventVersion: eventVersionOf(task.done_at),
-            }, now, remarkCutoff);
+            }, now, remarkCutoff, staleCutoff);
           }
         }
         taskOffset += taskRows.length;
@@ -357,13 +398,13 @@ export class InboxService {
         }>;
         if (sessions.length === 0) break;
         for (const session of sessions) {
-          this.upsertEvent(upsert, {
+          this.upsertEvent(upsert, priorStmt, {
             type: 'system', source: 'exec_session', taskId: null, runId: session.id, projectId: null,
             title: `执行会话停滞：${session.phase || '执行中'}`,
             body: `最近心跳 ${session.last_heartbeat || '未知'}，任务可能卡住；到 AI 控制台查看并重派。`,
             severity: 'warning', eventKey: `session_stalled:${session.id}`,
             eventVersion: eventVersionOf(session.last_heartbeat || session.started_at),
-          }, now, remarkCutoff);
+          }, now, remarkCutoff, staleCutoff);
         }
         sessionOffset += sessions.length;
         if (sessions.length < SESSION_SYNC_BATCH) break;
@@ -426,6 +467,7 @@ export class InboxService {
       }
 
       this.db.exec('COMMIT');
+      this.primed = true;
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
@@ -434,6 +476,7 @@ export class InboxService {
 
   private upsertEvent(
     upsert: Database.Statement,
+    priorStmt: Database.Statement,
     item: {
       type: InboxType; source: InboxSource; taskId: string | null; runId: string | null;
       projectId: string | null; title: string; body: string; severity: InboxSeverity;
@@ -441,14 +484,19 @@ export class InboxService {
     },
     now: string,
     remarkCutoff: string,
+    seenCutoff: string,
   ): void {
-    const prior = this.db.prepare(`
-      SELECT id, status, assignee, event_version
-        FROM inbox_items
-       WHERE event_key = ?
-    `).get(item.eventKey) as {
-      id: string; status: InboxStatus; assignee: string; event_version: string;
+    const prior = priorStmt.get(item.eventKey) as {
+      id: string; status: InboxStatus; assignee: string; event_version: string; last_seen_at: string;
     } | undefined;
+    // 增量判定：事件实例没变、且 10 分钟内已经同步过，就不再 upsert。
+    // 10 分钟与 STALE_AFTER_MS 对齐，保证在条目被判「源已消失」之前一定续期一次。
+    // legacy 事件没有精确时间戳，沿用旧版本，不能因为版本串不相等就当成新事件重开。
+    const sameVersion = !!prior
+      && (item.eventVersion === 'legacy' || prior.event_version === item.eventVersion);
+    if (prior && sameVersion && prior.last_seen_at >= seenCutoff) {
+      return;
+    }
     const reopens = !!prior
       && prior.status !== 'open'
       && prior.event_version !== ''
@@ -469,7 +517,7 @@ export class InboxService {
   }
 
   list(query: InboxListQuery = {}): InboxListResult {
-    this.sync();
+    this.ensurePrimed();
     const status = query.status ?? 'open';
     if (!STATUS_VALUES.has(status)) throw new InboxError(`状态非法：${status}`);
     const type = query.type ?? '';
@@ -519,7 +567,7 @@ export class InboxService {
   }
 
   summary(projectId = ''): { counts: InboxCounts; generated_at: string } {
-    this.sync();
+    this.ensurePrimed();
     return { counts: this.counts(projectId.trim()), generated_at: nowIso() };
   }
 

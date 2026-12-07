@@ -23,6 +23,7 @@ import { reconcileReqStatuses } from './services/reqStatusSync'; // T02087：需
 import { reconcileDerivedFrom } from './services/derivedOrigin'; // T02320：派生单溯源（正文首行「来源：Txxxx」）启动回填
 import { reconcileMilestoneProgresses } from './services/milestoneProgress'; // T02090：里程碑进度启动对账
 import { TaskService, startStaleRunningGuard } from './services/TaskService'; // T01368 后续（P1）：running 超时兜底定时收敛（移出读路径）
+import { inboxService } from './services/InboxService'; // 收件箱后台同步：读接口只读，定时器负责派生条目刷新
 import { IterationService } from './services/IterationService'; // T03227（PM-201⑥）：迭代周报卡跨结束日补生成
 import { startEventRetentionTimer } from './services/EventRetention'; // T01064 后续：事件表 90 天保留期清理
 import { startReportTmpSweeper } from './services/ReportService'; // T02144：导出令牌临时文件回收
@@ -456,6 +457,8 @@ app.listen(PORT, HOST, () => {
   console.log(`[mtask] health: http://${HOST}:${PORT}/api/health`);
   // P0-1：对账/备份/快照等重活全部转入 startupQueue（见上），这里只注册轻量定时器与周期性调度，
   // 保证 ready 日志之后的第一批请求立刻能被服务。
+  // 收件箱同步移出读接口：启动先同步一轮，之后每分钟刷新；读请求只查库。
+  inboxService.startScheduler();
   setInterval(() => {
     try { RecurringService.tick(); } catch { /* 单轮失败不中断定时 */ }
     try { maybeOrganizeMemories(); } catch (e) { console.error('[memory] 定期整理失败:', e); }

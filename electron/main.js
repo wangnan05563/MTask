@@ -536,7 +536,7 @@ async function pollNotifyPending() {
   try {
     const token = readServerAccessToken();
     const req = http.get({
-      host: SERVER_HOST, port: SERVER_PORT, path: '/api/notify/pending', timeout: 5000,
+      host: SERVER_HOST, port: SERVER_PORT, path: '/api/notify/pending?limit=500', timeout: 5000,
       headers: token ? { 'X-Access-Token': token } : {},
     }, (res) => {
       let buf = '';

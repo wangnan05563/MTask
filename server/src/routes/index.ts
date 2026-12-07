@@ -1473,8 +1473,10 @@ api.get('/tasks/by-no/:taskNo', (req, res) => {
 
 // T01057-FR1.1：系统通知轮询数据源——AI 处理完成（unread）/失败（failed）的任务轻量清单；
 // Electron 主进程 30s 轮询 diff 快照后发 OS 通知（点击通知聚焦窗口并定位任务）。
-api.get('/notify/pending', (_req, res) => {
-  res.json(TaskService.listAiPending());
+api.get('/notify/pending', (req, res) => {
+  const raw = Number(req.query.limit);
+  const limit = Number.isFinite(raw) && raw > 0 ? raw : undefined;
+  res.json(TaskService.listAiPending(limit));
 });
 
 // T01057-FR1.2：失败一键重试——ai_state=failed 的任务回待办，retry_count+1，历史结果追加保留
