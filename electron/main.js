@@ -582,6 +582,34 @@ ipcMain.handle('notify:set-enabled', (_evt, enabled) => {
   return notifyEnabled;
 });
 
+// T08598：通用设置 → 开机自动启动。Windows 走当前用户登录项，不写全局注册表；
+// 开发态必须带上应用根目录，否则登录项只会启动 electron.exe 而不会加载项目。
+// 注意：npm run electron 的入口是 electron/main.js，app.getAppPath() 会指向 electron/ 子目录，
+// 不能直接当作应用路径；这里始终取 main.js 的上一级（仓库根目录，含 package.json）。
+function autoStartOptions(openAtLogin) {
+  const options = { openAtLogin: openAtLogin === true };
+  if (!app.isPackaged) {
+    options.path = process.execPath;
+    options.args = [path.join(__dirname, '..')];
+  }
+  return options;
+}
+
+function readAutoStartEnabled() {
+  try {
+    const options = app.isPackaged ? undefined : autoStartOptions(false);
+    return !!app.getLoginItemSettings(options).openAtLogin;
+  } catch { return false; }
+}
+
+ipcMain.handle('app:get-auto-start', () => readAutoStartEnabled());
+ipcMain.handle('app:set-auto-start', (_evt, enabled) => {
+  try {
+    app.setLoginItemSettings(autoStartOptions(enabled));
+  } catch { /* 权限/平台不支持时保持原状，由前端按返回值回显 */ }
+  return readAutoStartEnabled();
+});
+
 // T03776：关闭交互偏好——设置页读取当前行为/是否记住，切换即落盘（判定与原子写见 close-prefs.js）
 ipcMain.handle('close:get-prefs', () => closePrefs);
 ipcMain.handle('close:set-prefs', (_evt, patch) => applyClosePrefsFromSettings(patch));

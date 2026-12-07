@@ -64,6 +64,9 @@ export interface DesktopApi {
   retryOnlineUpdate?: () => Promise<void>;
   /** T05767：弹出独立置顶的执行会话监控窗口（Electron 主进程创建，主应用最小化不中断） */
   openExecMonitor?: () => Promise<{ ok: boolean; reused?: boolean }>;
+  /** T08598：开机自动启动开关（当前用户登录项；返回实际生效状态） */
+  getAutoStart?: () => Promise<boolean>;
+  setAutoStart?: (enabled: boolean) => Promise<boolean>;
 }
 
 /** 取桌面壳 API；非 Electron 环境返回 null（调用方需自行降级） */

@@ -324,6 +324,9 @@ function GeneralTab() {
       /** T03776：关闭交互偏好（主进程 userData/close-prefs.json） */
       getClosePrefs?: () => Promise<ClosePrefs>;
       setClosePrefs?: (patch: Partial<ClosePrefs>) => Promise<ClosePrefs>;
+      /** T08598：开机自动启动（主进程登录项） */
+      getAutoStart?: () => Promise<boolean>;
+      setAutoStart?: (enabled: boolean) => Promise<boolean>;
     };
   }).mtaskDesktop;
   const [notifyOn, setNotifyOn] = useState<boolean | null>(null);
@@ -331,6 +334,24 @@ function GeneralTab() {
   // T03776：点关闭按钮是「最小化到托盘」还是「直接关闭」，以及是否还弹窗询问
   const [closePrefs, setClosePrefsState] = useState<ClosePrefs | null>(null);
   useEffect(() => { desktop?.getClosePrefs?.().then(setClosePrefsState); }, [desktop]);
+  // T08598：开机自动启动——状态以系统登录项为准，切换后按主进程返回值回显
+  const [autoStartOn, setAutoStartOn] = useState<boolean | null>(null);
+  const [autoStartBusy, setAutoStartBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    desktop?.getAutoStart?.().then((v) => { if (alive) setAutoStartOn(v); }).catch(() => {});
+    return () => { alive = false; };
+  }, [desktop]);
+  const toggleAutoStart = async () => {
+    if (autoStartOn === null || autoStartBusy) return;
+    setAutoStartBusy(true);
+    try {
+      const next = await desktop?.setAutoStart?.(!autoStartOn);
+      if (typeof next === 'boolean') setAutoStartOn(next);
+    } catch { /* 写入失败保持原态，避免界面与系统登录项不一致 */ } finally {
+      setAutoStartBusy(false);
+    }
+  };
   const patchClosePrefs = async (patch: Partial<ClosePrefs>) => {
     try {
       const next = await desktop?.setClosePrefs?.(patch);
@@ -512,6 +533,22 @@ function GeneralTab() {
               每次询问
             </button>
           </div>
+        </div>
+      )}
+
+      {autoStartOn !== null && desktop?.setAutoStart && (
+        <div style={{ marginBottom: 18 }} data-t08598="auto-start">
+          {field('开机自动启动', '登录 Windows 后自动启动 MTask；仅桌面应用内可用，状态以当前用户登录项为准。')}
+          <button
+            onClick={() => void toggleAutoStart()}
+            disabled={autoStartBusy}
+            title={autoStartOn ? '开机自动启动：已开启（点击关闭）' : '开机自动启动：已关闭（点击开启）'}
+            aria-label="开机自动启动开关"
+            aria-pressed={autoStartOn}
+            style={{ ...segButton(autoStartOn), minWidth: 150, opacity: autoStartBusy ? 0.6 : 1, cursor: autoStartBusy ? 'wait' : 'pointer' }}
+          >
+            {autoStartBusy ? '正在保存…' : autoStartOn ? '已开启（点击关闭）' : '已关闭（点击开启）'}
+          </button>
         </div>
       )}
 
