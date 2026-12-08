@@ -48,7 +48,7 @@ export const DEFAULT_PROFILE = 'load50';
 /** 取顶层 `name:` 段落到下一个顶层键之间的行。 */
 function section(text: string, name: string): string[] {
   const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((l) => new RegExp(`^${name}\\s*:`).test(l));
+  const start = lines.findIndex((l) => new RegExp(String.raw`^${name}\s*:`).test(l));
   if (start < 0) return [];
   const out: string[] = [];
   for (let i = start + 1; i < lines.length; i += 1) {
@@ -62,7 +62,7 @@ function numberIn(lines: string[], keys: string[]): number | null {
   for (const line of lines) {
     if (!line.trim() || line.trim().startsWith('#')) continue;
     for (const key of keys) {
-      const m = line.match(new RegExp(`^\\s*${key}\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)`));
+      const m = line.match(new RegExp(String.raw`^\s*${key}\s*:\s*([0-9]+(?:\.[0-9]+)?)`));
       if (m) {
         const n = Number(m[1]);
         if (Number.isFinite(n) && n >= 0) return n;

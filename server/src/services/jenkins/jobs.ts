@@ -136,7 +136,7 @@ function nowIso(): string {
 }
 
 export function sanitizeJobSegment(value: string): string {
-  return value.trim().replaceAll(/[^A-Za-z0-9_-]+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40) || 'product';
+  return value.trim().replaceAll(/[^A-Za-z0-9_-]+/g, '-').replaceAll(/(?:^-+)|(?:-+$)/g, '').slice(0, 40) || 'product';
 }
 
 export function makeJobFullName(prefix: string, productName: string, environment: string, productId: string): string {

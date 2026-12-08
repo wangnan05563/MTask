@@ -3,7 +3,7 @@
  * 具体数据/交互由 M2.2+ 逐条补齐；这里保证路由可落、深链可读、侧栏高亮正确。
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, XCircle, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
+import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, readTestMapType, parseTestDeepLink, openTestDeepLink, type TestDeepLink } from '../../ui/testDeepLink';
 import { scopeQuery, useActiveScope } from '../../ui/activeScope';
@@ -745,8 +745,8 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
         </div>
       ) : null}
       {variantNode ? (
-        <div role="dialog" aria-label="变体抽屉" data-t06854="variant-drawer" onClick={() => setVariantNode(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', zIndex: 50, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(720px, 100%)', maxHeight: '60vh', overflow: 'auto', background: 'var(--surface)', borderTopLeftRadius: 12, borderTopRightRadius: 12, padding: 16 }}>
+        <div role="dialog" aria-label="变体抽屉" data-t06854="variant-drawer" onMouseDown={(e) => { if (e.target === e.currentTarget) setVariantNode(null); }} onKeyDown={(e) => { if (e.key === 'Escape') setVariantNode(null); }} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', zIndex: 50, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+          <div onMouseDown={(e) => e.stopPropagation()} style={{ width: 'min(720px, 100%)', maxHeight: '60vh', overflow: 'auto', background: 'var(--surface)', borderTopLeftRadius: 12, borderTopRightRadius: 12, padding: 16 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <strong>{`变体：${variantNode.title}`}</strong>
               <button onClick={() => setVariantNode(null)} style={{ ...issueBtn, marginLeft: 'auto' }}>关闭</button>
@@ -3108,8 +3108,8 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
       </section>
 
       {lightbox ? (
-        <div role="dialog" aria-modal="true" aria-label="证据灯箱" data-t06508="lightbox" onClick={() => setLightbox('')} style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(15,23,42,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: '92vw', maxHeight: '90vh', display: 'grid', gap: 8, justifyItems: 'center' }}>
+        <div role="dialog" aria-modal="true" aria-label="证据灯箱" data-t06508="lightbox" onMouseDown={(e) => { if (e.target === e.currentTarget) setLightbox(''); }} onKeyDown={(e) => { if (e.key === 'Escape') setLightbox(''); }} style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(15,23,42,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <div onMouseDown={(e) => e.stopPropagation()} style={{ maxWidth: '92vw', maxHeight: '90vh', display: 'grid', gap: 8, justifyItems: 'center' }}>
             <img src={lightbox} alt="证据灯箱" style={{ maxWidth: '92vw', maxHeight: '82vh', borderRadius: 8, background: '#000' }} />
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <a href={lightbox} target="_blank" rel="noreferrer" style={{ color: '#fff', fontSize: 12 }}>新窗口打开</a>

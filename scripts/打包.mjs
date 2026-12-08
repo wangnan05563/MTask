@@ -200,7 +200,7 @@ try {
   fs.rmSync(path.join(ROOT, outDir, 'win-unpacked'), { recursive: true, force: true });
   console.log('[OK] 已清理 win-unpacked');
 } catch {
-  console.warn(`[WARN] 未能删除 ${outDir}\\win-unpacked（被进程占用），下次打包前请手动清理。`);
+  console.warn(String.raw`[WARN] 未能删除 ${outDir}\win-unpacked（被进程占用），下次打包前请手动清理。`);
 }
 
 // 安装包已产出、ABI 已还原：这次递增定稿，丢弃回滚备份（否则下次失败会还原成更旧的版本）

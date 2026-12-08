@@ -58,7 +58,7 @@ function sha1(text: string): string {
 }
 
 function slug(text: string): string {
-  return String(text ?? '').trim().toLowerCase().replaceAll(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replaceAll(/^-+|-+$/g, '') || 'node';
+  return String(text ?? '').trim().toLowerCase().replaceAll(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replaceAll(/(?:^-+)|(?:-+$)/g, '') || 'node';
 }
 
 function parseJson<T>(value: unknown, fallback: T): T {
@@ -143,7 +143,7 @@ export function buildPerformanceMap(input: BuildPerformanceMapInput): { mapId: s
       if (level === 'service') serviceIds.set(code, id);
       const sourceRefs = Array.isArray(raw.sourceRefs) ? raw.sourceRefs.filter((x) => String(x).trim()) : [];
       const needsReview = sourceRefs.length === 0 ? 1 : 0;
-      const fingerprint = sha1(JSON.stringify({ level, code, env: raw.environment, method: raw.method ?? '', path: raw.path ?? '', tx: raw.transactionName ?? '', refs: sourceRefs.slice().sort() }));
+      const fingerprint = sha1(JSON.stringify({ level, code, env: raw.environment, method: raw.method ?? '', path: raw.path ?? '', tx: raw.transactionName ?? '', refs: sourceRefs.slice().sort((a, b) => String(a).localeCompare(String(b))) }));
       db.prepare(
         `INSERT INTO test_map_nodes (id,test_type,map_id,parent_id,project_id,level,code,title,route,entry,method,path,transaction_name,
            environment,description,source_refs,variants_json,fingerprint,confidence,needs_review,origin,status,sort_order,created_at,updated_at)

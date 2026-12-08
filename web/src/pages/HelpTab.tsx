@@ -345,9 +345,9 @@ const FEATURES: FeatureModule[] = [
   },
   {
     name: '测试 · 测试地图',
-    overview: '测试资产的底座：性能地图（服务 → API → 事务）可在页面生成/校验/发布，UI 地图（菜单 → 页面 → 功能点）由 Agent 技能分析生成、在此查看版本；两者都按 testType 隔离。',
+    overview: '测试资产的底座：UI 地图（菜单 → 页面 → 功能点）与性能地图（服务 → API → 事务）都可在页面生成/查看版本；性能地图可校验/发布，UI 地图 draft 可继续在「测试任务」生成草稿；两者都按 testType 隔离。',
     steps: [
-      '页头展示 UI 地图版本数；UI 地图分析由 skills/mtask-test 在 Agent 侧调用分析接口完成（POST /test/maps/analyze，SSE 推送进度），页面用于查看版本与节点',
+      'UI 地图：点「AI 分析 UI 地图」扫描工作空间的导航/页面/功能点并轮询分析进度，完成后在版本下拉中查看 draft；也可由 Agent 直接调用 POST /test/maps/analyze（testType=ui）触发',
       '性能地图：点「AI 分析」扫描工作空间的 OpenAPI/Swagger 与 express/koa/fastify 路由，自动生成 service/api 节点（事务节点仍按 APM/人工证据补录）；也可「生成地图」粘贴完整节点 JSON',
       '「校验」逐项检查层级、method/path、事务、证据与指纹；通过后「发布」，同范围仅保留一个 active 版本',
       '场景：按地图节点填环境、负载模型（constant / ramp / step / spike）、并发、时长、爬坡、思考时间、数据集与阈值 → 创建 draft → 发布后可「生成任务」或被 Agent 领取',
@@ -1066,7 +1066,7 @@ function ConfigScreen() {
     <div style={{ maxWidth: 760 }}>
       <p style={{ fontSize: 'var(--fs-m)', color: 'var(--text-secondary)' }}>
         以下为「模型」页新增 AI 工具时的配置模板（3 种典型场景），在配置页填写即可；字段含义见下表。
-        样例标注 JSONC，含 <code style={{ background: 'var(--code-bg)', padding: '1px 4px', borderRadius: 4 }}>//</code> 说明注释；点代码块右上角「复制」会自动去除注释，得到可直接使用的 JSON。
+        样例标注 JSONC，含 <code style={{ background: 'var(--code-bg)', padding: '1px 4px', borderRadius: 4 }}>{'//'}</code> 说明注释；点代码块右上角「复制」会自动去除注释，得到可直接使用的 JSON。
       </p>
 
       {[

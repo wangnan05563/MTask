@@ -166,7 +166,7 @@ async function phasePackage(buildOk) {
     k: 'A14_pack_installer', pass: produced, skip: false,
     msg: produced
       ? `安装包已产出：release\\${fresh.f}（${(fresh.size / 1048576).toFixed(1)} MB，mtime 晚于本次打包起点）`
-      : `electron-builder exit=${pack.code} 且未在 release\\ 发现本次新产 Setup .exe（详见 pack 尾部输出）`,
+      : String.raw`electron-builder exit=${pack.code} 且未在 release\ 发现本次新产 Setup .exe（详见 pack 尾部输出）`,
   });
   return { name: 'package', list };
 }

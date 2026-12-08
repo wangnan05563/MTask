@@ -128,11 +128,11 @@ export function validateFrontendTemplateInput(input: FrontendTemplateInput): Jen
   const add = (code: string, message: string) => errors.push({ line: 0, code, message });
   if (!input || typeof input !== 'object') { add('bad-input', '模板参数不能为空'); return errors; }
   if (!input.productName?.trim()) add('missing-product', '产品名不能为空');
-  else if (/[\u0000-\u001f\u007f\\"`$]/.test(input.productName)) {
+  else if (/[\p{Cc}\\"`$]/u.test(input.productName)) {
     add('bad-product', '产品名不能包含换行、引号、反斜杠或 $ 插值符号');
   }
   if (!input.repoUrl?.trim()) add('missing-repo', '仓库地址不能为空');
-  else if (/[\u0000-\u001f\u007f\\"'`$]/.test(input.repoUrl)) {
+  else if (/[\p{Cc}\\"'`$]/u.test(input.repoUrl)) {
     add('bad-repo', '仓库地址不能包含换行、引号、反斜杠或 $ 插值符号');
   } else if (/:\/\/[^/\s@]+@/.test(input.repoUrl)) {
     add('repo-credentials', '仓库地址不能内嵌用户名/Token，请改用 Jenkins Credentials');
@@ -145,9 +145,9 @@ export function validateFrontendTemplateInput(input: FrontendTemplateInput): Jen
   else {
     const installDir = asPosix(input.installDir);
     if (!/^[A-Za-z]:\/[^/]/.test(installDir)) add('bad-install-dir', '安装目录必须是 Windows 绝对路径并使用正斜杠');
-    else if (/[\u0000-\u001f\u007f\\"'`$]/.test(installDir)) add('bad-install-dir', '安装目录不能包含换行、引号、反斜杠或 $ 插值符号');
+    else if (/[\p{Cc}\\"'`$]/u.test(installDir)) add('bad-install-dir', '安装目录不能包含换行、引号、反斜杠或 $ 插值符号');
   }
-  if (input.scriptPath?.trim() && /[\u0000-\u001f\u007f\\"'`$]/.test(input.scriptPath)) {
+  if (input.scriptPath?.trim() && /[\p{Cc}\\"'`$]/u.test(input.scriptPath)) {
     add('bad-artifact-path', '产物路径不能包含换行、引号、反斜杠或 $ 插值符号');
   }
   if (!input.nodeLabel?.trim()) add('missing-node-label', '节点标签不能为空');

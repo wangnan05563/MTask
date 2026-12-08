@@ -133,5 +133,5 @@ export function normalizeNodeKey(input: string): string {
     .trim()
     .toLowerCase()
     .replaceAll(/[\s\p{P}\p{S}]+/gu, '-')
-    .replaceAll(/^-+|-+$/g, '');
+    .replaceAll(/(?:^-+)|(?:-+$)/g, '');
 }

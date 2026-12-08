@@ -166,3 +166,8 @@ build/social-preview.jpg
 
 # 打包隔离暂存目录（构建时临时创建，避免并发构建互相覆盖 dist）
 /.release-stage/
+
+# ---------- 覆盖率与 Sonar 本地临时产物（2026-12-09 质量治理） ----------
+# 覆盖率报告为流水线生成物，正式扫描结论归档在 docs/sonar-reports/
+/coverage/
+/lcov-report/

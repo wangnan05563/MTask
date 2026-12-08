@@ -9,7 +9,7 @@
  * 视觉口径参考正式工作汇报：暖白纸面 + 近黑正文 + 克制的品牌蓝 + 语义化的状态色，
  * 靠细线、对齐与留白建立秩序，不靠圆角卡片堆叠（那会让汇报看起来像仪表盘）。
  */
-import { BRAND_BRIGHT, BRAND_DEEP, BRAND_PALE, DECK_STYLES, STATUS_OK_FONT, STATUS_WARN_FONT, type DeckStyleKey } from '../util/exportStyle';
+import { BRAND_BRIGHT, BRAND_PALE, DECK_STYLES, STATUS_OK_FONT, STATUS_WARN_FONT, type DeckStyleKey } from '../util/exportStyle';
 
 /** 正文近黑（与 exportStyle.INK_FONT 同值；此处按「设计角色」再命名一次，渲染层只认角色） */
 export const INK = '1F2937';

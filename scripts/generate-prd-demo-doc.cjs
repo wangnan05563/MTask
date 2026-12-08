@@ -1,6 +1,7 @@
 /* 生成 PRD + DEMO 整合单文档（离线可开，无外部依赖） */
 const fs = require('fs');
 const path = require('path');
+const CODE_SENTINEL = String.fromCharCode(0xE000);
 
 const DOCS = path.resolve(__dirname, '..', 'docs');
 const prdMd = fs.readFileSync(path.join(DOCS, 'PRD-测试菜单模块-T06393.md'), 'utf8');
@@ -11,10 +12,10 @@ function esc(s) { return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').repl
 function inline(s) {
   let out = esc(s);
   const codes = [];
-  out = out.replaceAll(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return '\u0000' + (codes.length - 1) + '\u0000'; });
+  out = out.replaceAll(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return CODE_SENTINEL + (codes.length - 1) + CODE_SENTINEL; });
   out = out.replaceAll(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replaceAll(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  out = out.replaceAll(/\u0000(\d+)\u0000/g, (m, i) => codes[+i]);
+  out = out.replaceAll(new RegExp(`${CODE_SENTINEL}(\\d+)${CODE_SENTINEL}`, 'g'), (m, i) => codes[+i]);
   return out;
 }
 function splitRow(line) {

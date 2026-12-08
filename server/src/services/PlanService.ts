@@ -1951,7 +1951,7 @@ function validatePrdImportDraft(
   if (missingStructure.length > 0) errors.push(`有 ${missingStructure.length} 条 normal 缺少 wbsCode/parentCode（如「${missingStructure[0].title}」）——无法挂到里程碑，会成为孤儿`);
   const gap = plans.filter((p) => isGapFillPlan({ title: p.title, description: p.description }));
   if (gap.length > 0) errors.push(`存在 ${gap.length} 条系统补齐占位行（如「${gap[0].title}」）——占位行不是可执行任务，请改写或移除`);
-  const fragmentRe = /§|\||`|\.(?:tsx?|jsx?|json|md|sql|py)$/i;
+  const fragmentRe = /(?:[§|`])|(?:\.(?:tsx?|jsx?|json|md|sql|py)$)/i;
   const fragments = plans.filter((p) => fragmentRe.test(p.title.trim()));
   if (fragments.length > 0) errors.push(`存在 ${fragments.length} 条碎片标题（如「${fragments[0].title}」）——标题应是可交付动作，不是原文条目/文件路径`);
   const thinP0 = plans.filter((p, i) => kinds[i] === 'normal' && /p[01]/i.test(p.priority ?? '') && (p.description ?? '').replaceAll(/\s/g, '').length < 50);
@@ -3248,7 +3248,7 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v\d+(?:\.\d+)*/i.test(title))) continue;
     const type = (/^(UX|UI|NFR|FR|AC|EX)/i.exec(rawId)?.[1] ?? (/^R[-_]/i.test(rawId) ? 'FR' : '')).toUpperCase();
     const priorityCell = cells.find((c, i) => i !== idIdx && i !== idIdx + 1 && /^P[0-3]$/i.test(c));
-    const priority = (priorityCell?.toLowerCase() ?? (type === 'AC' ? 'p1' : 'p1'));
+  const priority = (priorityCell?.toLowerCase() ?? 'p1');
     const contentParts = cells.filter((_, i) => i !== idIdx && i !== idIdx + 1 && !/^P[0-3]$/i.test(cells[i] ?? ''));
     const content = [title, ...contentParts].filter(Boolean).join('；');
     add({

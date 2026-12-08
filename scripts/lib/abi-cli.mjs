@@ -70,22 +70,22 @@ function probe() {
 
   if (!fs.existsSync(dst)) {
     log('[ABI] 工作区尚无 better_sqlite3.node，打包时会直接落 Electron 版本');
-    return 0;
-  }
-  let cur = null;
-  try { cur = sha256File(dst); } catch (e) { cur = null; log(`[ABI][WARN] 读取工作区二进制失败（${e.code || e.message}），可能正被独占占用`); }
-  if (cur) log(`[ABI] 工作区 ${cur.slice(0, 12)}（${cur === devSha ? 'dev' : cur === elSha ? 'electron' : '未知' }）`);
-
-  let probeRes = waitForWritable(dst, { tries: 4, delayMs: 750 });
-  if (!probeRes.writable) {
-    // 只警告、不拦：真正能不能换得动由 switch 的重试 + 改名旁路接管判定，失败时版本号会整体回滚。
-    // 旧脚本在这里直接退出，于是「dev server 在跑」= 每次都白烧一个版本号、还要人工改回三份文件。
-    const holders = describeHolders(ROOT);
-    log(`[ABI][WARN] 工作区 better_sqlite3.node 暂不可写（${probeRes.code}），切换阶段将用改名旁路接管；`
-      + '若下方有 dev server / 桌面壳，建议先停掉，避免打包窗口期内它重启加载到 Electron ABI。');
-    if (holders.length) log(`  可能的占用进程：\n   - ${holders.join('\n   - ')}`);
   } else {
-    log('[ABI] 可写性检查通过');
+    let cur = null;
+    try { cur = sha256File(dst); } catch (e) { cur = null; log(`[ABI][WARN] 读取工作区二进制失败（${e.code || e.message}），可能正被独占占用`); }
+    if (cur) log(`[ABI] 工作区 ${cur.slice(0, 12)}（${cur === devSha ? 'dev' : cur === elSha ? 'electron' : '未知'}）`);
+
+    const probeRes = waitForWritable(dst, { tries: 4, delayMs: 750 });
+    if (!probeRes.writable) {
+      // 只警告、不拦：真正能不能换得动由 switch 的重试 + 改名旁路接管判定，失败时版本号会整体回滚。
+      // 旧脚本在这里直接退出，于是「dev server 在跑」= 每次都白烧一个版本号、还要人工改回三份文件。
+      const holders = describeHolders(ROOT);
+      log(`[ABI][WARN] 工作区 better_sqlite3.node 暂不可写（${probeRes.code}），切换阶段将用改名旁路接管；`
+        + '若下方有 dev server / 桌面壳，建议先停掉，避免打包窗口期内它重启加载到 Electron ABI。');
+      if (holders.length) log(`  可能的占用进程：\n   - ${holders.join('\n   - ')}`);
+    } else {
+      log('[ABI] 可写性检查通过');
+    }
   }
   return 0;
 }

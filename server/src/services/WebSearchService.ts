@@ -225,7 +225,7 @@ function isBlockedHost(host: string, patterns: string[]): boolean {
 /** 短词用词边界，避免 AI 命中 daily/email 等；中文长词直接包含 */
 function matchesTerm(text: string, term: string): boolean {
   if (term.length <= 3 && /^[a-z0-9]+$/i.test(term)) {
-    return new RegExp(`\\b${term}\\b`, 'i').test(text);
+    return new RegExp(String.raw`\b${term}\b`, 'i').test(text);
   }
   return text.includes(term);
 }
@@ -251,7 +251,7 @@ function stripHtml(input: string): string {
 function sanitizePromptText(input: string): string {
   return input
     .replaceAll(/<\/?untrusted_search_results>/gi, '')
-    .replaceAll(/[\u0000-\u001f]/g, ' ')
+    .replaceAll(/\p{Cc}/gu, ' ')
     .trim();
 }
 
@@ -402,7 +402,7 @@ async function webProxyUrl(): Promise<string> {
       const raw = (out.match(/ProxyServer\s+REG_SZ\s+(\S+)/i)?.[1] ?? '').trim();
       if (raw) {
         const https = raw.match(/https=([^;]+)/i)?.[1];
-        const value = (https || raw).replaceAll(/^["']|["']$/g, '');
+        const value = (https || raw).replaceAll(/(?:^["'])|(?:["']$)/g, '');
         return (cachedProxyUrl = /^https?:\/\//i.test(value) ? value : `http://${value}`);
       }
     } catch { /* 读取失败则按直连处理 */ }
@@ -435,7 +435,7 @@ async function fetchText(url: string, timeoutMs = 10000, viaProxy = false): Prom
 function pickTag(body: string, names: string[]): string {
   for (const name of names) {
     const escaped = name.replace(':', '\\:');
-    const m = body.match(new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)</${escaped}>`, 'i'));
+    const m = body.match(new RegExp(String.raw`<${escaped}(?:\s[^>]*)?>([\s\S]*?)</${escaped}>`, 'i'));
     if (m?.[1]) return m[1];
   }
   return '';

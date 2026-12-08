@@ -1,6 +1,6 @@
 import { getDb } from '../db/connection';
 import { emitPerfEvent } from './PerfRunStreamService';
-import { getPerfStageRun, perfSandboxStarted, type PerfStageRunRow } from './PerfStageMachine';
+import { perfSandboxStarted, type PerfStageRunRow } from './PerfStageMachine';
 
 /**
  * T06651（PRD §6.4 FR-4.4 / FR-4.5 / AC-13~15）：中止、断流找回与确认口径。

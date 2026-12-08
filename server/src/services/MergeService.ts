@@ -356,7 +356,7 @@ export function confirmMerge(body: ConfirmInput): { newRecord: Record<string, un
   } catch {
     throw new MergeError(400, '合并预览入参损坏，请重新生成');
   }
-  const sameIds = storedIds.length === ids.length && [...storedIds].sort().every((id, i) => id === [...ids].sort()[i]);
+  const sameIds = storedIds.length === ids.length && [...storedIds].sort((a, b) => a.localeCompare(b)).every((id, i) => id === [...ids].sort((a, b) => a.localeCompare(b))[i]);
   if (!sameIds) throw new MergeError(409, '合并预览与当前选中记录不一致，请重新生成');
 
   const sources = loadSources(module, ids);

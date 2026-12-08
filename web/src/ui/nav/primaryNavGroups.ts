@@ -1,4 +1,4 @@
-import { Activity, CalendarRange, FlaskConical, Gauge, Home, LayoutDashboard, ListChecks, ListTodo, Map, Settings, Sparkles, type LucideIcon } from 'lucide-react';
+import { CalendarRange, FlaskConical, Gauge, Home, ListTodo, Settings, Sparkles, type LucideIcon } from 'lucide-react';
 import type { Tab } from '../tabs';
 
 /**

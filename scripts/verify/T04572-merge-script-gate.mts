@@ -127,7 +127,7 @@ function runMerge(scriptPath: string, derivedNo: string, originNo: string, mdPat
 const sectionCount = (text: string | null, no: string) => {
   if (!text) return 0;
   const auto = new RegExp(`【派生单 ${no} 处理结果 [^】]*】`, 'g');
-  const back = new RegExp(`##\\s*派生单回填 ${no}（[^）]*）`, 'g');
+  const back = new RegExp(String.raw`##\s*派生单回填 ${no}（[^）]*）`, 'g');
   return (text.match(auto) ?? []).length + (text.match(back) ?? []).length;
 };
 const bytes = (s: string | null) => Buffer.byteLength(s ?? '', 'utf8');

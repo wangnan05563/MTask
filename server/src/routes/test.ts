@@ -10,7 +10,7 @@ import {
   TestAgentError,
 } from '../services/TestAgentService';
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
-import { deletePerformanceBaseline, listPerformanceBaselines, assertValidMetrics, TestMetricsError } from '../services/TestPerformanceMetricsService';
+import { deletePerformanceBaseline, listPerformanceBaselines, TestMetricsError } from '../services/TestPerformanceMetricsService';
 import { getTestStats } from '../services/TestStatsService';
 import { ensureRegressionDraft, regressionDraftOfIssue, TestRegressionError } from '../services/TestRegressionService';
 import {
@@ -78,7 +78,7 @@ import { listProductScopes, resolveScope, setProductLabel } from '../services/Te
 import { getTaskMonitor, listRuns, listTestTasks, TestMonitorError } from '../services/TestMonitorService';
 import { listTestNotifications } from '../services/TestNotificationService'; // T06486：测试通知按类型隔离
 import { actorOf, can, listTestAudits, rbacEnabled, roleOf, TestPermissionError, writePermissionAudit, type TestAction } from '../services/TestPermissionService'; // T06487：RBAC 与审计
-import { getSetting, setSetting } from '../services/AppSettings';
+import { setSetting } from '../services/AppSettings';
 import { assertTestTokenAccess, TestScopeError } from '../services/TestTokenService'; // T06488：test:read/write/admin
 import { analyzeIncremental, getIncrementalFeedbackStats, TestIncrementalError } from '../services/TestIncrementalService'; // T06495：增量分析/误报统计
 import { attachmentHeader, exportDraft, exportMap } from '../services/TestExportService'; // T06497：地图/草稿导出

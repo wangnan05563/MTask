@@ -15,7 +15,7 @@ import { estimatesApi, type EstimatesResponse } from '../api/estimates'; // T020
 // T03161（U22）：页内向导通道下线（ProjectGuide.tsx 保留——全局向导复用其 PROJECT_GUIDE_STEPS/GUIDE_SEEN_KEY）
 import { GUIDE_SEEN_EVENT, hasSeenGuide } from './PageGuide'; // T03183（PM-103）：向导已读事件——同页同源 dialog 只留一个
 import { GUIDE_SEEN_KEY, EmptyProjectGuide, dismissEmptyGuide, isEmptyGuideDismissed, type ProjectEmptiness } from './ProjectGuide'; // T03183（PM-103）：零资料项目三步引导
-import { PROJ_SORT_OPTIONS, PROJ_SORT_LABEL, isProjectPinned, sortProjects, toggleProjectPin, reorderProjects, type ProjectSortMode } from '../ui/projectOrder'; // T00663：排序/置顶共享模块
+import { PROJ_SORT_OPTIONS, PROJ_SORT_LABEL, sortProjects, toggleProjectPin, reorderProjects, type ProjectSortMode } from '../ui/projectOrder'; // T00663：排序/置顶共享模块
 import { ProjectListHint, refreshProjectList, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
 import { ResourceHint, useResource } from '../ui/resourceState'; // T02213：节假日取数改走可见失败态层（工期换算依赖）
 import { AiUnavailableHint, aiBlocked, aiBlockedTitle, useAiReadiness } from '../ui/aiReadiness'; // T03176（D-14）：AI 不可用入口可见但禁用 + 原因/修复动作

@@ -124,11 +124,11 @@ const RULING_ACTS = '(?:裁决|裁定|定夺|拍板|定调|决策|选型|选路|
 
 const DESC_REQUEST_RES: RegExp[] = [
   new RegExp(
-    `^#{1,6}\\s*[^\\n]{0,100}?(?:待裁决|请(?:你)?\\s*${RULING_ACTORS}?\\s*(?:的)?\\s*${RULING_ACTS}|需(?:要)?\\s*${RULING_ACTORS}?\\s*(?:的)?\\s*(?:口径|设计)?\\s*(?:先)?\\s*${RULING_ACTS}|留给${RULING_ACTORS}?(?:的)?${RULING_ACTS})`,
+    String.raw`^#{1,6}\s*[^\n]{0,100}?(?:待裁决|请(?:你)?\s*${RULING_ACTORS}?\s*(?:的)?\s*${RULING_ACTS}|需(?:要)?\s*${RULING_ACTORS}?\s*(?:的)?\s*(?:口径|设计)?\s*(?:先)?\s*${RULING_ACTS}|留给${RULING_ACTORS}?(?:的)?${RULING_ACTS})`,
     'm',
   ),
   new RegExp(
-    `^[ \\t]*(?:待裁决|请(?:你)?\\s*${RULING_ACTORS}?\\s*(?:的)?\\s*${RULING_ACTS}|需(?:要)?\\s*${RULING_ACTORS}?\\s*(?:的)?\\s*(?:口径|设计)?\\s*(?:先)?\\s*${RULING_ACTS}|留给${RULING_ACTORS}?(?:的)?${RULING_ACTS})`,
+    String.raw`^[ \t]*(?:待裁决|请(?:你)?\s*${RULING_ACTORS}?\s*(?:的)?\s*${RULING_ACTS}|需(?:要)?\s*${RULING_ACTORS}?\s*(?:的)?\s*(?:口径|设计)?\s*(?:先)?\s*${RULING_ACTS}|留给${RULING_ACTORS}?(?:的)?${RULING_ACTS})`,
     'm',
   ),
 ];

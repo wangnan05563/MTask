@@ -5,6 +5,8 @@ import { assertJenkinsReady, recordJenkinsAudit } from '../jenkinsSettings.js';
 import { getJobRowById, JenkinsJobValidationError, type JobRow } from './jobs.js';
 import { SERVED_STAGES } from './templates/served.js';
 
+const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
 /**
  * T06690~T06696（十一期 PRD-Jenkins CI/CD 集成 §5.2 / FR-8~FR-10）：
  * 构建触发、状态轮询、阶段三源降级、日志尾 500 行与脱敏、审计、中止。
@@ -129,7 +131,7 @@ function mapStages(raw: unknown): BuildStage[] {
 
 /** T06692：日志降级时按“实际执行到的最后一个阶段”推导状态，避免 9 个阶段全 unknown。 */
 function mapLogStages(logText: string, overallStatus: BuildStatus): BuildStage[] {
-  const text = logText.replaceAll(/\x1b\[[0-9;]*m/g, '');
+  const text = logText.replaceAll(ANSI_ESCAPE_RE, '');
   const starts = [...text.matchAll(/\[Pipeline\] \{ \(([^)]+)\)/g)];
   const stages: BuildStage[] = [];
   for (let i = 0; i < starts.length; i++) {
@@ -266,7 +268,7 @@ function failureDiagnosis(
 
 /** 长日志只缓存尾 500 行；阶段标记在日志开头，缓存里没有时必须回源完整日志。 */
 function hasStageMarkers(logText: string | undefined): boolean {
-  return Boolean(logText && /\[Pipeline\] \{ \(/.test(logText.replaceAll(/\x1b\[[0-9;]*m/g, '')));
+  return Boolean(logText && /\[Pipeline\] \{ \(/.test(logText.replaceAll(ANSI_ESCAPE_RE, '')));
 }
 
 function hasTerminalStage(stages: BuildStage[]): boolean {

@@ -20,6 +20,15 @@ import type { JenkinsEnvironment } from '../services/jenkins/templates/served.js
  */
 export const jenkinsApi = Router();
 
+type AsyncRoute = (req: import('express').Request, res: import('express').Response) => Promise<void>;
+
+/** Express 4 的 RequestHandler 返回 void；异步 handler 必须显式接住 rejection，避免未处理 Promise。 */
+function asRoute(handler: AsyncRoute): import('express').RequestHandler {
+  return (req, res, next) => {
+    handler(req, res).catch(next);
+  };
+}
+
 function fail(res: import('express').Response, e: unknown): void {
   if (e instanceof JenkinsNotReadyError) {
     res.status(409).json({ error: e.message, message: e.message, code: e.code, hint: e.hint });
@@ -202,7 +211,7 @@ jenkinsApi.get('/jenkins/jobs/:id/builds', (req, res) => {
 });
 
 /** T06697：Job 参数与配置编辑——沿用原 Job 全名，只允许同产品覆盖；脚本可编辑但必须再次校验。 */
-const updateJobHandler: import('express').RequestHandler = async (req, res) => {
+const updateJobHandler = asRoute(async (req, res) => {
   try {
     const row = getJobRowById(req.params.id);
     if (!row) { res.status(404).json({ error: 'Job 不存在', code: 'JENKINS_JOB_NOT_FOUND' }); return; }
@@ -222,7 +231,7 @@ const updateJobHandler: import('express').RequestHandler = async (req, res) => {
     const nextNodeLabel = String(body.nodeLabel ?? row.node_label);
     const nextEnvironment = String(body.environment ?? row.environment);
     const stableStages = (value: Record<string, boolean>) => JSON.stringify(
-      Object.keys(value).sort().map((key) => [key, value[key] === true]),
+      Object.keys(value).sort((a, b) => a.localeCompare(b)).map((key) => [key, value[key] === true]),
     );
     const paramsChanged = nextBranch !== row.branch
       || nextRepoUrl !== row.repo_url
@@ -306,7 +315,7 @@ const updateJobHandler: import('express').RequestHandler = async (req, res) => {
     });
     res.json(result);
   } catch (e) { fail(res, e); }
-};
+});
 jenkinsApi.put('/jenkins/jobs/:id', updateJobHandler);
 // PRD M14 契约使用 PATCH；PUT 保留给现有调用方，二者共用同一处理。
 jenkinsApi.patch('/jenkins/jobs/:id', updateJobHandler);
@@ -339,12 +348,12 @@ jenkinsApi.get('/jenkins/builds', (req, res) => {
 });
 
 /** T06691：触发构建（同 Job 不并发）。 */
-const triggerBuildHandler: import('express').RequestHandler = async (req, res) => {
+const triggerBuildHandler = asRoute(async (req, res) => {
   try {
     const body = (req.body ?? {}) as { gitBranch?: string; environment?: string; idempotencyKey?: string };
     res.status(201).json(await triggerBuild(req.params.id, body));
   } catch (e) { fail(res, e); }
-};
+});
 jenkinsApi.post('/jenkins/jobs/:id/builds', triggerBuildHandler);
 // PRD M14 契约使用 /build；保留 /builds 兼容现有 UI 与外部脚本。
 jenkinsApi.post('/jenkins/jobs/:id/build', triggerBuildHandler);

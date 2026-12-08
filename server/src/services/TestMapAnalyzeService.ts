@@ -384,7 +384,7 @@ export function resolveVueComponent(routerFile: string, srcRoot: string, importP
 
 /** 取 `export const NAME ... = [...]` 的数组字面量并切成顶层对象。 */
 function exportArrayObjects(source: string, name: string): string[] {
-  const at = new RegExp(`export\\s+const\\s+${name}\\b[^=]*=\\s*\\[`).exec(source);
+  const at = new RegExp(String.raw`export\s+const\s+${name}\b[^=]*=\s*\[`).exec(source);
   if (!at) return [];
   // 类型注解也可能含 `[]`（MenuGroupDef[]），必须从赋值号之后找数组字面量
   const eqAt = source.indexOf('=', at.index);
@@ -394,7 +394,7 @@ function exportArrayObjects(source: string, name: string): string[] {
 }
 
 const tsString = (obj: string, field: string) =>
-  new RegExp(`\\b${field}:\\s*['"]([^'"]+)['"]`).exec(obj)?.[1] ?? '';
+  new RegExp(String.raw`\b${field}:\s*['"]([^'"]+)['"]`).exec(obj)?.[1] ?? '';
 
 /**
  * 解析无 vue-router 的 Vue SPA 菜单配置（`src/config/menu.ts`）：
@@ -447,7 +447,7 @@ const PASCAL = (key: string) =>
     .join('');
 /** 从 JSX/Vue 属性串里取属性原值（支持 :aria-label="t('key')" 这类表达式）。 */
 function readUiAttr(attrs: string, name: string): string {
-  const re = new RegExp(`(?:^|\\s):?${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{([^{}]*)\\}|\\{?\\x60([^\\x60]*)\\x60\\}?)`, 'i');
+  const re = new RegExp(String.raw`(?:^|\s):?${name}\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^{}]*)\}|\{?\x60([^\x60]*)\x60\}?)`, 'i');
   const m = re.exec(attrs);
   return (m?.[1] ?? m?.[2] ?? m?.[3] ?? m?.[4] ?? '').trim();
 }
@@ -509,14 +509,14 @@ const stripUiTags = (s: string) => s.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\{[
 /** 输入框/选择器优先取关联 label；placeholder 只是提示语，不能当控件名。 */
 function readControlLabel(content: string, index: number, attrs: string, translate?: (key: string) => string | undefined): string {
   const aria = resolveUiText(readUiAttr(attrs, 'aria-label'), translate);
-  if (aria) return aria.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+  if (aria) return aria.replaceAll(/(?:^[*＊\s]+)|(?:[:：\s]+$)/g, '').trim();
 
   const id = readUiAttr(attrs, 'id');
   if (id) {
     const escaped = id.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const label = new RegExp(`<label\\b[^>]*\\bfor\\s*=\\s*["']${escaped}["'][^>]*>([\\s\\S]*?)<\\/label>`, 'i').exec(content);
+    const label = new RegExp(String.raw`<label\b[^>]*\bfor\s*=\s*["']${escaped}["'][^>]*>([\s\S]*?)<\/label>`, 'i').exec(content);
     const text = label ? resolveUiText(stripUiTags(label[1]), translate) : '';
-    if (text) return text.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+    if (text) return text.replaceAll(/(?:^[*＊\s]+)|(?:[:：\s]+$)/g, '').trim();
   }
 
   const before = content.slice(Math.max(0, index - 800), index);
@@ -524,7 +524,7 @@ function readControlLabel(content: string, index: number, attrs: string, transla
   const lastForm = formItems.at(-1)!;
   if (lastForm && before.lastIndexOf('</el-form-item>') < (lastForm.index ?? 0)) {
     const text = resolveUiText(readUiAttr(lastForm[1] ?? '', 'label'), translate);
-    if (text) return text.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+    if (text) return text.replaceAll(/(?:^[*＊\s]+)|(?:[:：\s]+$)/g, '').trim();
   }
 
   const labelCandidates: Array<{ index: number; end: number; attrs: string; inner: string }> = [];
@@ -541,7 +541,7 @@ function readControlLabel(content: string, index: number, attrs: string, transla
     // label 与控件之间如果已经隔着另一个输入控件，说明这个 label 不属于当前控件
     if (/<(?:input|textarea|select|el-input|el-select|Input|Select|DatePicker|RangePicker)\b/i.test(before.slice(candidate.end))) continue;
     const text = resolveUiText(stripUiTags(candidate.inner), translate);
-    if (text) return text.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+    if (text) return text.replaceAll(/(?:^[*＊\s]+)|(?:[:：\s]+$)/g, '').trim();
   }
   return '';
 }
@@ -554,7 +554,7 @@ function readPlaceholderLabel(raw: string, translate?: (key: string) => string |
   const cleaned = text
     .replace(/^(请输入|请填写|输入|填写|选填|留空|显示)\s*[，,：:]?\s*/, '')
     .replace(/[，,（(]\s*(?:如|例如|比如|示例).*$/, '')
-    .replaceAll(/^[*＊\s]+|[:：\s]+$/g, '')
+    .replaceAll(/(?:^[*＊\s]+)|(?:[:：\s]+$)/g, '')
     .trim();
   if (!cleaned || !/[\u4e00-\u9fa5]/.test(cleaned)) return '';
   return cleaned;
@@ -1212,7 +1212,7 @@ export function buildCapabilities(nodes: ParsedNode[]): ParsedEdge[] {
       entry: title,
       description: `能力域：${title}（覆盖 ${evidence.length} 个节点）`,
       sourceRefs: refs,
-      fingerprint: sha1(`cap|${title}|${evidence.map((e) => e.code).sort().join(',')}`),
+      fingerprint: sha1(`cap|${title}|${evidence.map((e) => e.code).sort((a, b) => a.localeCompare(b)).join(',')}`),
       confidence,
       sortOrder: sort++,
     });
@@ -1700,7 +1700,7 @@ async function parseReactRouterGroups(app: RepoWebApp, workspacePath: string): P
       ?? '';
     const directChinese = /(?:title|aria-label)\s*=\s*["']([^"']{2,30}[\u4e00-\u9fa5][^"']*)["']/.exec(content.slice(0, 12000))?.[1] ?? '';
     const label = (UI_NAME_ZH[item.component] || headerTitle || directChinese || humanizeUiName(item.component)).trim().slice(0, 40);
-    let key = item.route === '/' ? 'dashboard' : item.route.replaceAll(/^\/+|\/+$/g, '').replaceAll(/[^\w]+/g, '-');
+    let key = item.route === '/' ? 'dashboard' : item.route.replaceAll(/(?:^\/+)|(?:\/+$)/g, '').replaceAll(/[^\w]+/g, '-');
     if (!key) key = 'root';
     if (usedKeys.has(key)) key = `${key}-${item.component.toLowerCase()}`;
     usedKeys.add(key);
@@ -1744,10 +1744,10 @@ async function parseReactViewsGroups(app: RepoWebApp, workspacePath: string): Pr
   const pages: UiPageSpec[] = [];
   keys.forEach((key, index) => {
     const fnName = `${PASCAL(key)}Page`;
-    const fnStart = source.search(new RegExp(`function\\s+${fnName}\\s*\\(`));
+    const fnStart = source.search(new RegExp(String.raw`function\s+${fnName}\s*\(`));
     let section = fnStart >= 0 ? sliceFunction(source, fnStart) : '';
     if (!section) {
-      const marker = new RegExp(`view\\s*===\\s*["']${key}["']`);
+      const marker = new RegExp(String.raw`view\s*===\s*["']${key}["']`);
       const at = source.search(marker);
       if (at >= 0) {
         const next = source.slice(at + 1).search(/view\s*===\s*["']/);
@@ -1890,11 +1890,11 @@ function htmlLabel(inner: string, attrs = ''): string {
 function extractHtmlBlock(source: string, ids: string[]): string {
   for (const id of ids) {
     const esc = id.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const main = new RegExp(`<main\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/main>`, 'i').exec(source);
+    const main = new RegExp(String.raw`<main\b[^>]*id=["']${esc}["'][^>]*>([\s\S]*?)<\/main>`, 'i').exec(source);
     if (main) return main[1];
-    const section = new RegExp(`<section\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/section>`, 'i').exec(source);
+    const section = new RegExp(String.raw`<section\b[^>]*id=["']${esc}["'][^>]*>([\s\S]*?)<\/section>`, 'i').exec(source);
     if (section) return section[1];
-    const dialog = new RegExp(`<dialog\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/dialog>`, 'i').exec(source);
+    const dialog = new RegExp(String.raw`<dialog\b[^>]*id=["']${esc}["'][^>]*>([\s\S]*?)<\/dialog>`, 'i').exec(source);
     if (dialog) return dialog[1];
   }
   return '';
@@ -2157,7 +2157,8 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   let mediaRoot = '';
   let sort = 0;
 
-  for (const app of webApps) {
+  const app = webApps[0];
+  {
     if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
 
     // Vue 3：group → page（无二级页签）。有 router 走静态路由，无 router 走 src/config/menu.ts
@@ -2263,7 +2264,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
           }
         }
       }
-      break; // 首个前端工程即产品主地图（与 React 分支口径一致）
+    // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
     }
 
     // 以下为无统一 NAV_GROUPS/views 约定的界面形态，逐个适配为「分组 → 页面 → 功能点」
@@ -2429,7 +2430,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   return {
     workspacePath,
     baseCommit,
-    workspaceFingerprint: sha1(fileHashes.sort().join('|')),
+    workspaceFingerprint: sha1(fileHashes.sort((a, b) => a.localeCompare(b)).join('|')),
     nodes: cleaned,
     edges,
     stats,

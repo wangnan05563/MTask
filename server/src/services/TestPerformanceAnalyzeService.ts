@@ -39,7 +39,7 @@ const MAX_NODES = 500;
 const ROUTE_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'] as const;
 
 function slug(text: string): string {
-  return String(text ?? '').trim().toLowerCase().replaceAll(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replaceAll(/^-+|-+$/g, '') || 'node';
+  return String(text ?? '').trim().toLowerCase().replaceAll(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replaceAll(/(?:^-+)|(?:-+$)/g, '') || 'node';
 }
 
 function posix(p: string): string {
@@ -103,8 +103,8 @@ function readJsonPaths(doc: Record<string, unknown>, rel: string, env: string): 
 /** 极简 YAML 支持：只提 `paths:` 下两空格缩进的路径与四空格缩进的方法，覆盖常见 OpenAPI 文档排版。 */
 function readYamlPaths(text: string, rel: string): { service: PerfNodeDraft; apis: PerfNodeDraft[] } | null {
   if (!/^\s*paths:\s*$/m.test(text)) return null;
-  const title = /^\s*title:\s*(.+)$/m.exec(text)?.[1]?.trim().replaceAll(/^['"]|['"]$/g, '') || path.basename(rel);
-  const serversUrl = /^\s*-\s*url:\s*(.+)$/m.exec(text)?.[1]?.trim().replaceAll(/^['"]|['"]$/g, '') ?? '';
+  const title = /^\s*title:\s*(.+)$/m.exec(text)?.[1]?.trim().replaceAll(/(?:^['"])|(?:['"]$)/g, '') || path.basename(rel);
+  const serversUrl = /^\s*-\s*url:\s*(.+)$/m.exec(text)?.[1]?.trim().replaceAll(/(?:^['"])|(?:['"]$)/g, '') ?? '';
   const environment = inferEnvironment(serversUrl);
   const serviceCode = `openapi.${slug(title)}`;
   const service: PerfNodeDraft = { level: 'service', code: serviceCode, title, environment, sourceRefs: [rel], origin: 'auto' };

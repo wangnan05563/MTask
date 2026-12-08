@@ -208,7 +208,7 @@ export function parsePhaseConfig(content: string): PhaseConfigRow[] {
     const field = line.match(/^\s+([a-zA-Z_]+)\s*:\s*(.*)$/);
     if (!field) continue;
     const key = field[1];
-    const value = field[2].replace(/\s+#.*$/, '').trim().replaceAll(/^["']|["']$/g, '');
+    const value = field[2].replace(/\s+#.*$/, '').trim().replaceAll(/(?:^["'])|(?:["']$)/g, '');
     if (key === 'jmx') current.jmx = value;
     else if (key === 'node_code') current.nodeCode = value || null;
     else if (key === 'enabled') current.enabled = value !== 'false';

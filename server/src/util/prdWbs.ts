@@ -427,7 +427,7 @@ export function normalizeWbsGroups<T extends { title: string; kind?: string }>(d
     return m ? Number(m[1]) : -1;
   };
   const replaceChapter = (title: string, oldCh: number, newCh: number): string => {
-    const re = new RegExp(`^(\\s*)${oldCh}(?=\\s|\\.|$)`);
+    const re = new RegExp(String.raw`^(\s*)${oldCh}(?=\s|\.|$)`);
     return re.test(title) ? title.replace(re, `$1${newCh}`) : title;
   };
 

@@ -475,7 +475,7 @@ export function buildSourceCoverage(
     { label: '脚本 Sx / S3-x', re: /\bS3-[BCD]\b|\bS[1-4]\b/g, ctx: /脚本|步骤|用例|测试/ },
     { label: '设计决策 Dx（仅提示）', re: /\bD[1-7]\b/g, ctx: /设计|决策|方案/, soft: true },
     // 回归场景必须与编号相邻（R1 回归 / 回归场景 R1）；只看 ±60 字窗口会把「功能不回归 … R2」误判成缺口。
-    { label: '回归场景 Rx', re: /\bR(?:10|[1-9])\b/g, ctxFor: (id) => new RegExp(`(?:${id}\\s*[：:、-]?\\s*回归)|(?:回归(?:场景|用例)?\\s*[：:、-]?\\s*${id})`) },
+    { label: '回归场景 Rx', re: /\bR(?:10|[1-9])\b/g, ctxFor: (id) => new RegExp(String.raw`(?:${id}\s*[：:、-]?\s*回归)|(?:回归(?:场景|用例)?\s*[：:、-]?\s*${id})`) },
     // 2026-12-04：Tx 改为「行内判定」+ 排除测试任务族。可用性测试章节的
     // `T1 找到今天节目并播放` 会被章节标题「7.1 可用性测试」的「测试」二字在 ±60 字窗口内命中，
     // 制造 1 个假硬缺口并卡住导入（MorningBrief Android PRD 实测 Tx 0/1）。
@@ -553,7 +553,7 @@ function splitQualityTableRow(line: string): string[] {
 const REQ_ID_PREFIX = 'UX|UI|NFR|FR|AC|EX|R(?=[-_])';
 const REQ_ID_CELL_RE = new RegExp(`^(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*$`, 'i');
 const REQ_ID_TYPE_RE = new RegExp(`^(${REQ_ID_PREFIX})`, 'i');
-const REQ_ID_HEADING_RE = new RegExp(`^\\s*#{3,4}\\s+((?:(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*))\\s*(.*)$`, 'i');
+const REQ_ID_HEADING_RE = new RegExp(String.raw`^\s*#{3,4}\s+((?:(?:${REQ_ID_PREFIX})[-_][A-Za-z0-9][A-Za-z0-9._-]*))\s*(.*)$`, 'i');
 const REQ_ID_REF_RE = new RegExp(`(?:${REQ_ID_PREFIX})[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*`, 'gi');
 
 /** R-* 是 FR 的简写族；对外统一按 FR 展示，避免前后端类型口径不一致。 */
@@ -819,7 +819,7 @@ export function evaluateImportReadiness(
   if (missingStructure.length > 0) errors.push(`有 ${missingStructure.length} 条 normal 缺少 wbsCode/parentCode（如「${missingStructure[0].title}」）——会挂不到里程碑成为孤儿`);
   const gap = plans.filter(isGapFillPlan);
   if (gap.length > 0) errors.push(`存在 ${gap.length} 条系统补齐占位行（如「${gap[0].title}」）——请改写或取消勾选`);
-  const fragmentRe = /§|\||`|\.(?:tsx?|jsx?|json|md|sql|py)$/i;
+  const fragmentRe = /(?:[§|`])|(?:\.(?:tsx?|jsx?|json|md|sql|py)$)/i;
   const fragments = plans.filter((p) => fragmentRe.test((p.title ?? '').trim()));
   if (fragments.length > 0) errors.push(`存在 ${fragments.length} 条碎片标题（如「${fragments[0].title}」）——标题应是可交付动作`);
   const thinP0 = plans.filter((p) => p.kind !== 'milestone' && /p[01]/i.test(p.priority ?? '') && (p.description ?? '').replaceAll(/\s/g, '').length < 50);
