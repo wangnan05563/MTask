@@ -2158,7 +2158,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   let sort = 0;
 
   const app = webApps[0];
-  {
+  outer: {
     if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
 
     // Vue 3：group → page（无二级页签）。有 router 走静态路由，无 router 走 src/config/menu.ts
@@ -2264,7 +2264,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
           }
         }
       }
-    // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
+      break outer; // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
     }
 
     // 以下为无统一 NAV_GROUPS/views 约定的界面形态，逐个适配为「分组 → 页面 → 功能点」
@@ -2300,7 +2300,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
       }
       await appendUiGroups(nodes, groups, workspacePath, fileHashes, sortRef, description);
       sort = sortRef.value;
-      break;
+      break outer;
     }
 
     const navSource = await fs.readFile(app.navFile, 'utf8').catch(() => '');
@@ -2394,7 +2394,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
         }
       }
     }
-    break; // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
+    break outer; // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
   }
 
   // 证据校验：page 必须有 route 或 source_refs；function 必须有 source_refs（不满足直接丢弃）
