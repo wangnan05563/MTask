@@ -34,6 +34,7 @@ import { ConsoleJobService } from '../services/ConsoleJobService';
 import { renderPromptTemplate } from '../services/PromptTemplate'; // T03247（AI-104①）：模板变量渲染（服务端单源）
 import { QueueService } from '../services/QueueService';
 import { getCodeBuddyRunSnapshot } from '../adapters/codebuddyGateway'; // T07003：队列执行控制台读取 CodeBuddy SSE 片段
+import { aiProxyInfo, AI_PROXY_SETTING_KEY, normalizeProxyUrl, probeProxy } from '../adapters/netutil'; // T08621：AI 调用网络出口
 import { AIService } from '../services/AIService';
 import { cardCoverage, currentMonthStr } from '../services/AiCardStats'; // T03172：G-2 卡片覆盖率出数（/ai/coverage）
 import { usageJobBreakdown } from '../services/AiUsageStats'; // T04085：ai_usage 的 job/段维度回看
@@ -4238,6 +4239,32 @@ api.post('/settings/queue-web-search', (req, res) => {
   setSetting('queue.webSearch', mode);
   res.json({ ok: true, mode });
 });
+
+// ---------- T08621：AI 调用的网络出口（代理） ----------
+// 为什么需要：Node 侧 fetch 不读系统代理，国际厂商直连常被 TLS 重置（`read ECONNRESET`）。
+// 只影响 AI 适配器（openai-compatible / claude / ollama / codebuddy 全部经 modelDispatcher），
+// 不影响任务队列、Web 搜索等既有出口；空串=直连，保存后下一次调用生效。
+api.get('/settings/ai-proxy', (_req, res) => {
+  const info = aiProxyInfo();
+  res.json({ proxy: info.url, source: info.source });
+});
+api.post('/settings/ai-proxy', (req, res) => {
+  const raw = typeof req.body?.proxy === 'string' ? req.body.proxy : '';
+  const normalized = normalizeProxyUrl(raw);
+  if ('error' in normalized) return res.status(400).json({ error: normalized.error });
+  setSetting(AI_PROXY_SETTING_KEY, normalized.url);
+  const info = aiProxyInfo(); // 清空后可能回落到环境变量，回显以实际出口为准
+  res.json({ ok: true, proxy: info.url, source: info.source });
+});
+// 出口连通性：用手填但还没保存的地址也能先测；只证明拿到了 HTTP 响应，不代表厂商可调用
+api.post('/settings/ai-proxy/test', async (req, res) => {
+  const raw = typeof req.body?.proxy === 'string' ? req.body.proxy : aiProxyInfo().url;
+  const normalized = normalizeProxyUrl(raw);
+  if ('error' in normalized) return res.status(400).json({ error: normalized.error });
+  const result = await probeProxy(normalized.url);
+  res.json({ ...result, proxy: normalized.url });
+});
+
 
 // ---------- 设置中心：数据迁移（换机重装用） ----------
 // T00789：exportBundle() 曾为纯同步重活（4.4MB 全量序列化，实测 122ms/次），同步期间无法接受后续请求、

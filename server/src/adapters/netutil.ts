@@ -2,7 +2,8 @@
  * 适配器共享工具：超时控制、HTTP 错误解析、模型列表归一化。
  * 参考 19_Karpathy 项目 ai.ts 的 normalizeModels / formatHttpError 实现。
  */
-import { Agent } from 'undici';
+import { Agent, ProxyAgent, type Dispatcher } from 'undici';
+import { getSetting } from '../services/AppSettings';
 
 /**
  * T04000：把工具的 timeoutMs 真正接到 undici 的解析器计时器上。
@@ -18,7 +19,50 @@ import { Agent } from 'undici';
  * 而不是裸的 undici 断流错。
  */
 const UNDICI_MARGIN_MS = 5_000;
-const agentByCeiling = new Map<number, Agent>();
+/**
+ * T08621：AI 调用没有代理出口，直连国际厂商被 TLS 重置（实测 `fetch failed（原因：read ECONNRESET）`）。
+ * 系统代理（v2rayN/Clash）只被浏览器与 curl 读取，Node 侧 undici 不读注册表/系统代理，
+ * 所以这里补一条显式出口：`app_settings['network.proxy']` > `MTASK_AI_PROXY` > 标准代理环境变量。
+ * 空值即直连；代理改了以后下次调用即换新调度器（缓存键含代理串），无需重启。
+ */
+export const AI_PROXY_SETTING_KEY = 'network.proxy';
+const dispatcherByKey = new Map<string, Dispatcher>();
+
+export type AiProxySource = 'setting' | 'env' | 'none';
+
+/** 当前 AI 请求出口代理（含来源，供设置页回显「这条代理是谁给的」） */
+export function aiProxyInfo(): { url: string; source: AiProxySource } {
+  let stored = '';
+  try { stored = (getSetting(AI_PROXY_SETTING_KEY) ?? '').trim(); } catch { stored = ''; } // 库未就绪（脚本/门禁）时按未配置处理
+  if (stored) return { url: stored, source: 'setting' };
+  const env = (process.env.MTASK_AI_PROXY
+    || process.env.HTTPS_PROXY || process.env.https_proxy
+    || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
+  return env ? { url: env, source: 'env' } : { url: '', source: 'none' };
+}
+
+/** 代理地址的可展示形态：去掉 user:pass（报错文案会进日志与会话记录） */
+export function proxyLabel(url: string): string {
+  const t = url.trim();
+  if (!t) return '';
+  try {
+    const u = new URL(/:\/\//.test(t) ? t : `http://${t}`);
+    if (u.username || u.password) { u.username = ''; u.password = ''; }
+    return `${u.protocol}//${u.hostname}${u.port ? `:${u.port}` : ''}`;
+  } catch { return t.replace(/\/\/[^@/]*@/, '//'); }
+}
+
+/** 代理地址校验：允许 http/https/socks5，允许省略协议的 host:port（补 http://） */
+export function normalizeProxyUrl(raw: string): { url: string } | { error: string } {
+  const t = raw.trim();
+  if (!t) return { url: '' };
+  const withScheme = /:\/\//.test(t) ? t : `http://${t}`;
+  let parsed: URL;
+  try { parsed = new URL(withScheme); } catch { return { error: '代理地址格式不对：应形如 http://127.0.0.1:10808' }; }
+  if (!/^(https?:|socks:|socks5:|socks5h:)$/.test(parsed.protocol)) return { error: `不支持的代理协议 ${parsed.protocol}：仅支持 http/https/socks5` };
+  if (!parsed.hostname || !parsed.port) return { error: '代理地址需要包含主机与端口：应形如 http://127.0.0.1:10808' };
+  return { url: withScheme };
+}
 
 // 运行时（Node/undici）支持 fetch init 上的 dispatcher，但本仓 tsconfig 解析到的 RequestInit 未声明该字段，
 // 在此集中补一次声明；不逐个调用点 cast，避免「cast 掉的那一行也cast掉了真正的拼写错误」。
@@ -34,15 +78,44 @@ export function undiciCeilingMs(timeoutMs: number): number {
   return Math.max(0, Math.round(timeoutMs)) + UNDICI_MARGIN_MS;
 }
 
-/** 按 timeoutMs 复用 undici Agent（连接池按上限分桶，同值不重复建池） */
-export function modelDispatcher(timeoutMs: number): Agent {
+/** 按 timeoutMs + 当前代理复用 undici 调度器（直连与代理、不同超时各自一桶） */
+export function modelDispatcher(timeoutMs: number): Dispatcher {
   const ceiling = undiciCeilingMs(timeoutMs);
-  let agent = agentByCeiling.get(ceiling);
-  if (!agent) {
-    agent = new Agent({ headersTimeout: ceiling, bodyTimeout: ceiling });
-    agentByCeiling.set(ceiling, agent);
+  const proxy = aiProxyInfo().url;
+  const key = `${ceiling}|${proxy}`;
+  let dispatcher = dispatcherByKey.get(key);
+  if (!dispatcher) {
+    const opts = { headersTimeout: ceiling, bodyTimeout: ceiling };
+    dispatcher = proxy ? new ProxyAgent({ uri: proxy, ...opts }) : new Agent(opts);
+    dispatcherByKey.set(key, dispatcher);
   }
-  return agent;
+  return dispatcher;
+}
+
+/**
+ * T08621：出口连通性探测——用当前（或指定）代理发一个最小 GET。
+ * `ok` 只代表「经该出口拿到了 HTTP 响应」（4xx 也算通，说明链路与 TLS 正常），
+ * 不做厂商可用性判断，避免把代理探测与模型实调混为一谈。
+ */
+export async function probeProxy(
+  proxyUrl: string,
+  target = 'https://www.gstatic.com/generate_204',
+  timeoutMs = 15_000,
+): Promise<{ ok: boolean; status?: number; latencyMs: number; error?: string }> {
+  const started = Date.now();
+  const opts = { headersTimeout: timeoutMs, bodyTimeout: timeoutMs };
+  const dispatcher = proxyUrl ? new ProxyAgent({ uri: proxyUrl, ...opts }) : new Agent(opts);
+  try {
+    const res = await fetch(target, { dispatcher, signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
+    try { await res.body?.cancel(); } catch { /* 只测连通，不读体 */ }
+    return { ok: true, status: res.status, latencyMs: Date.now() - started };
+  } catch (e) {
+    const err = e as Error & { cause?: { code?: string; message?: string } };
+    const cause = err.cause?.code || err.cause?.message || err.message;
+    return { ok: false, latencyMs: Date.now() - started, error: `${err.message}${cause && cause !== err.message ? `（原因：${cause}）` : ''}` };
+  } finally {
+    try { await dispatcher.close(); } catch { /* 探测用完即关，避免残留连接池 */ }
+  }
 }
 
 /**
