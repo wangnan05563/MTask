@@ -105,7 +105,7 @@ function stepName(n: number): string {
 }
 
 function productSlug(name: string): string {
-  return name.trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
+  return name.trim().replaceAll(/[^A-Za-z0-9_-]+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40) || 'product';
 }
 
 /** 缺环境时的出口：先写 Jenkins 页签再切设置菜单（顺序反了设置页会按上次页签挂载、错过定位）。

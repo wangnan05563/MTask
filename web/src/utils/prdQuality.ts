@@ -181,7 +181,7 @@ export function isEnablerPlan(p: Pick<QualityPlan, 'title' | 'taskType' | 'sourc
   const type = (p.taskType ?? '').toLowerCase();
   const explicitSupport = type === 'design' || type === 'ops' || type === 'enabler';
   const sourced = /§\s*\d+(?:\.\d+)*/.test(p.sourceSection ?? '');
-  const descOk = (p.description ?? '').replace(/\s/g, '').length >= 50;
+  const descOk = (p.description ?? '').replaceAll(/\s/g, '').length >= 50;
   if (explicitSupport) return sourced && descOk;
   // 2026-11-22：AirMirror「代码审查与清理」被模型标成 verify 且未关联需求——它是跨需求的工程治理动作，
   // 不是某条功能的实现/验收卡。标题语义足够明确时按 enabler 放行，避免为了过门强行挂一条无关需求。
@@ -583,25 +583,25 @@ export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): Sou
         if (idIdx >= 0 && cells[idIdx + 1]) {
           // 2026-11-28：路线图/引用表不是需求定义——`| RN-16/20/21 | FR-11 | v2.1 |`
           // 不能把 FR-11 的标题改成 v2.1；首列 RN-* 或标题是版本号时跳过。
-          if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v[0-9]+(?:\.[0-9]+)*/i.test(cells[idIdx + 1]))) continue;
+          if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v\d+(?:\.\d+)*/i.test(cells[idIdx + 1]))) continue;
           add(cells[idIdx], cells[idIdx + 1], sourceReqType(cells[idIdx]));
           continue;
         }
       }
       const h = REQ_ID_HEADING_RE.exec(raw);
-      if (h) add(h[1], h[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(h[1]));
+      if (h) add(h[1], h[2].replaceAll(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(h[1]));
       // 2026-12-04：列表项里的加粗编号也是需求定义（`- **UX-12a 本机状态（本期，P1）**：…`），
       // 标题/表格都抓不到这类拆分条目，追溯校验会静默漏掉 UX-12a/12b。
       const bulletTitleBold = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
       const bulletIdOnly = /^\s*[-*]\s+\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\*\*\s+([^*]+?)[：:]/.exec(raw);
       const bullet = bulletTitleBold ?? bulletIdOnly;
-      if (bullet) add(bullet[1], bullet[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(bullet[1]));
+      if (bullet) add(bullet[1], bullet[2].replaceAll(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(bullet[1]));
       // 2026-12-05：猛剧 MengJu 用「**R-COM-01 标题**：正文」的加粗段落定义需求；
       // 不是标题/表格/列表项，旧口径整份漏提，矩阵被改写后原文追溯为 0。
       const paraIdOnly = /^\s*\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\*\*\s+([^*]+?)[：:]/.exec(raw);
       const paraWholeBold = /^\s*\*\*((?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*)\s+([^*]+?)\*\*\s*[：:]/.exec(raw);
       const para = paraWholeBold ?? paraIdOnly;
-      if (para) add(para[1], para[2].replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(para[1]));
+      if (para) add(para[1], para[2].replaceAll(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim(), sourceReqType(para[1]));
     }
   }
   return out;
@@ -822,7 +822,7 @@ export function evaluateImportReadiness(
   const fragmentRe = /§|\||`|\.(?:tsx?|jsx?|json|md|sql|py)$/i;
   const fragments = plans.filter((p) => fragmentRe.test((p.title ?? '').trim()));
   if (fragments.length > 0) errors.push(`存在 ${fragments.length} 条碎片标题（如「${fragments[0].title}」）——标题应是可交付动作`);
-  const thinP0 = plans.filter((p) => p.kind !== 'milestone' && /p[01]/i.test(p.priority ?? '') && (p.description ?? '').replace(/\s/g, '').length < 50);
+  const thinP0 = plans.filter((p) => p.kind !== 'milestone' && /p[01]/i.test(p.priority ?? '') && (p.description ?? '').replaceAll(/\s/g, '').length < 50);
   if (thinP0.length > 0) errors.push(`P0/P1 任务 ${thinP0.length} 条描述不足 50 字（如「${thinP0[0].title}」）——执行卡必须写清动作、边界与验收`);
   const structured = plans.some((p) => !!p.wbsCode || !!p.parentCode);
   if (structured) {
@@ -865,13 +865,13 @@ export function evaluateImportReadiness(
   if (heavyReqRows.length > 0) {
     warnings.push(`有 ${heavyReqRows.length} 条任务关联需求超过 6 条（如「${heavyReqRows[0].title}」关联 ${new Set([...(heavyReqRows[0].reqNos ?? []), ...(heavyReqRows[0].acceptanceRefs ?? [])]).size} 条）——建议拆分或迁移到语义相近的任务`);
   }
-  const longNormalRows = normals.filter((p) => (p.description ?? '').replace(/\s/g, '').length > 800);
+  const longNormalRows = normals.filter((p) => (p.description ?? '').replaceAll(/\s/g, '').length > 800);
   if (longNormalRows.length > 0) {
     warnings.push(`有 ${longNormalRows.length} 条任务描述超过 800 字（如「${longNormalRows[0].title}」）——建议把长需求原文留在矩阵，执行卡只保留直接相关的 4~6 条`);
   }
   const reqTitleGroups = new Map<string, string[]>();
   for (const r of reqs) {
-    const key = (r.title ?? '').replace(/\s/g, '').toLowerCase();
+    const key = (r.title ?? '').replaceAll(/\s/g, '').toLowerCase();
     if (!key) continue;
     const list = reqTitleGroups.get(key) ?? [];
     list.push(r.reqNo);

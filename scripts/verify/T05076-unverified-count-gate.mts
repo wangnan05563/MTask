@@ -128,7 +128,7 @@ if (!chromium || !proj) {
       return el ? { text: (el.textContent ?? '').trim(), title: el.getAttribute('title') ?? '' } : null;
     });
     const badgeUnv = Number(badge?.text ?? -1);
-    ok('C-01 页签「未验证」显示项目级全量 2（不是本页过滤值）', tabUnv === 2, `tab="${tabText.replace(/\s+/g, ' ')}"`);
+    ok('C-01 页签「未验证」显示项目级全量 2（不是本页过滤值）', tabUnv === 2, `tab="${tabText.replaceAll(/\s+/g, ' ')}"`);
     ok('C-02 下拉徽标同样显示 2', badgeUnv === 2, JSON.stringify(badge));
     ok('C-03 两处数字一致（本单要修的就是这个）', tabUnv === badgeUnv && tabUnv === 2, `tab=${tabUnv} badge=${badgeUnv}`);
     await ctx.close();

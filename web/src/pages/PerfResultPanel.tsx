@@ -32,7 +32,7 @@ function ResourceCurve({ series, maxRssMb }: { readonly series: ResourcePoint[];
   const memVals = series.flatMap((p) => [p.rssMb, p.privateMb]).filter((v): v is number => v !== null);
   if (!memVals.length) return <StatusLine>资源 CSV 无内存列，无法绘制曲线</StatusLine>;
   const memMax = Math.max(...memVals, 1) * 1.05;
-  const tMin = series[0].t; const tMax = series[series.length - 1].t;
+  const tMin = series[0].t; const tMax = series.at(-1)!.t;
   const tx = (t: number) => L + (tMax === tMin ? 0.5 : (t - tMin) / (tMax - tMin)) * iw;
   const my = (v: number) => T + ih - (v / memMax) * ih;
   const cy = (v: number) => T + ih - (Math.min(v, 100) / 100) * ih;

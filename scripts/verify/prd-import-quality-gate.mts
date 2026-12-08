@@ -338,7 +338,7 @@ if (data) {
 
   // B-01 需求编号连续、无重复、无空标题/空内容
   const nos = data.reqs.map((r) => str(r.req_no));
-  const numbers = nos.map((n) => Number(/(\d+)$/.exec(n)?.[1] ?? NaN)).filter((n) => Number.isFinite(n));
+  const numbers = nos.map((n) => Number(/(\d+)$/.exec(n)?.[1] ?? Number.NaN)).filter((n) => Number.isFinite(n));
   const expected = Array.from({ length: numbers.length }, (_, i) => i + 1);
   check('B', 'B-01 需求编号连续且唯一、无空标题/空内容',
     new Set(nos).size === nos.length && numbers.length === nos.length
@@ -565,7 +565,7 @@ if (!data || !summary) {
     '',
     '| 级别 | 组 | 检查项 | 明细 |',
     '|---|---|---|---|',
-    ...[...findings, c01Row].map((f) => `| ${f.level} | ${f.group} | ${f.name} | ${f.detail.replace(/\|/g, '\\|')} |`),
+    ...[...findings, c01Row].map((f) => `| ${f.level} | ${f.group} | ${f.name} | ${f.detail.replaceAll('|', '\\|')} |`),
     '',
     '## 三、跨文档版本冲突',
     '',
@@ -574,7 +574,7 @@ if (!data || !summary) {
   else {
     lines.push('| 编号 | 来源 | 状态 | 原文片段 |', '|---|---|---|---|');
     for (const c of summary.conflicts) for (const st of c.states) {
-      lines.push(`| ${c.id} | ${st.doc} | ${st.state === 'pending' ? '待确认' : '已确认'} | ${st.excerpt.replace(/\|/g, '\\|').slice(0, 100)} |`);
+      lines.push(`| ${c.id} | ${st.doc} | ${st.state === 'pending' ? '待确认' : '已确认'} | ${st.excerpt.replaceAll('|', '\\|').slice(0, 100)} |`);
     }
     lines.push('');
   }
@@ -598,7 +598,7 @@ if (!data || !summary) {
     lines.push('| 类型 | 位置 | 空档/越界天数 | 说明 |', '|---|---|---:|---|');
     const typeLabel = { 'milestone-gap': '里程碑之间', 'child-gap': '同里程碑明细之间', 'milestone-span': '子项越界' } as const;
     for (const g of gapsForReport.slice(0, 40)) {
-      lines.push(`| ${typeLabel[g.kind]} | ${g.title}${g.next ? ` → ${g.next}` : ''} | ${g.days} | ${g.detail.replace(/\|/g, '\\|')} |`);
+      lines.push(`| ${typeLabel[g.kind]} | ${g.title}${g.next ? ` → ${g.next}` : ''} | ${g.days} | ${g.detail.replaceAll('|', '\\|')} |`);
     }
     lines.push('');
   }

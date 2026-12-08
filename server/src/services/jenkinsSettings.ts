@@ -179,7 +179,7 @@ export function normalizeJobPrefix(raw: string): string {
 
 /** 工作目录必须是 Windows 绝对路径，并统一为正斜杠（Jenkinsfile 里反斜杠会转义）。 */
 export function normalizeWorkspaceRoot(raw: string): string {
-  const value = (raw ?? '').trim().replace(/\\/g, '/');
+  const value = (raw ?? '').trim().replaceAll('\\', '/');
   if (!value) return '';
   if (!/^[A-Za-z]:\/[^/]/.test(value) && !/^\/\/[^/]/.test(value)) {
     throw new JenkinsConfigError('bad-workspace-root', '工作目录非法：请填写 Windows 绝对路径（例：C:/workspace/mtask）');

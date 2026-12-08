@@ -116,7 +116,7 @@ function installedAppBasesFromRegistry() {
       const m = /^\s*(DisplayIcon|InstallLocation|UninstallString)\s+REG_SZ\s+(.+?)\s*$/i.exec(line);
       if (!m) continue;
       const kind = m[1].toLowerCase();
-      let value = m[2].trim().replace(/^"|"$/g, '');
+      let value = m[2].trim().replaceAll(/^"|"$/g, '');
       if (kind === 'displayicon') {
         value = value.replace(/,\d+$/, '').trim();
         if (value) bases.push(path.dirname(value));
@@ -602,7 +602,7 @@ export function sanitizeCacheEnv(env) {
   for (const key of ['ELECTRON_BUILDER_CACHE', 'ELECTRON_CACHE']) {
     const raw = env[key];
     if (typeof raw !== 'string') continue;
-    const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+    const cleaned = raw.trim().replaceAll(/^["']+|["']+$/g, '').trim();
     if (cleaned) env[key] = cleaned;
     else delete env[key];
   }

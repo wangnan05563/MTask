@@ -31,7 +31,7 @@ let backgroundState: {
 
 function onDocumentEscape(event: globalThis.KeyboardEvent): void {
   if (event.key !== 'Escape') return;
-  const top = escapeStack[escapeStack.length - 1];
+  const top = escapeStack.at(-1)!;
   if (!top) return;
   event.preventDefault();
   // 栈顶已消费 Esc：阻断继续冒泡到 More/Drawer 等页面级 keydown，
@@ -95,7 +95,7 @@ function isVisibleFocusable(node: HTMLElement): boolean {
   if (node.matches(':disabled')) return false;
   if (node.closest('[inert]')) return false;
   if (node.closest('[aria-hidden="true"]')) return false;
-  const style = window.getComputedStyle(node);
+  const style = globalThis.getComputedStyle(node);
   if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
   // display:none 的祖先不会把 display 继承给子节点，必须用盒模型存在性兜底；
   // 这同时排除 display:contents 等无可聚焦盒子的边界元素。
@@ -143,7 +143,7 @@ function trapTab(event: globalThis.KeyboardEvent, panel: HTMLElement): void {
     return;
   }
   const first = nodes[0];
-  const last = nodes[nodes.length - 1];
+  const last = nodes.at(-1)!;
   if (!active || !panel.contains(active)) {
     event.preventDefault();
     (event.shiftKey ? last : first).focus();
@@ -182,20 +182,20 @@ export function useModalLayer({ open, onClose, closeOnEsc = true }: ModalLayerOp
     const previous = document.activeElement as HTMLElement | null;
     modalStack.push(id);
     lockBackground(panel);
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       const first = panel?.querySelector<HTMLElement>(`[data-autofocus], ${FOCUSABLE}`);
       (first ?? panel)?.focus();
     }, 0);
 
     const onDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
       // 只有栈顶 Dialog/Drawer 响应 Tab；下层实例不因一次 Tab 抢焦点。
-      if (modalStack[modalStack.length - 1] !== id) return;
+      if (modalStack.at(-1)! !== id) return;
       if (event.key === 'Tab' && panel) trapTab(event, panel);
     };
     document.addEventListener('keydown', onDocumentKeyDown, true);
 
     return () => {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       document.removeEventListener('keydown', onDocumentKeyDown, true);
       const index = modalStack.lastIndexOf(id);
       if (index >= 0) modalStack.splice(index, 1);
@@ -213,7 +213,7 @@ export function useModalLayer({ open, onClose, closeOnEsc = true }: ModalLayerOp
       return;
     }
     const first = nodes[0];
-    const last = nodes[nodes.length - 1];
+    const last = nodes.at(-1)!;
     if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();

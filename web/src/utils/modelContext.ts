@@ -120,16 +120,16 @@ export function contextProfileFor(tool: Pick<ToolLike, 'name' | 'model' | 'endpo
 
 /** 从 model_notes 解析已记录的上下文容量，例如「上下文容量：128K」。 */
 export function parseContextCapacity(notes: string | null | undefined): string {
-  const m = (notes ?? '').match(/上下文容量\s*[：:]\s*([0-9]+(?:\.[0-9]+)?[KM])/i);
+  const m = (notes ?? '').match(/上下文容量\s*[：:]\s*(\d+(?:\.\d+)?[KM])/i);
   return m ? m[1].toUpperCase() : '';
 }
 
 /** 写入/替换 model_notes 中的上下文容量标注，保留其他说明文字。 */
 export function withContextCapacity(notes: string | null | undefined, label: string): string {
   const stripped = (notes ?? '')
-    .replace(/上下文容量\s*[：:]\s*[0-9]+(?:\.[0-9]+)?[KM]\s*[；;，,。.、]?/gi, '')
-    .replace(/[；;，,。.、\s]+$/g, '')
-    .replace(/^[；;，,。.、\s]+/g, '')
+    .replaceAll(/上下文容量\s*[：:]\s*\d+(?:\.\d+)?[KM]\s*[；;，,。.、]?/gi, '')
+    .replaceAll(/[；;，,。.、\s]+$/g, '')
+    .replaceAll(/^[；;，,。.、\s]+/g, '')
     .trim();
   return [stripped, label ? `上下文容量：${label}` : ''].filter(Boolean).join('；');
 }

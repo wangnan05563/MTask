@@ -123,7 +123,7 @@ export function MobileQueue({ notify, openDesktop }: Props) {
     const warns = j.quality_warnings ?? [];
     if (warns.length > 0) {
       const detail = warns.map((w) => `· ${w.label}：${w.detail}`).join('\n');
-      if (!window.confirm(`该回执有 ${warns.length} 项质量提示：\n${detail}\n\n仍要写入任务「处理结果」吗？`)) return;
+      if (!globalThis.confirm(`该回执有 ${warns.length} 项质量提示：\n${detail}\n\n仍要写入任务「处理结果」吗？`)) return;
     }
     try {
       await api.post(`/queues/${active.id}/jobs/${j.id}/adopt`, { force: warns.length > 0 });
@@ -135,7 +135,7 @@ export function MobileQueue({ notify, openDesktop }: Props) {
 
   async function unadoptJob(j: QueueJob) {
     if (!active) return;
-    if (!window.confirm(`撤回「${taskTitle(j)}」的采纳？将恢复采纳前的处理结果与任务状态。`)) return;
+    if (!globalThis.confirm(`撤回「${taskTitle(j)}」的采纳？将恢复采纳前的处理结果与任务状态。`)) return;
     try {
       await api.post(`/queues/${active.id}/jobs/${j.id}/unadopt`, {});
       notify(`已撤回采纳：${taskTitle(j)} 的处理结果与状态已恢复`);

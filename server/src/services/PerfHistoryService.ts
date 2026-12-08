@@ -55,12 +55,12 @@ function keepCount(projectId: string): number {
 
 function relativeReport(projectId: string, stored: string | null): string | null {
   if (!stored) return null;
-  if (!isAbsolute(stored)) return stored.replace(/\\/g, '/');
+  if (!isAbsolute(stored)) return stored.replaceAll('\\', '/');
   const row = getDb().prepare(`SELECT workspace_path FROM projects WHERE id = ?`).get(projectId) as { workspace_path?: string } | undefined;
   const workspace = (row?.workspace_path ?? '').trim();
   return workspace && stored.startsWith(resolve(workspace))
-    ? relative(workspace, stored).replace(/\\/g, '/')
-    : stored.replace(/\\/g, '/');
+    ? relative(workspace, stored).replaceAll('\\', '/')
+    : stored.replaceAll('\\', '/');
 }
 
 /** AC-24：按 created_at 倒序取最近 limit 条；limit 缺省 10、硬上限 50，超过 keepCount 不扩大。 */

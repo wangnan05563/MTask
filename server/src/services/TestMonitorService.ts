@@ -91,7 +91,7 @@ export interface TestTaskListFilter {
 /** T06960（FR-MON-02）：测试任务中心列表——test_task_meta 关联任务/项目，按类型隔离。 */
 export function listTestTasks(filter: TestTaskListFilter): unknown[] {
   const db = getDb();
-  const where: string[] = ['m.test_type = ?', `EXISTS (SELECT 1 FROM projects p2 WHERE p2.id = t.project_id AND ${ACTIVE_PROJECT.replace(/p\./g, 'p2.')})`];
+  const where: string[] = ['m.test_type = ?', `EXISTS (SELECT 1 FROM projects p2 WHERE p2.id = t.project_id AND ${ACTIVE_PROJECT.replaceAll('p.', 'p2.')})`];
   const args: unknown[] = [filter.testType];
   if (filter.projectId) { where.push('t.project_id = ?'); args.push(filter.projectId); }
   if (filter.productKey) { where.push('m.product_key = ?'); args.push(filter.productKey); }
@@ -203,7 +203,7 @@ export function getTaskMonitor(taskNo: string, testTypeRaw?: string): TaskMonito
   const projectName = String((db.prepare('SELECT name FROM projects WHERE id = ?').get(task.project_id) as { name?: string } | undefined)?.name ?? '');
   const runs = listRuns({ testType, taskNo, limit: 300, includeHidden: true }) as Array<Record<string, unknown>>;
   const latestRun = runs[0] ?? null;
-  const firstRun = runs.length ? runs[runs.length - 1] : null;
+  const firstRun = runs.length ? runs.at(-1)! : null;
   const recent = runs.slice(0, 5);
   const assertionTotal = recent.reduce((n, r) => n + Number(r.assertions_total ?? 0), 0);
   const assertionFailed = recent.reduce((n, r) => n + Number(r.assertions_failed ?? 0), 0);

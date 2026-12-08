@@ -126,7 +126,7 @@ export interface LectureExportDoc {
  * 3) 反斜杠转义（`verify:\<id>`）在 Markdown 里会显示成字面 `\`，去掉多余的一层。
  */
 function sanitizeSectionText(text: string, label: string): string {
-  const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const norm = (s: string) => s.replaceAll(/\s+/g, ' ').trim();
   const isDupHeading = (heading: string): boolean => {
     const h = norm(heading);
     if (!h || !label) return false;
@@ -144,9 +144,9 @@ function sanitizeSectionText(text: string, label: string): string {
   }
   return out
     .join('\n')
-    .replace(/\[#([^\]\s]+)\]/g, '[$1]')
-    .replace(/#L(\d+)-#L(\d+)/g, '#L$1-L$2')
-    .replace(/\\([<>|`*_{}[\]()#+.!-])/g, '$1')
+    .replaceAll(/\[#([^\]\s]+)\]/g, '[$1]')
+    .replaceAll(/#L(\d+)-#L(\d+)/g, '#L$1-L$2')
+    .replaceAll(/\\([<>|`*_{}[\]()#+.!-])/g, '$1')
     .trim();
 }
 

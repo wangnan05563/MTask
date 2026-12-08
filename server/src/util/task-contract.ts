@@ -67,8 +67,7 @@ export function taskContractRules(contract: TaskContract): string[] {
   if (contract.sections.length) {
     rules.push(`必须原样使用以下分段标题逐段输出：${contract.sections.join(' / ')}；某段没有符合条件的内容就写「本期无」，不得改用其他分段名。`);
     if (contract.sections.includes('版本更新')) {
-      rules.push('「发布 / 上线 / 新版本 / Introducing / 正式推出」类信息必须放在「版本更新」段，不得归入「其他动态」。');
-      rules.push('只要检索结果中存在发布类条目，「版本更新」段就必须逐条列出，不得写「本期无」；「其他动态」不得再重复这些发布类条目。');
+      rules.push('「发布 / 上线 / 新版本 / Introducing / 正式推出」类信息必须放在「版本更新」段，不得归入「其他动态」。', '只要检索结果中存在发布类条目，「版本更新」段就必须逐条列出，不得写「本期无」；「其他动态」不得再重复这些发布类条目。');
     }
     if (contract.sections.includes('新项目')) {
       rules.push('「新项目」段只能列 GitHub 仓库（URL 形如 github.com/owner/repo），不得把协议、博客文章或一般行业动态归入新项目。');
@@ -76,8 +75,7 @@ export function taskContractRules(contract: TaskContract): string[] {
   }
   if (contract.countRange) {
     const { min, max } = contract.countRange;
-    rules.push(`条目数量必须在 ${min}–${max} 条之间，不得少于 ${min} 条或多于 ${max} 条。`);
-    rules.push(`若高相关条目不足 ${min} 条，必须补入检索结果中同领域、来源可靠的条目并标注相关性较弱；不得因某条官方页面「暂无摘要」就丢弃，少于 ${min} 条即不合格。`);
+    rules.push(`条目数量必须在 ${min}–${max} 条之间，不得少于 ${min} 条或多于 ${max} 条。`, `若高相关条目不足 ${min} 条，必须补入检索结果中同领域、来源可靠的条目并标注相关性较弱；不得因某条官方页面「暂无摘要」就丢弃，少于 ${min} 条即不合格。`);
   } else if (contract.countExact !== undefined) {
     rules.push(`条目数量必须恰好 ${contract.countExact} 条。`);
   }
@@ -87,7 +85,6 @@ export function taskContractRules(contract: TaskContract): string[] {
   if (contract.avoidDuplicates) rules.push('避免重复描述同一事件；只从检索结果中挑选不同事件。');
   if (contract.sameDay) rules.push('优先只选任务日期当天的内容；当天不足时，必须逐条标注实际发布日期并说明哪些不是当天，不得把前一日内容写成「今日」。');
   if (rules.length) rules.push('任务描述中的条数、分段、行数、侧重点都是硬约束，不得套用通用 3 条模板。');
-  rules.push('数字、日期、公司名、链接必须与【联网检索结果】原文一致；不得换算、四舍五入、放大或缩小数量（例如 thousands 不得写成数万，99 不得写成约 990）。');
-  rules.push('来源链接必须整段复制检索结果中的 URL；GitHub 链接的 owner/repo 必须逐字核对，不得改写、缩写或替换仓库名。');
+  rules.push('数字、日期、公司名、链接必须与【联网检索结果】原文一致；不得换算、四舍五入、放大或缩小数量（例如 thousands 不得写成数万，99 不得写成约 990）。', '来源链接必须整段复制检索结果中的 URL；GitHub 链接的 owner/repo 必须逐字核对，不得改写、缩写或替换仓库名。');
   return rules;
 }

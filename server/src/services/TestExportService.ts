@@ -26,7 +26,7 @@ function now(): string {
 
 function csv(value: unknown): string {
   const text = String(value ?? '');
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function assertFormat(format: string): ExportFormat {
@@ -36,7 +36,7 @@ function assertFormat(format: string): ExportFormat {
 }
 
 function contentDisposition(filename: string): string {
-  return `attachment; filename="${filename.replace(/[^\x20-\x7E]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  return `attachment; filename="${filename.replaceAll(/[^\x20-\x7E]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
 export function attachmentHeader(filename: string): string {
@@ -100,7 +100,7 @@ export function exportMap(mapId: string, testType: TestType, format: string, act
       '| code | title | level | parent | route | status | health |',
       '| --- | --- | --- | --- | --- | --- | --- |',
     ];
-    for (const n of nodes) lines.push(`| ${[n.code, n.title, n.level, n.parent_code, n.route, n.status, n.health].map((x) => String(x ?? '').replace(/\|/g, '\\|')).join(' | ')} |`);
+    for (const n of nodes) lines.push(`| ${[n.code, n.title, n.level, n.parent_code, n.route, n.status, n.health].map((x) => String(x ?? '').replaceAll('|', '\\|')).join(' | ')} |`);
     content = `${lines.join('\n')}\n`;
   }
   const filename = `${baseName}.${fmt}`;
@@ -127,7 +127,7 @@ export function exportDraft(draftId: string, testType: TestType, format: string,
     content = JSON.stringify({ draft: { id: draft.id, name: draft.name, status: draft.status, coverageMode: draft.coverage_mode, granularity: draft.granularity, baseVersion: draft.base_version, itemCount: draft.item_count, selectedCount: draft.selected_count, rules: draft.rules_json }, items, exportedAt: stamp }, null, 2);
   } else if (fmt === 'md') {
     const lines = [`# 测试草稿 ${String(draft.name)}`, '', `- 状态：${String(draft.status)} / 粒度：${String(draft.granularity)} / 模式：${String(draft.coverage_mode)}`, `- 条目：${items.length}`, '', '| code | title | path | priority | status | selected |', '| --- | --- | --- | --- | --- | --- |'];
-    for (const i of items) lines.push(`| ${[i.node_code, i.title, i.node_path, i.priority, i.status, i.selected].map((x) => String(x ?? '').replace(/\|/g, '\\|')).join(' | ')} |`);
+    for (const i of items) lines.push(`| ${[i.node_code, i.title, i.node_path, i.priority, i.status, i.selected].map((x) => String(x ?? '').replaceAll('|', '\\|')).join(' | ')} |`);
     content = `${lines.join('\n')}\n`;
   } else {
     const headers = ['node_code', 'node_level', 'title', 'node_path', 'priority', 'complexity', 'status', 'selected', 'dedupe_key', 'target_project_id', 'reject_reason'];
@@ -135,7 +135,7 @@ export function exportDraft(draftId: string, testType: TestType, format: string,
     for (const i of items) lines.push([i.node_code, i.node_level, i.title, i.node_path, i.priority, i.complexity, i.status, i.selected, i.dedupe_key, i.target_project_id, i.reject_reason].map(csv).join(','));
     content = `${lines.join('\n')}\n`;
   }
-  const filename = `test-draft-${String(draft.name || draftId).replace(/[^\w\u4e00-\u9fa5.-]+/g, '_')}-${testType}.${fmt}`;
+  const filename = `test-draft-${String(draft.name || draftId).replaceAll(/[^\w\u4e00-\u9fa5.-]+/g, '_')}-${testType}.${fmt}`;
   writeTestAudit(testType, 'draft.export', 'draft', draftId, { format: fmt, rowCount: items.length, filename, draftStatus: draft.status, coverageMode: draft.coverage_mode }, actor);
   return { filename, content, contentType: fmt === 'json' ? 'application/json; charset=utf-8' : fmt === 'csv' ? 'text/csv; charset=utf-8' : 'text/markdown; charset=utf-8', format: fmt, rowCount: items.length, target: 'draft' };
 }

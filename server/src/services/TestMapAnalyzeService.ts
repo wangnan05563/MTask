@@ -304,14 +304,14 @@ function topLevelObjects(literal: string): string[] {
 function joinVuePath(parent: string, child: string): string {
   if (child.startsWith('/')) return child;
   const base = parent.replace(/\/+$/, '');
-  return `${base}/${child}`.replace(/\/{2,}/g, '/') || '/';
+  return `${base}/${child}`.replaceAll(/\/{2,}/g, '/') || '/';
 }
 
 const vuePageKey = (route: string) =>
   route
     .replace(/^\//, '')
-    .replace(/[/:]+/g, '-')
-    .replace(/[^\w-]/g, '') || 'home';
+    .replaceAll(/[/:]+/g, '-')
+    .replaceAll(/[^\w-]/g, '') || 'home';
 
 /**
  * 解析 vue-router 静态路由（`const routes = [...]`）：只取有 meta.title 且非 hidden 的记录。
@@ -457,7 +457,7 @@ function normalizeUiText(raw: string): string {
   let text = String(raw ?? '').trim();
   const quoted = /^(['"`])([\s\S]*)\1$/.exec(text);
   if (quoted) text = quoted[2];
-  text = text.replace(/\$\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
+  text = text.replaceAll(/\$\{[^}]*\}/g, '').replaceAll(/\s+/g, ' ').trim();
   return text;
 }
 
@@ -496,35 +496,35 @@ function uiMarkupOf(fileRel: string, content: string): string {
   let text = content;
   if (/\.vue$/i.test(fileRel)) {
     text = text
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+      .replaceAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replaceAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
   } else if (/\.(tsx|jsx)$/i.test(fileRel)) {
-    text = text.replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, '');
+    text = text.replaceAll(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, '');
   }
-  return text.replace(/<!--[\s\S]*?-->/g, '');
+  return text.replaceAll(/<!--[\s\S]*?-->/g, '');
 }
 
-const stripUiTags = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+const stripUiTags = (s: string) => s.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\{[^}]*\}/g, ' ').replaceAll(/\s+/g, ' ').trim();
 
 /** 输入框/选择器优先取关联 label；placeholder 只是提示语，不能当控件名。 */
 function readControlLabel(content: string, index: number, attrs: string, translate?: (key: string) => string | undefined): string {
   const aria = resolveUiText(readUiAttr(attrs, 'aria-label'), translate);
-  if (aria) return aria.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+  if (aria) return aria.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
 
   const id = readUiAttr(attrs, 'id');
   if (id) {
-    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = id.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const label = new RegExp(`<label\\b[^>]*\\bfor\\s*=\\s*["']${escaped}["'][^>]*>([\\s\\S]*?)<\\/label>`, 'i').exec(content);
     const text = label ? resolveUiText(stripUiTags(label[1]), translate) : '';
-    if (text) return text.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+    if (text) return text.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
   }
 
   const before = content.slice(Math.max(0, index - 800), index);
   const formItems = [...before.matchAll(/<el-form-item\b([^>]*)>/gi)];
-  const lastForm = formItems[formItems.length - 1];
+  const lastForm = formItems.at(-1)!;
   if (lastForm && before.lastIndexOf('</el-form-item>') < (lastForm.index ?? 0)) {
     const text = resolveUiText(readUiAttr(lastForm[1] ?? '', 'label'), translate);
-    if (text) return text.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+    if (text) return text.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
   }
 
   const labelCandidates: Array<{ index: number; end: number; attrs: string; inner: string }> = [];
@@ -541,7 +541,7 @@ function readControlLabel(content: string, index: number, attrs: string, transla
     // label 与控件之间如果已经隔着另一个输入控件，说明这个 label 不属于当前控件
     if (/<(?:input|textarea|select|el-input|el-select|Input|Select|DatePicker|RangePicker)\b/i.test(before.slice(candidate.end))) continue;
     const text = resolveUiText(stripUiTags(candidate.inner), translate);
-    if (text) return text.replace(/^[*＊\s]+|[:：\s]+$/g, '').trim();
+    if (text) return text.replaceAll(/^[*＊\s]+|[:：\s]+$/g, '').trim();
   }
   return '';
 }
@@ -554,7 +554,7 @@ function readPlaceholderLabel(raw: string, translate?: (key: string) => string |
   const cleaned = text
     .replace(/^(请输入|请填写|输入|填写|选填|留空|显示)\s*[，,：:]?\s*/, '')
     .replace(/[，,（(]\s*(?:如|例如|比如|示例).*$/, '')
-    .replace(/^[*＊\s]+|[:：\s]+$/g, '')
+    .replaceAll(/^[*＊\s]+|[:：\s]+$/g, '')
     .trim();
   if (!cleaned || !/[\u4e00-\u9fa5]/.test(cleaned)) return '';
   return cleaned;
@@ -656,7 +656,7 @@ export function extractFunctions(
     attrs: string,
   ) => {
     const clean = normalizeUiText(title)
-      .replace(/\s+/g, ' ')
+      .replaceAll(/\s+/g, ' ')
       .replace(/[：:]\s*$/, '')
       .trim();
     if (!clean || clean.length > 60) return;
@@ -687,7 +687,7 @@ export function extractFunctions(
     const attrs = m[2] ?? '';
     const inner = m[3] ?? '';
     const attrText = readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'data-tip') || readUiAttr(attrs, 'title');
-    const innerText = inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const innerText = inner.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ').trim();
     const attrLabel = resolveUiText(attrText, translate);
     const innerLabel = resolveUiText(innerText, translate);
     const title = attrLabel || innerLabel;
@@ -1169,7 +1169,7 @@ async function indexPages(pagesDir: string): Promise<Map<string, { file: string;
   return map;
 }
 
-const stripHtml = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+const stripHtml = (s: string) => s.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\{[^}]*\}/g, ' ').replaceAll(/\s+/g, ' ').trim();
 
 /** 提取页面内小节标题（h1~h3 可见文案），作为能力图归并证据。 */
 export function extractHeadings(content: string): string[] {
@@ -1285,8 +1285,8 @@ interface UiGroupSpec {
 function humanizeUiName(name: string): string {
   const clean = name.replace(/\.(vue|tsx|jsx|ts|js|kt|java|py)$/i, '').replace(/(Page|View|Activity|Dialog)$/i, '');
   const spaced = clean
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/[-_]+/g, ' ')
+    .replaceAll(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replaceAll(/[-_]+/g, ' ')
     .trim();
   return spaced || name;
 }
@@ -1700,7 +1700,7 @@ async function parseReactRouterGroups(app: RepoWebApp, workspacePath: string): P
       ?? '';
     const directChinese = /(?:title|aria-label)\s*=\s*["']([^"']{2,30}[\u4e00-\u9fa5][^"']*)["']/.exec(content.slice(0, 12000))?.[1] ?? '';
     const label = (UI_NAME_ZH[item.component] || headerTitle || directChinese || humanizeUiName(item.component)).trim().slice(0, 40);
-    let key = item.route === '/' ? 'dashboard' : item.route.replace(/^\/+|\/+$/g, '').replace(/[^\w]+/g, '-');
+    let key = item.route === '/' ? 'dashboard' : item.route.replaceAll(/^\/+|\/+$/g, '').replaceAll(/[^\w]+/g, '-');
     if (!key) key = 'root';
     if (usedKeys.has(key)) key = `${key}-${item.component.toLowerCase()}`;
     usedKeys.add(key);
@@ -1846,8 +1846,8 @@ async function parseVueComponentsGroups(app: RepoWebApp, workspacePath: string):
     const rawContent = await fs.readFile(fileAbs, 'utf8').catch(() => '');
     if (!rawContent) continue;
     const content = rawContent
-      .replace(/\{\{\s*t\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}/g, (m, key: string) => dict.get(key) ?? '')
-      .replace(/\bt\(\s*['"]([^'"]+)['"]\s*\)/g, (m, key: string) => dict.get(key) ?? '');
+      .replaceAll(/\{\{\s*t\(\s*['"]([^'"]+)['"]\s*\)\s*\}\}/g, (m, key: string) => dict.get(key) ?? '')
+      .replaceAll(/\bt\(\s*['"]([^'"]+)['"]\s*\)/g, (m, key: string) => dict.get(key) ?? '');
     const name = path.basename(fileAbs, '.vue');
     const heading = /<h[1-3]\b[^>]*>([\s\S]{0,80}?)<\/h[1-3]>/.exec(content)?.[1] ?? '';
     const aria = /(?:aria-label|title)\s*=\s*["']([^"']{2,30}[\u4e00-\u9fa5][^"']*)["']/.exec(content)?.[1] ?? '';
@@ -1889,7 +1889,7 @@ function htmlLabel(inner: string, attrs = ''): string {
 
 function extractHtmlBlock(source: string, ids: string[]): string {
   for (const id of ids) {
-    const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const esc = id.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const main = new RegExp(`<main\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/main>`, 'i').exec(source);
     if (main) return main[1];
     const section = new RegExp(`<section\\b[^>]*id=["']${esc}["'][^>]*>([\\s\\S]*?)<\\/section>`, 'i').exec(source);
@@ -2002,7 +2002,7 @@ function extractAndroidFunctions(fileRel: string, content: string) {
     out.push({
       title: clean,
       symbol,
-      semanticKey: `button:${clean.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '-')}`,
+      semanticKey: `button:${clean.toLowerCase().replaceAll(/[\s\p{P}\p{S}]+/gu, '-')}`,
       text,
     });
   };
@@ -2083,7 +2083,7 @@ function extractTkFunctions(fileRel: string, content: string) {
     out.push({
       title: clean,
       symbol: `button:${clean}`,
-      semanticKey: `button:${clean.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '-')}`,
+      semanticKey: `button:${clean.toLowerCase().replaceAll(/[\s\p{P}\p{S}]+/gu, '-')}`,
       text: args,
     });
     if (out.length >= 60) break;
@@ -2482,7 +2482,7 @@ export function inheritNodeCodes(previous: NodeIdentity[], candidate: NodeIdenti
   return matchPreviousNode(previous, candidate)?.code ?? candidate.code;
 }
 
-const normalizeTitle = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+const normalizeTitle = (s: string) => s.toLowerCase().replaceAll(/[\s\p{P}\p{S}]+/gu, '');
 
 const levelRank = (level: string) => ({ menu: 0, page: 1, capability: 2, function: 3 })[level] ?? 9;
 

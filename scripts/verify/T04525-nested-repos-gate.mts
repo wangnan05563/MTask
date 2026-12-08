@@ -431,7 +431,7 @@ if (!existsSync(REPO)) {
     const subLog = await queryGitLog({ projectId: 'e-probe', repoSub: sub, all: true, limit: 5 });
     ok('E-04 子仓库取到的是它自己的历史（成功且回显 repoSub，不是把根仓库再读一遍）',
       sub !== '' && subLog.ok === true && subLog.repoSub === sub
-      && subLog.workspacePath.replace(/\\/g, '/') === REPO.replace(/\\/g, '/'),
+      && subLog.workspacePath.replaceAll('\\', '/') === REPO.replaceAll('\\', '/'),
       { sub, ok: subLog.ok, repoSub: subLog.repoSub, n: subLog.commits.length, error: subLog.error });
 
     closeDb();

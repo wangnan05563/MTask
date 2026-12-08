@@ -24,7 +24,7 @@ const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { pass += 1; console.log(`[PASS] ${name}${detail ? ` :: ${detail}` : ''}`); }
   else { fail += 1; console.log(`[FAIL] ${name} :: ${detail}`); }
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
 
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;
@@ -136,7 +136,7 @@ try {
   ok('A-02 超长标题确实被截断（不是靠短标题蒙混）',
     style.scrollWidth > style.clientWidth + 1, `scroll=${style.scrollWidth} client=${style.clientWidth}`);
   ok('A-03 标题字号显式收敛到 --fs-s，且该档位小于 --fs-m（较原继承字号减小）',
-    style.fontSize === style.fsS && parseFloat(style.fsS) < parseFloat(style.fsM),
+    style.fontSize === style.fsS && Number.parseFloat(style.fsS) < Number.parseFloat(style.fsM),
     JSON.stringify({ fontSize: style.fontSize, fsS: style.fsS, fsM: style.fsM }));
   ok('A-04 行内边距收紧到 2px（提高垂直密度）', style.rowPaddingTop === '2px', `paddingTop=${style.rowPaddingTop}`);
   ok('A-05 全文仍可从 DOM 读取（无障碍/取证兜底，不依赖悬浮）',
@@ -163,7 +163,7 @@ try {
   ok('B-04 Tooltip 挂在 body 且 fixed 定位（列表 overflow:auto 裁不到）',
     tipStyle.parentTag === 'BODY' && tipStyle.position === 'fixed', JSON.stringify({ parentTag: tipStyle.parentTag, position: tipStyle.position }));
   ok('B-05 Tooltip 不拦截鼠标且层级高于弹窗',
-    tipStyle.pointerEvents === 'none' && parseInt(tipStyle.zIndex, 10) >= 2000,
+    tipStyle.pointerEvents === 'none' && Number.parseInt(tipStyle.zIndex, 10) >= 2000,
     JSON.stringify({ pointerEvents: tipStyle.pointerEvents, zIndex: tipStyle.zIndex }));
   ok('B-06 Tooltip 文本可换行（长标题完整铺开）', tipStyle.whiteSpace === 'normal');
   ok('B-07 Tooltip 不溢出视口',

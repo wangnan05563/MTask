@@ -710,7 +710,7 @@ export function ArchivePage() {
     } catch (e) { setTestAssetMsg(`影响预览失败：${e instanceof Error ? e.message : String(e)}`); }
   };
   const restoreTestBatch = async (b: TestArchiveBatch) => {
-    if (!window.confirm(`恢复项目「${b.project_name || b.project_id}」及其全部测试资产？`)) return;
+    if (!globalThis.confirm(`恢复项目「${b.project_name || b.project_id}」及其全部测试资产？`)) return;
     setTestAssetMsg('');
     try {
       await api.post(`/test/archive-batches/${encodeURIComponent(b.id)}/restore`, {});
@@ -719,7 +719,7 @@ export function ArchivePage() {
     } catch (e) { setTestAssetMsg(`恢复失败：${e instanceof Error ? e.message : String(e)}`); }
   };
   const purgeTestBatch = async (b: TestArchiveBatch) => {
-    if (!window.confirm(`彻底删除「${b.project_name || b.project_id}」的测试资产？不影响任务/计划/PRD/用例。`)) return;
+    if (!globalThis.confirm(`彻底删除「${b.project_name || b.project_id}」的测试资产？不影响任务/计划/PRD/用例。`)) return;
     setTestAssetMsg('');
     try {
       await api.del(`/test/archive-batches/${encodeURIComponent(b.id)}`);

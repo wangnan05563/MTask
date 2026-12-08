@@ -67,7 +67,7 @@ function sha256File(file) {
   });
 }
 function safeRel(rel) {
-  const norm = rel.replace(/\\/g, '/').replace(/^\.\//, '');
+  const norm = rel.replaceAll('\\', '/').replace(/^\.\//, '');
   if (!norm || norm.startsWith('/') || norm.includes('\0')) throw new Error(`非法归档路径：${rel}`);
   if (norm.split('/').some((seg) => seg === '..' || seg === '.')) throw new Error(`归档路径包含穿越片段：${rel}`);
   return norm;
@@ -100,7 +100,7 @@ function parseArgs(argv) {
   return opts;
 }
 function isExcluded(rel) {
-  const norm = rel.replace(/\\/g, '/');
+  const norm = rel.replaceAll('\\', '/');
   const segs = norm.split('/');
   if (segs.length > 1 && EXCLUDED_TOP_DIRS.has(segs[0])) return true;
   if (segs.length === 1 && EXCLUDED_TOP_DIRS.has(segs[0])) return true;
@@ -114,7 +114,7 @@ function walkFiles(dataDir) {
   function walk(dir) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       const abs = path.join(dir, ent.name);
-      const rel = path.relative(dataDir, abs).replace(/\\/g, '/');
+      const rel = path.relative(dataDir, abs).replaceAll('\\', '/');
       if (isExcluded(rel)) { skipped.push(rel); continue; }
       if (ent.isSymbolicLink()) { skipped.push(`${rel}（符号链接）`); continue; }
       if (ent.isDirectory()) { walk(abs); continue; }

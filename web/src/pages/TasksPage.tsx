@@ -1181,7 +1181,7 @@ export function TasksPage() {
 
   // T06303：首次进入按 URL 恢复筛选/视图（刷新可恢复）；无相关参数时保留会话默认。
   useEffect(() => {
-    const parsed = parseTaskViewUrl(window.location.search);
+    const parsed = parseTaskViewUrl(globalThis.location.search);
     if (parsed.viewMode) setViewMode(parsed.viewMode);
     if (parsed.search !== undefined) setSearch(parsed.search);
     if (parsed.catFilter !== undefined) setCatFilter(parsed.catFilter);
@@ -1198,13 +1198,13 @@ export function TasksPage() {
   // T06303：视图状态变化写回 URL（保留无关参数），刷新/复制链接即可恢复。
   useEffect(() => {
     if (!viewUrlReady) return;
-    const next = writeTaskViewUrl(window.location.search, {
+    const next = writeTaskViewUrl(globalThis.location.search, {
       viewMode, search, catFilter, priorityFilter, fieldFilterField, fieldFilterOp,
       fieldFilterValue, fieldSort, density, boardHideEmpty,
     });
-    if (next === window.location.search.replace(/^\?/, '')) return;
-    const url = `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`;
-    window.history.replaceState(null, '', url);
+    if (next === globalThis.location.search.replace(/^\?/, '')) return;
+    const url = `${globalThis.location.pathname}${next ? `?${next}` : ''}${globalThis.location.hash}`;
+    globalThis.history.replaceState(null, '', url);
   }, [viewUrlReady, viewMode, search, catFilter, priorityFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort, density, boardHideEmpty]);
 
   // T06303：保存视图按项目加载；全部项目视图没有单一项目作用域，故清空。
@@ -1381,7 +1381,8 @@ export function TasksPage() {
     // 整表刷新（切项目/筛选/操作后/SSE）优先于「加载更多」：旧追加请求即使未返回也已被本代际作废，
     // 必须在这里收掉它的 loading，否则 loadingMore 会卡在 true 让后续分页永远进不去。
     if (replace) setLoadingMore(false);
-    if (!projectId) return seq;
+    // 无项目：本代次请求立即结束，返回代次号供调用方丢弃旧响应
+    if (!projectId) return fetchSeqRef.current;
     const p = buildTaskListParams(projectId, offset, {
       search, catFilter, priorityFilter, tagFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort,
     });

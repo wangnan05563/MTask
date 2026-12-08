@@ -95,7 +95,7 @@ export function readTestMapType(): 'ui' | 'performance' {
 
 /** 命令面板默认类型：优先当前 URL 的 testType，其次最近一次测试深链的类型记忆。 */
 export function readTestContextType(): 'ui' | 'performance' {
-  const hash = typeof window !== 'undefined' ? window.location.hash : '';
+  const hash = typeof globalThis !== 'undefined' ? globalThis.location.hash : '';
   if (/[?&]testType=performance/.test(hash)) return 'performance';
   if (/[?&]testType=ui/.test(hash)) return 'ui';
   try {

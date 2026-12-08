@@ -28,7 +28,7 @@ const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { pass += 1; console.log(`[PASS] ${name}${detail ? ` :: ${detail}` : ''}`); }
   else { fail += 1; console.log(`[FAIL] ${name} :: ${detail}`); }
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
 
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;
@@ -114,8 +114,8 @@ try {
   const secondNo = firstNo === taskA.task_no ? taskB.task_no : taskA.task_no;
   ok('A-01 弹窗明示本次确认写入哪个任务（含任务编号）',
     /本次确认将关联到：/.test(target1) && (target1.includes(taskA.task_no) || target1.includes(taskB.task_no)),
-    target1.replace(/\s+/g, ' ').slice(0, 120));
-  ok('A-02 队列有 2 条时提示当前是第几条', /第 1\/2 条/.test(target1), target1.replace(/\s+/g, ' ').slice(-40));
+    target1.replaceAll(/\s+/g, ' ').slice(0, 120));
+  ok('A-02 队列有 2 条时提示当前是第几条', /第 1\/2 条/.test(target1), target1.replaceAll(/\s+/g, ' ').slice(-40));
 
   /* B 组 · 第一次确认后目标切换、勾选清空 */
   await p.locator('button[data-lck="git-tree-select"]').first().click();
@@ -127,7 +127,7 @@ try {
     return b ? { disabled: b.disabled } : null;
   });
   ok('B-01 第一次确认后目标自动切到下一条（连续补录保留，但目标变了）',
-    target2.includes(secondNo) && !target2.includes(firstNo), target2.replace(/\s+/g, ' ').slice(0, 120));
+    target2.includes(secondNo) && !target2.includes(firstNo), target2.replaceAll(/\s+/g, ' ').slice(0, 120));
   ok('B-02 目标切换即重挂载：勾选被清空、确认按钮置灰（不可能直接再确认一次）',
     !!btnState && btnState.disabled === true, JSON.stringify(btnState));
   ok('B-03 底部选择计数归零（不是「还选着刚才那批」）',

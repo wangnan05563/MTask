@@ -24,7 +24,7 @@ const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { pass += 1; console.log(`[PASS] ${name}${detail ? ` :: ${detail}` : ''}`); }
   else { fail += 1; console.log(`[FAIL] ${name} :: ${detail}`); }
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 260);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 260);
 
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;

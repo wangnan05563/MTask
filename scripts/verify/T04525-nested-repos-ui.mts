@@ -37,7 +37,7 @@ let chromium: any = null;
 try { chromium = pick(await import('playwright')); } catch { chromium = null; }
 if (!chromium) {
   const root = process.env.PW_ROOT || 'D:/code/otherProjects/OcrTools/node_modules/playwright/index.js';
-  chromium = pick(await import(new URL(`file:///${root.replace(/\\/g, '/')}`).href));
+  chromium = pick(await import(new URL(`file:///${root.replaceAll('\\', '/')}`).href));
 }
 if (!chromium) throw new Error('playwright 不可用：请设置 PW_ROOT 指向 playwright 安装入口');
 

@@ -71,9 +71,9 @@ export function resolvePerfJmxPath(workspace: string, jmxPath: string): string |
 /** 轻量 XML 结构预检：注释/CDATA 先剥离，再检查标签配对；不引入 XML 依赖。 */
 export function checkJmxStructure(content: string): string {
   const cleaned = content
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')
-    .replace(/<\?[\s\S]*?\?>/g, '');
+    .replaceAll(/<!--[\s\S]*?-->/g, '')
+    .replaceAll(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')
+    .replaceAll(/<\?[\s\S]*?\?>/g, '');
   const stack: string[] = [];
   const re = /<(\/?)([A-Za-z_][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
   let m: RegExpExecArray | null;

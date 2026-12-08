@@ -41,7 +41,7 @@ ok('B-01 弹窗按目标任务 id 重挂载（勾选/取数态不跨任务继承
   /<GitTreePickerModal[\s\S]{0,160}key=\{head\.id\}/.test(queueFn));
 ok('B-02 队列推进用函数式更新（异步期间被 onClose 清空后不会把旧队列写回）',
   /setGitLinkQueue\(\(prev\) => \(prev\.length <= 1 \? \[\] : prev\.slice\(1\)\)\)/.test(confirmFn),
-  confirmFn.slice(-260).replace(/\s+/g, ' '));
+  confirmFn.slice(-260).replaceAll(/\s+/g, ' '));
 ok('B-03 确认后如实报出「还有 N 条未回写」（用户知道后面还有任务）',
   /还有 \$\{remaining\} 条未回写/.test(confirmFn) && /const remaining = Math\.max\(0, gitLinkQueue\.length - 1\)/.test(confirmFn));
 ok('B-04 目标仍严格取队列头，一次只写一个任务（没有改成批量混写）',

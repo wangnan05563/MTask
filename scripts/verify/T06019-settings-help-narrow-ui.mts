@@ -60,7 +60,7 @@ const blockedSite = (name: string, reason: string) => {
   lines.push(`[BLOCKED] ${name} :: ${reason}`);
   console.log(lines[lines.length - 1]);
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 260);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 260);
 
 /* ---------- D 组：页签清单现读，避免与 settingsTabs.ts 脱钩 ---------- */
 const TABS_SOURCE = readFileSync(join(ROOT, 'web', 'src', 'ui', 'settingsTabs.ts'), 'utf8');

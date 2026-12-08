@@ -404,8 +404,7 @@ function formatQualityReport(s: QualitySummary, baseline: string, sources: Quali
     for (const d of s.durationDetails.slice(0, 40)) lines.push(`| ${d.title} | ${d.declared} | ${d.computed} | ${d.children} |`);
     lines.push('');
   }
-  lines.push('## 六、同题重复计划（示例）', '');
-  lines.push(...(s.duplicateExamples.length ? s.duplicateExamples.map((x) => `- ${x}`) : ['（无）']), '');
+  lines.push('## 六、同题重复计划（示例）', '', ...(s.duplicateExamples.length ? s.duplicateExamples.map((x) => `- ${x}`) : ['（无）']), '');
   lines.push(
     '## 七、处置建议',
     '',

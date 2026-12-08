@@ -32,6 +32,8 @@ perf/
 /.cleanup-quarantine/
 /cleanup-logs/
 .scannerwork/
+scanner-report/
+.sonartmp/
 *.tsbuildinfo
 
 # ---------- 清理 round-4 自动生成规则 (2026-09-18) ----------

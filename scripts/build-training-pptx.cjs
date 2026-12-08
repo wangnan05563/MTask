@@ -35,7 +35,7 @@ const RRECT = 'roundRect', RECT = 'rect', OVAL = 'ellipse';
 // ============================================================
 function parseImageDimensions(path) {
   const match = path.match(/_(\d+)x(\d+)\.(png|jpg|jpeg|gif|webp)$/i);
-  if (match) return { width: parseInt(match[1]), height: parseInt(match[2]) };
+  if (match) return { width: Number.parseInt(match[1]), height: Number.parseInt(match[2]) };
   return null;
 }
 function calculateScaledImageOpts(opts) {

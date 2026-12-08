@@ -38,7 +38,7 @@ const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { pass++; console.log(`PASS ${name}${detail ? ' :: ' + detail : ''}`); }
   else { fail++; console.log(`FAIL ${name} :: ${detail}`); }
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;
 try { chromium = pick(await import('playwright')); } catch { chromium = null; }

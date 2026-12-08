@@ -48,7 +48,7 @@ interface EditDraft {
 
 function editParamsChanged(edit: EditDraft): boolean {
   return edit.branch !== edit.job.branch
-    || edit.installDir.replace(/\\/g, '/') !== edit.job.installDir.replace(/\\/g, '/')
+    || edit.installDir.replaceAll('\\', '/') !== edit.job.installDir.replaceAll('\\', '/')
     || edit.nodeLabel !== edit.job.nodeLabel
     || edit.scriptPath !== edit.job.scriptPath;
 }
@@ -643,9 +643,9 @@ function EditJobModal({ edit, editError, busy, regenerating, onPatch, onRegenera
     const main = document.querySelector('main');
     main?.setAttribute('inert', '');
     const previous = document.activeElement as HTMLElement | null;
-    const timer = window.setTimeout(() => panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus(), 0);
+    const timer = globalThis.setTimeout(() => panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus(), 0);
     return () => {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       main?.removeAttribute('inert');
       (triggerRef.current ?? previous)?.focus?.();
     };
@@ -660,7 +660,7 @@ function EditJobModal({ edit, editError, busy, regenerating, onPatch, onRegenera
     )).filter((n) => n.getClientRects().length > 0);
     if (nodes.length === 0) return;
     const first = nodes[0];
-    const last = nodes[nodes.length - 1];
+    const last = nodes.at(-1)!;
     const active = document.activeElement;
     if (!panelRef.current.contains(active)) { e.preventDefault(); first.focus(); return; }
     if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }

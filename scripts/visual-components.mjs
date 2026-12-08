@@ -208,7 +208,7 @@ async function main() {
   try {
     const chrome = await browserVersion(cdp);
     for (const cell of cells) {
-      for (const theme of themes) results.push(await captureCell(cdp, `file:///${html.replace(/\\/g, '/')}`, cell, theme));
+      for (const theme of themes) results.push(await captureCell(cdp, `file:///${html.replaceAll('\\', '/')}`, cell, theme));
     }
     if (cdp.pageErrors.length) die(`夹具运行期有未捕获异常：\n  ${cdp.pageErrors.join('\n  ')}`);
     const got = Object.fromEntries(results.map((r) => [r.key, { sha: r.sha, w: r.w ?? r.width, h: r.h ?? r.height, bytes: r.bytes }]));

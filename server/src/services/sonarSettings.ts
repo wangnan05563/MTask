@@ -281,15 +281,15 @@ const fullOutput = (s: string) => `${s ?? ''}`.trim();
 
 /** 扫描器版本：sonar-scanner -v 的首行是带时间戳的 INFO，不是版本号；从完整输出里取真正的版本行。 */
 function scannerVersion(out: string, bin = ''): string {
-  const match = out.match(/^.*?(?:SonarScanner|SonarQube Scanner|sonar-scanner)\s+([0-9][0-9A-Za-z._-]*)/im);
+  const match = out.match(/^.*?(?:SonarScanner|SonarQube Scanner|sonar-scanner)\s+(\d[0-9A-Za-z._-]*)/im);
   if (match) return `SonarScanner ${match[1]}`;
   // 部分 Windows 发布包把 Java 子进程的输出丢了，只留下配置行；版本仍可从发布包的
   // lib/sonar-scanner-cli-<version>.jar 文件名恢复，避免把配置行伪装成版本号。
   if (bin) {
     try {
       const libDir = path.join(path.dirname(bin), '..', 'lib');
-      const jar = readdirSync(libDir).find((name) => /^sonar-scanner-cli-[0-9][0-9A-Za-z._-]*\.jar$/i.test(name));
-      const jarMatch = jar?.match(/^sonar-scanner-cli-([0-9][0-9A-Za-z._-]*)\.jar$/i);
+      const jar = readdirSync(libDir).find((name) => /^sonar-scanner-cli-\d[0-9A-Za-z._-]*\.jar$/i.test(name));
+      const jarMatch = jar?.match(/^sonar-scanner-cli-(\d[0-9A-Za-z._-]*)\.jar$/i);
       if (jarMatch) return `SonarScanner ${jarMatch[1]}`;
     } catch { /* 目录不可读时退回首行，保持原有可诊断性 */ }
   }
@@ -419,7 +419,7 @@ export function expandEnvTokens(value: string, env: NodeJS.ProcessEnv): string {
   if (!value || !value.includes('%')) return value ?? '';
   const upper = new Map<string, string>();
   for (const [k, v] of Object.entries(env)) if (typeof v === 'string') upper.set(k.toUpperCase(), v);
-  return value.replaceAll(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (match, name: string) => upper.get(name.toUpperCase()) ?? match);
+  return value.replaceAll(/%([A-Za-z_]\w*)%/g, (match, name: string) => upper.get(name.toUpperCase()) ?? match);
 }
 
 /** java 可执行文件的候选拼写：Windows 上只认裸名 `java` 会漏掉 `.exe` 之外的包装脚本 */

@@ -304,7 +304,7 @@ export function TestDashboardPage() {
     if (!data) return;
     const header = ['平台', '模型', '节点', '运行数', 'tokens', '成本'];
     const lines = [header, ...data.costs.map((c) => [c.platform, c.model, c.node, String(c.runs), String(c.tokens), c.cost.toFixed(4)])]
-      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','));
+      .map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(','));
     saveBlob(new Blob([`\ufeff${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' }), `test-costs-${data.window.start.slice(0, 10)}.csv`);
   };
   const exportWeekly = async (format: 'md' | 'pdf') => {
@@ -429,7 +429,7 @@ export function TestDashboardPage() {
                   ))}
                 </div>
               )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)' }}><span>{data.trend[0]?.date}</span><span>{data.trend[data.trend.length - 1]?.date}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)' }}><span>{data.trend[0]?.date}</span><span>{data.trend.at(-1)!?.date}</span></div>
             </div>
           </div>
 
@@ -1211,7 +1211,7 @@ export function TestMapPage() {
     } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
   };
 
-  const deleteBaseline = async (b: PerfBaselineRow) => {    if (!window.confirm(`删除基线 ${b.scenarioName ?? b.scenarioId} / ${b.environment} / ${b.fingerprint}？删除后该组合只显示绝对指标。`)) return;
+  const deleteBaseline = async (b: PerfBaselineRow) => {    if (!globalThis.confirm(`删除基线 ${b.scenarioName ?? b.scenarioId} / ${b.environment} / ${b.fingerprint}？删除后该组合只显示绝对指标。`)) return;
     setBusy(true); setMsg('');
     try {
       await api.del(`/test/performance/baselines/${encodeURIComponent(b.scenarioId)}?environment=${encodeURIComponent(b.environment)}&fingerprint=${encodeURIComponent(b.fingerprint)}`);
@@ -1932,7 +1932,7 @@ export function TestTasksPage() {
     setBusy(true);
     try {
       const r = await api.patch<{ data: { items?: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}`, {
-        testType, items: pending.map((it) => ({ itemId: it.id, selected: !Boolean(it.selected) })),
+        testType, items: pending.map((it) => ({ itemId: it.id, selected: !it.selected })),
       });
       if (Array.isArray(r?.data?.items)) setItems(r.data.items);
       setPreflight(null);
@@ -1968,7 +1968,7 @@ export function TestTasksPage() {
     if (!active || selectedPending.length === 0) return;
     if (!canWrite) { notify('聚合/产品维度只读：请先在顶栏选择具体项目', 'error'); return; }
     if (action === 'target_project' && !batchProjectId) { notify('请选择目标项目', 'error'); return; }
-    if (action === 'delete' && !window.confirm(`删除已选 ${selectedPending.length} 条草稿条目？该操作不可恢复。`)) return;
+    if (action === 'delete' && !globalThis.confirm(`删除已选 ${selectedPending.length} 条草稿条目？该操作不可恢复。`)) return;
     setBusy(true);
     try {
       const r = await api.post<{ data: { updated: number; deleted: number; items: DraftItem[] } }>(`/test/drafts/${encodeURIComponent(active.id)}/items/batch`, {
@@ -2594,7 +2594,7 @@ function timeAgo(iso?: string | null): string {
 
 export function TestRunDetailPage({ runId }: { runId?: string }) {
   const id = runId || readTestRunId();
-  const testType = new URLSearchParams(window.location.search).get('testType') === 'performance' || readTestRunType() === 'performance' ? 'performance' : 'ui';
+  const testType = new URLSearchParams(globalThis.location.search).get('testType') === 'performance' || readTestRunType() === 'performance' ? 'performance' : 'ui';
   const [scope] = useActiveScope();
   const canWrite = scope.dimension === 'project' && Boolean(scope.lastProjectId);
   const [view, setView] = useState<RunDetailView | null>(null);

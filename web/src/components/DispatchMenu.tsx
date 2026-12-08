@@ -115,7 +115,7 @@ export function DispatchMenu({ task, onDispatched }: Props) {
 
   async function submit(channel: DispatchChannel) {
     if (blockedReason || busy) return;
-    if (channel === 'd' && !window.confirm('人工确认只做状态标记：会把任务标记为需人工确认，不会自动打开 GUI。继续？')) return;
+    if (channel === 'd' && !globalThis.confirm('人工确认只做状态标记：会把任务标记为需人工确认，不会自动打开 GUI。继续？')) return;
     setBusy(channel);
     setSubmitError('');
     setResult(null);

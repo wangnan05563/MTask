@@ -123,7 +123,7 @@ function gitAt(root, args, env) {  const r = spawnSync('git', args, { cwd: root,
 export function readFace(root, face, rel, opts = {}) {
   const env = opts.env ? { ...process.env, ...opts.env } : undefined;
   if (face === 'worktree') {
-    const abs = path.join(root, rel.replace(/\//g, path.sep));
+    const abs = path.join(root, rel.replaceAll('/', path.sep));
     if (!existsSync(abs)) return { face, read: false, has: false, why: '工作树无此文件' };
     try {
       const src = readFileSync(abs, 'utf8');
@@ -157,7 +157,7 @@ export function scanReleaseEntries(root) {
       const base = rel.split(/[\\/]/).pop() ?? '';
       if (/^verify-/.test(base) || /-test\.(mjs|js)$/.test(base)) continue; // 验收门不是发布入口
       let src = '';
-      try { src = readFileSync(path.join(root, rel.replace(/\//g, path.sep)), 'utf8'); } catch { continue; }
+      try { src = readFileSync(path.join(root, rel.replaceAll('/', path.sep)), 'utf8'); } catch { continue; }
       const acts = src.split(/\r?\n/).filter((l) => !isCommentLine(rel, l));
       if (!acts.some((l) => PUBLISH_INVOKE_RES.some((re) => re.test(l)))) continue;
       out.push({

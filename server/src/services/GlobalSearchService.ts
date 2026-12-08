@@ -306,11 +306,11 @@ function parseInput(raw: string): ParsedInput {
   q = q.replaceAll(/\btype:\s*([a-z]+)/gi, (_all, value: string) => {
     sawType = true;
     const v = value.toLowerCase();
-    if (v === 'all') { types.add('task'); types.add('run'); types.add('prd'); return ''; }
-    if (v === 'task' || v === 'run' || v === 'prd') { types.add(v); return ''; }
+    if (v === 'all') { types.add('task'); types.add('run'); types.add('prd'); }
+    else if (v === 'task' || v === 'run' || v === 'prd') { types.add(v); }
     // doc 是 prd 的直觉别名，避免用户记不住对象名
-    if (v === 'doc' || v === 'docs') { types.add('prd'); return ''; }
-    hints.push(`type: 只支持 task / run / prd / all（收到「${value}」）`);
+    else if (v === 'doc' || v === 'docs') { types.add('prd'); }
+    else hints.push(`type: 只支持 task / run / prd / all（收到「${value}」）`);
     return '';
   }).replaceAll(/\s+/g, ' ').trim();
 

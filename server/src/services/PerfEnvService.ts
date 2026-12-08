@@ -108,8 +108,8 @@ async function probeAll(force = false): Promise<{ java: PerfExecProbe; jmeter: P
   const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
   const [java, jmeter, python] = await Promise.all([
     probeExecutable(javaCmd, ['-version'], /version\s+"([^"]+)"/i, '未检测到 Java；原生 JMeter 不可用，可走 Python 回放'),
-    probeExecutable(jmeterCmd, ['-v'], /Apache JMeter\s+([0-9][^\s]*)/i, '未检测到 JMeter；可在「设置 → JMeter」配置路径或使用 Python 回放'),
-    probeExecutable(pythonCmd, ['--version'], /Python\s+([0-9][^\s]*)/i, '未检测到 Python；无法使用内置回放引擎'),
+    probeExecutable(jmeterCmd, ['-v'], /Apache JMeter\s+(\d[^\s]*)/i, '未检测到 JMeter；可在「设置 → JMeter」配置路径或使用 Python 回放'),
+    probeExecutable(pythonCmd, ['--version'], /Python\s+(\d[^\s]*)/i, '未检测到 Python；无法使用内置回放引擎'),
   ]);
   probeCache = { at: Date.now(), java, jmeter, python };
   return { java, jmeter, python };
@@ -141,7 +141,7 @@ function projectWorkspace(projectId: string): string {
 }
 
 function sceneOf(file: string): string {
-  return path.basename(file, path.extname(file)).replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'default';
+  return path.basename(file, path.extname(file)).replaceAll(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'default';
 }
 
 function countJmx(content: string, tagPattern: RegExp): number {
@@ -149,7 +149,7 @@ function countJmx(content: string, tagPattern: RegExp): number {
 }
 
 function scalarValue(content: string, name: string): string {
-  const m = content.match(new RegExp(`<(?:stringProp|intProp|longProp|booleanProp) name="${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">([^<]*)<`));
+  const m = content.match(new RegExp(`<(?:stringProp|intProp|longProp|booleanProp) name="${name.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')}">([^<]*)<`));
   return (m?.[1] ?? '').trim();
 }
 
@@ -193,7 +193,7 @@ export function parsePhaseConfig(content: string): PhaseConfigRow[] {
     current = null;
   };
   for (const raw of lines) {
-    const line = raw.replace(/\t/g, ' ');
+    const line = raw.replaceAll('\t', ' ');
     if (/^phases\s*:/.test(line)) { inPhases = true; continue; }
     if (inPhases && /^\S/.test(line) && !/^phases\s*:/.test(line)) { push(); break; }
     if (!inPhases) continue;
@@ -208,7 +208,7 @@ export function parsePhaseConfig(content: string): PhaseConfigRow[] {
     const field = line.match(/^\s+([a-zA-Z_]+)\s*:\s*(.*)$/);
     if (!field) continue;
     const key = field[1];
-    const value = field[2].replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '');
+    const value = field[2].replace(/\s+#.*$/, '').trim().replaceAll(/^["']|["']$/g, '');
     if (key === 'jmx') current.jmx = value;
     else if (key === 'node_code') current.nodeCode = value || null;
     else if (key === 'enabled') current.enabled = value !== 'false';

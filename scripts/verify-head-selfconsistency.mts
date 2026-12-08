@@ -144,7 +144,7 @@ ok(`H-08 清理${KEEP ? '（T02295_KEEP=1：只确认仓库根依赖未被波及
   `junction 已解除=${unlinked} worktree 移除=${removed} 根依赖在位=${rootIntact}`);
 const registry = (() => { try { return git('worktree', 'list').trim().split(/\r?\n/).length; } catch { return -1; } })();
 ok('H-09 worktree 注册表无残留（本门跑完不污染并发会话的 worktree 列表）',
-  registry >= 0 && (KEEP || !git('worktree', 'list').includes(COPY.replace(/\\/g, '/'))),
+  registry >= 0 && (KEEP || !git('worktree', 'list').includes(COPY.replaceAll('\\', '/'))),
   `注册表条目 ${registry}`);
 
 const summary = `PASS=${pass} FAIL=${fail}\n门：verify-head-selfconsistency · HEAD ${HEAD_SHA.slice(0, 7)} · 副本 ${COPY}\n${LINES.join('\n')}\n`;

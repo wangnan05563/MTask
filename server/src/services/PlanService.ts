@@ -897,7 +897,7 @@ function syncTaskCoveredDone(db: ReturnType<typeof getDb>, projectId: string, ta
  * 不补零就产生 24/24 条假缺口）。无法识别的写法（如 NFR-001、REQ-001-2）原样保留。
  */
 function normalizedReqNoKey(raw: string): string {
-  const s = raw.trim().replaceAll(/\s+/g, '').replaceAll(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0)).replaceAll('－', '-');
+  const s = raw.trim().replaceAll(/\s+/g, '').replaceAll(/[０-９]/g, (d) => String.fromCodePoint(d.charCodeAt(0) - 0xFEE0)).replaceAll('－', '-');
   if (!s) return '';
   // 2026-11-17：AC 是独立编号空间（AC-1/AC-01/AC_01 视为同一条验收项）。
   // 旧实现只归一 REQ，导致计划写的 AC-1 与需求行的 AC-01 匹配不上，质量门误报「AC 未映射」。
@@ -1108,7 +1108,7 @@ function applyPrdPlanDefaults(drafts: PrdPlanDraft[]): void {
       if (!d.priority) d.priority = 'p0';
       if (!d.deliverable) d.deliverable = d.title;
       if (!d.estimateDays) d.estimateDays = d.durationDays;
-      const msDescLen = (d.description ?? '').replace(/\s/g, '').length;
+      const msDescLen = (d.description ?? '').replaceAll(/\s/g, '').length;
       if (msDescLen < 50) {
         const req = (d.reqNos ?? []).slice(0, 4).join('、');
         const suffix = `阶段目标：交付「${d.title}」；覆盖${req ? ` ${req}` : '本阶段相关需求'}；完成定义：阶段产物齐备并通过阶段评审，形成可复核记录。`;
@@ -1163,7 +1163,7 @@ function applyPrdPlanDefaults(drafts: PrdPlanDraft[]): void {
     }
     // 2026-11-18：骨架模式不要求模型写 description；但质量门对 P0/P1 有「描述≥50字」硬闸门，
     // 空描述会让整批导入被 blocked。这里确定性补「做什么/边界/完成定义」，不依赖模型二次输出。
-    const descLen = (d.description ?? '').replace(/\s/g, '').length;
+    const descLen = (d.description ?? '').replaceAll(/\s/g, '').length;
     if (descLen < 50) {
       const req = (d.reqNos ?? []).filter(Boolean).slice(0, 4).join('、');
       const ac = (d.acceptanceRefs ?? []).filter(Boolean).slice(0, 4).join('、');
@@ -1489,7 +1489,7 @@ export function buildEmergencyPrdSkeleton(requirements: PrdParsePart['requiremen
       const group = bucket.slice(i, i + perTask);
       const first = group[0];
       const allAc = group.every((r) => (r.type ?? '').toUpperCase() === 'AC');
-      const base = (first.title ?? '').replace(/^验收标准：/, '').replace(/§/g, '').trim();
+      const base = (first.title ?? '').replace(/^验收标准：/, '').replaceAll('§', '').trim();
       const reqNos = group.map((r) => normalizedReqNoKey(r.reqNo ?? '')).filter(Boolean);
       const acceptanceRefs = group
         .filter((r) => (r.type ?? '').toUpperCase() === 'AC')
@@ -1713,7 +1713,7 @@ function isPrdEnablerPlan(p: PrdImportPlanItem): boolean {
   const type = (p.taskType ?? '').toLowerCase();
   const explicitSupport = type === 'design' || type === 'ops' || type === 'enabler';
   const sourced = /§\s*\d+(?:\.\d+)*/.test(p.sourceSection ?? '');
-  const descOk = (p.description ?? '').replace(/\s/g, '').length >= 50;
+  const descOk = (p.description ?? '').replaceAll(/\s/g, '').length >= 50;
   if (explicitSupport) return sourced && descOk;
   // 2026-11-22：AirMirror「代码审查与清理」被模型标成 verify 且未关联需求——它是跨需求的工程治理动作，
   // 不是某条功能的实现/验收卡。标题语义足够明确时按 enabler 放行，避免为了过门强行挂一条无关需求。
@@ -1954,7 +1954,7 @@ function validatePrdImportDraft(
   const fragmentRe = /§|\||`|\.(?:tsx?|jsx?|json|md|sql|py)$/i;
   const fragments = plans.filter((p) => fragmentRe.test(p.title.trim()));
   if (fragments.length > 0) errors.push(`存在 ${fragments.length} 条碎片标题（如「${fragments[0].title}」）——标题应是可交付动作，不是原文条目/文件路径`);
-  const thinP0 = plans.filter((p, i) => kinds[i] === 'normal' && /p[01]/i.test(p.priority ?? '') && (p.description ?? '').replace(/\s/g, '').length < 50);
+  const thinP0 = plans.filter((p, i) => kinds[i] === 'normal' && /p[01]/i.test(p.priority ?? '') && (p.description ?? '').replaceAll(/\s/g, '').length < 50);
   if (thinP0.length > 0) errors.push(`P0/P1 任务 ${thinP0.length} 条描述不足 50 字（如「${thinP0[0].title}」）——执行卡必须写清动作、边界与验收`);
   const tree = deriveWbsTree(plans.map((p, i) => ({ title: p.title, kind: kinds[i], wbsCode: p.wbsCode, parentCode: p.parentCode })));
   if (tree.hasStructure) {
@@ -3122,7 +3122,7 @@ function splitPrdTableRow(line: string): string[] {
 
 /** 从 Markdown 章节标题取定位号；`### 4.1` 优先于 `## 4`。 */
 function prdSectionOfHeading(line: string): string {
-  const h = /^\s*(##|###)\s+([0-9]+(?:\.[0-9]+)*)\s*/.exec(line);
+  const h = /^\s*(##|###)\s+(\d+(?:\.\d+)*)\s*/.exec(line);
   if (!h) return '';
   return `§${h[2]}`;
 }
@@ -3173,7 +3173,7 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     if (head) {
       flush();
       const rawId = head[1].replaceAll(/\s+/g, '');
-      const title = cleanPrdCell(head[2]).replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
+      const title = cleanPrdCell(head[2]).replaceAll(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
       pending = {
         reqNo: rawId,
         title: title || rawId,
@@ -3195,7 +3195,7 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     if (para) {
       flush();
       const rawId = para[1].replaceAll(/\s+/g, '');
-      const title = cleanPrdCell(para[2]).replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
+      const title = cleanPrdCell(para[2]).replaceAll(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
       add({
         reqNo: rawId,
         title: title || rawId,
@@ -3213,7 +3213,7 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     const bullet = bulletTitleBold ?? bulletIdOnly;
     if (bullet) {
       const rawId = bullet[1].replaceAll(/\s+/g, '');
-      const title = cleanPrdCell(bullet[2]).replace(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
+      const title = cleanPrdCell(bullet[2]).replaceAll(/[（(]\s*P[0-3]\s*[)）]/ig, '').trim();
       add({
         reqNo: rawId,
         title: title || rawId,
@@ -3225,7 +3225,7 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
       continue;
     }
     if (pending && line.trim()) {
-      pending.content = `${pending.content}${pending.content ? '\n' : ''}${line.replace(/^[-*]\s*/gm, '').trim()}`.slice(0, 1000);
+      pending.content = `${pending.content}${pending.content ? '\n' : ''}${line.replaceAll(/^[-*]\s*/gm, '').trim()}`.slice(0, 1000);
     }
   }
   flush();
@@ -3245,7 +3245,7 @@ function extractPrdSourceRequirements(docText: string): PrdSourceRequirement[] {
     const title = cells[idIdx + 1] ?? '';
     if (!title) continue;
     // 跳过路线图/引用表：首列 RN-* 或标题是版本号（v2.1 / v2.2 全量）时，不是需求定义行。
-    if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v[0-9]+(?:\.[0-9]+)*/i.test(title))) continue;
+    if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v\d+(?:\.\d+)*/i.test(title))) continue;
     const type = (/^(UX|UI|NFR|FR|AC|EX)/i.exec(rawId)?.[1] ?? (/^R[-_]/i.test(rawId) ? 'FR' : '')).toUpperCase();
     const priorityCell = cells.find((c, i) => i !== idIdx && i !== idIdx + 1 && /^P[0-3]$/i.test(c));
     const priority = (priorityCell?.toLowerCase() ?? (type === 'AC' ? 'p1' : 'p1'));
@@ -3392,7 +3392,7 @@ function remapPrdPlanRefs(drafts: PrdPlanDraft[], remap: Map<string, string>): v
   if (remap.size === 0) return;
   const rewriteText = (text: string): string => {
     if (!text) return text;
-    return text.replace(/(?:UX|UI|REQ|NFR|FR|EX|AC|R(?=[-_]))[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g, (raw) => {
+    return text.replaceAll(/(?:UX|UI|REQ|NFR|FR|EX|AC|R(?=[-_]))[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g, (raw) => {
       const hit = remap.get(normalizedReqNoKey(raw));
       return hit || raw;
     });
@@ -3440,7 +3440,7 @@ function pruneUnmappedPrdPlanRefs(
     if (!before.some((key) => !after.has(key))) continue;
     if (p.description) {
       p.description = prunePrdPlanDescriptionRefs(p.description, reqKeys)
-        .replace(/\s*验收项[:：]\s*[。；;]\s*/g, '')
+        .replaceAll(/\s*验收项[:：]\s*[。；;]\s*/g, '')
         .trim();
     }
     if (p.deliverable) p.deliverable = prunePrdPlanDescriptionRefs(p.deliverable, reqKeys);
@@ -3469,7 +3469,7 @@ function ensurePrdSourceRequirements(
 
 function titleBigrams(raw: string): Set<string> {
   const s = (raw ?? '')
-    .replace(/[“”"'`（）()【】\[\]、，,。.:：!?！？\-—_\s]/g, '')
+    .replaceAll(/[“”"'`（）()【】\[\]、，,。.:：!?！？\-—_\s]/g, '')
     .toLowerCase();
   const out = new Set<string>();
   const latin = s.match(/[a-z0-9]+/g) ?? [];
@@ -3529,7 +3529,7 @@ type PrdCoveragePlan = {
 function isPlaceholderSourceSection(raw?: string): boolean {
   const s = (raw ?? '').trim();
   if (!s) return true;
-  const n = s.replace(/\s/g, '').replace(/§/g, '').toLowerCase();
+  const n = s.replaceAll(/\s/g, '').replaceAll('§', '').toLowerCase();
   return !n || /^(?:\?|待补|待定|未知|无|na|n\/a|none)$/.test(n);
 }
 
@@ -3556,8 +3556,8 @@ function prdPlanReqKeys(p: { reqNos?: string[]; acceptanceRefs?: string[] }): st
 /** 拆分超载执行卡时去掉旧描述里的「验收项」段落，避免子卡继续引用不在本组的 AC。 */
 function stripPlanAcceptanceSuffix(description: string): string {
   return (description ?? '')
-    .replace(/\s*验收项[:：][^。]*。/g, '')
-    .replace(/\s*另有\s*\d+\s*条关联需求\/验收项见需求矩阵[^。]*。?/g, '')
+    .replaceAll(/\s*验收项[:：][^。]*。/g, '')
+    .replaceAll(/\s*另有\s*\d+\s*条关联需求\/验收项见需求矩阵[^。]*。?/g, '')
     .trim();
 }
 
@@ -3592,18 +3592,18 @@ function syncPrdPlanLinksFromText(
 /** 配额剥掉 P2/P3 引用后，描述里残留的编号也要同步清掉，否则前端会报“描述与 req_ids 不一致”。 */
 function stripDeferredPrdRefsFromText(description: string, p2Refs: ReadonlySet<string>): string {
   if (!description || p2Refs.size === 0) return description;
-  return description.replace(
+  return description.replaceAll(
     /(?:UX|UI|REQ|NFR|FR|EX|AC|R(?=[-_]))[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g,
     (raw) => (p2Refs.has(normalizedReqNoKey(raw)) ? '' : raw),
-  ).replace(/\s*[、,，；;]\s*(?=[、,，；;]|$)/g, '').replace(/\s{2,}/g, ' ').trim();
+  ).replaceAll(/\s*[、,，；;]\s*(?=[、,，；;]|$)/g, '').replaceAll(/\s{2,}/g, ' ').trim();
 }
 
 /** 去掉描述中不属于本组需求的编号，避免续卡继续引用别组 AC/FR 造成追溯错位。 */
 function prunePrdPlanDescriptionRefs(description: string, allowedKeys: Set<string>): string {
-  return (description ?? '').replace(
+  return (description ?? '').replaceAll(
     /(?:UX|UI|REQ|NFR|FR|EX|AC|R(?=[-_]))[-_:：]?[A-Za-z0-9][A-Za-z0-9._-]*/g,
     (raw) => (allowedKeys.has(normalizedReqNoKey(raw)) ? raw : ''),
-  ).replace(/\s*[、,，；;]\s*(?=[、,，；;]|$)/g, '').replace(/\s{2,}/g, ' ').trim();
+  ).replaceAll(/\s*[、,，；;]\s*(?=[、,，；;]|$)/g, '').replaceAll(/\s{2,}/g, ' ').trim();
 }
 
 /**
@@ -3664,7 +3664,7 @@ function splitOverloadedPrdPlans(
     for (let g = 1; g < groups.length; g += 1) {
       seq += 1;
       const code = `${parent}.${seq}`;
-      const prevCode = g === 1 ? (p.wbsCode ?? '') : splitRows[splitRows.length - 1].wbsCode ?? '';
+      const prevCode = g === 1 ? (p.wbsCode ?? '') : splitRows.at(-1)!.wbsCode ?? '';
       splitRows.push({
         ...p,
         title: `${p.title}（续${g}）`.slice(0, 40),
@@ -3745,7 +3745,7 @@ function createPrdCoveragePlan(
     taskType: 'verify',
     estimateDays: 1,
   };
-  const prevSibling = siblings[siblings.length - 1]?.wbsCode;
+  const prevSibling = siblings.at(-1)!?.wbsCode;
   if (prevSibling) row.dependsOn = [prevSibling];
   drafts.push(row);
   return row;
@@ -3796,7 +3796,7 @@ function createPrdAcceptancePlan(
     taskType: 'test',
     estimateDays: 2,
   };
-  const prevSibling = siblings[siblings.length - 1]?.wbsCode;
+  const prevSibling = siblings.at(-1)!?.wbsCode;
   if (prevSibling) row.dependsOn = [prevSibling];
   drafts.push(row);
   return row;
@@ -3852,7 +3852,7 @@ function createPrdRequirementPlan(
     taskType,
     estimateDays: 2,
   };
-  const prevSibling = siblings[siblings.length - 1]?.wbsCode;
+  const prevSibling = siblings.at(-1)!?.wbsCode;
   if (prevSibling) row.dependsOn = [prevSibling];
   drafts.push(row);
   return row;
@@ -4447,7 +4447,7 @@ function appendUncoveredPrdPlanItems(
     && !linked.has(normalizedReqNoKey(r.reqNo)));
   if (missing.length === 0) return;
   const milestones = planItems.filter((p) => resolvePrdKind(p.title, p.kind, p.wbsCode) === 'milestone');
-  const parentCode = (milestones[milestones.length - 1]?.wbsCode ?? 'M1').trim() || 'M1';
+  const parentCode = (milestones.at(-1)!?.wbsCode ?? 'M1').trim() || 'M1';
   let nextSeq = planItems.filter((p) => (p.parentCode ?? '').trim() === parentCode).length + 1;
   for (let i = 0; i < missing.length; i += PRD_COVERAGE_GROUP_SIZE) {
     const group = missing.slice(i, i + PRD_COVERAGE_GROUP_SIZE);

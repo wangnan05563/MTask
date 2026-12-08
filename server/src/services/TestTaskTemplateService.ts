@@ -157,7 +157,7 @@ export function templateKeyFor(granularity: 'menu' | 'page' | 'function' | 'scen
 /** 变量替换：只替换显式给出的键；值统一转字符串，未给出的占位保留。 */
 export function renderTaskTemplate(key: TaskTemplateKey, vars: Record<string, unknown> = {}): string {
   const def = getTaskTemplate(key);
-  return def.body.replace(/\{([^{}]+)\}/g, (whole, name: string) => {
+  return def.body.replaceAll(/\{([^{}]+)\}/g, (whole, name: string) => {
     if (!Object.prototype.hasOwnProperty.call(vars, name)) return whole;
     const value = vars[name];
     return value === null || value === undefined ? '' : String(value);

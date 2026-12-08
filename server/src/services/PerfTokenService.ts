@@ -87,7 +87,7 @@ export function normalizePerfAuth(raw: unknown, projectId: string): PerfAuthRef 
   }
   const ref = String(auth.ref ?? '').trim();
   if (!ref) throw new PerfTokenError('PERF_400_AUTH_REF', `${from} 令牌必须给出 ref`, from === 'env' ? '请填写环境变量名，如 MTASK_PERF_TOKEN' : '请填写项目内令牌文件路径');
-  if (from === 'env' && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) {
+  if (from === 'env' && !/^[A-Za-z_]\w*$/.test(ref)) {
     throw new PerfTokenError('PERF_400_AUTH_REF', 'env 令牌引用必须是合法环境变量名', '如 MTASK_PERF_TOKEN');
   }
   return { from, ref, masked: null };
@@ -101,9 +101,9 @@ export function redactPerfValue(value: unknown, secrets: string[] = [], seen = n
     let text = value;
     for (const secret of secrets) if (secret && secret.length >= 4) text = text.split(secret).join('***');
     text = text
-      .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1***')
-      .replace(/([?&](?:access_)?token=)[^\s&,;"']+/gi, '$1***')
-      .replace(/(Authorization\s*[=:]\s*)[^\s,;"']+/gi, '$1***');
+      .replaceAll(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1***')
+      .replaceAll(/([?&](?:access_)?token=)[^\s&,;"']+/gi, '$1***')
+      .replaceAll(/(Authorization\s*[=:]\s*)[^\s,;"']+/gi, '$1***');
     return text;
   }
   if (Array.isArray(value)) return value.map((v) => redactPerfValue(v, secrets, seen));

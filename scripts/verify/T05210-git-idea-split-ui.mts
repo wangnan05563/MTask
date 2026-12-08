@@ -110,7 +110,7 @@ async function call(method: string, path: string, jsonBody?: unknown) {
 if (boot.up) {
   const created = await call('POST', '/api/projects', { name: 'T05210 双栏门' });
   const pid = created.body?.id as string | undefined;
-  if (pid) await call('PATCH', `/api/projects/${pid}`, { workspacePath: WS.replace(/\\/g, '/') });
+  if (pid) await call('PATCH', `/api/projects/${pid}`, { workspacePath: WS.replaceAll('\\', '/') });
   ok('A-02 夹具项目已绑定含两个仓库的工作空间', !!pid, { pid, text: created.text.slice(0, 200) });
   if (pid) process.env.T05210_PROJECT_ID = pid;
 }
@@ -158,7 +158,7 @@ if (boot.up) {
       localStorage.setItem('mtask.guide.seen.tasks', '1');
     }, only);
     await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'report' } })));
+    await page.evaluate(() => globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'report' } })));
     for (let i = 0; i < 3; i += 1) {
       if ((await page.locator('button[aria-label="跳过"]').count()) === 0) break;
       await page.locator('button[aria-label="跳过"]').first().click().catch(() => {});

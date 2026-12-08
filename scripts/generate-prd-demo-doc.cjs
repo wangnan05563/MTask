@@ -7,14 +7,14 @@ const prdMd = fs.readFileSync(path.join(DOCS, 'PRD-测试菜单模块-T06393.md'
 const demoHtml = fs.readFileSync(path.join(DOCS, '测试菜单模块-DEMO-T06393.html'), 'utf8');
 
 /* ---------- lightweight markdown renderer ---------- */
-function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function esc(s) { return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'); }
 function inline(s) {
   let out = esc(s);
   const codes = [];
-  out = out.replace(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return '\u0000' + (codes.length - 1) + '\u0000'; });
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  out = out.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[+i]);
+  out = out.replaceAll(/`([^`]+)`/g, (m, c) => { codes.push('<code>' + c + '</code>'); return '\u0000' + (codes.length - 1) + '\u0000'; });
+  out = out.replaceAll(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replaceAll(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  out = out.replaceAll(/\u0000(\d+)\u0000/g, (m, i) => codes[+i]);
   return out;
 }
 function splitRow(line) {
@@ -60,7 +60,7 @@ function renderMd(md) {
     if (h) {
       closeAllLists();
       const level = h[1].length; const id = 'sec-' + (hId++);
-      if (level <= 3) toc.push({ id, level, text: h[2].replace(/`/g, '') });
+      if (level <= 3) toc.push({ id, level, text: h[2].replaceAll('`', '') });
       html.push('<h' + level + ' id="' + id + '">' + inline(h[2]) + '</h' + level + '>');
       i++; continue;
     }

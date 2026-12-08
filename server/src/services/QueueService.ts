@@ -67,12 +67,12 @@ function isNewsLikeText(text: string): boolean {
 /** 从文本提取 http(s) 链接并去掉中英文尾随标点，用于来源白名单。 */
 function extractHttpUrls(text: string): string[] {
   return [...new Set((text.match(/https?:\/\/[^\s)\]>"']+/g) ?? [])
-    .map((url) => url.replace(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '')))];
+    .map((url) => url.replaceAll(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '')))];
 }
 
 /** URL 只在 scheme/host 上做归一；path 通常大小写敏感，不能整体 lowerCase */
 function normalizeSourceUrl(raw: string): string {
-  const trimmed = raw.replace(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '').replace(/\/$/, '');
+  const trimmed = raw.replaceAll(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '').replace(/\/$/, '');
   try {
     const url = new URL(trimmed);
     url.hash = '';
@@ -112,7 +112,7 @@ function parseWebContextItems(webContext: string): Array<{ title: string; url: s
   const re = /^\s*\d+\.\s*(.+?)\n\s*(https?:\/\/[^\s]+)/gm;
   for (const match of webContext.matchAll(re)) {
     const title = match[1].trim();
-    const url = match[2].replace(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '');
+    const url = match[2].replaceAll(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '');
     if (title && url) items.push({ title, url });
     if (items.length >= 20) break;
   }

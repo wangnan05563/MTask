@@ -225,8 +225,8 @@ function buildTemplateVars(
   const pageName = node.level === 'page'
     ? node.title
     : node.level === 'function'
-      ? (pathParts[pathParts.length - 2] || node.title)
-      : (pathParts[pathParts.length - 1] || node.title);
+      ? (pathParts.at(-2)! || node.title)
+      : (pathParts.at(-1)! || node.title);
   return {
     产品: targetProject.product_key || targetProject.name,
     项目: targetProject.name,
@@ -605,7 +605,7 @@ function loadProjectRow(projectId: string): ProjectRow | undefined {
 
 function dedupeKeyForItem(item: Record<string, unknown>, draft: Record<string, unknown>, targetProjectId: string, testType: TestType): string {
   const code = String(
-    (getDb().prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? '',
+    String((getDb().prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? ''),
   );
   const fingerprint = String(
     (getDb().prepare('SELECT fingerprint FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { fingerprint?: string } | undefined)?.fingerprint ?? '',
@@ -829,7 +829,7 @@ export function updateDraft(draftId: string, testType: TestType, input: UpdateDr
           set.push('title=?');
           args.push(String(patch.title).trim().slice(0, 120));
         }
-        const nodeCode = String((db.prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? '');
+        const nodeCode = String(String((db.prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? ''));
         const draftRules = (() => { try { return JSON.parse(String(draft.rules_json || '{}')) as Record<string, unknown>; } catch { return {}; } })();
         writeTestAudit(String(draft.test_type), 'draft.item_reject', 'draft_item', String(patch.itemId), {
           draftId, nodeCode, nodePath: String(item.node_path ?? ''),

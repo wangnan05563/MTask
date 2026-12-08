@@ -22,7 +22,7 @@ export type PerfLivePoint = PerfMetricFrame;
 /** 环形缓冲：固定 120 点，超出丢最旧；同 t 只保留最新一帧（重连补发时防重复点）。 */
 export function appendLiveFrame(frames: PerfLivePoint[], next: PerfLivePoint, max = LIVE_MAX_POINTS): PerfLivePoint[] {
   if (!Number.isFinite(next.t)) return frames;
-  const deduped = frames.length && frames[frames.length - 1].t === next.t ? frames.slice(0, -1) : frames;
+  const deduped = frames.length && frames.at(-1)!.t === next.t ? frames.slice(0, -1) : frames;
   const merged = [...deduped, next];
   return merged.length > max ? merged.slice(merged.length - max) : merged;
 }
@@ -41,7 +41,7 @@ export interface TpsConsistency {
  * 帧不足 5s 或帧时间差 ≤0 时 checked=false（不误报）。
  */
 export function tpsWindowConsistency(frames: PerfLivePoint[], windowSec = 5, tolerance = 0.05): TpsConsistency {
-  const last = frames[frames.length - 1];
+  const last = frames.at(-1)!;
   if (!last) return { checked: false, ok: true, tps: 0, sampleTps: 0, deviationPct: 0, detail: '暂无指标' };
   const target = last.t - windowSec * 1000;
   let base: PerfLivePoint | undefined;
@@ -107,7 +107,7 @@ function Sparkline({
     <div data-t06646={`chart-${metric}`} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 7px', background: 'var(--card-bg, #fff)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
         <span>{title}</span>
-        <span>{frames.length ? label(frames[frames.length - 1][metric]) : '—'}</span>
+        <span>{frames.length ? label(frames.at(-1)![metric]) : '—'}</span>
       </div>
       {geometry ? (
         <svg viewBox={`0 0 ${width} ${height}`} width="100%" height={height} role="img" aria-label={`${title}曲线`} preserveAspectRatio="none">
@@ -175,7 +175,7 @@ export function PerfLiveMetrics({
     return off;
   }, [runId, injectedFrames]);
 
-  const last = frames[frames.length - 1];
+  const last = frames.at(-1)!;
   const consistency = useMemo(() => tpsWindowConsistency(frames), [frames]);
   const totalSamples = last?.totalSamples ?? 0;
 

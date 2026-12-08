@@ -41,7 +41,7 @@ const makeRepo = (rel: string, branch: string) => {
   fs.writeFileSync(path.join(dir, 'f.txt'), `T04586 ${rel || 'root'}\n`);
   git(dir, 'add', 'f.txt');
   git(dir, 'commit', '-q', '-m', `T04586-${rel || 'root'}`);
-  git(dir, 'remote', 'add', 'origin', `https://example.com/${(rel || 'root').replace(/\//g, '-')}.git`);
+  git(dir, 'remote', 'add', 'origin', `https://example.com/${(rel || 'root').replaceAll('/', '-')}.git`);
   return { dir, sha: git(dir, 'rev-parse', 'HEAD'), branch };
 };
 const banks = makeRepo('banks', 'dev');

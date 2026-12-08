@@ -83,8 +83,8 @@ const PLATFORM_ALIASES: Readonly<Record<string, string>> = {
 function normalizeForBrand(raw: string): string {
   let s = raw.trim().toLowerCase();
   s = s.replace(/^(relay|mcp|平台|platform)\s*[:：/]\s*/, ''); // 去掉通道前缀
-  s = s.replace(/[-_]\s*(mcp|ai|agent|client|assistant)\b/g, ''); // 去掉常见角色尾缀
-  s = s.replace(/[\s_]+/g, ' ').replace(/[-]+/g, '-'); // 折叠空白/连字符
+  s = s.replaceAll(/[-_]\s*(mcp|ai|agent|client|assistant)\b/g, ''); // 去掉常见角色尾缀
+  s = s.replaceAll(/[\s_]+/g, ' ').replaceAll(/[-]+/g, '-'); // 折叠空白/连字符
   return s.trim();
 }
 

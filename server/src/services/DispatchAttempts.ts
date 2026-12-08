@@ -41,9 +41,9 @@ export interface DispatchAttemptInput {
 /** 审计字段脱敏：只处理常见凭据形态，不尝试理解业务正文。 */
 function redact(value: string | undefined): string {
   return (value ?? '')
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-    .replace(/((?:api[_-]?key|password|passwd|token|secret)\s*[=:]\s*)[^\s,;]+/gi, '$1[REDACTED]')
-    .replace(/(https?:\/\/)([^/\s@]+)@/gi, '$1[REDACTED]@');
+    .replaceAll(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replaceAll(/((?:api[_-]?key|password|passwd|token|secret)\s*[=:]\s*)[^\s,;]+/gi, '$1[REDACTED]')
+    .replaceAll(/(https?:\/\/)([^/\s@]+)@/gi, '$1[REDACTED]@');
 }
 
 export function recordAttempt(input: DispatchAttemptInput): string {

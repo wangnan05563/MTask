@@ -112,7 +112,7 @@ function cmdStart(args) {
   if (!Number.isInteger(maxSeconds) || maxSeconds < 60 || maxSeconds > 1800) die('--max-seconds 需为 60~1800 整数');
 
   const dir = logDir(args);
-  const id = `d-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}-${crypto.randomBytes(2).toString('hex')}`;
+  const id = `d-${new Date().toISOString().replaceAll(/[-:TZ.]/g, '').slice(0, 14)}-${crypto.randomBytes(2).toString('hex')}`;
   const state = {
     sessionId: id,
     task,

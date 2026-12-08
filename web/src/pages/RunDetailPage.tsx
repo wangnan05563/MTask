@@ -86,7 +86,7 @@ function stepAutoExpand(steps: readonly RunTraceStep[]): Record<string, boolean>
 }
 
 function preview(text: string): string {
-  const oneLine = text.replace(/\s+/g, ' ').trim();
+  const oneLine = text.replaceAll(/\s+/g, ' ').trim();
   return oneLine.length > 160 ? `${oneLine.slice(0, 160)}…` : oneLine;
 }
 
@@ -234,7 +234,7 @@ export function RunDetailPage({ runRef, onBack }: { readonly runRef: string; rea
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `run-${trace.taskNo || trace.id.replace(/[^a-zA-Z0-9_-]/g, '_')}-artifacts.json`;
+    a.download = `run-${trace.taskNo || trace.id.replaceAll(/[^a-zA-Z0-9_-]/g, '_')}-artifacts.json`;
     a.click();
     URL.revokeObjectURL(url);
     setNotice(`已导出 ${artifacts.length} 个产物步骤。`);

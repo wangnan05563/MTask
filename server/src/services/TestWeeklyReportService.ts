@@ -78,17 +78,7 @@ function markdownReport(week: { start: string; end: string; label: string }, sco
   const flaky = (stats.flaky as Array<Record<string, unknown>>) ?? [];
   const costs = (stats.costs as Array<Record<string, unknown>>) ?? [];
   const lines: string[] = [];
-  lines.push(`# 测试质量周报（${week.label}）`);
-  lines.push('');
-  lines.push(`- 作用域：${String(scope.scopeKey ?? '—')}（${String(stats.scope && (stats.scope as Record<string, unknown>).dimension || 'project')}）`);
-  lines.push(`- 测试类型：${String((stats.scope as Record<string, unknown> | undefined)?.testType ?? 'ui')}`);
-  lines.push(`- 统计窗口：${week.start} ~ ${week.end}（7 天）`);
-  lines.push(`- 生成时间：${generatedAt}`);
-  lines.push('');
-  lines.push('## KPI');
-  lines.push('');
-  lines.push('| 指标 | 值 | 分子/分母 | 口径 |');
-  lines.push('| --- | --- | --- | --- |');
+  lines.push(`# 测试质量周报（${week.label}）`, '', `- 作用域：${String(scope.scopeKey ?? '—')}（${String(stats.scope && (stats.scope as Record<string, unknown>).dimension || 'project')}）`, `- 测试类型：${String((stats.scope as Record<string, unknown> | undefined)?.testType ?? 'ui')}`, `- 统计窗口：${week.start} ~ ${week.end}（7 天）`, `- 生成时间：${generatedAt}`, '', '## KPI', '', '| 指标 | 值 | 分子/分母 | 口径 |', '| --- | --- | --- | --- |');
   const row = (label: string, k: KpiValue | undefined) => {
     const denom = k?.denominator === null || k?.denominator === undefined ? 'N/A' : `${k?.numerator ?? 0}/${k?.denominator}`;
     lines.push(`| ${label} | ${kpiText(k)} | ${denom} | ${k?.formula ?? ''} |`);
@@ -104,42 +94,23 @@ function markdownReport(week: { start: string; end: string; label: string }, sco
   row('运行成本', kpis.cost);
   row('Token 消耗', kpis.tokens);
   row('单通过用例成本', kpis.perPassedCase);
-  lines.push('');
-  lines.push(`- 覆盖率分层：菜单 ${pct(coverage?.menu?.value ?? null)} / 页面 ${pct(coverage?.page?.value ?? null)} / 功能 ${pct(coverage?.function?.value ?? null)}`);
-  lines.push(`- Flaky 组合：${count(Number(kpis.flakyCount ?? 0))} 个（可评估 ${count(Number(kpis.flakyEligible ?? 0))} 个）`);
+  lines.push('', `- 覆盖率分层：菜单 ${pct(coverage?.menu?.value ?? null)} / 页面 ${pct(coverage?.page?.value ?? null)} / 功能 ${pct(coverage?.function?.value ?? null)}`, `- Flaky 组合：${count(Number(kpis.flakyCount ?? 0))} 个（可评估 ${count(Number(kpis.flakyEligible ?? 0))} 个）`);
   if (stats.performance) {
     const p = stats.performance as Record<string, any>;
     lines.push(`- 性能：场景 ${count(Number(p.scenarios ?? 0))} 个，P95 均值 ${p.p95 ?? 'N/A'} ms，吞吐 ${p.throughput ?? 'N/A'}，错误率 ${p.errorRate === null ? 'N/A' : pct(Number(p.errorRate))}，回归失败 ${count(Number(p.regressedCount ?? 0))}`);
   }
-  lines.push('');
-  lines.push('## 失败 Top');
-  lines.push('');
-  lines.push('| 节点 | 标题 | 失败数 |');
-  lines.push('| --- | --- | --- |');
+  lines.push('', '## 失败 Top', '', '| 节点 | 标题 | 失败数 |', '| --- | --- | --- |');
   if (failures.length === 0) lines.push('| — | 本周无失败 | 0 |');
   else for (const f of failures.slice(0, 10)) lines.push(`| ${String(f.nodeTitle || f.nodeId || '—')} | ${String(f.title ?? '')} | ${String(f.failures ?? 0)} |`);
-  lines.push('');
-  lines.push('## Flaky Top');
-  lines.push('');
-  lines.push('| 节点 | 任务 | 指纹 | 次数 | 翻转 |');
-  lines.push('| --- | --- | --- | --- | --- |');
+  lines.push('', '## Flaky Top', '', '| 节点 | 任务 | 指纹 | 次数 | 翻转 |', '| --- | --- | --- | --- | --- |');
   if (flaky.length === 0) lines.push('| — | 本周无 Flaky | — | 0 | 0 |');
   else for (const f of flaky.slice(0, 10)) lines.push(`| ${String(f.nodeTitle || f.nodeId || '—')} | ${String(f.taskNo ?? f.taskId ?? '')} | ${String(f.fingerprint ?? '')} | ${String(f.runs ?? '')} | ${String(f.flips ?? '')} |`);
-  lines.push('');
-  lines.push('## 趋势（近 7 天）');
-  lines.push('');
-  lines.push('| 日期 | 运行数 | 通过率 |');
-  lines.push('| --- | --- | --- |');
+  lines.push('', '## 趋势（近 7 天）', '', '| 日期 | 运行数 | 通过率 |', '| --- | --- | --- |');
   for (const t of trend) lines.push(`| ${String(t.date ?? '')} | ${String(t.runs ?? 0)} | ${t.passRate === null ? 'N/A' : pct(Number(t.passRate))} |`);
-  lines.push('');
-  lines.push('## 成本');
-  lines.push('');
-  lines.push('| 平台 | 模型 | 节点 | 运行数 | Tokens | 成本 |');
-  lines.push('| --- | --- | --- | --- | --- | --- |');
+  lines.push('', '## 成本', '', '| 平台 | 模型 | 节点 | 运行数 | Tokens | 成本 |', '| --- | --- | --- | --- | --- | --- |');
   if (costs.length === 0) lines.push('| — | — | — | 0 | 0 | ¥0 |');
   else for (const c of costs.slice(0, 10)) lines.push(`| ${String(c.platform ?? '')} | ${String(c.model ?? '')} | ${String(c.node ?? '')} | ${String(c.runs ?? 0)} | ${String(c.tokens ?? 0)} | ${money(Number(c.cost ?? 0))} |`);
-  lines.push('');
-  lines.push('> 数据源：`GET /api/test/overview` 单源 KPI；0 分母显示 N/A；周报只读聚合，不触发分析/执行写操作。');
+  lines.push('', '> 数据源：`GET /api/test/overview` 单源 KPI；0 分母显示 N/A；周报只读聚合，不触发分析/执行写操作。');
   return `${lines.join('\n')}\n`;
 }
 

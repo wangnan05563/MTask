@@ -58,7 +58,7 @@ function sha1(text: string): string {
 }
 
 function slug(text: string): string {
-  return String(text ?? '').trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replace(/^-+|-+$/g, '') || 'node';
+  return String(text ?? '').trim().toLowerCase().replaceAll(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replaceAll(/^-+|-+$/g, '') || 'node';
 }
 
 function parseJson<T>(value: unknown, fallback: T): T {

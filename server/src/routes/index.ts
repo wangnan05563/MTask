@@ -2733,10 +2733,10 @@ function sanitizeQueueStreamError(value: unknown): string {
       : String(value ?? '');
   return raw
     // Authorization 可能带 Basic/Bearer/Digest scheme；整段值一次遮掉，避免只遮 scheme。
-    .replace(/\bAuthorization\s*:\s*(?:(?:Bearer|Basic|Digest)\s+)?\S+/gi, 'Authorization: ***')
-    .replace(/\bBearer\s+\S+/gi, 'Bearer ***')
-    .replace(/((?:access[_-]?token|api[_-]?token|token|password|secret|api[_-]?key)\s*[:=]\s*)(?:(?:Bearer|Basic|Digest)\s+)?(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***')
-    .replace(/\s+/g, ' ')
+    .replaceAll(/\bAuthorization\s*:\s*(?:(?:Bearer|Basic|Digest)\s+)?\S+/gi, 'Authorization: ***')
+    .replaceAll(/\bBearer\s+\S+/gi, 'Bearer ***')
+    .replaceAll(/((?:access[_-]?token|api[_-]?token|token|password|secret|api[_-]?key)\s*[:=]\s*)(?:(?:Bearer|Basic|Digest)\s+)?(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***')
+    .replaceAll(/\s+/g, ' ')
     .trim()
     .slice(0, 500);
 }

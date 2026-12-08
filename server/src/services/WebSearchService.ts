@@ -232,26 +232,26 @@ function matchesTerm(text: string, term: string): boolean {
 
 function decodeEntities(input: string): string {
   return input
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCharCode(parseInt(n, 16)))
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'");
+    .replaceAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replaceAll(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replaceAll(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(Number.parseInt(n, 16)))
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll(/&#39;|&apos;/g, "'");
 }
 
 function stripHtml(input: string): string {
   // feed 常把 HTML 实体化成 &lt;img ...&gt;；必须先解码再剥标签，否则图片地址会原样进提示词。
-  return decodeEntities(input).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return decodeEntities(input).replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ').trim();
 }
 
 /** 外部网页文本进入提示词前去掉可能在数据段落里伪造边界的标签和控制字符 */
 function sanitizePromptText(input: string): string {
   return input
-    .replace(/<\/?untrusted_search_results>/gi, '')
-    .replace(/[\u0000-\u001f]/g, ' ')
+    .replaceAll(/<\/?untrusted_search_results>/gi, '')
+    .replaceAll(/[\u0000-\u001f]/g, ' ')
     .trim();
 }
 
@@ -330,8 +330,8 @@ export function buildSearchQuery(title: string, description: string): string {
   const taskText = `${title}\n${description}`;
   const cleanTitle = title
     .replace(/^[【[]?T\d{5}[】\]]?/i, '')
-    .replace(/【[^】]*】/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replaceAll(/【[^】]*】/g, ' ')
+    .replaceAll(/\s+/g, ' ')
     .trim();
   const date = extractDateToken(taskText);
   const terms = buildRelevanceTerms(title, description);
@@ -402,8 +402,8 @@ async function webProxyUrl(): Promise<string> {
       const raw = (out.match(/ProxyServer\s+REG_SZ\s+(\S+)/i)?.[1] ?? '').trim();
       if (raw) {
         const https = raw.match(/https=([^;]+)/i)?.[1];
-        const value = (https || raw).replace(/^["']|["']$/g, '');
-        return (cachedProxyUrl = /^http[s]?:\/\//i.test(value) ? value : `http://${value}`);
+        const value = (https || raw).replaceAll(/^["']|["']$/g, '');
+        return (cachedProxyUrl = /^https?:\/\//i.test(value) ? value : `http://${value}`);
       }
     } catch { /* 读取失败则按直连处理 */ }
   }
@@ -504,7 +504,7 @@ function parseGithubTrendingItem(body: string, since: string): WebSearchItem | n
   const owner = hrefMatch[1];
   const repo = hrefMatch[2];
   if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
-  const title = stripHtml(hrefMatch[3]).replace(/\s+/g, ' ').trim() || `${owner}/${repo}`;
+  const title = stripHtml(hrefMatch[3]).replaceAll(/\s+/g, ' ').trim() || `${owner}/${repo}`;
   const descMatch = body.match(/<p[^>]*class="[^"]*col-9[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
   const desc = stripHtml(descMatch?.[1] ?? '');
   const stars = body.match(/([\d,]+)\s+stars (?:this week|today)/i)?.[1] ?? '';
@@ -610,7 +610,7 @@ async function searchDuckDuckGo(query: string): Promise<WebSearchItem[]> {
       const uddg = parsed.searchParams.get('uddg');
       if (uddg) href = uddg;
     } catch { /* 保持原值，交给 safeUrl 校验 */ }
-    const link = safeUrl(href.replace(/&amp;/g, '&'));
+    const link = safeUrl(href.replaceAll('&amp;', '&'));
     const title = stripHtml(links[i][2]);
     const snippet = stripHtml(snippets[i]?.[1] ?? '');
     if (title && link && !/duckduckgo\.com/i.test(link)) items.push({ title, url: link, snippet });

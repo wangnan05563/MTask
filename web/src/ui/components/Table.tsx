@@ -103,11 +103,11 @@ export function Table<T>({
       setWidths((prev) => ({ ...prev, [key]: next }));
     };
     const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
+      globalThis.removeEventListener('pointermove', move);
+      globalThis.removeEventListener('pointerup', stop);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
+    globalThis.addEventListener('pointermove', move);
+    globalThis.addEventListener('pointerup', stop);
   }
 
   function nudgeWidth(event: KeyboardEvent<HTMLButtonElement>, column: TableColumn<T>) {

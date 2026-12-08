@@ -105,14 +105,14 @@ jenkinsApi.get('/jenkins/suggest-dirs', (req, res) => {
     const conn = getJenkinsConnection();
     const root = conn.workspaceRoot;
     if (!root || !existsSync(root)) { res.json({ candidates: [], hint: '请先在设置 → Jenkins 配置工作目录根' }); return; }
-    const terms = [product, product.replace(/[^A-Za-z0-9_-]/g, '')].filter(Boolean).map((s) => s.toLowerCase());
+    const terms = [product, product.replaceAll(/[^A-Za-z0-9_-]/g, '')].filter(Boolean).map((s) => s.toLowerCase());
     const dirs = readdirSync(root, { withFileTypes: true })
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .filter((name) => terms.some((t) => t && name.toLowerCase().includes(t)))
       .slice(0, 3)
-      .map((name) => join(root, name).replace(/\\/g, '/'));
-    res.json({ candidates: dirs, root: root.replace(/\\/g, '/') });
+      .map((name) => join(root, name).replaceAll('\\', '/'));
+    res.json({ candidates: dirs, root: root.replaceAll('\\', '/') });
   } catch (e) { fail(res, e); }
 });
 
@@ -226,7 +226,7 @@ const updateJobHandler: import('express').RequestHandler = async (req, res) => {
     );
     const paramsChanged = nextBranch !== row.branch
       || nextRepoUrl !== row.repo_url
-      || nextInstallDir.replace(/\\/g, '/') !== row.install_dir
+      || nextInstallDir.replaceAll('\\', '/') !== row.install_dir
       || nextScriptPath !== row.script_path
       || nextNodeLabel !== row.node_label
       || nextEnvironment !== row.environment

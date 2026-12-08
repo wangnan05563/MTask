@@ -312,7 +312,7 @@ export function SupervisorPanel() {
           style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid var(--border)', background: 'var(--surface)', color: safeCurrent <= 1 ? 'var(--text-muted)' : 'var(--text)', cursor: safeCurrent <= 1 ? 'not-allowed' : 'pointer' }}>
           上一页
         </button>
-        <input value={jumpPage} onChange={(e) => setJumpPage(e.target.value.replace(/[^\d]/g, ''))}
+        <input value={jumpPage} onChange={(e) => setJumpPage(e.target.value.replaceAll(/[^\d]/g, ''))}
           onKeyDown={(e) => { if (e.key === 'Enter') { const n = Number(jumpPage); if (n) go(n); setJumpPage(''); } }}
           onBlur={() => { const n = Number(jumpPage); if (n) go(n); setJumpPage(''); }}
           inputMode="numeric" placeholder="页码" aria-label={`${label}跳转页码`}

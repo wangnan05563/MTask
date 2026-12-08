@@ -59,8 +59,8 @@ const M2 = `母单原文\n\n${backfillSection(NO, '2026-11-06', V1)}`;
 ok('A-05 补录形态（脚本 merge 写的标题）同样能定位并比对',
   findMergedSections(M2, NO).length === 1 && mergedContentMatches(M2, NO, V1) === true
   && mergedContentMatches(M2, NO, V2) === false);
-ok('A-06a CRLF 换的行尾差异不算修订', mergedContentMatches(M1, NO, V1.replace(/\n/g, '\r\n')) === true,
-  JSON.stringify({ lf: mergedContentMatches(M1, NO, V1), crlf: mergedContentMatches(M1, NO, V1.replace(/\n/g, '\r\n')) }));
+ok('A-06a CRLF 换的行尾差异不算修订', mergedContentMatches(M1, NO, V1.replaceAll('\n', '\r\n')) === true,
+  JSON.stringify({ lf: mergedContentMatches(M1, NO, V1), crlf: mergedContentMatches(M1, NO, V1.replaceAll('\n', '\r\n')) }));
 ok('A-06b 首尾空行不算修订', mergedContentMatches(M1, NO, `\n\n${V1}  \n`) === true);
 ok('A-06c 行末空白不算修订（行中多一个空格仍算修订，判据不能糊掉真改动）',
   mergedContentMatches(M1, NO, V1.replace('## 根因', '## 根因   ')) === true

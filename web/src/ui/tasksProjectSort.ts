@@ -42,18 +42,18 @@ export function useTasksProjectSort(): readonly [ProjectSortMode, (mode: Project
     const onStorage = (event: StorageEvent) => {
       if (event.key === TASKS_PROJECT_SORT_KEY) setModeState(readTasksProjectSort());
     };
-    window.addEventListener(TASKS_PROJECT_SORT_EVENT, onCustom);
-    window.addEventListener('storage', onStorage);
+    globalThis.addEventListener(TASKS_PROJECT_SORT_EVENT, onCustom);
+    globalThis.addEventListener('storage', onStorage);
     return () => {
-      window.removeEventListener(TASKS_PROJECT_SORT_EVENT, onCustom);
-      window.removeEventListener('storage', onStorage);
+      globalThis.removeEventListener(TASKS_PROJECT_SORT_EVENT, onCustom);
+      globalThis.removeEventListener('storage', onStorage);
     };
   }, []);
 
   const setMode = useCallback((next: ProjectSortMode) => {
     writeTasksProjectSort(next);
     setModeState(next);
-    window.dispatchEvent(new CustomEvent(TASKS_PROJECT_SORT_EVENT, { detail: next }));
+    globalThis.dispatchEvent(new CustomEvent(TASKS_PROJECT_SORT_EVENT, { detail: next }));
   }, []);
 
   return [mode, setMode] as const;

@@ -52,7 +52,7 @@ function parseArgs(argv: string[]): Args {
 
 /** 行级增删估算：公共行（多重集交集）之外的增删行数；缺 3 行时得到 3。 */
 export function diffLineCount(a: string, b: string): number {
-  const lines = (s: string) => s.replace(/\r\n/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, ''));
+  const lines = (s: string) => s.replaceAll('\r\n', '\n').split('\n').map((l) => l.replace(/[ \t]+$/, ''));
   const A = lines(a.trim());
   const B = lines(b.trim());
   const count = new Map<string, number>();

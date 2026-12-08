@@ -136,7 +136,7 @@ function nowIso(): string {
 }
 
 export function sanitizeJobSegment(value: string): string {
-  return value.trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
+  return value.trim().replaceAll(/[^A-Za-z0-9_-]+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 40) || 'product';
 }
 
 export function makeJobFullName(prefix: string, productName: string, environment: string, productId: string): string {
@@ -168,10 +168,10 @@ export function buildPipelineConfigXml(
   } = {},
 ): string {
   const stages = options.stages ?? SERVED_STAGES;
-  const xmlEscape = (value: string): string => value.replace(/[<>&"']/g, (c) => ({
+  const xmlEscape = (value: string): string => value.replaceAll(/[<>&"']/g, (c) => ({
     '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;',
   }[c] ?? c));
-  const safeCdata = jenkinsfile.replace(/]]>/g, ']]]]><![CDATA[>');
+  const safeCdata = jenkinsfile.replaceAll(']]>', ']]]]><![CDATA[>');
   const safeDesc = xmlEscape(description);
   const branchValue = options.branch?.trim() || 'main';
   const environmentValue = SUPPORTED_ENVIRONMENTS.includes(options.environment as typeof SUPPORTED_ENVIRONMENTS[number])
@@ -245,7 +245,7 @@ export function extractPipelineScript(configXml: string): string {
 /** 模板首行带生成时间，比较“是否模板生成”时必须先剥掉，否则每次渲染都会被判成自定义脚本。 */
 function normalizeGeneratedScript(content: string): string {
   return (content ?? '')
-    .replace(/\r\n/g, '\n')
+    .replaceAll('\r\n', '\n')
     .replace(/^\/\/ 由 MTask 生成[^\n]*\n/, '')
     .trim();
 }
@@ -332,7 +332,7 @@ function validateInput(input: CreateJobInput): void {
   if (!branch || !/^[A-Za-z0-9._/-]+$/.test(branch) || branch.includes('..')) {
     throw new JenkinsJobValidationError('JOB_BRANCH_INVALID', `分支非法：${input.branch ?? ''}`, '仅允许字母、数字、点、下划线、斜杠与短横线');
   }
-  const installDir = (input.installDir ?? '').trim().replace(/\\/g, '/');
+  const installDir = (input.installDir ?? '').trim().replaceAll('\\', '/');
   if (!/^[A-Za-z]:\/[^/]/.test(installDir)) {
     throw new JenkinsJobValidationError('JOB_INSTALL_DIR_INVALID', `安装目录非法：${input.installDir ?? ''}`, '请填写 Windows 绝对路径（例：D:/workspace/mtask）');
   }
@@ -361,7 +361,7 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
   if (input.scriptMode !== undefined && input.scriptMode !== 'custom' && input.scriptMode !== 'regenerate') {
     throw new JenkinsJobValidationError('JOB_SCRIPT_MODE_INVALID', `脚本模式非法：${String(input.scriptMode)}`, '仅支持 custom / regenerate');
   }
-  const submittedScript = (input.script ?? '').replace(/\r\n/g, '\n');
+  const submittedScript = (input.script ?? '').replaceAll('\r\n', '\n');
   const hasSubmittedScript = submittedScript.trim() !== '';
   if (input.scriptMode === 'custom' && !hasSubmittedScript) {
     throw new JenkinsJobValidationError('JOB_SCRIPT_REQUIRED', '自定义脚本模式必须提供 Jenkinsfile 内容');
@@ -427,7 +427,7 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
       updated_at=?, deleted_at=NULL, archived=0
       WHERE id=?`).run(
         input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
-        input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
+        input.repoUrl, input.branch, input.installDir.replaceAll('\\', '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
         spec.kind, spec.name, stagesJson, configXml, timestamp, id,
       );
     } else {
@@ -435,7 +435,7 @@ export async function createOrUpdateJob(input: CreateJobInput): Promise<{
       install_dir, script_path, node_label, template, template_version, stages_json, config_xml, status, last_build_id, created_at, updated_at, archived)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, ?, ?, 0)`).run(
         id, input.productId, input.productName, input.environment, jobFullName.split('/').pop() ?? jobFullName, jobFullName,
-        input.repoUrl, input.branch, input.installDir.replace(/\\/g, '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
+        input.repoUrl, input.branch, input.installDir.replaceAll('\\', '/'), input.scriptPath ?? '', input.nodeLabel || conn.nodeLabel,
         spec.kind, spec.name, stagesJson, configXml, timestamp, timestamp,
       );
     }

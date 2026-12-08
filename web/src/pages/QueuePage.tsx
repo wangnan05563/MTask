@@ -518,7 +518,7 @@ export function QueuePage() {
     const warns = job.quality_warnings ?? [];
     if (warns.length > 0) {
       const detail = warns.map((w) => `· ${w.label}：${w.detail}`).join('\n');
-      if (!window.confirm(`该回执有 ${warns.length} 项质量提示：\n${detail}\n\n仍要写入任务「处理结果」吗？`)) return;
+      if (!globalThis.confirm(`该回执有 ${warns.length} 项质量提示：\n${detail}\n\n仍要写入任务「处理结果」吗？`)) return;
     }
     try {
       const r = await api.post<{ already: boolean; task: { task_no?: string | null; handle_result?: string } }>(
@@ -536,7 +536,7 @@ export function QueuePage() {
 
   async function unadopt(job: QueueJob) {
     if (!active) return;
-    if (!window.confirm(`撤回「${job.task_no ?? job.task_title ?? '该任务'}」的采纳？将恢复采纳前的处理结果与任务状态。`)) return;
+    if (!globalThis.confirm(`撤回「${job.task_no ?? job.task_title ?? '该任务'}」的采纳？将恢复采纳前的处理结果与任务状态。`)) return;
     try {
       await api.post(`/queues/${active.id}/jobs/${job.id}/unadopt`, {});
       if (activeIdRef.current) await open(activeIdRef.current);
