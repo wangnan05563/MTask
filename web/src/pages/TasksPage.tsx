@@ -925,6 +925,10 @@ export function TasksPage() {
   const hasConcreteProject = activeProject !== ALL_PROJECTS;
   // 任务列表请求代际：切项目/筛选/刷新都会失效在途响应，防止旧项目数据写进新作用域。
   const fetchSeqRef = useRef(0);
+  /** 最近一次整页重取（loadTasks）的起始时刻：用于合并「本地保存 → SSE 回推 → 10s 轮询」的重复刷新 */
+  const lastReloadAtRef = useRef(0);
+  /** 项目列表刷新的最小间隔：SSE 短时间多条通知（批量写库）只取一次，避免 200ms 级请求叠加 */
+  const lastProjectsAtRef = useRef(0);
   const loadedTasksScopeRef = useRef<string | null>(null);
   const setActiveProject = useCallback((projectId: string) => {
     setGlobalProject(projectId === ALL_PROJECTS ? '' : projectId);
@@ -1453,6 +1457,8 @@ export function TasksPage() {
 
   const loadTasks = useCallback(async (projectId: string) => {
     if (!projectId) return;
+    // 记录本次整页重取的起点：SSE 自源回推与 10s 轮询据此判断「这轮刷新是否已经有人做了」
+    lastReloadAtRef.current = Date.now();
     await fetchTasks(projectId, 0, true);
     // T00466：刷新后打时间戳，updated_at 晚于该值的行播 flush 动画（与提示词页统一）
     setRefreshFlash(Date.now());
@@ -2057,7 +2063,11 @@ export function TasksPage() {
         sigQ.set('limit', '500');
         const { sig } = await api.get<{ sig: string; rows: number }>(`/tasks/change-sig?${sigQ.toString()}`);
         if (sig === externalSigRef.current) return;
+        // 先对齐基线：签名变化若就发生在本窗口保存后的这一轮，重取已由 loadTasks/SSE 完成
         externalSigRef.current = sig;
+        // 保存后 10s 内必然走到这里：本地写入改了 updated_at，签名与上次轮询不同；
+        // 若刚做过整页重取（≤12s），这轮只更新基线，不再白跑一次 500KB 列表
+        if (Date.now() - lastReloadAtRef.current < 12000) return;
         await loadTasks(activeProject);
       } catch { /* 后端瞬时不可达：忽略本轮 */ }
     };
@@ -2073,9 +2083,15 @@ export function TasksPage() {
     if (!activeProject) return;
     return api.openChangeStream((kind) => {
       if (kind === 'tasks' || kind === 'queue' || kind === 'plans') {
-        void loadTasks(activeProject);
-        // T00657：项目下拉的待办/未验证计数随任务变化 → 实时刷新项目列表
-        void loadProjects();
+        // 本地保存 PATCH 成功后服务端会立刻回推同一条变更；此时保存函数自己的 loadTasks
+        // 已在途（或刚结束），再重取一次整页只会白跑 500KB 列表并被序号守卫丢弃。
+        if (Date.now() - lastReloadAtRef.current >= 800) void loadTasks(activeProject);
+        // T00657：项目下拉的待办/未验证计数随任务变化 → 实时刷新项目列表（1s 内多条通知合并一次）
+        const now = Date.now();
+        if (now - lastProjectsAtRef.current >= 1000) {
+          lastProjectsAtRef.current = now;
+          void loadProjects();
+        }
         // 评审 P2-1 修复：选中项有效性校验移出 setState updater（原嵌套异步 setState 为反模式）；
         // 串行 SSE 通知下幂等：重复校验以 alive 集合为准，size 不变时返回原引用避免重渲染
         if (selectedIds.size > 0) validateSelected();
