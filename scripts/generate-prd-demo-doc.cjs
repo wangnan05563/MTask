@@ -1,7 +1,7 @@
 /* 生成 PRD + DEMO 整合单文档（离线可开，无外部依赖） */
 const fs = require('fs');
 const path = require('path');
-const CODE_SENTINEL = String.fromCharCode(0xE000);
+const CODE_SENTINEL = String.fromCodePoint(0xE000);
 
 const DOCS = path.resolve(__dirname, '..', 'docs');
 const prdMd = fs.readFileSync(path.join(DOCS, 'PRD-测试菜单模块-T06393.md'), 'utf8');

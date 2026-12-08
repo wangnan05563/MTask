@@ -2158,8 +2158,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   let sort = 0;
 
   const app = webApps[0];
-  outer: {
-    if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
+  if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
 
     // Vue 3：group → page（无二级页签）。有 router 走静态路由，无 router 走 src/config/menu.ts
     if (app.kind === 'vue') {
@@ -2264,11 +2263,10 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
           }
         }
       }
-      break outer; // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
     }
 
     // 以下为无统一 NAV_GROUPS/views 约定的界面形态，逐个适配为「分组 → 页面 → 功能点」
-    if (app.kind === 'vue-pages' || app.kind === 'react-router' || app.kind === 'react-views' || app.kind === 'vue-components'
+    else if (app.kind === 'vue-pages' || app.kind === 'react-router' || app.kind === 'react-views' || app.kind === 'vue-components'
       || app.kind === 'static-html' || app.kind === 'android' || app.kind === 'python-tk') {
       const sortRef = { value: sort };
       let groups: UiGroupSpec[] = [];
@@ -2300,9 +2298,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
       }
       await appendUiGroups(nodes, groups, workspacePath, fileHashes, sortRef, description);
       sort = sortRef.value;
-      break outer;
-    }
-
+    } else {
     const navSource = await fs.readFile(app.navFile, 'utf8').catch(() => '');
     const tabsSource = await fs.readFile(app.tabsFile, 'utf8').catch(() => '');
     if (navSource) fileHashes.push(sha1(navSource));
@@ -2394,8 +2390,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
         }
       }
     }
-    break outer; // 首个前端工程即产品主地图；多前端工程留待产品 rollup（P1）
-  }
+    }
 
   // 证据校验：page 必须有 route 或 source_refs；function 必须有 source_refs（不满足直接丢弃）
   const filtered = nodes.filter((n) => {
