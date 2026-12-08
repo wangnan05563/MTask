@@ -119,6 +119,11 @@ scripts/tests/
 # 统一归纳的过程文件暂存区（本任务搬迁目标）
 tmp/
 
+# 调试脚本与运行截图（临时验证用，不入库）
+tmp-*.mjs
+tmp-*.js
+.tasks-*.png
+
 # 其它命名的过程散件（与 .t* 同批发现，一并归纳至 tmp/ai-scratch/）
 tmp_*
 prd_p*.json

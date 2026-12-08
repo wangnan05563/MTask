@@ -1486,6 +1486,23 @@ export function TasksPage() {
   const visibleTodo = useMemo(() => arrangeTaskTree(sortTasks(todo.filter(matches), todoSort)), [todo, matches, todoSort]);
   const visibleDone = useMemo(() => arrangeTaskTree(sortTasks(done.filter(matches).filter((t) => matchVerified(t, doneFilter)), doneSort)), [done, matches, doneSort, doneFilter]);
   const visibleShelved = useMemo(() => arrangeTaskTree(sortTasks(shelvedTasks.filter(matches), shelvedSort)), [shelvedTasks, matches, shelvedSort]);
+  // T08621：父子层级可能超过两层（如 项目 → 阶段 → 子任务），行缩进按真实层级计算，而不是「有父就一级」
+  const taskDepthById = useMemo(() => {
+    const parent = new Map<string, string | undefined>();
+    for (const t of [...todo, ...done, ...shelvedTasks]) parent.set(t.id, t.parent_id ?? undefined);
+    const depth = new Map<string, number>();
+    const calc = (id: string, guard: Set<string>): number => {
+      const cached = depth.get(id);
+      if (cached !== undefined) return cached;
+      guard.add(id);
+      const p = parent.get(id);
+      const d = p && parent.has(p) && !guard.has(p) ? calc(p, guard) + 1 : 0;
+      depth.set(id, d);
+      return d;
+    };
+    for (const id of parent.keys()) calc(id, new Set<string>());
+    return depth;
+  }, [todo, done, shelvedTasks]);
   // 行内拖拽重排需要整表 id 顺序：原实现让每个渲染行都重算一次整表 id（O(n²)），这里一次算好传下去
   const todoIds = useMemo(() => visibleTodo.map((t) => t.id), [visibleTodo]);
   const doneIds = useMemo(() => visibleDone.map((t) => t.id), [visibleDone]);
@@ -4786,12 +4803,13 @@ export function TasksPage() {
 
   /** M6-6.1：任务行 style 预计算（避免 JSX 内联三元） */
   function buildTaskItemStyle(t: Task, sortMode: SortKey): React.CSSProperties {
+    const depth = (taskDepthById.get(t.id) ?? 0) || (t.parent_id ? 1 : 0);
     return {
       borderBottom: '1px solid var(--surface-2)', padding: 'var(--task-density-pad-y, 5px) 0',
       fontSize: 'var(--task-density-title-size, 14px)', lineHeight: 'var(--task-density-line-height, 20px)',
-      marginLeft: t.parent_id ? 28 : 0,
-      borderLeft: t.parent_id ? '2px solid var(--border-strong)' : undefined,
-      paddingLeft: t.parent_id ? 10 : undefined,
+      marginLeft: depth > 0 ? Math.min(depth, 4) * 28 : 0,
+      borderLeft: depth > 0 ? '2px solid var(--border-strong)' : undefined,
+      paddingLeft: depth > 0 ? 10 : undefined,
       cursor: sortMode === 'manual' ? 'grab' : undefined,
     };
   }

@@ -70,7 +70,7 @@ export function arrangeTaskTree(list: Task[]): Task[] {
   const kids = new Map<string, Task[]>();
   const roots: Task[] = [];
   for (const t of list) {
-    if (t.parent_id && ids.has(t.parent_id)) {
+    if (t.parent_id && ids.has(t.parent_id) && t.parent_id !== t.id) {
       const arr = kids.get(t.parent_id) ?? [];
       arr.push(t);
       kids.set(t.parent_id, arr);
@@ -79,10 +79,15 @@ export function arrangeTaskTree(list: Task[]): Task[] {
     }
   }
   const out: Task[] = [];
-  for (const t of roots) {
+  const seen = new Set<string>();
+  const walk = (t: Task) => {
+    if (seen.has(t.id)) return; // 防御数据成环
+    seen.add(t.id);
     out.push(t);
-    const k = kids.get(t.id);
-    if (k) out.push(...k);
-  }
+    for (const k of kids.get(t.id) ?? []) walk(k);
+  };
+  for (const t of roots) walk(t);
+  // T08621：原实现只展开一层，三级及更深的子任务会被整枝丢弃（46 条只显示 9 条）；此处递归展开并兜底不丢条
+  for (const t of list) if (!seen.has(t.id)) walk(t);
   return out;
 }
