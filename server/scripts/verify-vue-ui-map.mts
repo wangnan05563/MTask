@@ -10,10 +10,15 @@
  *  3. `@/` 别名与相对 import 都能解析到真实 .vue 文件。
  */
 import assert from 'node:assert/strict';
+import { promises as fsp } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
+  buildVueRouteMapGroups,
   extractFunctions,
+  parseFlatJsStrings,
   parseVueMenu,
+  parseVueRouteMap,
   parseVueRoutes,
   resolveVueComponent,
 } from '../src/services/TestMapAnalyzeService.ts';
@@ -203,3 +208,115 @@ assert.match(stateOf('测试连接')?.context ?? '', /AI 配置.*页签/, 'el-ta
 assert.match(stateOf('确认')?.context ?? '', /高级设置.*弹层/, 'el-dialog 应生成打开弹层提示');
 
 console.log('[OK] 占位表达式、script/注释、条件上下文断言通过');
+
+/* ------------------------------------------------------------------ *
+ * Vue 2 动态权限路由（BEMP）：router 只有登录壳，页面清单在「路由→组件」映射表
+ * ------------------------------------------------------------------ */
+const ROUTE_MAP = `
+export default {
+  '/be/barter/guarntrtrust/guarntrTrustAppl': () => import(/* webpackChunkName: "be" */\`@views/bizViews/be/barter/guarntrtrust/guarntrTrustAppl.vue\`),
+  '/ce/acpt/apply': () => import('@/views/bizViews/ce/acpt/apply.vue'),
+  // '/old/page': () => import('@/views/bizViews/old/Page.vue'),
+};
+`;
+const routeEntries = parseVueRouteMap(ROUTE_MAP);
+assert.deepEqual(
+  routeEntries.map((e) => e.route),
+  ['/be/barter/guarntrtrust/guarntrTrustAppl', '/ce/acpt/apply'],
+  '路由映射表应解析出真实条目，注释掉的行不得进入结果',
+);
+assert.equal(routeEntries.length, 2, '注释掉的映射不应生成页面');
+assert.equal(
+  path.normalize(resolveVueComponent('D:/x/src/api/index.js', 'D:/x/src', '@views/bizViews/a/B.vue')),
+  path.normalize('D:/x/src/views/bizViews/a/B.vue'),
+  'BEMP 的 @views 别名应解析到 src/views',
+);
+
+const LEGACY_ROUTES = `
+import Login from '@/views/login.vue';
+export const constantRouterMap = [
+  { path: '/login', component: Login, hidden: true },
+  { path: '/main', name: '首页', component: () => import('@/views/mainIndex.vue') },
+];
+`;
+const legacyGroups = parseVueRoutes(LEGACY_ROUTES);
+assert.deepEqual(
+  legacyGroups.flatMap((g) => g.pages.map((p) => `${p.route}|${p.label}`)),
+  ['/main|首页'],
+  '旧版 export const 路由应可解析：name 兜底标题、顶层 hidden 不建页面',
+);
+
+const ZH_DICT = `// window.zh_cn = {\nexport default { m: { i: { common: { search: "查询" }, billInfo: { billType: "票据类型" } } } } }`;
+assert.equal(parseFlatJsStrings(ZH_DICT).get('m.i.common.search'), '查询', '嵌套语言包应扁平化成点分键');
+
+const zhMap = new Map([
+  ['m.i.common.search', '查询'],
+  ['m.i.billInfo.billType', '票据类型'],
+]);
+const huiFns = extractFunctions(
+  'frontend/src/views/bizViews/be/Demo.vue',
+  `<h-form-item :label="$t('m.i.billInfo.billType')"><h-select v-model="form.billType"></h-select></h-form-item>
+   <h-button type="primary" @click="formSearch()">{{$t('m.i.common.search')}}</h-button>`,
+  (key) => zhMap.get(key),
+);
+assert.deepEqual(
+  huiFns.map((f) => `${f.title}|${f.symbol}`),
+  ['查询|button:查询', '选择票据类型|h-select:票据类型'],
+  'h-ui 的 h-button/h-select 应结合中文语言包生成可读功能点',
+);
+
+const routeDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mtask-vue-route-map-'));
+const writePage = async (rel: string, title: string) => {
+  const abs = path.join(routeDir, 'src', rel);
+  await fsp.mkdir(path.dirname(abs), { recursive: true });
+  await fsp.writeFile(abs, `<!--${title}-->\n<template><div /></template>`, 'utf8');
+  return abs;
+};
+await writePage('views/be/a.vue', '甲页面');
+await writePage('views/be/b.vue', '乙页面');
+await writePage('views/ce/c.vue', '丙页面');
+await writePage('views/ce/d.vue', '丁页面');
+const weakPage = path.join(routeDir, 'src', 'views', 'be', 'payConfirmResponseMain.vue');
+await fsp.writeFile(weakPage, '<template><!--查询表单--><div /></template>', 'utf8');
+const built = await buildVueRouteMapGroups(
+  [
+    { route: '/be/a', componentFile: '@views/be/a.vue' },
+    { route: '/be/b', componentFile: '@views/be/b.vue' },
+    { route: '/ce/c', componentFile: '@views/ce/c.vue' },
+    { route: '/ce/d', componentFile: '@views/ce/d.vue' },
+  ],
+  {
+    routeMapFile: path.join(routeDir, 'src/api/index.js'),
+    srcRoot: path.join(routeDir, 'src'),
+    pageCap: 2,
+    routeMapSource: '// /******************************be模块***********************************/',
+  },
+);
+assert.equal(built.candidates, 4, '应按映射表统计候选页面');
+assert.equal(built.sampled, 2, 'pageCap 应限制抽样页面数');
+assert.deepEqual(
+  built.groups.map((g) => `${g.label}|${g.pages.map((p) => p.label).join(',')}`),
+  ['be模块|甲页面', 'ce 模块|丙页面'],
+  '大型工程应按模块轮转抽样，保证每个业务模块都有覆盖',
+);
+
+const builtAll = await buildVueRouteMapGroups(
+  [
+    { route: '/be/a', componentFile: '@views/be/a.vue' },
+    { route: '/be/b', componentFile: '@views/be/b.vue' },
+    { route: '/ce/c', componentFile: '@views/ce/c.vue' },
+    { route: '/ce/d', componentFile: '@views/ce/d.vue' },
+    { route: '/be/payConfirmResponseMain', componentFile: '@views/be/payConfirmResponseMain.vue' },
+  ],
+  {
+    routeMapFile: path.join(routeDir, 'src/api/index.js'),
+    srcRoot: path.join(routeDir, 'src'),
+    pageCap: 10,
+  },
+);
+const weak = builtAll.groups.flatMap((g) => g.pages).find((p) => p.route === '/be/payConfirmResponseMain');
+assert.equal(weak?.quality, 'weak', '<template> 内的 <!--查询表单--> 不得当页面标题，应回退为文件名并标记弱证据');
+assert.equal(weak?.label, 'pay Confirm Response Main', '无页面级标题时用文件名兜底');
+await fsp.rm(routeDir, { recursive: true, force: true });
+
+console.log('[OK] Vue 动态路由映射表与 h-ui 功能点断言通过');

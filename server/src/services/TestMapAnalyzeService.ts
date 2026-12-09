@@ -18,7 +18,7 @@ import { discoverNestedRepos, type NestedRepo } from './nestedRepos';
 import { AIService } from './AIService';
 import { ConfigService } from './ConfigService';
 import { TEST_TYPES, normalizeNodeKey, type TestType } from '../domain/testEnums';
-import { assertAnalysisBudget, withAnalysisDeadline } from './TestBudgetService'; // T06503：分析预算/超时熔断
+import { assertAnalysisBudget, getTestBudget, withAnalysisDeadline } from './TestBudgetService'; // T06503：分析预算/超时熔断
 import { discoverPerformanceNodes } from './TestPerformanceAnalyzeService'; // §4.14.2：性能地图服务/API 发现
 import { buildPerformanceMap } from './TestPerformanceService'; // 性能地图持久化（循环引用仅发生在函数体内调用，模块初始化期无求值）
 import {
@@ -96,6 +96,8 @@ export interface ParsedMap {
   nodes: ParsedNode[];
   edges: ParsedEdge[];
   stats: { nodes: number; menus: number; pages: number; functions: number; capabilities: number };
+  /** 解析口径诊断（如大型工程按预算抽样），随 source_json 落库 */
+  diagnostics?: Record<string, unknown>;
 }
 
 /** 能力图边（PRD §4.3.3）：capability --covers--> page/function。 */
@@ -214,6 +216,8 @@ export interface VuePageDef {
   route: string;
   /** import() 原始路径（相对 router 文件，或 @/ 别名） */
   componentFile: string;
+  /** 标题证据强度：strong=页面注释/标题直接给出，weak=文件名兜底 */
+  quality?: 'strong' | 'weak';
 }
 
 export interface VueGroupDef {
@@ -319,7 +323,12 @@ const vuePageKey = (route: string) =>
  * 支持主布局 children 嵌套；动态详情页（hidden: true）不建页面节点，避免把 :id 当页面。
  */
 export function parseVueRoutes(source: string): VueGroupDef[] {
-  const routesAt = source.search(/const\s+routes\s*(?::[^=]+)?=\s*\[/);
+  // 兼容 `const routes = [...]`、`const routes: RouteRecordRaw[] = [...]`，
+  // 以及 vue-element-admin 旧版 `export const constantRouterMap = [...]`。
+  let routesAt = source.search(/const\s+routes\s*(?::[^=]+)?=\s*\[/);
+  if (routesAt < 0) {
+    routesAt = source.search(/export\s+const\s+\w*[Rr]out\w*\s*(?::[^=]+)?=\s*\[/);
+  }
   if (routesAt < 0) return [];
   const openAt = source.indexOf('[', routesAt);
   const literal = sliceBalanced(source, openAt, '[', ']');
@@ -340,9 +349,13 @@ export function parseVueRoutes(source: string): VueGroupDef[] {
     const fullPath = pathM ? joinVuePath(parentPath, pathM[1]) : parentPath;
     const metaAt = /\bmeta:\s*\{/.exec(own);
     const meta = metaAt ? sliceBalanced(own, own.indexOf('{', metaAt.index), '{', '}') : '';
-    const title = /(?:^|[,{\s])title:\s*['"]([^'"]+)['"]/.exec(meta)?.[1] ?? '';
+    const metaTitle = /(?:^|[,{\s])title:\s*['"]([^'"]+)['"]/.exec(meta)?.[1] ?? '';
+    // 旧版 vue-router 常用中文 name 当菜单名（BEMP/MengJu）；英文 name 多为技术路由名，不作标题
+    const nameTitle = /(?:^|[,{\s])name:\s*['"]([^'"]+)['"]/.exec(own)?.[1] ?? '';
+    const title = metaTitle || (/[\u4e00-\u9fa5]/.test(nameTitle) ? nameTitle : '');
     const group = /(?:^|[,{\s])group:\s*['"]([^'"]+)['"]/.exec(meta)?.[1] ?? '';
-    const hidden = /\bhidden:\s*true/.test(meta);
+    // hidden 既可能写在 meta 里，也可能写在路由对象顶层
+    const hidden = /\bhidden:\s*true/.test(own);
     const component =
       /component:\s*(?:\(\s*\)\s*=>\s*)?import\(\s*['"]([^'"]+)['"]\s*\)/.exec(own)?.[1] ?? '';
     if (pathM && title && !hidden && component) {
@@ -375,11 +388,227 @@ export function parseVueRoutes(source: string): VueGroupDef[] {
 
 /** 解析 Vue 路由/菜单：vue-router 静态路由，或 src/config/menu.ts 的 menuItems。 */
 export function resolveVueComponent(routerFile: string, srcRoot: string, importPath: string): string {
-  let abs = importPath.startsWith('@/')
-    ? path.join(srcRoot, importPath.slice(2))
-    : path.resolve(path.dirname(routerFile), importPath);
+  let abs: string;
+  if (importPath.startsWith('@/')) {
+    abs = path.join(srcRoot, importPath.slice(2));
+  } else if (importPath.startsWith('@views/')) {
+    // BEMP webpack 别名：@views -> src/views
+    abs = path.join(srcRoot, 'views', importPath.slice('@views/'.length));
+  } else {
+    abs = path.resolve(path.dirname(routerFile), importPath);
+  }
   if (!path.extname(abs)) abs += '.vue';
   return abs;
+}
+
+/**
+ * 解析「路由 → 组件」映射表（vue-element-admin 系常见，如 BEMP 的 src/api/index.js）：
+ *   `'/be/barter/xx': () => import('@views/bizViews/...vue')`
+ * 这类工程的路由由服务端菜单动态注入，静态 router 只有登录壳；这张表才是页面事实来源。
+ */
+export function parseVueRouteMap(source: string): Array<{ route: string; componentFile: string }> {
+  const out = new Map<string, string>();
+  const re = /(['"])(\/[^'"\n]+)\1\s*:\s*(?:\(\s*\)\s*=>\s*)?import\(\s*(?:\/\*[\s\S]{0,200}?\*\/\s*)?(['"`])([^'"`]+)\3\s*\)/g;
+  for (const m of source.matchAll(re)) {
+    // 整行被注释掉的映射不是事实：跳过 // 开头的条目
+    const lineStart = source.lastIndexOf('\n', m.index ?? 0) + 1;
+    const beforeMatch = source.slice(lineStart, m.index ?? 0).trimStart();
+    if (beforeMatch.startsWith('//')) continue;
+    out.set(m[2], m[4]);
+  }
+  return [...out.entries()].map(([route, componentFile]) => ({ route, componentFile }));
+}
+
+/**
+ * 解析旧版 Vue 中文语言包（BEMP：static/locale/lang/zh-CN.js 的嵌套对象）。
+ * 只提取 `a.b.c: "文案"` 形式，够把 h-ui 组件的 $t('m.i...') 还原成可读标题。
+ */
+export function parseFlatJsStrings(source: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const exportAt = source.search(/export\s+default\s*\{/);
+  let i = exportAt >= 0 ? source.indexOf('{', exportAt) : source.indexOf('{');
+  if (i < 0) return out;
+  const stack: string[] = [];
+  let pendingKey = '';
+  let afterColon = false;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '/' && source[i + 1] === '/') {
+      const nl = source.indexOf('\n', i);
+      i = nl < 0 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      let value = '';
+      i += 1;
+      while (i < source.length) {
+        const c = source[i];
+        if (c === '\\') { value += source[i + 1] ?? ''; i += 2; continue; }
+        if (c === quote) { i += 1; break; }
+        value += c;
+        i += 1;
+      }
+      if (afterColon && pendingKey) {
+        out.set([...stack, pendingKey].filter(Boolean).join('.'), value);
+      } else if (!afterColon) {
+        pendingKey = value;
+      }
+      pendingKey = '';
+      afterColon = false;
+      continue;
+    }
+    if (ch === '{') {
+      stack.push(pendingKey);
+      pendingKey = '';
+      afterColon = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      stack.pop();
+      pendingKey = '';
+      afterColon = false;
+      i += 1;
+      continue;
+    }
+    if (ch === ':') { afterColon = true; i += 1; continue; }
+    if (ch === ',') { pendingKey = ''; afterColon = false; i += 1; continue; }
+    if (/\s/.test(ch)) { i += 1; continue; }
+    let j = i;
+    while (j < source.length && /[\w$@\-.]/.test(source[j])) j += 1;
+    if (j > i) { pendingKey = source.slice(i, j); i = j; continue; }
+    i += 1;
+  }
+  return out;
+}
+
+/** 页面文件首选标题证据：<template> 前的中文注释（BEMP 每个页面首行形如 <!--保证增信申请查询-->）。 */
+function vuePageTitleOf(content: string): { title: string; strong: boolean } {
+  const templateAt = content.search(/<template\b/i);
+  // 只看 <template> 之前的注释：模板内部的 <!--查询表单--> 是区块注释，不是页面标题
+  const head = templateAt > 0 ? content.slice(0, templateAt) : '';
+  for (const m of head.matchAll(/<!--([\s\S]{0,200}?)-->/g)) {
+    const text = stripHtml(m[1] ?? '')
+      .replaceAll(/(?:^[\s*=\-—~]+)|(?:[\s*=\-—~]+$)/g, '')
+      .trim();
+    if (text && text.length <= 40 && /[\u4e00-\u9fa5]/.test(text) && !/[{}<>?]/.test(text)) {
+      return { title: text, strong: true };
+    }
+  }
+  const h1 = /<h1\b[^>]*>([\s\S]{0,120}?)<\/h1>/i.exec(content)?.[1] ?? '';
+  const hText = stripHtml(h1).trim();
+  if (hText && hText.length <= 30 && /[\u4e00-\u9fa5]/.test(hText) && !/[{}?]/.test(hText)) {
+    return { title: hText, strong: true };
+  }
+  return { title: '', strong: false };
+}
+
+/** 读取路由映射表里的模块中文注释（BEMP 用「be模块」注释分段），拿不到就用段名 + 模块。 */
+function vueRouteMapModuleLabel(segment: string, source: string): string {
+  const escaped = segment.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`/\\*+[^*\\n]*?\\b${escaped}\\s*模块`, 'i');
+  return re.test(source) ? `${segment}模块` : `${segment} 模块`;
+}
+
+interface VueRouteMapBuildResult {
+  groups: VueGroupDef[];
+  candidates: number;
+  resolved: number;
+  sampled: number;
+}
+
+/**
+ * 把「路由 → 组件」映射表收敛成「模块 → 页面」。
+ * 大型老工程（BEMP 有 ~990 个页面）远超分析预算，因此按模块轮转抽样：
+ * 每个模块先选标题证据强的页面，再均分剩余名额，保证所有业务模块都有覆盖。
+ */
+export async function buildVueRouteMapGroups(
+  entries: Array<{ route: string; componentFile: string }>,
+  opts: { routeMapFile: string; srcRoot: string; pageCap: number; routeMapSource?: string },
+): Promise<VueRouteMapBuildResult> {
+  const groups = new Map<string, { key: string; label: string; pages: VuePageDef[] }>();
+  const order: string[] = [];
+  let resolved = 0;
+  for (const entry of entries) {
+    const abs = resolveVueComponent(opts.routeMapFile, opts.srcRoot, entry.componentFile);
+    const relToSrc = path.relative(opts.srcRoot, abs);
+    if (relToSrc.startsWith('..') || path.isAbsolute(relToSrc)) continue;
+    const content = await fs.readFile(abs, 'utf8').catch(() => '');
+    if (!content) continue;
+    resolved += 1;
+    const segment = entry.route.split('/').filter(Boolean)[0] || 'root';
+    if (!groups.has(segment)) {
+      order.push(segment);
+      groups.set(segment, {
+        key: `vue-module-${sha1(segment).slice(0, 8)}`,
+        label: vueRouteMapModuleLabel(segment, opts.routeMapSource ?? ''),
+        pages: [],
+      });
+    }
+    const evidence = vuePageTitleOf(content);
+    const fallback = humanizeUiName(path.basename(abs));
+    groups.get(segment)!.pages.push({
+      key: vuePageKey(entry.route),
+      label: (evidence.title || fallback).slice(0, 40),
+      route: entry.route,
+      componentFile: entry.componentFile,
+      quality: evidence.strong ? 'strong' : 'weak',
+    });
+  }
+
+  // 模块轮转抽样：强标题优先，保证小模块不被大模块挤掉
+  for (const segment of order) {
+    groups.get(segment)!.pages.sort((a, b) =>
+      (a.quality === b.quality ? 0 : a.quality === 'strong' ? -1 : 1) || a.route.localeCompare(b.route));
+  }
+  const selected: VuePageDef[][] = order.map(() => []);
+  let take = Math.max(0, opts.pageCap);
+  while (take > 0) {
+    let progressed = false;
+    for (let i = 0; i < order.length && take > 0; i += 1) {
+      const next = groups.get(order[i])!.pages[selected[i].length];
+      if (!next) continue;
+      selected[i].push(next);
+      take -= 1;
+      progressed = true;
+    }
+    if (!progressed) break;
+  }
+
+  const resultGroups: VueGroupDef[] = order
+    .map((segment, i) => ({ ...groups.get(segment)!, pages: selected[i] }))
+    .filter((g) => g.pages.length > 0);
+  const sampled = resultGroups.reduce((n, g) => n + g.pages.length, 0);
+  return { groups: resultGroups, candidates: entries.length, resolved, sampled };
+}
+
+/** 分析节点预算：与 assertAnalysisBudget 同口径（节点数 / 每节点 400 token 估算取更严者）。 */
+function analysisNodeBudget(): number {
+  try {
+    const cfg = getTestBudget();
+    return Math.max(30, Math.min(cfg.analysisMaxNodes, Math.floor(cfg.analysisMaxTokens / 400)));
+  } catch {
+    return 500;
+  }
+}
+
+/** 加载旧版 Vue 中文语言包（BEMP 静态 locale），供 h-ui 组件的 $t(key) 还原标题。 */
+async function loadLegacyZhDictionary(webRoot: string): Promise<Map<string, string>> {
+  const file = await firstFile([
+    path.join(webRoot, 'static', 'locale', 'lang', 'zh-CN.js'),
+    path.join(webRoot, 'src', 'locale', 'lang', 'zh-CN.js'),
+    path.join(webRoot, 'src', 'i18n', 'lang', 'zh-CN.js'),
+    path.join(webRoot, 'src', 'lang', 'zh-CN.js'),
+  ]);
+  if (!file) return new Map();
+  const source = await fs.readFile(file, 'utf8').catch(() => '');
+  return source ? parseFlatJsStrings(source) : new Map();
 }
 
 /** 取 `export const NAME ... = [...]` 的数组字面量并切成顶层对象。 */
@@ -520,10 +749,14 @@ function readControlLabel(content: string, index: number, attrs: string, transla
   }
 
   const before = content.slice(Math.max(0, index - 800), index);
-  const formItems = [...before.matchAll(/<el-form-item\b([^>]*)>/gi)];
+  const formItems = [...before.matchAll(/<(el-form-item|h-form-item)\b([^>]*)>/gi)];
   const lastForm = formItems.at(-1)!;
-  if (lastForm && before.lastIndexOf('</el-form-item>') < (lastForm.index ?? 0)) {
-    const text = resolveUiText(readUiAttr(lastForm[1] ?? '', 'label'), translate);
+  const lastFormClose = Math.max(
+    before.lastIndexOf('</el-form-item>'),
+    before.lastIndexOf('</h-form-item>'),
+  );
+  if (lastForm && lastFormClose < (lastForm.index ?? 0)) {
+    const text = resolveUiText(readUiAttr(lastForm[2] ?? '', 'label'), translate);
     if (text) return text.replaceAll(/(?:^[*＊\s]+)|(?:[:：\s]+$)/g, '').trim();
   }
 
@@ -539,7 +772,7 @@ function readControlLabel(content: string, index: number, attrs: string, transla
     const candidate = labelCandidates[i];
     if (!/(?:filter-label|form-label|field-label|\blabel\b)/i.test(candidate.attrs)) continue;
     // label 与控件之间如果已经隔着另一个输入控件，说明这个 label 不属于当前控件
-    if (/<(?:input|textarea|select|el-input|el-select|Input|Select|DatePicker|RangePicker)\b/i.test(before.slice(candidate.end))) continue;
+    if (/<(?:input|textarea|select|el-input|el-select|Input|Select|DatePicker|RangePicker|h-input|h-select|h-textarea|h-date-picker)\b/i.test(before.slice(candidate.end))) continue;
     const text = resolveUiText(stripUiTags(candidate.inner), translate);
     if (text) return text.replaceAll(/(?:^[*＊\s]+)|(?:[:：\s]+$)/g, '').trim();
   }
@@ -682,8 +915,8 @@ export function extractFunctions(
     });
   };
 
-  // 按钮：可见文本 / aria-label / title / data-tip 兜底；兼容 Vue 的 el-button、原生 button 与 Ant Design Button
-  for (const m of markup.matchAll(/<(el-button|button|Button|IconButton|ButtonGroup)\b([^>]*)>([\s\S]{0,200}?)<\/\1>/g)) {
+  // 按钮：可见文本 / aria-label / title / data-tip 兜底；兼容 Vue 的 el-button、h-ui 的 h-button、原生 button 与 Ant Design Button
+  for (const m of markup.matchAll(/<(el-button|h-button|button|Button|IconButton|ButtonGroup)\b([^>]*)>([\s\S]{0,200}?)<\/\1>/g)) {
     const attrs = m[2] ?? '';
     const inner = m[3] ?? '';
     const attrText = readUiAttr(attrs, 'aria-label') || readUiAttr(attrs, 'data-tip') || readUiAttr(attrs, 'title');
@@ -716,11 +949,11 @@ export function extractFunctions(
   }
 
   // 输入/选择：优先关联 label；没有 label 时才回退到中文 placeholder，表达式型 placeholder 直接丢弃
-  for (const m of markup.matchAll(/<(input|textarea|select|el-input|el-select|Input|InputNumber|Input\.Search|Select|DatePicker|RangePicker)\b([^>]*)\/?>/g)) {
+  for (const m of markup.matchAll(/<(input|textarea|select|el-input|el-select|Input|InputNumber|Input\.Search|Select|DatePicker|RangePicker|h-input|h-select|h-textarea|h-date-picker)\b([^>]*)\/?>/g)) {
     const attrs = m[2] ?? '';
     const tag = m[1];
     const isFile = /type\s*=\s*["']file["']/i.test(attrs);
-    const kind: ExtractedUiFunction['kind'] = isFile || /select|DatePicker|RangePicker/i.test(tag) ? 'select' : 'input';
+    const kind: ExtractedUiFunction['kind'] = isFile || /select|DatePicker|RangePicker|h-date-picker/i.test(tag) ? 'select' : 'input';
     const label = readControlLabel(markup, m.index ?? 0, attrs, translate);
     const placeholder = readPlaceholderLabel(readUiAttr(attrs, 'placeholder'), translate);
     const name = label || placeholder;
@@ -934,6 +1167,8 @@ interface RepoWebApp {
   routerFile?: string;
   /** Vue（无 router）：菜单配置文件绝对路径（src/config/menu.ts） */
   menuFile?: string;
+  /** Vue 2 动态权限路由：路由→组件映射表（src/api/index.js 等） */
+  routeMapFile?: string;
   /** Vue：`@/` 别名根（webRoot/src） */
   srcRoot?: string;
   /** React Router：含 <Routes>/<Route> 的入口文件（src/App.tsx） */
@@ -1074,6 +1309,25 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
       const viewsDir = path.join(srcRoot, 'views');
       const hasViews = await isDir(viewsDir);
       if (hasViews && routerFile) {
+        // Vue 2 动态权限路由（BEMP）：router 只实例化路由，业务页面在「路由→组件」映射表里
+        const routerSource = await fs.readFile(routerFile, 'utf8').catch(() => '');
+        let routeMapFile = '';
+        if (parseVueRoutes(routerSource).length === 0) {
+          const candidate = await firstFile([
+            path.join(srcRoot, 'api', 'index.js'),
+            path.join(srcRoot, 'api', 'index.ts'),
+            path.join(srcRoot, 'router', 'routerMap.js'),
+            path.join(srcRoot, 'router', 'routerMap.ts'),
+            path.join(srcRoot, 'router', 'routes.js'),
+            path.join(srcRoot, 'router', 'routes.ts'),
+            path.join(srcRoot, 'config', 'routerMap.js'),
+            path.join(srcRoot, 'config', 'routerMap.ts'),
+          ]);
+          if (candidate) {
+            const mapSource = await fs.readFile(candidate, 'utf8').catch(() => '');
+            if (parseVueRouteMap(mapSource).length >= 5) routeMapFile = candidate;
+          }
+        }
         apps.push({
           repo,
           kind: 'vue',
@@ -1082,6 +1336,7 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
           tabsFile: '',
           pagesDir: viewsDir,
           routerFile,
+          routeMapFile: routeMapFile || undefined,
           srcRoot,
         });
         continue;
@@ -2156,6 +2411,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
   const baseCommit = readBaseCommits(discovery.repos);
   let mediaRoot = '';
   let sort = 0;
+  let mapDiagnostics: Record<string, unknown> | undefined;
 
   const app = webApps[0];
   if (!mediaRoot) mediaRoot = posix(path.relative(workspacePath, app.webRoot)) || '.';
@@ -2167,10 +2423,13 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
       if (!routerFile && !menuFile) throw new Error('Vue 工程缺少路由或菜单配置，无法生成 UI 地图');
 
       let groups: VueGroupDef[] = [];
-      const configFile = routerFile || menuFile;
+      let configFile = routerFile || menuFile;
       let configAnchor = 'routes';
       let configLength = 0;
+      let mode: 'router' | 'menu' | 'route-map' = routerFile ? 'router' : 'menu';
+      let routeMapStats: { candidates: number; resolved: number; sampled: number; cap: number } | undefined;
       let resolvePageFile: (page: VuePageDef) => string;
+      const srcRoot = app.srcRoot ?? path.join(app.webRoot, 'src');
 
       if (routerFile) {
         const source = await fs.readFile(routerFile, 'utf8').catch(() => '');
@@ -2178,8 +2437,33 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
         configLength = source.length;
         fileHashes.push(sha1(source));
         groups = parseVueRoutes(source);
-        const srcRoot = app.srcRoot ?? path.join(app.webRoot, 'src');
         resolvePageFile = (page) => resolveVueComponent(routerFile, srcRoot, page.componentFile);
+
+        // Vue 2 动态权限路由（BEMP）：静态 router 只有登录壳，页面清单在「路由→组件」映射表里
+        if (groups.length === 0 && app.routeMapFile) {
+          const mapSource = await fs.readFile(app.routeMapFile, 'utf8').catch(() => '');
+          if (!mapSource) throw new Error(`Vue 路由映射表不可读：${app.routeMapFile}`);
+          const entries = parseVueRouteMap(mapSource);
+          const nodeCap = analysisNodeBudget();
+          const modules = new Set(entries.map((e) => e.route.split('/').filter(Boolean)[0] || 'root'));
+          const fnReserve = Math.floor(Math.max(0, nodeCap - modules.size) * 0.3);
+          const pageCap = Math.max(5, nodeCap - modules.size * 2 - fnReserve - 5);
+          const built = await buildVueRouteMapGroups(entries, {
+            routeMapFile: app.routeMapFile,
+            srcRoot,
+            pageCap,
+            routeMapSource: mapSource,
+          });
+          groups = built.groups;
+          mode = 'route-map';
+          configFile = app.routeMapFile;
+          configAnchor = 'routerMap';
+          configLength = mapSource.length;
+          fileHashes.push(sha1(mapSource));
+          routeMapStats = { candidates: built.candidates, resolved: built.resolved, sampled: built.sampled, cap: pageCap };
+          const mapFile = app.routeMapFile;
+          resolvePageFile = (page) => resolveVueComponent(mapFile, srcRoot, page.componentFile);
+        }
       } else {
         const source = await fs.readFile(menuFile, 'utf8').catch(() => '');
         if (!source) throw new Error(`Vue 菜单配置不可读：${menuFile}`);
@@ -2196,12 +2480,34 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
         resolvePageFile = (page) => viewByKey.get(page.key.toLowerCase()) ?? '';
       }
       if (groups.length === 0) {
+        if (routerFile && app.routeMapFile) {
+          throw new Error(
+            `未能解析 Vue 动态路由：${posix(path.relative(workspacePath, routerFile))} 无静态路由，`
+            + `路由映射表 ${posix(path.relative(workspacePath, app.routeMapFile))} 也没有可解析的「路由→组件」页面`,
+          );
+        }
         throw new Error(routerFile
-          ? '未能解析 Vue 路由配置（src/router/index.js 无静态路由或 meta.title）'
+          ? `未能解析 Vue 路由配置（${posix(path.relative(workspacePath, routerFile))} 无静态路由或 meta.title）`
           : '未能解析 Vue 菜单配置（src/config/menu.ts 无 menuItems）');
       }
 
       const configRel = posix(path.relative(workspacePath, configFile));
+      const zhDict = mode === 'route-map' ? await loadLegacyZhDictionary(app.webRoot) : undefined;
+      const translate = zhDict ? (key: string) => zhDict.get(key) : undefined;
+      const pageTotal = groups.reduce((n, g) => n + g.pages.length, 0);
+      const nodeCap = mode === 'route-map' ? analysisNodeBudget() : Number.POSITIVE_INFINITY;
+      // 预留菜单与能力节点后，剩余节点按「页面优先、功能点补足」分配
+      let fnRemaining = mode === 'route-map'
+        ? Math.max(0, nodeCap - groups.length - pageTotal - groups.length * 2 - 8)
+        : Number.POSITIVE_INFINITY;
+      const fnCandidates: Array<{
+        page: VuePageDef;
+        groupLabel: string;
+        pageCode: string;
+        relFile: string;
+        content: string;
+      }> = [];
+
       for (const group of groups) {
         const groupCode = `menu:${group.key}`;
         nodes.push({
@@ -2211,7 +2517,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
           parentCode: null,
           route: '',
           entry: group.label,
-          description: `${group.label}（导航分组）`,
+          description: `${group.label}（${mode === 'route-map' ? '业务模块' : '导航分组'}）`,
           sourceRefs: [`${configRel}#${configAnchor}`],
           fingerprint: sha1(`menu|${group.key}|${group.label}|${configLength}`),
           confidence: 0.9,
@@ -2239,11 +2545,17 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
             description: `${page.label}页面`,
             sourceRefs: [relFile],
             fingerprint: sha1(`page|${page.route}|${relFile}|${sha1(content)}`),
-            confidence: 0.9,
+            confidence: page.quality === 'weak' ? 0.68 : 0.9,
+            needsReview: page.quality === 'weak' ? true : undefined,
             sortOrder: sort++,
             headings: extractHeadings(content),
           });
 
+          if (mode === 'route-map') {
+            // 功能点稍后按模块轮转统一分配，避免预算被前几个模块吃光
+            fnCandidates.push({ page, groupLabel: group.label, pageCode, relFile, content });
+            continue;
+          }
           const fns = extractFunctions(relFile, content);
           for (const fn of fns) {
             nodes.push({
@@ -2262,6 +2574,70 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
             });
           }
         }
+      }
+
+      // 路由映射表模式：功能点按模块轮转取，保证每个业务模块都有可操作功能点
+      if (mode === 'route-map' && fnCandidates.length > 0 && fnRemaining > 0) {
+        const byGroup = new Map<string, typeof fnCandidates>();
+        for (const candidate of fnCandidates) {
+          const list = byGroup.get(candidate.groupLabel) ?? [];
+          list.push(candidate);
+          byGroup.set(candidate.groupLabel, list);
+        }
+        const queue: typeof fnCandidates = [];
+        for (let round = 0; queue.length < fnCandidates.length; round += 1) {
+          let progressed = false;
+          for (const list of byGroup.values()) {
+            if (!list[round]) continue;
+            queue.push(list[round]);
+            progressed = true;
+          }
+          if (!progressed) break;
+        }
+        const perPage = Math.max(1, Math.min(6, Math.ceil(fnRemaining / Math.max(1, queue.length))));
+        // 老业务页面第一个按钮常是「查询/重置」，优先取有业务含义的动作（新增/记账/撤回/导出等）
+        const genericAction = /^(查询|重置|清空|刷新|关闭|取消|返回|更多|收起|展开|高级查询)$/;
+        for (const candidate of queue) {
+          if (fnRemaining <= 0) break;
+          const fns = extractFunctions(candidate.relFile, candidate.content, translate);
+          const specific = fns.filter((fn) => !genericAction.test(fn.title.trim()));
+          const pool = specific.length > 0 ? specific : fns;
+          let added = 0;
+          for (const fn of pool) {
+            if (fnRemaining <= 0 || added >= perPage) break;
+            const pageCode = candidate.pageCode;
+            nodes.push({
+              code: `fn:${pageCode.replace(/^page:/, '')}:${fn.semanticKey}`,
+              level: 'function',
+              title: fn.title,
+              parentCode: pageCode,
+              route: candidate.page.route,
+              entry: `${candidate.groupLabel} → ${candidate.page.label} → ${fn.title}`,
+              description: `${candidate.page.label}页面功能点：${fn.title}${fn.context ? `；前置：${fn.context}` : ''}`,
+              sourceRefs: [`${candidate.relFile}#${fn.symbol}`],
+              fingerprint: sha1(`fn|${candidate.page.route}|${fn.semanticKey}|${fn.title}`),
+              confidence: fn.quality === 'strong' ? 0.82 : 0.66,
+              needsReview: fn.requiresState,
+              sortOrder: sort++,
+            });
+            fnRemaining -= 1;
+            added += 1;
+          }
+        }
+      }
+      if (mode === 'route-map' && routeMapStats) {
+        mapDiagnostics = {
+          uiMap: {
+            mode: 'vue-route-map',
+            config: configRel,
+            candidates: routeMapStats.candidates,
+            resolved: routeMapStats.resolved,
+            sampled: routeMapStats.sampled,
+            pageCap: routeMapStats.cap,
+            nodeCap,
+            functions: nodes.filter((n) => n.level === 'function').length,
+          },
+        };
       }
     }
 
@@ -2429,6 +2805,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
     nodes: cleaned,
     edges,
     stats,
+    diagnostics: mapDiagnostics,
   };
 }
 
@@ -2883,6 +3260,7 @@ async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: Pr
       diagnostics: {
         ai: { used: ai.aiUsed, patched: ai.patched, reason: ai.reason },
         evidence: { dropped: evidence.dropped, weak: evidence.weak },
+        ...(parsed.diagnostics ?? {}),
       },
     },
     parsed,
