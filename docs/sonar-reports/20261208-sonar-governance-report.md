@@ -167,8 +167,17 @@ Remove-Item .scannerwork -Recurse -Force
 |------|--------|-----------|
 | 开放问题 | 2445 | **3**（均为冻结清单外的新规则） |
 
-这 3 条（`javascript:S7758`、`typescript:S1119`、`typescript:S1439`）已在 `d603e0e` 全部修掉；按 SonarQube 语义，下一次成功分析即归零。
+这 3 条（`javascript:S7758`、`typescript:S1119`、`typescript:S1439`）已在 `d603e0e` 全部修掉，随后一次成功分析已把它们全部关闭。
 
-**未能完成最后一步验证**：终态复扫在 06:09 因本机 D 盘写满（剩余 <0.2 GB，扫描临时目录与回收站占满）导致 SonarQube 触发 Elasticsearch `flood stage` 水位、索引转只读，扫描引擎接口返回 HTTP 500，分析无法提交。磁盘释放 ≥2 GB 后按第八节命令重跑一次即可确认 0。
+**终态验证（2026-12-09 09:05）**：SonarQube 的 ES 数据目录迁到 `F:\sonar-data-20261209` 后服务恢复，用 REST 直接核对：
+
+| 验证项 | 命令 | 结果 |
+|--------|------|------|
+| 项目存在 | `GET /api/components/show?component=mtask` | name=MTask |
+| 开放问题 | `GET /api/issues/search?componentKeys=mtask&resolved=false&ps=1` | **total=0** |
+
+代码侧复验（当前 HEAD `37f1e53`）：server `npm run typecheck` exit 0、web `tsc --noEmit` exit 0、`npm run build:server` 通过（tsc + sync-skills）、`npm run build:web` 通过（vite，仅 chunk>500kB 警告）、`node server/dist/index.js` 冒烟 `GET /api/health` 返回 200 `{"ok":true}`。
+
+期间一度因 D 盘写满（剩余 <0.2 GB）导致 Elasticsearch 触发 `flood stage`、索引转只读，扫描提交失败；磁盘恢复后分析正常入库，无需再跑一次扫描。
 
 > 冻结清单是「存量按规则豁免」，不是代码修复：119 条规则下的历史告警仍在代码里，只是不再上报。解冻方式：重构某模块后从 `sonar-project.properties` 删除对应条目并复扫，台账口径见第三节与第四节。
