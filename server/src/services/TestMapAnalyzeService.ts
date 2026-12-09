@@ -8,7 +8,6 @@
  *  4. 所有实体带 testType，scope_key = product:{product_key} | project:{project_id}。
  */
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { promises as fs, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -63,6 +62,39 @@ const jobs = new Map<string, JobInternal>();
 /** 分析进度事件：SSE 路由按 jobId 过滤。 */
 export const mapAnalyzeEvents = new EventEmitter();
 mapAnalyzeEvents.setMaxListeners(50);
+
+/** 固定并发窗口执行异步任务，结果按入参顺序返回（避免大工程逐文件串行读盘把分析拖成分钟级）。 */
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const width = Math.max(1, Math.min(limit, items.length || 1));
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: width }, async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/** Promise 超时兜底：到点返回 fallback；底层 promise 的异常由调用方预先 catch，避免未处理拒绝。 */
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), Math.max(0, ms));
+    promise.then(
+      (value) => { if (timer) clearTimeout(timer); resolve(value); },
+      () => { if (timer) clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
 
 interface ProjectRow {
   id: string;
@@ -145,17 +177,41 @@ function loadProject(projectId: string): ProjectRow {
   return row;
 }
 
-/** 读取各仓库 HEAD；无 git 的目录跳过，不阻断地图生成。 */
-function readBaseCommits(repos: NestedRepo[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const repo of repos) {
-    try {
-      const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo.absPath, encoding: 'utf8' }).trim();
-      if (sha) out[repo.subPath || '.'] = sha;
-    } catch {
-      /* 非 git 目录/无提交：留空，地图仍可生成 */
+/** 直接读 .git/HEAD 与 ref 文件，避免在大仓库上为 7 个子仓反复 spawn git（实测单次 1.5~12s）。 */
+async function readGitHead(repoPath: string): Promise<string> {
+  try {
+    let gitDir = path.join(repoPath, '.git');
+    const st = await fs.stat(gitDir).catch(() => null);
+    if (!st) return '';
+    if (st.isFile()) {
+      // worktree/submodule 的 .git 是 `gitdir: <path>` 文本文件
+      const link = await fs.readFile(gitDir, 'utf8').catch(() => '');
+      const m = /^gitdir:\s*(.+)$/m.exec(link);
+      if (!m) return '';
+      gitDir = path.resolve(repoPath, m[1].trim());
     }
+    const head = (await fs.readFile(path.join(gitDir, 'HEAD'), 'utf8').catch(() => '')).trim();
+    if (!head) return '';
+    if (!head.startsWith('ref:')) return /^[0-9a-f]{40,64}$/i.test(head) ? head : '';
+    const ref = head.slice(4).trim();
+    if (!ref || ref.includes('..')) return '';
+    const sha = (await fs.readFile(path.join(gitDir, ref), 'utf8').catch(() => '')).trim();
+    if (/^[0-9a-f]{40,64}$/i.test(sha)) return sha;
+    const packed = await fs.readFile(path.join(gitDir, 'packed-refs'), 'utf8').catch(() => '');
+    const line = packed.split('\n').find((l) => l.endsWith(` ${ref}`));
+    return line ? line.split(' ')[0].trim() : '';
+  } catch {
+    return '';
   }
+}
+
+/** 读取各仓库 HEAD；无 git 的目录跳过，不阻断地图生成。纯读文件，不 spawn 子进程。 */
+async function readBaseCommits(repos: NestedRepo[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const shas = await Promise.all(repos.map((repo) => readGitHead(repo.absPath)));
+  repos.forEach((repo, i) => {
+    if (shas[i]) out[repo.subPath || '.'] = shas[i];
+  });
   return out;
 }
 
@@ -530,36 +586,75 @@ interface VueRouteMapBuildResult {
  */
 export async function buildVueRouteMapGroups(
   entries: Array<{ route: string; componentFile: string }>,
-  opts: { routeMapFile: string; srcRoot: string; pageCap: number; routeMapSource?: string },
+  opts: { routeMapFile: string; srcRoot: string; pageCap: number; routeMapSource?: string; fast?: boolean },
 ): Promise<VueRouteMapBuildResult> {
   const groups = new Map<string, { key: string; label: string; pages: VuePageDef[] }>();
   const order: string[] = [];
   let resolved = 0;
-  for (const entry of entries) {
-    const abs = resolveVueComponent(opts.routeMapFile, opts.srcRoot, entry.componentFile);
-    const relToSrc = path.relative(opts.srcRoot, abs);
-    if (relToSrc.startsWith('..') || path.isAbsolute(relToSrc)) continue;
-    const content = await fs.readFile(abs, 'utf8').catch(() => '');
-    if (!content) continue;
-    resolved += 1;
-    const segment = entry.route.split('/').filter(Boolean)[0] || 'root';
-    if (!groups.has(segment)) {
-      order.push(segment);
-      groups.set(segment, {
-        key: `vue-module-${sha1(segment).slice(0, 8)}`,
-        label: vueRouteMapModuleLabel(segment, opts.routeMapSource ?? ''),
-        pages: [],
+  // 大型工程（BEMP ~990 条）逐条读正文在慢盘上要一分多钟：只 stat 判存在，标题先用文件名兜底，
+  // 等调用方按预算抽样后再对选中的几百页读正文并补中文标题。小工程仍走全量读，保留强标题优先。
+  const fastMode = opts.fast ?? entries.length > 200;
+  if (fastMode) {
+    const existing = await mapWithConcurrency(entries, 24, async (entry) => {
+      const abs = resolveVueComponent(opts.routeMapFile, opts.srcRoot, entry.componentFile);
+      const relToSrc = path.relative(opts.srcRoot, abs);
+      if (relToSrc.startsWith('..') || path.isAbsolute(relToSrc)) return null;
+      const ok = await fs.access(abs).then(() => true).catch(() => false);
+      return ok ? { entry, abs } : null;
+    });
+    for (const item of existing) {
+      if (!item) continue;
+      const { entry, abs } = item;
+      resolved += 1;
+      const segment = entry.route.split('/').filter(Boolean)[0] || 'root';
+      if (!groups.has(segment)) {
+        order.push(segment);
+        groups.set(segment, {
+          key: `vue-module-${sha1(segment).slice(0, 8)}`,
+          label: vueRouteMapModuleLabel(segment, opts.routeMapSource ?? ''),
+          pages: [],
+        });
+      }
+      groups.get(segment)!.pages.push({
+        key: vuePageKey(entry.route),
+        label: humanizeUiName(path.basename(abs)).slice(0, 40),
+        route: entry.route,
+        componentFile: entry.componentFile,
+        quality: 'weak',
       });
     }
-    const evidence = vuePageTitleOf(content);
-    const fallback = humanizeUiName(path.basename(abs));
-    groups.get(segment)!.pages.push({
-      key: vuePageKey(entry.route),
-      label: (evidence.title || fallback).slice(0, 40),
-      route: entry.route,
-      componentFile: entry.componentFile,
-      quality: evidence.strong ? 'strong' : 'weak',
+  } else {
+    const loaded = await mapWithConcurrency(entries, 12, async (entry) => {
+      const abs = resolveVueComponent(opts.routeMapFile, opts.srcRoot, entry.componentFile);
+      const relToSrc = path.relative(opts.srcRoot, abs);
+      if (relToSrc.startsWith('..') || path.isAbsolute(relToSrc)) return null;
+      const content = await fs.readFile(abs, 'utf8').catch(() => '');
+      if (!content) return null;
+      return { entry, abs, content };
     });
+    for (const item of loaded) {
+      if (!item) continue;
+      const { entry, abs, content } = item;
+      resolved += 1;
+      const segment = entry.route.split('/').filter(Boolean)[0] || 'root';
+      if (!groups.has(segment)) {
+        order.push(segment);
+        groups.set(segment, {
+          key: `vue-module-${sha1(segment).slice(0, 8)}`,
+          label: vueRouteMapModuleLabel(segment, opts.routeMapSource ?? ''),
+          pages: [],
+        });
+      }
+      const evidence = vuePageTitleOf(content);
+      const fallback = humanizeUiName(path.basename(abs));
+      groups.get(segment)!.pages.push({
+        key: vuePageKey(entry.route),
+        label: (evidence.title || fallback).slice(0, 40),
+        route: entry.route,
+        componentFile: entry.componentFile,
+        quality: evidence.strong ? 'strong' : 'weak',
+      });
+    }
   }
 
   // 模块轮转抽样：强标题优先，保证小模块不被大模块挤掉
@@ -1053,9 +1148,29 @@ export async function enrichNodesWithAi(
     return { aiUsed: false, reason: '未配置默认整理工具（ai_tools.is_default_organize），已降级为机械命名', patched: 0 };
   }
 
+  // BEMP 这类 300+ 页面的工程按 20 页一批要 16 批；串行调 AI 时每批最长 120s，必然撞穿整体分析超时。
+  // 固定并发 + 总预算：AI 只做锦上添花，超时/失败必须降级为静态命名并继续落库，不能把整张地图拖死。
+  const batches = chunk(pages, 20);
+  const aiBudgetMs = 60_000;
+  const perBatchMs = 30_000;
+  const startedAt = Date.now();
   let patched = 0;
   let failedBatches = 0;
-  for (const batch of chunk(pages, 20)) {
+  let skippedBatches = 0;
+  const markReview = (batch: ParsedNode[]) => {
+    for (const p of batch) {
+      const node = nodes.find((n) => n.code === p.code);
+      if (node) node.needsReview = true;
+    }
+  };
+
+  await mapWithConcurrency(batches, 4, async (batch) => {
+    const remaining = aiBudgetMs - (Date.now() - startedAt);
+    if (remaining <= 0) {
+      skippedBatches += 1;
+      markReview(batch);
+      return;
+    }
     const payload = batch.map((p) => ({
       code: p.code,
       title: p.title,
@@ -1067,28 +1182,31 @@ export async function enrichNodesWithAi(
         .map((f) => ({ code: f.code, title: f.title })),
     }));
     const allowed = new Set(payload.flatMap((p) => [p.code, ...p.functions.map((f) => f.code)]));
-    const res = await AIService.askJson<AiNodePatch[]>(
+    const request = AIService.askJson<AiNodePatch[]>(
       toolId,
       ANALYZE_SYSTEM,
       JSON.stringify({ project: projectName, nodes: payload }),
       (content) => parseAiPatches(content, allowed),
-      { temperature: 0, timeoutMs: 120000, minMaxTokens: 2048 },
+      { temperature: 0, timeoutMs: Math.min(perBatchMs, remaining), minMaxTokens: 2048 },
     ).catch(() => ({ ok: false as const, data: null, error: '调用异常' }));
+    const res = await withTimeout(
+      request,
+      Math.min(perBatchMs, remaining),
+      { ok: false as const, data: null, error: '调用超时' },
+    );
 
     if (!res.ok || !res.data) {
       failedBatches += 1;
-      for (const p of batch) {
-        const node = nodes.find((n) => n.code === p.code);
-        if (node) node.needsReview = true;
-      }
-      continue;
+      markReview(batch);
+      return;
     }
     patched += applyAiPatches(nodes, res.data);
-  }
+  });
 
+  const failed = failedBatches + skippedBatches;
   return {
     aiUsed: true,
-    reason: failedBatches ? `${failedBatches} 批 AI 调用失败，已降级` : '',
+    reason: failed ? `${failed} 批 AI 调用失败/超时，已降级为静态命名并标记待复核` : '',
     patched,
   };
 }
@@ -1232,7 +1350,18 @@ async function walkUiFiles(root: string, depth: number, accept: (name: string) =
 
 async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
   const apps: RepoWebApp[] = [];
-  for (const repo of repos) {
+  // 先按「有 src/views 的仓库优先」排一遍：BEMP 有 7 个子仓，逐个仓全量试探会在慢盘上耗 30s+，
+  // 而 UI 地图只用第一个可识别前端，命中后立刻返回，后续仓不再扫描。
+  const ranked = await Promise.all(repos.map(async (repo) => {
+    let score = 2;
+    for (const root of [path.join(repo.absPath, 'frontend'), path.join(repo.absPath, 'web'), repo.absPath]) {
+      if (await isDir(path.join(root, 'src', 'views'))) { score = 0; break; }
+      if (await isDir(path.join(root, 'src', 'pages'))) score = 1;
+    }
+    return { repo, score };
+  }));
+  const orderedRepos = ranked.sort((a, b) => a.score - b.score).map((x) => x.repo);
+  for (const repo of orderedRepos) {
     const candidates = new Set<string>([
       path.join(repo.absPath, 'web'),
       path.join(repo.absPath, 'frontend'),
@@ -1400,6 +1529,7 @@ async function findWebApps(repos: NestedRepo[]): Promise<RepoWebApp[]> {
         }
       }
     }
+    if (apps.length > 0) return apps;
   }
   return apps;
 }
@@ -2408,7 +2538,7 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
 
   const nodes: ParsedNode[] = [];
   const fileHashes: string[] = [];
-  const baseCommit = readBaseCommits(discovery.repos);
+  const baseCommit = await readBaseCommits(discovery.repos);
   let mediaRoot = '';
   let sort = 0;
   let mapDiagnostics: Record<string, unknown> | undefined;
@@ -2508,6 +2638,24 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
         content: string;
       }> = [];
 
+      // route-map 模式已按预算选好页，只需并发读这 300 多页；未选中的近 700 条不再读正文。
+      const preloadedPages = new Map<string, { abs: string; rel: string; content: string }>();
+      if (mode === 'route-map') {
+        const selectedPages = groups.flatMap((g) => g.pages);
+        const loaded = await mapWithConcurrency(selectedPages, 8, async (page) => {
+          const abs = resolvePageFile(page);
+          if (!abs) return null;
+          const rel = path.relative(workspacePath, abs);
+          if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+          const content = await fs.readFile(abs, 'utf8').catch(() => '');
+          return content ? { abs, rel, content } : null;
+        });
+        selectedPages.forEach((page, i) => {
+          const item = loaded[i];
+          if (item) preloadedPages.set(page.key, item);
+        });
+      }
+
       for (const group of groups) {
         const groupCode = `menu:${group.key}`;
         nodes.push({
@@ -2525,12 +2673,20 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
         });
 
         for (const page of group.pages) {
-          const abs = resolvePageFile(page);
+          const pre = preloadedPages.get(page.key);
+          const abs = pre?.abs ?? resolvePageFile(page);
           if (!abs) continue;
-          const rel = path.relative(workspacePath, abs);
+          const rel = pre?.rel ?? path.relative(workspacePath, abs);
           if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
-          const content = await fs.readFile(abs, 'utf8').catch(() => '');
+          const content = pre?.content ?? await fs.readFile(abs, 'utf8').catch(() => '');
           if (!content) continue; // 硬规则：无页面文件 = 无证据，不生成页面节点
+          if (mode === 'route-map') {
+            const evidence = vuePageTitleOf(content);
+            if (evidence.title) {
+              page.label = evidence.title.slice(0, 40);
+              page.quality = evidence.strong ? 'strong' : 'weak';
+            }
+          }
 
           fileHashes.push(sha1(content));
           const relFile = posix(rel);
