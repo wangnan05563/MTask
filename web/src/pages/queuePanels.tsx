@@ -23,6 +23,7 @@ import {
   type JobFilter, type QueueMetrics,
 } from './queueMetrics';
 import { QueueModelPicker } from './QueueModelPicker';
+import './queueJobsTable.css'; // T08716：任务项表格悬浮显隐操作列（纯 CSS，不占主线程）
 
 /** Job 状态的单源文案与配色（表格、监控、移动端文案口径都以这里为准） */
 const JOB_STATUS_META: Record<string, { label: string; tone: BadgeTone; color: string }> = {
@@ -511,11 +512,23 @@ function StepChip({ index, text, done, count }: Readonly<{ index: number; text: 
 // ───────────────────────── 任务项表格 ─────────────────────────
 
 export interface JobTableProps {
-  readonly allJobs: readonly QueueJob[];
+  /** T08716：服务端已按「筛选 + 排序 + 分页」切片后的当前页行 */
+  readonly rows: readonly QueueJob[];
+  readonly totalAll: number;
+  readonly totalMatched: number;
+  readonly statusCounts: Readonly<Record<string, number>>;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly pageSize: number;
+  readonly sort: '' | 'task' | 'cost';
+  readonly dir: '' | 'asc' | 'desc' | 'max' | 'min';
   readonly filter: JobFilter;
   readonly onFilterChange: (f: JobFilter) => void;
   readonly keyword: string;
   readonly onKeywordChange: (v: string) => void;
+  readonly onPageChange: (page: number) => void;
+  readonly onPageSizeChange: (size: number) => void;
+  readonly onSortChange: (next: { sort: '' | 'task' | 'cost'; dir: '' | 'asc' | 'desc' | 'max' | 'min' }) => void;
   readonly selected: readonly string[];
   readonly onToggleSelect: (id: string) => void;
   readonly onSelectAll: (ids: readonly string[]) => void;
@@ -540,18 +553,55 @@ const FILTERS: Array<{ key: JobFilter; label: string }> = [
   { key: 'failed', label: '失败' },
 ];
 
+const PAGE_SIZES = [20, 50, 100, 200];
+
+/** T08716：任务列正/倒序切换、耗时列 默认→最大优先→最小优先→默认 循环 */
+function nextSort(sort: JobTableProps['sort'], dir: JobTableProps['dir'], column: 'task' | 'cost'): { sort: JobTableProps['sort']; dir: JobTableProps['dir'] } {
+  if (column === 'task') {
+    if (sort !== 'task') return { sort: 'task', dir: 'asc' };
+    return { sort: 'task', dir: dir === 'asc' ? 'desc' : 'asc' };
+  }
+  if (sort !== 'cost' || dir === '') return { sort: 'cost', dir: 'max' };
+  if (dir === 'max') return { sort: 'cost', dir: 'min' };
+  return { sort: '', dir: '' };
+}
+
+function SortHead(props: Readonly<{
+  label: string; active: boolean; dir: JobTableProps['dir']; onClick: () => void; title: string; width?: number;
+}>) {
+  const { label, active, dir, onClick, title, width } = props;
+  const icon = !active ? '↕' : dir === 'asc' || dir === 'min' ? '↑' : '↓';
+  return (
+    <th style={{ padding: '6px 4px', width }} aria-sort={active ? (dir === 'asc' || dir === 'min' ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        onClick={onClick}
+        title={title}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 3, padding: 0, border: 0, background: 'none',
+          cursor: 'pointer', color: active ? 'var(--accent)' : 'inherit', font: 'inherit', fontWeight: active ? 600 : 400,
+        }}
+      >
+        {label}
+        <span aria-hidden style={{ fontSize: 10, opacity: active ? 1 : 0.5 }}>{icon}</span>
+      </button>
+    </th>
+  );
+}
+
 export function JobTable(props: JobTableProps) {
   const {
-    allJobs, filter, onFilterChange, keyword, onKeywordChange, selected, onToggleSelect, onSelectAll,
+    rows, totalAll, totalMatched, statusCounts, page, pageCount, pageSize, sort, dir,
+    filter, onFilterChange, keyword, onKeywordChange, onPageChange, onPageSizeChange, onSortChange,
+    selected, onToggleSelect, onSelectAll,
     expandedJobId, onToggleExpand, onAdopt, onUnadopt, onCopy, onRemove, onRetry, onForceTimeout, onBatchRemove, busy, now,
   } = props;
 
-  const visible = filterJobs(allJobs, filter, keyword);
   // 执行中的任务项不可勾选，全选也只在「可选子集」上判定，否则有在途项时表头复选框永远为未选
-  const selectable = visible.filter((j) => j.status !== 'sending');
+  const selectable = rows.filter((j) => j.status !== 'sending');
   const allChecked = selectable.length > 0 && selectable.every((j) => selected.includes(j.id));
 
-  if (allJobs.length === 0) {
+  if (totalAll === 0) {
     return (
       <div style={cardStyle}>
         <div style={{ ...sectionTitleStyle, marginBottom: 6 }}><Layers size={15} style={{ color: 'var(--accent)' }} /> 任务项</div>
@@ -570,12 +620,12 @@ export function JobTable(props: JobTableProps) {
         <div style={{ ...rowStyle, gap: 4 }}>
           <Layers size={15} style={{ color: 'var(--accent)' }} />
           <span style={{ fontSize: 'var(--fs-l)', fontWeight: 600 }}>任务项</span>
-          <span style={hintStyle}>{visible.length}/{allJobs.length}</span>
+          <span style={hintStyle} data-t08716="jobs-count">{totalMatched}/{totalAll}</span>
         </div>
         <div style={{ ...rowStyle, gap: 6 }}>
           <div role="tablist" aria-label="按状态筛选任务项" style={{ ...rowStyle, gap: 2 }}>
             {FILTERS.map((f) => {
-              const count = allJobs.filter((j) => matchesJobFilter(j, f.key)).length;
+              const count = statusCounts[f.key] ?? 0;
               const activeTab = filter === f.key;
               return (
                 <button
@@ -627,29 +677,42 @@ export function JobTable(props: JobTableProps) {
                   type="checkbox"
                   checked={allChecked}
                   onChange={() => onSelectAll(allChecked ? [] : selectable.map((j) => j.id))}
-                  aria-label="全选当前筛选的任务项"
-                  title="全选当前筛选结果（执行中的不会被打勾）"
+                  aria-label="全选当前页的任务项"
+                  title="全选当前页（执行中的不会被打勾）"
                   style={{ cursor: 'pointer' }}
                 />
               </th>
               <th style={{ padding: '6px 4px', width: 36 }}>#</th>
-              <th style={{ padding: '6px 4px' }}>任务</th>
+              <SortHead
+                label="任务"
+                active={sort === 'task'}
+                dir={dir}
+                title="按任务编号排序：点击在正序 / 倒序之间切换"
+                onClick={() => onSortChange(nextSort(sort, dir, 'task'))}
+              />
               <th style={{ padding: '6px 4px', width: 120 }}>工具</th>
               <th style={{ padding: '6px 4px', width: 90 }}>状态</th>
-              <th style={{ padding: '6px 4px', width: 76 }}>耗时</th>
+              <SortHead
+                label="耗时"
+                active={sort === 'cost'}
+                dir={dir}
+                width={76}
+                title="按耗时排序：默认顺序 → 最大耗时在前 → 最小耗时在前 → 默认顺序"
+                onClick={() => onSortChange(nextSort(sort, dir, 'cost'))}
+              />
               <th style={{ padding: '6px 4px', width: 130 }}>回执摘要</th>
               <th style={{ padding: '6px 4px', width: 150 }}>操作</th>
             </tr>
           </thead>
           <tbody>
-            {visible.length === 0 && (
+            {rows.length === 0 && (
               <tr>
                 <td colSpan={8} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
                   当前筛选没有任务项{keyword ? `（关键词「${keyword}」）` : ''}
                 </td>
               </tr>
             )}
-            {visible.map((job) => (
+            {rows.map((job) => (
               <JobRow
                 key={job.id}
                 job={job}
@@ -668,6 +731,39 @@ export function JobTable(props: JobTableProps) {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* T08716：分页条——切换每页条数立即重新取数，翻页保持当前筛选与排序 */}
+      <div data-t08716="jobs-pager" style={{ ...rowStyle, justifyContent: 'flex-end', gap: 8, marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+        <label style={{ ...rowStyle, gap: 4 }}>
+          每页
+          <select
+            aria-label="每页条数"
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            style={{ ...FIELD_SM, padding: '1px 4px' }}
+          >
+            {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          条
+        </label>
+        <span data-t08716="jobs-page-text">{`第 ${page}/${pageCount} 页 · 共 ${totalMatched} 条`}</span>
+        <button
+          onClick={() => onPageChange(page - 1)}
+          disabled={page <= 1}
+          style={{ ...BTN_SECONDARY, fontSize: 'var(--fs-xs)', padding: '2px 8px', opacity: page <= 1 ? 0.5 : 1 }}
+          aria-label="上一页"
+        >
+          上一页
+        </button>
+        <button
+          onClick={() => onPageChange(page + 1)}
+          disabled={page >= pageCount}
+          style={{ ...BTN_SECONDARY, fontSize: 'var(--fs-xs)', padding: '2px 8px', opacity: page >= pageCount ? 0.5 : 1 }}
+          aria-label="下一页"
+        >
+          下一页
+        </button>
       </div>
     </div>
   );
@@ -705,6 +801,7 @@ function JobRow(props: JobRowProps) {
     <>
       <tr
         onClick={() => onToggleExpand(job.id)}
+        className={`qj-row${expanded ? ' is-expanded' : ''}`}
         style={{ cursor: 'pointer', borderBottom: '1px solid var(--border)', background: expanded ? 'var(--surface)' : undefined }}
       >
         <td style={{ padding: '5px 4px' }} onClick={(e) => e.stopPropagation()}>
@@ -776,7 +873,7 @@ function JobRow(props: JobRowProps) {
           )}
         </td>
         <td style={{ padding: '5px 4px' }} onClick={(e) => e.stopPropagation()}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <div className="qj-ops" data-t08716="row-ops" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             <button onClick={() => onToggleExpand(job.id)} style={{ ...BTN_ICON, padding: '2px 4px' }}
               title={expanded ? '收起详情' : '审阅 — 展开发送快照与 AI 回执'} aria-label={expanded ? '收起详情' : '审阅回执'}>
               {expanded ? <ChevronUp size={13} /> : <Eye size={13} />}

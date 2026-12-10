@@ -34,6 +34,19 @@ import {
 
 /** T03272（UX-12/D-10）：任务池 15s 自动刷新；队列任务项执行中 2s 刷新——两个口径分别验收 */
 const POOL_POLL_MS = 15000;
+
+/** T08716：任务项分页接口返回（服务端切片 + 状态计数） */
+interface JobsPageResponse {
+  jobs: QueueJob[];
+  total: number;
+  totalAll: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+  sort: '' | 'task' | 'cost';
+  dir: '' | 'asc' | 'desc' | 'max' | 'min';
+  statusCounts: Record<string, number>;
+}
 const JOB_POLL_MS = 2000;
 /** 空闲时把本队列刷新降频：没有在途任务时 2s 一次纯属浪费 */
 const IDLE_POLL_MS = 8000;
@@ -134,6 +147,12 @@ export function QueuePage() {
 
   const [jobFilter, setJobFilter] = useState<JobFilter>('all');
   const [jobKeyword, setJobKeyword] = useState('');
+  // T08716：任务项列表分页与排序（服务端切片，筛选/翻页时保持条件不变）
+  const [jobPage, setJobPage] = useState(1);
+  const [jobPageSize, setJobPageSize] = useState(20);
+  const [jobSort, setJobSort] = useState<{ sort: '' | 'task' | 'cost'; dir: '' | 'asc' | 'desc' | 'max' | 'min' }>({ sort: '', dir: '' });
+  const [jobsPage, setJobsPage] = useState<JobsPageResponse | null>(null);
+  const [jobsPageError, setJobsPageError] = useState('');
   const [selectedJobs, setSelectedJobs] = useState<string[]>([]);
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -233,6 +252,24 @@ export function QueuePage() {
       if (opts.manual) setRefreshingActive(false);
     }
   }, []);
+
+  // T08716：任务项分页/排序走后端切片。筛选、关键词、每页条数、排序任一变化都重取，
+  // activeUpdatedAt 变化（发送/采纳/移除后的 refreshActive）也重取，保证当前页内容不过期。
+  useEffect(() => {
+    const id = active?.id;
+    if (!id) { setJobsPage(null); setJobsPageError(''); return; }
+    let alive = true;
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({ page: String(jobPage), pageSize: String(jobPageSize) });
+      if (jobSort.sort) { qs.set('sort', jobSort.sort); qs.set('dir', jobSort.dir || 'asc'); }
+      if (jobFilter !== 'all') qs.set('status', jobFilter);
+      if (jobKeyword.trim()) qs.set('keyword', jobKeyword.trim());
+      api.get<JobsPageResponse>(`/queues/${id}/jobs?${qs.toString()}&t=${Date.now()}`)
+        .then((r) => { if (alive) { setJobsPage(r); setJobsPageError(''); } })
+        .catch((e) => { if (alive) setJobsPageError(errText(e)); });
+    }, 180);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [active?.id, activeUpdatedAt, jobPage, jobPageSize, jobSort, jobFilter, jobKeyword]);
 
   const loadTasks = useCallback(async (pid: string) => {
     setTasksLoading(true);
@@ -837,12 +874,29 @@ export function QueuePage() {
 
           <div style={{ height: 10 }} />
 
+          {/* T08716：分页/排序均由后端切片，筛选与排序条件随请求一起下发 */}
+          {jobsPageError ? (
+            <div role="alert" data-t08716="jobs-page-error" style={{ color: 'var(--danger)', fontSize: 'var(--fs-s)', marginBottom: 6 }}>
+              {`任务项分页加载失败：${jobsPageError}`}
+            </div>
+          ) : null}
           <JobTable
-            allJobs={activeJobs}
+            rows={jobsPage?.jobs ?? []}
+            totalAll={jobsPage?.totalAll ?? activeJobs.length}
+            totalMatched={jobsPage?.total ?? 0}
+            statusCounts={jobsPage?.statusCounts ?? {}}
+            page={jobsPage?.page ?? 1}
+            pageCount={jobsPage?.pageCount ?? 1}
+            pageSize={jobPageSize}
+            sort={jobSort.sort}
+            dir={jobSort.dir}
             filter={jobFilter}
-            onFilterChange={setJobFilter}
+            onFilterChange={(f) => { setJobFilter(f); setJobPage(1); }}
             keyword={jobKeyword}
-            onKeywordChange={setJobKeyword}
+            onKeywordChange={(v) => { setJobKeyword(v); setJobPage(1); }}
+            onPageChange={setJobPage}
+            onPageSizeChange={(n) => { setJobPageSize(n); setJobPage(1); }}
+            onSortChange={(next) => { setJobSort(next); setJobPage(1); }}
             selected={selectedJobs}
             onToggleSelect={(id) => setSelectedJobs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))}
             onSelectAll={(ids) => setSelectedJobs([...ids])}

@@ -847,6 +847,86 @@ export const QueueService = {
   },
 
   /**
+   * T08716：任务项列表分页 + 排序（服务端切片）。
+   * 口径与前端 queueMetrics.matchesJobFilter / filterJobs 保持一致：
+   * running 覆盖 sending、failed 覆盖 failed+timeout，关键词命中任务编号/标题/工具/项目/错误。
+   * 耗时排序只对已收口项有值，未收口一律排最后（不能让「没有耗时」占据榜首）。
+   */
+  listJobsPage(queueId: string, query: {
+    page?: number; pageSize?: number; sort?: string; dir?: string; status?: string; keyword?: string;
+  } = {}): {
+    jobs: Array<QueueJobDetailRow & { quality_warnings: ReceiptWarning[] }>;
+    total: number; totalAll: number; page: number; pageSize: number; pageCount: number;
+    sort: string; dir: string; statusCounts: Record<string, number>;
+  } {
+    const all = this.listJobsDetailed(queueId);
+    const bucket = (status: string) => {
+      if (status === 'all' || status === '') return all;
+      if (status === 'running') return all.filter((j) => j.status === 'sending');
+      if (status === 'queued') return all.filter((j) => j.status === 'queued');
+      if (status === 'success') return all.filter((j) => j.status === 'success');
+      if (status === 'failed') return all.filter((j) => j.status === 'failed' || j.status === 'timeout');
+      return all;
+    };
+    const kw = String(query.keyword ?? '').trim().toLowerCase();
+    const matched = bucket(String(query.status ?? 'all')).filter((j) => {
+      if (!kw) return true;
+      return [j.task_no, j.task_title, j.tool_name, j.task_project_name, j.error]
+        .filter(Boolean).join(' ').toLowerCase().includes(kw);
+    });
+
+    const sort = ['task', 'cost'].includes(String(query.sort)) ? String(query.sort) : '';
+    const dir = ['asc', 'desc', 'max', 'min'].includes(String(query.dir)) ? String(query.dir) : '';
+    const costOf = (j: QueueJobDetailRow): number | null => {
+      if (!['success', 'failed', 'timeout'].includes(j.status)) return null;
+      const start = Date.parse(j.sent_at ?? j.submitted_at ?? '');
+      const end = Date.parse(j.finished_at ?? '');
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+      return Math.max(0, end - start);
+    };
+    const sorted = [...matched].sort((a, b) => {
+      if (sort === 'task') {
+        const ka = String(a.task_no ?? a.task_title ?? a.task_id);
+        const kb = String(b.task_no ?? b.task_title ?? b.task_id);
+        const cmp = ka.localeCompare(kb, 'zh-CN', { numeric: true });
+        return dir === 'desc' ? -cmp : cmp;
+      }
+      if (sort === 'cost') {
+        const ca = costOf(a);
+        const cb = costOf(b);
+        if (ca == null && cb == null) return a.order_index - b.order_index;
+        if (ca == null) return 1;
+        if (cb == null) return -1;
+        const cmp = dir === 'min' ? ca - cb : cb - ca;
+        return cmp === 0 ? a.order_index - b.order_index : cmp;
+      }
+      return a.order_index - b.order_index;
+    });
+
+    const pageSize = [20, 50, 100, 200].includes(Number(query.pageSize)) ? Number(query.pageSize) : 20;
+    const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
+    const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
+    const slice = sorted.slice((page - 1) * pageSize, page * pageSize);
+    return {
+      jobs: slice.map((j) => ({ ...j, quality_warnings: receiptWarnings(j) })),
+      total: sorted.length,
+      totalAll: all.length,
+      page,
+      pageSize,
+      pageCount,
+      sort,
+      dir,
+      statusCounts: {
+        all: all.length,
+        queued: all.filter((j) => j.status === 'queued').length,
+        running: all.filter((j) => j.status === 'sending').length,
+        success: all.filter((j) => j.status === 'success').length,
+        failed: all.filter((j) => j.status === 'failed' || j.status === 'timeout').length,
+      },
+    };
+  },
+
+  /**
    * T06076：采纳单条成功回执——写入任务「处理结果」并持久标记 adopted_at。
    * 旧前端只调 /tasks/:id/adopt，服务端无法回写队列行的采纳态，刷新后按钮又出现；
    * 这里把「写结果」与「记采纳」收在同一入口，重复点击幂等返回 already。

@@ -2585,6 +2585,22 @@ api.get('/queues/:id', (req, res) => {
   res.json({ ...queue, jobs });
 });
 
+// T08716：任务项分页 + 排序（服务端切片）。不带参数时等价于「全量 order_index」，
+// 与 /queues/:id 的 jobs 口径一致，仅多了分页元信息，避免前端在几百条上全量渲染。
+api.get('/queues/:id/jobs', (req, res) => {
+  const queue = QueueService.getById(req.params.id);
+  if (!queue) return res.status(404).json({ error: '队列不存在' });
+  const page = QueueService.listJobsPage(req.params.id, {
+    page: Number(req.query.page),
+    pageSize: Number(req.query.pageSize),
+    sort: String(req.query.sort ?? ''),
+    dir: String(req.query.dir ?? ''),
+    status: String(req.query.status ?? ''),
+    keyword: String(req.query.keyword ?? ''),
+  });
+  res.json(page);
+});
+
 api.post('/queues', (req, res) => {
   const { name, date, kind } = req.body ?? {};
   if (!name || !date) return res.status(400).json({ error: 'name 与 date 必填' });
