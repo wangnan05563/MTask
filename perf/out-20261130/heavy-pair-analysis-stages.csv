@@ -1,3 +1,0 @@
-﻿tag,phase,scenario,threads,duration_sec,count,error_rate_pct,defect_rate_pct,rate_4xx_pct,rate_5xx_pct,rate_000_pct,timeout_rate_pct,rps,avg_ms,p50_ms,p90_ms,p95_ms,p99_ms,received_mb,sent_mb,codes
-electron-heavy-identity-v1,heavy,heavy,1,45,2895,0.0,0.0,0.0,0.0,0.0,0.0,68.58726811817384,15.278411053540587,11.0,30.0,37.0,55.0,587.2223320007324,0.6016368865966797,"{""200"": 2895}"
-electron-heavy-gzip-v1,heavy,heavy,1,45,3035,0.0,0.0,0.0,0.0,0.0,0.0,69.91315565179332,14.625370675453048,11.0,29.0,34.0,56.659999999999854,36.36952590942383,0.6192340850830078,"{""200"": 3035}"

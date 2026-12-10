@@ -1,4 +1,0 @@
-[selftest] smoke_extended_writes: threads=1 ramp=1 duration=30 samplers=76
-  - PATCH http://127.0.0.1:39899/api/plans/test-cases/testcase-perf-001 | body='{"title":"压测用例-已更新"}' | assertions=[]
-  - POST http://127.0.0.1:39899/api/plans/test-cases/testcase-perf-001/archive | body='{}' | assertions=[]
-  - DELETE http://127.0.0.1:39899/api/plans/test-cases/testcase-perf-004 | body='{}' | assertions=[]

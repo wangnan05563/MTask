@@ -17,6 +17,8 @@ build/native/
 server/data/
 logs/
 perf/
+# 性能测试输出：可由 perf/scripts 重新生成，本地保留但不入库
+/perf/out-*/
 
 # 日志 / 测试临时输出
 *.log
@@ -73,6 +75,8 @@ generated-images
 __pycache__/
 *.py[cod]
 /skills/mtask/.tmp-*.py
+# 技能本地批量查询/导出探针（含本机绝对路径，不入库）
+/skills/**/.mtask-*.py
 
 # T02312：验收门截图产物（历史固定名目录 + 现在的隔离根）一律不入库
 .t0*-shots/
