@@ -13,7 +13,7 @@ import threading
 import time
 import urllib.request
 
-OUT_DIR = r"d:\code\otherProjects\MTask\perf\out-20261201-t06871"
+OUT_DIR = r"d:\code\MTask\perf\out-20261201-t06871"
 LEGS = {
     "old": {"port": 39871, "pid": 34716},
     "new": {"port": 39872, "pid": 3344},

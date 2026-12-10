@@ -405,7 +405,7 @@ export function GitTreePickerModal({ projects, activeProjectId, selectedByProjec
    * 引用普查，两相位：① 逐项目问 `/git/repos`「这个工作空间目录里装着哪些仓库」，② 逐仓库取引用清单。
    *
    * 相位 ① 是 T04525 的需求修订本体：修订前把「一个项目 = 一个仓库」当成事实去普查，
-   * 于是 `D:\code\QJ\BEMP5.0DEV` 里 7 个子仓库在视图上根本不存在（服务端 `--is-inside-work-tree`
+   * 于是 `D:\QJ\BEMP5.0DEV` 里 7 个子仓库在视图上根本不存在（服务端 `--is-inside-work-tree`
    * 在子目录也回 true，读起来就是「只有根仓库」）。
    * 未绑定工作空间的项目在本地直接判死（一条 git 都不该 fork），服务端拒绝与网络异常各留一句话原因。
    */

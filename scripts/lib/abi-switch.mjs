@@ -590,7 +590,7 @@ export function resolveOutputDir(root, { fail, log = (m) => console.log(m) }) {
  * 成对的双引号原样存进 HKCU\Environment，之后每个进程读到的值都带字面引号（首字符是 `"`）。
  * app-builder.exe 是 Go 写的，缓存目录判定走 filepath.IsAbs——首字符不是盘符就算**相对路径**，
  * 于是被拼到 cwd 后面：
- *   CreateFile D:\code\otherProjects\MTask\"D:\code\Data_npm\electron-builder"\winCodeSign\winCodeSign-2.6.0
+ *   CreateFile D:\code\MTask\"D:\code\Data_npm\electron-builder"\winCodeSign\winCodeSign-2.6.0
  *   The filename, directory name, or volume label syntax is incorrect.
  * signApp 阶段连重试 4 次后整链 ERR_ELECTRON_BUILDER_CANNOT_EXECUTE，打包在 [7/7] 必挂。
  * 这里统一剥掉首尾引号；剥完为空则删除该键，让 electron-builder 回退默认缓存目录（比塞空串安全）。

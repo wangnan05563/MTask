@@ -1,7 +1,7 @@
 /**
  * T04525（§4.4 修订）：同一工作空间目录下的**多仓库发现**。
  *
- * 需求原话是「`D:\code\QJ\BEMP5.0DEV` 下有 master 与 feature/hnnxbank/dev 分支，还有
+ * 需求原话是「`D:\QJ\BEMP5.0DEV` 下有 master 与 feature/hnnxbank/dev 分支，还有
  * adapter/.git、banks/.git、deploy/.git、served/.git… 多个仓库」——用户要看的不是
  * 「多个项目各自的工作空间」，而是「一个工作空间目录里装着多少个仓库」。
  * 而服务端此前的判定只有 `git rev-parse --is-inside-work-tree`（`gitCollect.ts:273`），
