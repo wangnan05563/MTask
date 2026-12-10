@@ -3,7 +3,15 @@
  * 具体数据/交互由 M2.2+ 逐条补齐；这里保证路由可落、深链可读、侧栏高亮正确。
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, AlertTriangle, Image as ImageIcon, FileText, Clock } from 'lucide-react';
+import {
+  FlaskConical, Gauge, ListChecks, Map as MapIcon, PlayCircle, CheckCircle2, AlertTriangle, Image as ImageIcon,
+  FileText, Clock, Archive, ArrowUpDown, BadgeCheck, Ban, Bot, Boxes, Bug, CheckSquare, ChevronDown,
+  ChevronLeft, ChevronRight, ChevronUp, ClipboardCheck, Clock3, Combine, Download, FileArchive, FileDown, FilePlus2,
+  FilterX, FlipHorizontal2, FolderInput, GitCompare, LayoutGrid, List, ListPlus, ListTree, Loader2, Network, Pencil,
+  Plus, RefreshCw, ScanSearch, ShieldCheck, ShieldOff, Sparkles, Split, Square, Trash2, Upload, Wrench, X,
+  XCircle, Eye,
+} from 'lucide-react';
+import { TestIconButton } from './TestIconButton';
 import { api } from '../../api/client';
 import { readTestRunId, readTestTaskNo, readTestTaskType, readTestRunType, readTestMapId, readTestMapType, parseTestDeepLink, openTestDeepLink, type TestDeepLink } from '../../ui/testDeepLink';
 import { scopeQuery, useActiveScope } from '../../ui/activeScope';
@@ -75,16 +83,16 @@ function PageShell({ title, subtitle, icon, children }: { title: string; subtitl
         <h1 style={{ margin: 0, fontSize: 'var(--fs-xl)' }}>{title}</h1>
         <div role="group" aria-label="测试类型切换" data-t06959="test-type-switch" style={{ display: 'inline-flex', gap: 6, marginLeft: 'auto', padding: 3, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)' }}>
           {(['ui', 'performance'] as const).map((t) => (
-            <button
+            <TestIconButton
               key={t}
-              type="button"
+              icon={t === 'ui' ? Bot : Gauge}
+              label={t === 'ui' ? 'UI 自动化' : '性能测试'}
+              hint={t === 'ui' ? '切换 UI 自动化测试视图' : '切换性能测试视图'}
               aria-pressed={testType === t}
               data-test-type={t}
               onClick={() => setTestType(t)}
-              style={{ ...btn(testType === t ? '#2f6fed' : 'transparent'), color: testType === t ? '#fff' : 'var(--text-secondary)', fontWeight: testType === t ? 700 : 400, padding: '4px 12px' }}
-            >
-              {t === 'ui' ? 'UI 自动化' : '性能测试'}
-            </button>
+              variant={testType === t ? 'primary' : 'ghost'}
+            />
           ))}
         </div>
       </header>
@@ -194,13 +202,15 @@ function CoverageTree({ nodes }: { nodes: OverviewData['heatmap'] }) {
           style={{ display: 'flex', gap: 6, alignItems: 'center', padding: `3px 0 3px ${depth * 16}px`, fontSize: 12, borderTop: depth === 0 ? '1px solid var(--border)' : 'none' }}
         >
           {kids.length > 0 ? (
-            <button
-              type="button"
+            <TestIconButton
+              icon={expanded ? ChevronDown : ChevronRight}
+              label={expanded ? '收起' : '展开'}
+              hint={`${expanded ? '收起' : '展开'} ${n.title} 的子节点`}
               aria-expanded={expanded}
-              aria-label={`${expanded ? '收起' : '展开'} ${n.title}`}
               onClick={() => toggle(n.id)}
-              style={{ width: 18, height: 18, padding: 0, border: 0, background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}
-            >{expanded ? '▾' : '▸'}</button>
+              variant="ghost"
+              className="mt-test-icon-btn--tree"
+            />
           ) : <span style={{ width: 18 }} />}
           <span style={{ width: 8, height: 8, borderRadius: 4, background: HEALTH_COLOR[n.health] ?? '#c4c9d2', flex: '0 0 auto' }} />
           <span style={{ color: n.covered ? 'inherit' : 'var(--text-muted)' }}>{n.title}</span>
@@ -331,13 +341,15 @@ export function TestDashboardPage() {
       <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} data-t06501="toolbar">
         <div role="group" aria-label="看板视图" data-t06501="view" style={{ display: 'inline-flex', gap: 6 }}>
           {(['aggregate', 'ui', 'performance'] as const).map((v) => (
-            <button
+            <TestIconButton
               key={v}
-              type="button"
+              icon={v === 'aggregate' ? LayoutGrid : v === 'ui' ? Bot : Gauge}
+              label={v === 'aggregate' ? '聚合' : v === 'ui' ? 'UI 自动化' : '性能测试'}
+              hint={v === 'aggregate' ? '合并展示 UI 与性能 KPI' : v === 'ui' ? '查看 UI 自动化测试指标' : '查看性能测试指标'}
               aria-pressed={viewMode === v}
               onClick={() => { setViewMode(v); if (v !== 'aggregate') setTestTypeGlobal(v); }}
-              style={{ ...btn(viewMode === v ? '#2f6fed' : '#8a94a6'), fontWeight: viewMode === v ? 700 : 400 }}
-            >{v === 'aggregate' ? '聚合' : v === 'ui' ? 'UI 自动化' : '性能测试'}</button>
+              variant={viewMode === v ? 'primary' : 'secondary'}
+            />
           ))}
         </div>
         <select aria-label="统计周期" value={days} onChange={(e) => setDays(Number(e.target.value) === 30 ? 30 : 7)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06501="window">
@@ -346,9 +358,9 @@ export function TestDashboardPage() {
         </select>
         <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{`作用域 ${data?.scope.scopeKey ?? '—'} · 窗口 ${data?.window.days ?? days} 天 · 地图 ${data?.maps.count ?? 0} 个 / 节点 ${data?.maps.nodeCount ?? 0}`}</span>
         {data?.scope.reason ? <span style={{ fontSize: 12, color: 'var(--warning)' }}>{data.scope.reason}</span> : null}
-        <button onClick={() => void exportWeekly('md')} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }} data-t06504="weekly-md">导出周报 MD</button>
-        <button onClick={() => void exportWeekly('pdf')} style={btn('#8a94a6')} data-t06504="weekly-pdf">导出周报 PDF</button>
-        <button onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')}>刷新</button>
+        <TestIconButton icon={FileText} label="导出周报" hint="下载 Markdown 格式周报" onClick={() => void exportWeekly('md')} data-t06504="weekly-md" className="mt-test-icon-btn--push-right" />
+        <TestIconButton icon={FileDown} label="导出 PDF" hint="下载 PDF 格式周报" onClick={() => void exportWeekly('pdf')} data-t06504="weekly-pdf" />
+        <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载看板数据" onClick={() => setTick((n) => n + 1)} />
       </div>
       {error ? <div style={{ ...card, color: 'var(--danger)' }} data-t06501="error">{`看板加载失败：${error}`}</div> : null}
       {budget ? (
@@ -455,14 +467,16 @@ export function TestDashboardPage() {
                       <tr key={`${f.title}-${i}`} style={{ borderTop: '1px solid var(--border)' }}>
                         <td>{f.title}</td><td>{f.nodeTitle || '—'}</td><td>{f.failures}</td>
                         <td>
-                          <button
-                            type="button"
+                          <TestIconButton
+                            icon={createdIssues[key] ? CheckCircle2 : Bug}
+                            label={createdIssues[key] ? '已生成缺陷' : '生成缺陷'}
+                            hint={createdIssues[key] ? '该失败已创建缺陷任务' : '按最近失败运行创建缺陷任务'}
                             data-t06501="top-failure-issue"
                             disabled={!f.runId || issueBusy === key || Boolean(createdIssues[key])}
+                            loading={issueBusy === key}
                             onClick={() => void createTopIssue(f)}
-                            title={f.runId ? '按最近失败运行生成缺陷' : '无关联失败运行'}
-                            style={{ ...issueBtn, color: createdIssues[key] ? 'var(--success)' : 'inherit', cursor: !f.runId ? 'not-allowed' : 'pointer' }}
-                          >{createdIssues[key] ? '已生成' : issueBusy === key ? '生成中…' : '生成缺陷'}</button>
+                            variant={createdIssues[key] ? 'success' : 'secondary'}
+                          />
                         </td>
                       </tr>
                     );
@@ -482,12 +496,14 @@ export function TestDashboardPage() {
                         <td>{f.nodeTitle || f.nodeId.slice(0, 8)}{marked ? <span style={{ marginLeft: 6, color: 'var(--warning)' }}>已知不稳定</span> : null}</td>
                         <td style={{ fontFamily: 'monospace' }}>{f.fingerprint.slice(0, 10)}…</td><td>{`${f.passed}/${f.failed}`}</td>
                         <td>
-                          <button
-                            type="button"
+                          <TestIconButton
+                            icon={marked ? ShieldOff : ShieldCheck}
+                            label={marked ? '取消标记' : '标记已知'}
+                            hint={marked ? '取消该 Flaky 组合的已知标记' : '把该组合标记为已知不稳定'}
                             data-t06501="flaky-known"
                             onClick={() => toggleKnownFlaky(f)}
-                            style={{ ...issueBtn, cursor: 'pointer', color: marked ? 'var(--warning)' : 'inherit' }}
-                          >{marked ? '取消标记' : '标记为已知不稳定'}</button>
+                            variant={marked ? 'warning' : 'secondary'}
+                          />
                         </td>
                       </tr>
                     );
@@ -500,8 +516,8 @@ export function TestDashboardPage() {
           <div style={{ ...card, overflow: 'auto' }} data-t06501="costs">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <strong>成本表</strong>
-              <button type="button" onClick={() => setCostOpen((v) => !v)} style={{ ...issueBtn, cursor: 'pointer' }} data-t06501="cost-toggle">{costOpen ? '收起' : '展开'}</button>
-              <button type="button" onClick={exportCosts} style={{ ...issueBtn, cursor: 'pointer' }} data-t06501="cost-export">导出 CSV</button>
+              <TestIconButton icon={costOpen ? ChevronUp : ChevronDown} label={costOpen ? '收起' : '展开'} hint={costOpen ? '收起成本表明细' : '展开成本表明细'} onClick={() => setCostOpen((v) => !v)} data-t06501="cost-toggle" variant="ghost" />
+              <TestIconButton icon={Download} label="导出 CSV" hint="下载成本明细 CSV" onClick={exportCosts} data-t06501="cost-export" />
             </div>
             {!costOpen ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>成本表已收起。</div> : data.costs.length === 0 ? <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>窗口内暂无成本数据（N/A，不显示 0）。</div> : (
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 8 }}>
@@ -541,7 +557,7 @@ function InlineLoadError({ text, retryLabel, onRetry, attr }: { text: string; re
   return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', color: 'var(--danger)', fontSize: 13 }} role="alert" data-t06493={attr}>
       <span>{text}</span>
-      <button onClick={onRetry} style={btn('#8a94a6')}>{retryLabel}</button>
+      <TestIconButton icon={RefreshCw} label={retryLabel} hint="重新加载失败的数据" onClick={onRetry} />
     </div>
   );
 }
@@ -559,15 +575,17 @@ function MapViewSwitch({ value, onChange }: { readonly value: MapViewMode; reado
   return (
     <div role="tablist" aria-label="地图视图" data-t06493="map-view-switch" style={{ display: 'inline-flex', gap: 2, padding: 2, borderRadius: 8, background: 'var(--surface-2)' }}>
       {(['menu', 'capability', 'service'] as const).map((v) => (
-        <button
+        <TestIconButton
           key={v}
-          type="button"
+          icon={v === 'menu' ? ListTree : v === 'capability' ? Network : Boxes}
+          label={MAP_VIEW_LABEL[v]}
+          hint={`切换为${MAP_VIEW_LABEL[v]}视图`}
           role="tab"
           aria-selected={value === v}
           data-t06493={`map-view-${v}`}
           onClick={() => onChange(v)}
-          style={{ padding: '3px 9px', borderRadius: 6, border: 0, cursor: 'pointer', fontSize: 12, background: value === v ? 'var(--accent)' : 'transparent', color: value === v ? '#fff' : 'var(--text-secondary)' }}
-        >{MAP_VIEW_LABEL[v]}</button>
+          variant={value === v ? 'primary' : 'ghost'}
+        />
       ))}
     </div>
   );
@@ -618,7 +636,15 @@ function MapTreeNode({ item, depth, selectedId, onSelect }: { readonly item: Tre
     <div style={{ marginLeft: depth ? 14 : 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 6px', borderRadius: 6, background: selectedId === item.node.id ? 'var(--surface-2)' : 'transparent' }}>
         {hasChildren ? (
-          <button type="button" aria-expanded={open} aria-label={`${open ? '折叠' : '展开'} ${item.node.title}`} onClick={() => setOpen((v) => !v)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--text-secondary)', width: 16, padding: 0 }}>{open ? '▾' : '▸'}</button>
+          <TestIconButton
+            icon={open ? ChevronDown : ChevronRight}
+            label={open ? '折叠' : '展开'}
+            hint={`${open ? '折叠' : '展开'} ${item.node.title} 的子节点`}
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            variant="ghost"
+            className="mt-test-icon-btn--tree"
+          />
         ) : <span style={{ width: 16 }} />}
         {healthDot(item.node.health)}
         <button
@@ -731,9 +757,9 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
           {maps.length === 0 ? <option value="">暂无产品地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
         </select>
         <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{active ? `来源项目 ${sourceCount} 个` : ''}</span>
-        <button disabled={busy} onClick={() => void rollup()} style={btn('#8a5a00')} data-t06854="rollup">{busy ? '重建中…' : (active ? '立即重建' : '生成产品地图')}</button>
+        <TestIconButton icon={RefreshCw} label="重建地图" hint="重建产品地图并生成新版本" disabled={busy} loading={busy} onClick={() => void rollup()} data-t06854="rollup" variant="warning" />
         {/* T06855 P2：先出草稿版本，人工校正节点（PATCH /maps/:id/nodes）后再发布 */}
-        <button disabled={busy} onClick={() => void rollup(true)} style={btn('#475467')} data-t06855="rollup-draft">草稿版本</button>
+        <TestIconButton icon={FilePlus2} label="草稿版本" hint="先生成可人工校正的草稿版本" disabled={busy} onClick={() => void rollup(true)} data-t06855="rollup-draft" />
         {msg ? <span role="status" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{msg}</span> : null}
       </div>
       {stale ? <div role="alert" style={{ fontSize: 12, color: 'var(--warning)' }}>产品地图已过期：源项目地图已更新。点击「立即重建」生成新版本；重建期间当前版本仍可读。</div> : null}
@@ -758,7 +784,7 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
           <div onMouseDown={(e) => e.stopPropagation()} style={{ width: 'min(720px, 100%)', maxHeight: '60vh', overflow: 'auto', background: 'var(--surface)', borderTopLeftRadius: 12, borderTopRightRadius: 12, padding: 16 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <strong>{`变体：${variantNode.title}`}</strong>
-              <button onClick={() => setVariantNode(null)} style={{ ...issueBtn, marginLeft: 'auto' }}>关闭</button>
+              <TestIconButton icon={X} label="关闭" hint="关闭变体抽屉" onClick={() => setVariantNode(null)} className="mt-test-icon-btn--push-right" variant="ghost" />
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '6px 0' }}>{`${variantNode.code} · ${variants.length} 个来源`}</div>
             {variants.map((v, i) => (
@@ -1298,8 +1324,8 @@ export function TestMapPage() {
           </select>
         )}
         {!uiLoading && uiMaps.length > 0 ? <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`共 ${uiMaps.length} 个版本`}</span> : null}
-        <button disabled={uiLoading} onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')} data-t06493="ui-map-refresh">刷新</button>
-        <button disabled={busy || uiBusy || !canBuild} title={buildHint || '先选择 PRD 文档划定范围，再扫描页面/功能点生成 UI 地图 draft'} onClick={() => void openUiScopeDialog()} style={btn('#2f6fed')} data-t06493="ui-map-analyze">{uiBusy ? '分析中…' : 'AI 分析 UI 地图'}</button>
+        <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载 UI 地图列表" disabled={uiLoading} onClick={() => setTick((n) => n + 1)} data-t06493="ui-map-refresh" />
+        <TestIconButton icon={Sparkles} label="AI 分析" hint={buildHint || '按 PRD 范围分析并生成 UI 地图草稿'} disabled={busy || uiBusy || !canBuild} loading={uiBusy} onClick={() => void openUiScopeDialog()} data-t06493="ui-map-analyze" variant="primary" />
         {uiScopeLabel && !uiBusy ? <span style={{ fontSize: 12, color: 'var(--text-secondary)' }} data-t08714="scope-label">{`拆分模式：${uiScopeLabel}`}</span> : null}
         {!canBuild ? <span style={{ color: 'var(--warning)', fontSize: 12 }}>{buildHint}</span> : null}
       </div>
@@ -1308,7 +1334,7 @@ export function TestMapPage() {
           <div onMouseDown={(e) => e.stopPropagation()} style={{ width: 'min(660px, 94vw)', maxHeight: '80vh', overflow: 'auto', background: 'var(--surface)', borderRadius: 12, padding: 16, display: 'grid', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <strong>AI 分析 UI 地图 · 选择拆分范围</strong>
-              <button onClick={() => setUiScopeOpen(false)} style={{ ...issueBtn, marginLeft: 'auto' }}>关闭</button>
+              <TestIconButton icon={X} label="关闭" hint="关闭拆分范围对话框" onClick={() => setUiScopeOpen(false)} className="mt-test-icon-btn--push-right" variant="ghost" />
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>默认按一份 PRD 文档划定最小可行范围；仅绑定了产品标签的项目可选择整工作空间拆分。</div>
             {uiScopeLoading ? <div style={{ fontSize: 12 }}>正在加载 PRD 文档…</div> : (
@@ -1334,8 +1360,8 @@ export function TestMapPage() {
                 </label>
                 {uiScopeError ? <div role="alert" style={{ fontSize: 12, color: 'var(--danger)' }}>{uiScopeError}</div> : null}
                 <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                  <button onClick={() => setUiScopeOpen(false)} style={btn('#8a94a6')}>取消</button>
-                  <button onClick={() => { setUiScopeError(''); void analyzeUiMap(); }} style={btn('#2f6fed')} data-t08714="scope-confirm">开始分析</button>
+                  <TestIconButton icon={X} label="取消" hint="放弃本次分析并关闭" onClick={() => setUiScopeOpen(false)} />
+                  <TestIconButton icon={ScanSearch} label="开始分析" hint="按选定范围生成 UI 地图草稿" onClick={() => { setUiScopeError(''); void analyzeUiMap(); }} data-t08714="scope-confirm" variant="primary" />
                 </div>
               </>
             )}
@@ -1345,7 +1371,7 @@ export function TestMapPage() {
       {uiError ? (
         <div style={{ ...card, borderColor: 'var(--danger)' }} role="alert" data-t06493="ui-map-error">
           <span style={{ color: 'var(--danger)', fontSize: 13 }}>{`UI 地图加载失败：${uiError}`}</span>
-          <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 8 }}>重试加载</button>
+          <TestIconButton icon={RefreshCw} label="重试" hint="重新加载 UI 地图" onClick={() => setTick((n) => n + 1)} className="mt-test-icon-btn--inline-right" />
         </div>
       ) : null}
       {uiMsg ? <div role="status" aria-live="polite" style={{ ...card, fontSize: 13, color: uiMsg.startsWith('失败') || uiMsg.startsWith('分析失败') ? 'var(--danger)' : 'var(--text-secondary)' }} data-t06493="ui-map-msg">{uiMsg}</div> : null}
@@ -1354,8 +1380,8 @@ export function TestMapPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
             <strong>{`UI 地图 ${uiActive?.version ?? ''}`}</strong>
             <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`${uiActive?.status ?? '—'} · ${uiNodes.length} 节点`}</span>
-            {uiActive?.status === 'draft' ? <button disabled={uiBusy} onClick={() => void publishUiMap()} style={btn('#12a150')} data-t06493="ui-map-publish">{uiBusy ? '发布中…' : '发布 UI 地图'}</button> : null}
-            <button disabled={uiNodesLoading} onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }}>刷新节点</button>
+            {uiActive?.status === 'draft' ? <TestIconButton icon={Upload} label="发布地图" hint="发布当前 UI 地图草稿" disabled={uiBusy} loading={uiBusy} onClick={() => void publishUiMap()} data-t06493="ui-map-publish" variant="success" /> : null}
+            <TestIconButton icon={RefreshCw} label="刷新节点" hint="重新加载 UI 地图节点" disabled={uiNodesLoading} onClick={() => setTick((n) => n + 1)} className="mt-test-icon-btn--push-right" />
           </div>
           {uiNodesLoading ? <Empty text="UI 地图节点加载中…" /> : uiNodesError ? (
             <InlineLoadError text={`UI 地图节点加载失败：${uiNodesError}`} retryLabel="重试加载节点" onRetry={() => setTick((n) => n + 1)} attr="ui-map-nodes-error" />
@@ -1427,7 +1453,7 @@ export function TestMapPage() {
                       <div><span style={{ color: 'var(--text-secondary)' }}>置信度 / 来源：</span>{`${uiDetailNode.confidence ?? '—'} / ${uiDetailNode.origin || 'analyze'}`}</div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>指纹：</span><code style={{ wordBreak: 'break-all' }}>{uiDetailNode.fingerprint || '—'}</code></div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>证据：</span>{uiDetailNode.source_refs && uiDetailNode.source_refs !== '[]' ? uiDetailNode.source_refs : (Number(uiDetailNode.confidence ?? 0) >= 0.6 ? '已有来源证据' : '缺失/待审')}</div>
-                      <button type="button" onClick={() => { const el = document.querySelector('[data-t06961="ui-map-correction"]'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>在人工校正区编辑</button>
+                      <TestIconButton icon={Pencil} label="编辑节点" hint="定位到人工校正区编辑该节点" onClick={() => { const el = document.querySelector('[data-t06961="ui-map-correction"]'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} variant="primary" />
                     </div>
                   ) : <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>点击左侧节点，查看路由、指纹、证据、健康度与编辑入口。</div>}
                 </aside>
@@ -1456,12 +1482,12 @@ export function TestMapPage() {
               {uiNodes.map((n) => <option key={n.id} value={n.id}>{`${n.level} · ${n.code} · ${n.title}`}</option>)}
             </select>
             <input aria-label="节点新标题" value={uiEditTitle} onChange={(e) => setUiEditTitle(e.target.value)} placeholder="新标题（改名）" style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', width: 200 }} />
-            <button data-t06961="node-rename" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('rename')} style={btn('#2f6fed')}>改名</button>
-            <button data-t06961="node-merge" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('merge')} style={btn('#8a5a00')}>合并</button>
-            <button data-t06961="node-deprecate" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('deprecate')} style={btn('#d92d20')}>废弃</button>
-            <button data-t06961="node-add" disabled={uiBusy || uiActive?.status !== 'draft'} onClick={() => setUiAddOpen((v) => !v)} style={btn('#0e9384')}>{uiAddOpen ? '收起新增' : '新增节点'}</button>
-            <button data-t06961="node-split" disabled={uiBusy || !uiSelectedNode || uiActive?.status !== 'draft'} onClick={() => setUiSplitOpen((v) => !v)} style={btn('#7a5af8')}>{uiSplitOpen ? '收起拆分' : '拆分节点'}</button>
-            <button data-t06961="tombstones" disabled={uiBusy} onClick={() => void loadUiTombstones()} style={btn('#475467')}>墓碑</button>
+            <TestIconButton icon={Pencil} label="改名" hint="重命名选中的 UI 地图节点" data-t06961="node-rename" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('rename')} variant="primary" />
+            <TestIconButton icon={Combine} label="合并" hint="把选中节点合并到目标节点" data-t06961="node-merge" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('merge')} variant="warning" />
+            <TestIconButton icon={Archive} label="废弃" hint="把选中节点标记为废弃" data-t06961="node-deprecate" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('deprecate')} variant="danger" />
+            <TestIconButton icon={Plus} label={uiAddOpen ? '收起新增' : '新增节点'} hint={uiAddOpen ? '收起新增节点表单' : '展开新增节点表单'} aria-expanded={uiAddOpen} data-t06961="node-add" disabled={uiBusy || uiActive?.status !== 'draft'} onClick={() => setUiAddOpen((v) => !v)} variant="success" />
+            <TestIconButton icon={Split} label={uiSplitOpen ? '收起拆分' : '拆分节点'} hint={uiSplitOpen ? '收起拆分节点表单' : '展开拆分节点表单'} aria-expanded={uiSplitOpen} data-t06961="node-split" disabled={uiBusy || !uiSelectedNode || uiActive?.status !== 'draft'} onClick={() => setUiSplitOpen((v) => !v)} variant="secondary" />
+            <TestIconButton icon={FileArchive} label="墓碑" hint="加载已废弃节点记录" data-t06961="tombstones" disabled={uiBusy} onClick={() => void loadUiTombstones()} />
           </div>
           {uiAddOpen ? (
             <div data-t06961="node-add-form" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
@@ -1473,14 +1499,14 @@ export function TestMapPage() {
                 <option value="">无父节点</option>
                 {uiNodes.map((n) => <option key={n.id} value={n.id}>{`${n.level} · ${n.title}`}</option>)}
               </select>
-              <button data-t06961="node-add-submit" disabled={uiBusy || !uiAddTitle.trim()} onClick={() => void addUiNode()} style={btn('#0e9384')}>{uiBusy ? '提交中…' : '确认新增'}</button>
+              <TestIconButton icon={CheckCircle2} label="确认新增" hint="提交新增节点" data-t06961="node-add-submit" disabled={uiBusy || !uiAddTitle.trim()} loading={uiBusy} onClick={() => void addUiNode()} variant="success" />
             </div>
           ) : null}
           {uiSplitOpen ? (
             <div data-t06961="node-split-form" style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>第 1 行为主节点新标题，其后每行生成一个同层级新节点（1~8 个）。当前节点：{uiNodes.find((n) => n.id === uiSelectedNode)?.title || '未选择'}</div>
               <textarea aria-label="拆分后节点标题" value={uiSplitTitles} onChange={(e) => setUiSplitTitles(e.target.value)} rows={4} placeholder={'例如：\n测试运行（主）\n运行状态筛选\n运行详情'} style={{ width: '100%', fontSize: 12 }} />
-              <button data-t06961="node-split-submit" disabled={uiBusy || !uiSelectedNode} onClick={() => void splitUiNode()} style={{ ...btn('#7a5af8'), justifySelf: 'start' }}>{uiBusy ? '拆分中…' : '确认拆分'}</button>
+              <TestIconButton icon={CheckCircle2} label="确认拆分" hint="按标题列表创建拆分节点" data-t06961="node-split-submit" disabled={uiBusy || !uiSelectedNode} loading={uiBusy} onClick={() => void splitUiNode()} variant="primary" />
             </div>
           ) : null}
           {uiTombstones.length > 0 ? (
@@ -1493,10 +1519,10 @@ export function TestMapPage() {
               <option value="">选择基线版本…</option>
               {uiMaps.filter((m) => m.id !== uiActiveId).map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}`}</option>)}
             </select>
-            <button data-t06961="diff" disabled={uiBusy || !uiDiffBase} onClick={() => void runUiDiff()} style={btn('#2f6fed')}>版本差异</button>
-            <button data-t06961="reanalyze" disabled={uiBusy} onClick={() => void reanalyzeUiMap()} style={btn('#8a5a00')}>重分析</button>
+            <TestIconButton icon={GitCompare} label="版本差异" hint="对比选中基线版本" data-t06961="diff" disabled={uiBusy || !uiDiffBase} onClick={() => void runUiDiff()} variant="primary" />
+            <TestIconButton icon={Sparkles} label="重分析" hint="重新分析 UI 地图节点" data-t06961="reanalyze" disabled={uiBusy} loading={uiBusy} onClick={() => void reanalyzeUiMap()} variant="warning" />
             {(['md', 'json', 'csv'] as const).map((fmt) => (
-              <button key={fmt} data-t06961="ui-map-export" disabled={uiBusy} onClick={() => void exportUiMap(fmt)} style={btn('#8a94a6')}>{`导出 ${fmt.toUpperCase()}`}</button>
+              <TestIconButton key={fmt} icon={Download} label={`导出 ${fmt.toUpperCase()}`} hint={`下载 ${fmt.toUpperCase()} 格式地图`} data-t06961="ui-map-export" disabled={uiBusy} onClick={() => void exportUiMap(fmt)} />
             ))}
           </div>
           {uiDiff ? <pre data-t06961="diff-result" style={{ maxHeight: 180, overflow: 'auto', fontSize: 12, background: 'var(--surface-2)', padding: 8, borderRadius: 6 }}>{uiDiff}</pre> : null}
@@ -1513,15 +1539,14 @@ export function TestMapPage() {
           {mapsLoading && maps.length === 0 ? <option value="">加载中…</option> : maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无性能地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
         </select>
         <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{mapsLoading ? '加载中…' : `共 ${maps.length} 个版本`}</span>
-        <button disabled={busy} onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')} data-t06493="map-refresh">刷新</button>
-        <button disabled={busy || !canBuild} title={buildHint || '扫描工作空间的 OpenAPI/Swagger 文档与后端路由，自动生成 service/api 节点'}
-          onClick={() => void analyzeMap()} style={btn('#2f6fed')} data-t06493="perf-ai-analyze">{busy ? '分析中…' : 'AI 分析'}</button>
-        <button disabled={busy || !canBuild} title={buildHint || undefined} onClick={() => setShowBuild((v) => !v)} style={btn('#475467')}>{showBuild ? '收起生成' : '生成地图'}</button>
+        <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载性能地图列表" disabled={busy} onClick={() => setTick((n) => n + 1)} data-t06493="map-refresh" />
+        <TestIconButton icon={Sparkles} label="AI 分析" hint={buildHint || '扫描 OpenAPI 与后端路由生成地图'} disabled={busy || !canBuild} loading={busy} onClick={() => void analyzeMap()} data-t06493="perf-ai-analyze" variant="primary" />
+        <TestIconButton icon={Wrench} label={showBuild ? '收起生成' : '生成地图'} hint={showBuild ? '收起手动生成面板' : '展开手动生成地图面板'} aria-expanded={showBuild} disabled={busy || !canBuild} onClick={() => setShowBuild((v) => !v)} />
         {buildHint ? <span style={{ color: 'var(--warning)', fontSize: 12 }} data-t06493="build-hint">{buildHint}</span> : null}
-        <button disabled={busy || !active} onClick={() => void validateMap()} style={btn('#2f6fed')}>校验</button>
-        <button disabled={busy || !active || active.status !== 'draft'} onClick={() => void publishMapNow()} style={btn('#12a150')}>发布</button>
+        <TestIconButton icon={BadgeCheck} label="校验" hint="校验当前性能地图" disabled={busy || !active} onClick={() => void validateMap()} variant="primary" />
+        <TestIconButton icon={Upload} label="发布" hint="发布当前性能地图草稿" disabled={busy || !active || active.status !== 'draft'} onClick={() => void publishMapNow()} variant="success" />
         {(['md', 'json', 'csv'] as const).map((fmt) => (
-          <button key={fmt} disabled={busy || !activeId} onClick={() => void exportMapNow(fmt)} style={btn('#8a94a6')} data-t06497="map-export">{`导出 ${fmt.toUpperCase()}`}</button>
+          <TestIconButton key={fmt} icon={Download} label={`导出 ${fmt.toUpperCase()}`} hint={`下载 ${fmt.toUpperCase()} 格式性能地图`} disabled={busy || !activeId} onClick={() => void exportMapNow(fmt)} data-t06497="map-export" />
         ))}
       </div>
 
@@ -1535,7 +1560,7 @@ export function TestMapPage() {
         <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-map-build">
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>节点 JSON：service 为根；api 需 serviceCode + method/path；transaction 需 serviceCode + transactionName；sourceRefs 缺失不可发布。</div>
           <textarea aria-label="性能地图节点 JSON" value={nodesText} onChange={(e) => setNodesText(e.target.value)} rows={8} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
-          <button disabled={busy || !canBuild} onClick={() => void buildMap()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>生成 draft 性能地图</button>
+          <TestIconButton icon={FilePlus2} label="生成草稿" hint="按节点 JSON 生成性能地图草稿" disabled={busy || !canBuild} loading={busy} onClick={() => void buildMap()} variant="primary" />
         </div>
       ) : null}
 
@@ -1618,8 +1643,8 @@ export function TestMapPage() {
                 <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
                   <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td data-t08715="scenario-status"><TestArtifactStatusBadge value={s.status} /></td><td>v{s.version}</td>
                   <td style={{ display: 'flex', gap: 6 }}>
-                    {s.status === 'draft' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'publish')} style={btn('#12a150')}>发布</button> : null}
-                    {s.status === 'published' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'task')} style={btn('#2f6fed')}>生成任务</button> : null}
+                    {s.status === 'draft' ? <TestIconButton icon={Upload} label="发布" hint="发布当前性能场景" disabled={busy} onClick={() => void scenarioAction(s, 'publish')} variant="success" /> : null}
+                    {s.status === 'published' ? <TestIconButton icon={ListPlus} label="生成任务" hint="按该场景生成性能测试任务" disabled={busy} onClick={() => void scenarioAction(s, 'task')} variant="primary" /> : null}
                   </td>
                 </tr>
               ))}</tbody>
@@ -1630,7 +1655,7 @@ export function TestMapPage() {
           <div style={{ display: 'grid', gap: 6 }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>场景 JSON（mapId/节点 ID 已按当前地图预填；创建前逐字段校验，非法配置会返回 field/code/message）。</div>
             <textarea aria-label="性能场景 JSON" value={scenarioText} onChange={(e) => { scenarioDirtyRef.current = true; setScenarioText(e.target.value); }} rows={12} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
-            <button disabled={busy} onClick={() => void createScenario()} style={{ ...btn('#2f6fed'), justifySelf: 'start' }}>校验并创建场景</button>
+            <TestIconButton icon={Plus} label="创建场景" hint="校验配置并创建性能场景" disabled={busy} loading={busy} onClick={() => void createScenario()} variant="primary" />
           </div>
         ) : null}
       </div>
@@ -1648,7 +1673,7 @@ export function TestMapPage() {
                   <td>{b.scenarioName ?? b.scenarioId}</td><td>{b.environment || '—'}</td><td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.fingerprint.slice(0, 12)}…</td>
                   <td>{`${String(b.metrics.p95 ?? '—')}ms / ${String(b.metrics.throughput ?? '—')}rps / ${String(b.metrics.errorRate ?? '—')}`}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.runId.slice(0, 8)}</td><td>{b.updatedAt ? new Date(b.updatedAt).toLocaleString() : '—'}</td>
-                  <td><button disabled={busy} onClick={() => void deleteBaseline(b)} style={btn('#d92d20')}>删除基线</button></td>
+                  <td><TestIconButton icon={Trash2} label="删除基线" hint="删除该场景基线" disabled={busy} onClick={() => void deleteBaseline(b)} variant="danger" /></td>
                 </tr>
               ))}</tbody>
             </table>
@@ -2132,7 +2157,7 @@ export function TestTasksPage() {
           <select aria-label="任务状态筛选" value={taskStatusFilter} onChange={(e) => setTaskStatusFilter(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
             <option value="">全部状态</option><option value="todo">待处理</option><option value="done">已完成</option>
           </select>
-          <button onClick={() => setTick((n) => n + 1)} style={{ ...btn('#8a94a6'), marginLeft: 'auto' }}>刷新任务</button>
+          <TestIconButton icon={RefreshCw} label="刷新任务" hint="重新加载测试任务列表" onClick={() => setTick((n) => n + 1)} className="mt-test-icon-btn--push-right" />
         </div>
         {tasksError ? <div role="alert" data-t06960="task-list-error" style={{ color: 'var(--danger)', fontSize: 13 }}>{`任务列表加载失败：${tasksError}`}</div> : null}
         {taskRows.length === 0 ? <Empty text={tasksError ? '任务列表不可用' : '当前项目暂无测试任务：先从草稿确认生成，或在性能地图中生成任务。'} /> : (
@@ -2161,7 +2186,7 @@ export function TestTasksPage() {
                         <span style={{ color: row.active_run_status === 'running' ? '#2f6fed' : '#8a94a6', fontSize: 12 }}>
                           {row.active_run_status === 'running' ? 'Agent 执行中' : row.active_run_status === 'optimizing' ? 'Agent 优化中' : 'Agent 排队中'}
                         </span>
-                        {row.active_run_id ? <button data-t06960="task-run-view" onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: row.active_run_id!, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0, fontSize: 12 }}>查看运行</button> : null}
+                        {row.active_run_id ? <TestIconButton icon={Eye} label="查看运行" hint="打开当前任务的运行详情" data-t06960="task-run-view" onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: row.active_run_id!, testType })} variant="ghost" /> : null}
                       </div>
                     ) : row.status === 'todo' ? (
                       <span title="页面为只读入口，不发起执行；由外部 Agent 通过 mtask_test_claim 领取" style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
@@ -2190,23 +2215,23 @@ export function TestTasksPage() {
           <select aria-label="覆盖方式" value={coverageMode} onChange={(e) => { setCoverageMode(e.target.value as 'full' | 'incremental'); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
             <option value="full">全量</option><option value="incremental">增量</option>
           </select>
-          {coverageMode === 'incremental' ? <button disabled={busy || !mapId || !canWrite} onClick={() => void analyze()} style={btn('#475467')}>影响面分析</button> : null}
+          {coverageMode === 'incremental' ? <TestIconButton icon={ScanSearch} label="影响面分析" hint="按代码变更文件分析受影响节点" disabled={busy || !mapId || !canWrite} onClick={() => void analyze()} /> : null}
           {/* T06854：产品级草稿必须落到具体项目——目标项目来自产品下活跃项目 */}
           {scopeProductKey ? (
             <select aria-label="目标项目" value={targetProjectId} onChange={(e) => setTargetProjectId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
               {productProjects.length === 0 ? <option value="">产品下无活跃项目</option> : productProjects.map((p) => <option key={p.id} value={p.id}>{`目标项目：${p.name}`}</option>)}
             </select>
           ) : null}
-          <button disabled={busy || !mapId || !canWrite || (scopeProductKey !== '' && !targetProjectId) || (coverageMode === 'incremental' && analysis?.available === false)} onClick={() => void create()} style={btn('#2f6fed')}>生成草稿</button>
+          <TestIconButton icon={FilePlus2} label="生成草稿" hint="按当前地图与粒度拆分测试草稿" disabled={busy || !mapId || !canWrite || (scopeProductKey !== '' && !targetProjectId) || (coverageMode === 'incremental' && analysis?.available === false)} onClick={() => void create()} variant="primary" />
           {scopeProductKey && maps.length === 0 ? (
-            <button data-t06854="rollup" disabled={busy} onClick={() => void rollupProduct()} style={btn('#8a5a00')}>重建产品地图</button>
+            <TestIconButton icon={RefreshCw} label="重建地图" hint="重建产品级聚合地图" data-t06854="rollup" disabled={busy} onClick={() => void rollupProduct()} variant="warning" />
           ) : null}
           {!canWrite ? <span data-t06495="split-hint" style={{ fontSize: 12, color: 'var(--warning)' }}>{scope.dimension === 'product' ? '全部产品为只读聚合' : '聚合只读'}：请先在顶栏选择具体项目或产品后可生成草稿</span> : null}
         </div>
         {mapsError ? (
           <div data-t06495="maps-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: 'var(--danger)' }}>
             <span>{`地图加载失败：${mapsError}`}</span>
-            <button type="button" onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+            <TestIconButton icon={RefreshCw} label="重试" hint="重新加载地图列表" type="button" onClick={() => setTick((n) => n + 1)} variant="ghost" />
           </div>
         ) : null}
         {coverageMode === 'incremental' ? (
@@ -2239,33 +2264,33 @@ export function TestTasksPage() {
         {draftsError ? (
           <span data-t06485="drafts-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, color: 'var(--danger)' }}>
             {`草稿加载失败：${draftsError}`}
-            <button type="button" onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+            <TestIconButton icon={RefreshCw} label="重试" hint="重新加载草稿列表" onClick={() => setTick((n) => n + 1)} variant="ghost" />
           </span>
         ) : null}
         {active && !canWrite ? <span data-t06485="readonly-hint" style={{ fontSize: 12, color: 'var(--warning)' }}>聚合只读：选择具体项目后可批量/确认</span> : null}
-        {active ? <button disabled={busy} onClick={() => void exportDraftNow()} style={{ marginLeft: 'auto', padding: '5px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer' }} data-t06497="draft-export">导出草稿 CSV</button> : null}
+        {active ? <TestIconButton icon={Download} label="导出草稿" hint="导出当前草稿为 CSV" data-t06497="draft-export" disabled={busy} onClick={() => void exportDraftNow()} className="mt-test-icon-btn--push-right" /> : null}
         {active && ['draft', 'reviewing'].includes(active.status) ? (
-          <button disabled={busy || !canWrite} title={canWrite ? '' : '聚合/产品维度只读，请先选择具体项目'} onClick={() => void openConfirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: canWrite ? 'pointer' : 'not-allowed' }} data-t06507="confirm">确认生成任务</button>
+          <TestIconButton icon={CheckCircle2} label="确认生成" hint="确认拆分范围并生成任务" data-t06507="confirm" disabled={busy || !canWrite} title={canWrite ? undefined : '聚合/产品维度只读，请先选择具体项目'} onClick={() => void openConfirm()} variant="primary" />
         ) : null}
       </div>
       {active && ['draft', 'reviewing'].includes(active.status) ? (
         <div style={{ ...card, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }} data-t06507="draft-batch-bar">
           <strong>批量</strong>
           <span style={{ color: 'var(--text-secondary)' }}>{`已选 ${selectedPending.length} 条`}</span>
-          <button disabled={busy || !canWrite} onClick={() => void toggleAll(true)} style={issueBtn} data-t06507="select-all">全选</button>
-          <button disabled={busy || !canWrite} onClick={() => void toggleAll(false)} style={issueBtn} data-t06507="select-none">取消全选</button>
-          <button disabled={busy || !canWrite || items.filter((it) => it.status === 'pending').length === 0} onClick={() => void invertSelection()} style={issueBtn} data-t06507="select-invert">反选</button>
+          <TestIconButton icon={CheckSquare} label="全选" hint="选中全部待确认条目" data-t06507="select-all" disabled={busy || !canWrite} onClick={() => void toggleAll(true)} />
+          <TestIconButton icon={Square} label="取消全选" hint="取消全部选择" data-t06507="select-none" disabled={busy || !canWrite} onClick={() => void toggleAll(false)} />
+          <TestIconButton icon={FlipHorizontal2} label="反选" hint="反转当前选择" data-t06507="select-invert" disabled={busy || !canWrite || items.filter((it) => it.status === 'pending').length === 0} onClick={() => void invertSelection()} />
           <select aria-label="批量优先级" value={batchPriority} onChange={(e) => setBatchPriority(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-priority">
             <option value="low">低</option><option value="normal">普通</option><option value="high">高</option><option value="urgent">紧急</option>
           </select>
-          <button disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void batchApply('priority')} style={issueBtn}>应用优先级</button>
+          <TestIconButton icon={ArrowUpDown} label="应用优先级" hint="把批量优先级应用到选中条目" disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void batchApply('priority')} />
           <select aria-label="批量目标项目" value={batchProjectId} onChange={(e) => setBatchProjectId(e.target.value)} style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06507="batch-project">
             <option value="">目标项目…</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          <button disabled={busy || !canWrite || selectedPending.length === 0 || !batchProjectId} onClick={() => void batchApply('target_project')} style={issueBtn}>应用目标项目</button>
-          <button disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void batchApply('delete')} style={{ ...issueBtn, color: '#d92d20' }} data-t06507="batch-delete">删除条目</button>
-          <button disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void runPreflight()} style={{ ...issueBtn, marginLeft: 'auto' }} data-t06507="preflight">确认预检</button>
+          <TestIconButton icon={FolderInput} label="应用目标" hint="把批量目标项目应用到选中条目" disabled={busy || !canWrite || selectedPending.length === 0 || !batchProjectId} onClick={() => void batchApply('target_project')} />
+          <TestIconButton icon={Trash2} label="删除条目" hint="删除选中的草稿条目" data-t06507="batch-delete" disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void batchApply('delete')} variant="danger" />
+          <TestIconButton icon={ClipboardCheck} label="确认预检" hint="检查选中条目的地图与目标项目" data-t06507="preflight" disabled={busy || !canWrite || selectedPending.length === 0} onClick={() => void runPreflight()} className="mt-test-icon-btn--push-right" />
         </div>
       ) : null}
       {preflight ? (
@@ -2285,7 +2310,7 @@ export function TestTasksPage() {
             </div>
           ) : null}
           {preflight.ok ? (
-            <button disabled={busy} onClick={() => void openConfirm()} style={{ justifySelf: 'start', padding: '4px 12px', borderRadius: 8, border: 0, background: '#2f6fed', color: '#fff', cursor: 'pointer' }} data-t06507="preflight-confirm">按预检结果生成任务</button>
+            <TestIconButton icon={CheckCircle2} label="生成任务" hint="按预检结果创建测试任务" data-t06507="preflight-confirm" disabled={busy} onClick={() => void openConfirm()} variant="primary" className="mt-test-icon-btn--justify-start" />
           ) : null}
         </div>
       ) : null}
@@ -2318,8 +2343,8 @@ export function TestTasksPage() {
               我已确认拆分范围（含跳过/占用与目标项目）
             </label>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button type="button" disabled={busy} onClick={() => { setConfirmOpen(false); setConfirmChecked(false); setConfirmSnapshot(null); }} style={issueBtn} data-t06507="confirm-cancel">取消</button>
-              <button type="button" disabled={busy || !confirmChecked} onClick={() => void doConfirm()} style={{ padding: '5px 14px', borderRadius: 8, border: 0, background: confirmChecked ? '#2f6fed' : '#8a94a6', color: '#fff', cursor: confirmChecked ? 'pointer' : 'not-allowed' }} data-t06507="confirm-submit">确认生成任务</button>
+              <TestIconButton icon={X} label="取消" hint="关闭确认弹窗" data-t06507="confirm-cancel" type="button" disabled={busy} onClick={() => { setConfirmOpen(false); setConfirmChecked(false); setConfirmSnapshot(null); }} variant="ghost" />
+              <TestIconButton icon={CheckCircle2} label="确认生成" hint="创建已确认范围的测试任务" data-t06507="confirm-submit" type="button" disabled={busy || !confirmChecked} onClick={() => void doConfirm()} variant="primary" />
             </div>
           </div>
         </div>
@@ -2349,7 +2374,7 @@ export function TestTasksPage() {
         {!active ? <Empty text="暂无草稿：先在地图页拆分生成草稿。" /> : itemsError ? (
           <div data-t06485="items-error" role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--danger)', fontSize: 13 }}>
             <span>{`条目加载失败：${itemsError}`}</span>
-            <button type="button" onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+            <TestIconButton icon={RefreshCw} label="重试" hint="重新加载草稿条目" onClick={() => setTick((n) => n + 1)} variant="ghost" />
           </div>
         ) : items.length === 0 ? <Empty text="该草稿暂无条目。" /> : visibleItems.length === 0 ? <Empty text={`无匹配条目：${draftSearch}`} /> : (
           <div data-t06485="draft-table-scroll" style={{ overflowX: 'auto' }}>
@@ -2405,7 +2430,7 @@ export function TestTasksPage() {
                         <select aria-label={`驳回原因：${it.title}`} value={rejectCodeByItem[it.id] ?? '误报'} onChange={(e) => setRejectCodeByItem((cur) => ({ ...cur, [it.id]: e.target.value as RejectCode }))} style={{ fontSize: 11 }} data-t06495="reject-code">
                           <option value="误报">误报</option><option value="已覆盖">已覆盖</option><option value="优先级低">优先级低</option><option value="其他">其他</option>
                         </select>
-                        <button aria-label={`驳回条目：${it.title}`} disabled={busy || !canWrite} onClick={() => void reject(it)} style={issueBtn} data-t06495="reject">驳回</button>
+                        <TestIconButton icon={Ban} label="驳回" hint="按所选原因驳回该草稿条目" disabled={busy || !canWrite} onClick={() => void reject(it)} data-t06495="reject" variant="danger" />
                       </span>
                     ) : '—'}</td>
                   </tr>
@@ -2492,33 +2517,41 @@ export function TestRunsPage() {
     <PageShell title="测试运行" subtitle="运行列表/看板；点击详情查看步骤与证据，点击任务标题进入专属监控" icon={<PlayCircle size={18} />}>
       <div role="group" aria-label="测试类型" style={{ ...card, display: 'flex', gap: 6, alignItems: 'center' }} data-t06483="run-type">
         {(['ui', 'performance'] as const).map((t) => (
-          <button key={t} aria-pressed={testType === t} onClick={() => setTestType(t)} style={{ ...btn(testType === t ? '#2f6fed' : '#8a94a6'), fontWeight: testType === t ? 700 : 400 }}>{t === 'ui' ? 'UI 自动化' : '性能测试'}</button>
+          <TestIconButton key={t} icon={t === 'ui' ? Bot : Gauge} label={t === 'ui' ? 'UI 自动化' : '性能测试'} hint={t === 'ui' ? '查看 UI 自动化运行' : '查看性能测试运行'} aria-pressed={testType === t} onClick={() => setTestType(t)} variant={testType === t ? 'primary' : 'secondary'} />
         ))}
       </div>
       <div role="group" aria-label="运行状态筛选" style={{ ...card, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="run-filters">
         {tabs.map(([key, label]) => (
-          <button key={key || 'all'} aria-pressed={filter === key} onClick={() => setFilter(key)} style={{ padding: '4px 12px', borderRadius: 12, border: '1px solid var(--border)', background: filter === key ? '#eef4ff' : 'transparent', color: filter === key ? '#2f6fed' : 'inherit' }}>{label}</button>
+          <TestIconButton
+            key={key || 'all'}
+            icon={key === '' ? List : key === 'running' ? Loader2 : key === 'queued' ? Clock3 : key === 'passed' ? CheckCircle2 : XCircle}
+            label={label}
+            hint={key === '' ? '显示全部状态的运行' : `只显示${label}状态的运行`}
+            aria-pressed={filter === key}
+            onClick={() => setFilter(key)}
+            variant={filter === key ? 'primary' : 'secondary'}
+          />
         ))}
         <select aria-label="平台筛选" value={platform} onChange={(e) => setPlatform(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }} data-t06483="platform-filter">
           <option value="">全部平台</option><option value="chrome">chrome</option><option value="chromium">chromium</option><option value="jmeter">压测平台（jmeter）</option>
         </select>
         <span role="group" aria-label="运行视图" style={{ display: 'flex', gap: 4 }}>
-          <button aria-pressed={view === 'list'} onClick={() => setView('list')} data-t06483="run-view-list" style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: view === 'list' ? '#eef4ff' : 'transparent', color: view === 'list' ? '#2f6fed' : 'inherit' }}>列表视图</button>
-          <button aria-pressed={view === 'board'} onClick={() => setView('board')} data-t06483="run-view-board" style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: view === 'board' ? '#eef4ff' : 'transparent', color: view === 'board' ? '#2f6fed' : 'inherit' }}>看板视图</button>
+          <TestIconButton icon={List} label="列表视图" hint="以表格查看运行记录" aria-pressed={view === 'list'} onClick={() => setView('list')} data-t06483="run-view-list" variant={view === 'list' ? 'primary' : 'secondary'} />
+          <TestIconButton icon={LayoutGrid} label="看板视图" hint="按状态分栏查看运行记录" aria-pressed={view === 'board'} onClick={() => setView('board')} data-t06483="run-view-board" variant={view === 'board' ? 'primary' : 'secondary'} />
         </span>
         <span data-t06483="run-count" style={{ marginLeft: 'auto', color: 'var(--text-secondary)', fontSize: 12 }}>共 {rows.length} 条{totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ''}</span>
       </div>
       {error ? (
         <div role="alert" aria-live="assertive" data-t06483="runs-error" style={{ ...card, marginBottom: 10, borderColor: 'var(--danger)', color: 'var(--danger)', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
           <span>{`运行列表加载失败：${error}`}</span>
-          <button onClick={() => setTick((n) => n + 1)} style={issueBtn}>重试</button>
+          <TestIconButton icon={RefreshCw} label="重试" hint="重新加载运行列表" onClick={() => setTick((n) => n + 1)} variant="ghost" />
         </div>
       ) : null}
       <div style={card} data-t06483="run-list">
         {rows.length === 0 ? (error ? null : filter ? (
           <div data-t06483="runs-empty" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', color: 'var(--text-muted)', fontSize: 13 }}>
             <span>没有符合筛选条件的运行。</span>
-            <button onClick={() => setFilter('')} style={issueBtn}>清除筛选</button>
+            <TestIconButton icon={FilterX} label="清除筛选" hint="清除当前状态筛选" onClick={() => setFilter('')} variant="ghost" />
           </div>
         ) : (
           <div data-t06483="runs-empty" style={{ color: 'var(--text-muted)', fontSize: 13 }}>暂无运行记录：Agent 认领测试任务并上报后出现。</div>
@@ -2541,7 +2574,7 @@ export function TestRunsPage() {
                   <td>{r.platform || '—'}</td>
                   <td>{r.created_at ? new Date(r.created_at).toLocaleString() : '—'}</td>
                   <td style={{ padding: '6px 0', whiteSpace: 'nowrap' }}>
-                    <button data-t06483="run-open" data-run-id={r.id} aria-label={`打开运行详情：${r.task_no ?? r.id}`} onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: r.id, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>详情</button>
+                    <TestIconButton icon={Eye} label="运行详情" hint="查看步骤、证据与报告" data-t06483="run-open" data-run-id={r.id} onClick={() => openTestDeepLink({ tab: 'test-run-detail', runId: r.id, testType: r.test_type === 'performance' ? 'performance' : 'ui' })} variant="ghost" />
                   </td>
                 </tr>
               ))}</tbody>
@@ -2573,11 +2606,11 @@ export function TestRunsPage() {
         </div>
         <div data-t06483="run-pagination" style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end', marginTop: 10, fontSize: 12 }}>
           <span style={{ color: 'var(--text-secondary)' }}>{`共 ${rows.length} 条 · 每页 ${pageSize}`}</span>
-          <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} style={issueBtn}>上一页</button>
+          <TestIconButton icon={ChevronLeft} label="上一页" hint="查看上一页运行记录" type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} />
           {Array.from({ length: totalPages }, (_, i) => i + 1).slice(0, 8).map((n) => (
             <button key={n} type="button" aria-current={page === n ? 'page' : undefined} onClick={() => setPage(n)} style={{ ...issueBtn, fontWeight: page === n ? 700 : 400, color: page === n ? '#2f6fed' : 'inherit' }}>{n}</button>
           ))}
-          <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} style={issueBtn}>下一页</button>
+          <TestIconButton icon={ChevronRight} label="下一页" hint="查看下一页运行记录" type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} />
         </div>
       </div>
     </PageShell>
