@@ -216,12 +216,32 @@ testApi.post('/maps/analyze', (req, res) => {
     const projectId = String(body.projectId ?? '').trim();
     if (!projectId) return fail(res, 400, 'TEST_422_PROJECT_REQUIRED', '必须指定 projectId');
     const testType = requestTestType(req, true, 'ui');
+    // T08714：UI 地图必须先定拆分范围——默认按 PRD 精准拆分；整工作空间全量拆分仅对绑定了产品标签的项目开放
+    const scopeMode = String(body.scopeMode ?? '').trim();
+    const prdId = String(body.prdId ?? '').trim();
+    let scope: { mode: 'prd' | 'workspace'; prdId?: string } | undefined;
+    if (testType === 'ui') {
+      if (scopeMode === 'workspace') {
+        const project = getDb().prepare('SELECT product_key FROM projects WHERE id = ?').get(projectId) as { product_key?: string | null } | undefined;
+        if (!project) return fail(res, 404, 'TEST_404_PROJECT', `项目不存在：${projectId}`);
+        if (!String(project.product_key ?? '').trim()) {
+          return fail(res, 422, 'TEST_422_WORKSPACE_MODE_PRODUCT_ONLY', '非产品类项目必须选择 PRD 文档做精准拆分；整工作空间拆分仅对已绑定产品标签的项目开放');
+        }
+        scope = { mode: 'workspace' };
+      } else {
+        if (!prdId) return fail(res, 422, 'TEST_422_PRD_REQUIRED', '请选择该项目的 PRD 文档，系统按「PRD + 工作空间」划定拆分范围');
+        const doc = getDb().prepare('SELECT id FROM prd_docs WHERE id = ? AND project_id = ? AND archived = 0').get(prdId, projectId);
+        if (!doc) return fail(res, 422, 'TEST_422_PRD_NOT_FOUND', 'PRD 文档不存在、已归档或不属于当前项目');
+        scope = { mode: 'prd', prdId };
+      }
+    }
     // T06493 已完成性能地图发现与 buildPerformanceMap；这里不再按 M1.1 的旧边界拦截 performance。
     const job = startAnalyze({
       projectId,
       testType,
       createdBy: String(body.createdBy ?? 'local'),
       baseMapId: body.baseMapId ? String(body.baseMapId) : undefined,
+      scope,
     });
     // 性能分析在 buildPerformanceMap 完成前 mapId 为空，完成后再由轮询/详情读取；空 id 不广播，避免前端拿到无效深链。
     if (job.mapId) emitTestChange('maps', testType, { kind: 'map', id: job.mapId }, { dimension: 'project', projectId });
@@ -340,11 +360,28 @@ testApi.post('/maps/:id/reanalyze', (req, res) => {
   try {
     const { map, testType } = loadMapOfType(req, req.params.id, true);
     if (!map.project_id) return fail(res, 409, 'TEST_409_MAP_SCOPE', '产品级地图不扫描工作空间，不能直接重分析');
+    // T08714：重分析沿用该版本记录的拆分口径；旧版本没记录时按项目是否绑定产品标签兜底，
+    // 非产品类项目拒绝隐式全站扫描，要求回到「AI 分析 UI 地图」重新选 PRD。
+    let scope: { mode: 'prd' | 'workspace'; prdId?: string } | undefined;
+    if (testType === 'ui') {
+      const source = (() => { try { return JSON.parse(String(map.source_json ?? '{}')) as { prd?: { mode?: string; prdId?: string } }; } catch { return {}; } })();
+      const prd = source.prd;
+      if (prd?.mode === 'prd' && prd.prdId) scope = { mode: 'prd', prdId: String(prd.prdId) };
+      else if (prd?.mode === 'workspace') scope = { mode: 'workspace' };
+      else {
+        const project = getDb().prepare('SELECT product_key FROM projects WHERE id = ?').get(String(map.project_id)) as { product_key?: string | null } | undefined;
+        if (!String(project?.product_key ?? '').trim()) {
+          return fail(res, 422, 'TEST_422_PRD_REQUIRED', '该版本没有记录拆分口径，且项目未绑定产品标签：请点「AI 分析 UI 地图」重新选择 PRD 文档');
+        }
+        scope = { mode: 'workspace' };
+      }
+    }
     const job = startAnalyze({
       projectId: String(map.project_id),
       testType,
       createdBy: 'local',
       baseMapId: req.params.id,
+      scope,
     });
     notifyChange('projects');
     emitTestChange('maps', testType, { kind: 'map', id: job.mapId }, scopeOfMap(map));

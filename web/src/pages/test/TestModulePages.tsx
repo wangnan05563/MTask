@@ -793,6 +793,15 @@ export function TestMapPage() {
   const [uiAddOpen, setUiAddOpen] = useState(false);
   const [uiSplitTitles, setUiSplitTitles] = useState('');
   const [uiSplitOpen, setUiSplitOpen] = useState(false);
+  // T08714：AI 分析 UI 地图前先定拆分范围——按 PRD 精准拆分（默认）或整工作空间拆分（仅产品类项目）
+  const [uiScopeOpen, setUiScopeOpen] = useState(false);
+  const [uiScopeMode, setUiScopeMode] = useState<'prd' | 'workspace'>('prd');
+  const [uiScopeLoading, setUiScopeLoading] = useState(false);
+  const [uiScopeError, setUiScopeError] = useState('');
+  const [uiPrdDocs, setUiPrdDocs] = useState<Array<{ id: string; filename: string; status: string; content_chars: number }>>([]);
+  const [uiPrdId, setUiPrdId] = useState('');
+  const [uiProductKey, setUiProductKey] = useState('');
+  const [uiScopeLabel, setUiScopeLabel] = useState('');
   const [maps, setMaps] = useState<PerfMapRow[]>([]);
   const [mapsLoading, setMapsLoading] = useState(true);
   const [mapsError, setMapsError] = useState('');
@@ -986,24 +995,56 @@ export function TestMapPage() {
     } catch (e) { setMsg(failText(e)); } finally { setBusy(false); }
   };
 
+  /** T08714：点「AI 分析 UI 地图」先弹范围选择——默认按 PRD 精准拆分；产品类项目可选整工作空间。 */
+  const openUiScopeDialog = async () => {
+    if (!canBuild) { setUiMsg('失败：请先在顶栏选择具体项目，再分析 UI 地图'); return; }
+    setUiScopeOpen(true);
+    setUiScopeLoading(true);
+    setUiScopeError('');
+    try {
+      const [projects, docs] = await Promise.all([
+        api.get<Array<{ id: string; product_key?: string }>>('/projects'),
+        api.get<Array<{ id: string; filename: string; status: string; content_chars: number }>>(`/plans/prd-docs?projectId=${encodeURIComponent(scope.lastProjectId)}`),
+      ]);
+      const current = Array.isArray(projects) ? projects.find((p) => p.id === scope.lastProjectId) : undefined;
+      const pk = String(current?.product_key ?? '').trim();
+      const list = Array.isArray(docs) ? docs : [];
+      setUiProductKey(pk);
+      setUiPrdDocs(list);
+      setUiPrdId((cur) => (cur && list.some((d) => d.id === cur) ? cur : (list[0]?.id ?? '')));
+      setUiScopeMode(list.length === 0 && pk ? 'workspace' : 'prd');
+    } catch (e) {
+      setUiScopeError(`PRD 文档加载失败：${e instanceof Error ? e.message : String(e)}`);
+      setUiPrdDocs([]);
+    } finally { setUiScopeLoading(false); }
+  };
+
   /** UI 地图 AI 分析：与性能地图共用异步 job 协议，但固定 testType=ui（M1.1 主流程入口）。 */
   const analyzeUiMap = async () => {
     if (!canBuild) { setUiMsg('失败：请先在顶栏选择具体项目，再分析 UI 地图'); return; }
-    setUiBusy(true); setUiMsg('正在发现菜单、页面与功能点…');
+    if (uiScopeMode === 'prd' && !uiPrdId) { setUiScopeError('请选择一份 PRD 文档；该项目没有 PRD 时，请先在「项目计划 → PRD」导入'); return; }
+    const prdLabel = uiPrdDocs.find((d) => d.id === uiPrdId)?.filename ?? '';
+    const modeLabel = uiScopeMode === 'prd' ? `基于 PRD《${prdLabel}》精准拆分` : `工作空间整体拆分（产品 ${uiProductKey || '—'}）`;
+    setUiScopeOpen(false);
+    setUiScopeLabel(modeLabel);
+    setUiBusy(true); setUiMsg(`${modeLabel}：正在发现菜单、页面与功能点…`);
     try {
       const r = await api.post<{ data: { jobId: string; mapId: string; status: string; phase: string; progress: number; nodeCount: number; error: string } }>('/test/maps/analyze', {
-        projectId: scope.lastProjectId, testType: 'ui',
+        projectId: scope.lastProjectId,
+        testType: 'ui',
+        scopeMode: uiScopeMode,
+        ...(uiScopeMode === 'prd' ? { prdId: uiPrdId } : {}),
       });
       let job = r.data;
       while (job.status === 'running') {
         await new Promise((resolve) => setTimeout(resolve, 800));
         const s = await api.get<{ data: typeof job }>(`/test/maps/analyze/${job.jobId}?testType=ui`);
         job = s.data;
-        setUiMsg(`${job.phase} · ${job.progress}%`);
+        setUiMsg(`${modeLabel} · ${job.phase} · ${job.progress}%`);
       }
       if (job.status === 'failed') { setUiMsg(`分析失败：${job.error || '未发现可分析的节点'}`); return; }
       setUiActiveId(job.mapId);
-      setUiMsg(`UI 地图分析完成：${job.nodeCount} 个节点（draft；可在「测试任务」选择该版本生成草稿）`);
+      setUiMsg(`UI 地图分析完成（${modeLabel}）：${job.nodeCount} 个节点（draft；可在「测试任务」选择该版本生成草稿）`);
       setTick((n) => n + 1);
     } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
   };
@@ -1249,9 +1290,49 @@ export function TestMapPage() {
         )}
         {!uiLoading && uiMaps.length > 0 ? <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`共 ${uiMaps.length} 个版本`}</span> : null}
         <button disabled={uiLoading} onClick={() => setTick((n) => n + 1)} style={btn('#8a94a6')} data-t06493="ui-map-refresh">刷新</button>
-        <button disabled={busy || uiBusy || !canBuild} title={buildHint || '扫描工作空间的导航/页面/功能点，生成 UI 地图 draft'} onClick={() => void analyzeUiMap()} style={btn('#2f6fed')} data-t06493="ui-map-analyze">{uiBusy ? '分析中…' : 'AI 分析 UI 地图'}</button>
+        <button disabled={busy || uiBusy || !canBuild} title={buildHint || '先选择 PRD 文档划定范围，再扫描页面/功能点生成 UI 地图 draft'} onClick={() => void openUiScopeDialog()} style={btn('#2f6fed')} data-t06493="ui-map-analyze">{uiBusy ? '分析中…' : 'AI 分析 UI 地图'}</button>
+        {uiScopeLabel && !uiBusy ? <span style={{ fontSize: 12, color: 'var(--text-secondary)' }} data-t08714="scope-label">{`拆分模式：${uiScopeLabel}`}</span> : null}
         {!canBuild ? <span style={{ color: 'var(--warning)', fontSize: 12 }}>{buildHint}</span> : null}
       </div>
+      {uiScopeOpen ? (
+        <div role="dialog" aria-label="选择拆分范围" data-t08714="scope-dialog" onMouseDown={(e) => { if (e.target === e.currentTarget) setUiScopeOpen(false); }} onKeyDown={(e) => { if (e.key === 'Escape') setUiScopeOpen(false); }} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div onMouseDown={(e) => e.stopPropagation()} style={{ width: 'min(660px, 94vw)', maxHeight: '80vh', overflow: 'auto', background: 'var(--surface)', borderRadius: 12, padding: 16, display: 'grid', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <strong>AI 分析 UI 地图 · 选择拆分范围</strong>
+              <button onClick={() => setUiScopeOpen(false)} style={{ ...issueBtn, marginLeft: 'auto' }}>关闭</button>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>默认按一份 PRD 文档划定最小可行范围；仅绑定了产品标签的项目可选择整工作空间拆分。</div>
+            {uiScopeLoading ? <div style={{ fontSize: 12 }}>正在加载 PRD 文档…</div> : (
+              <>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
+                  <input type="radio" name="ui-scope-mode" checked={uiScopeMode === 'prd'} onChange={() => setUiScopeMode('prd')} disabled={uiPrdDocs.length === 0} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <strong style={{ fontSize: 13 }}>按 PRD 精准拆分</strong>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{uiPrdDocs.length === 0 ? '当前项目还没有 PRD 文档：请先在「项目计划 → PRD」导入' : '只解析 PRD 覆盖的页面/模块，不做全站扫描'}</div>
+                    {uiScopeMode === 'prd' && uiPrdDocs.length > 0 ? (
+                      <select aria-label="选择 PRD 文档" value={uiPrdId} onChange={(e) => setUiPrdId(e.target.value)} style={{ marginTop: 6, width: '100%', padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+                        {uiPrdDocs.map((d) => <option key={d.id} value={d.id}>{`${d.filename} · ${d.status} · ${d.content_chars ?? 0} 字`}</option>)}
+                      </select>
+                    ) : null}
+                  </span>
+                </label>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: 8, border: '1px solid var(--border)', borderRadius: 8, opacity: uiProductKey ? 1 : 0.55 }}>
+                  <input type="radio" name="ui-scope-mode" checked={uiScopeMode === 'workspace'} onChange={() => setUiScopeMode('workspace')} disabled={!uiProductKey} />
+                  <span>
+                    <strong style={{ fontSize: 13 }}>工作空间整体拆分</strong>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{uiProductKey ? `产品「${uiProductKey}」：扫描整个工作空间（范围最大，耗时最长）` : '仅绑定了产品标签的项目可用；当前项目未绑定产品标签'}</div>
+                  </span>
+                </label>
+                {uiScopeError ? <div role="alert" style={{ fontSize: 12, color: 'var(--danger)' }}>{uiScopeError}</div> : null}
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                  <button onClick={() => setUiScopeOpen(false)} style={btn('#8a94a6')}>取消</button>
+                  <button onClick={() => { setUiScopeError(''); void analyzeUiMap(); }} style={btn('#2f6fed')} data-t08714="scope-confirm">开始分析</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
       {uiError ? (
         <div style={{ ...card, borderColor: 'var(--danger)' }} role="alert" data-t06493="ui-map-error">
           <span style={{ color: 'var(--danger)', fontSize: 13 }}>{`UI 地图加载失败：${uiError}`}</span>

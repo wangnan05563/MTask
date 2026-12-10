@@ -51,6 +51,8 @@ export interface AnalyzeMapOptions {
   createdBy?: string;
   /** 重分析时传入上一版 mapId，用于 node_code 继承（M1.4） */
   baseMapId?: string;
+  /** T08714：拆分范围（UI 地图必填；性能地图忽略） */
+  scope?: UiMapScope;
 }
 
 interface JobInternal extends AnalysisJobView {
@@ -130,6 +132,18 @@ export interface ParsedMap {
   stats: { nodes: number; menus: number; pages: number; functions: number; capabilities: number };
   /** 解析口径诊断（如大型工程按预算抽样），随 source_json 落库 */
   diagnostics?: Record<string, unknown>;
+}
+
+/**
+ * T08714：UI 地图拆分范围。
+ * - prd：按所选 PRD 文档划定最小可行范围（非产品类项目的唯一通道）
+ * - workspace：整工作空间全量拆分（仅绑定了产品标签的项目可用）
+ */
+export interface UiMapScope {
+  mode: 'prd' | 'workspace';
+  prdId?: string;
+  prdFilename?: string;
+  prdText?: string;
 }
 
 /** 能力图边（PRD §4.3.3）：capability --covers--> page/function。 */
@@ -693,8 +707,131 @@ function analysisNodeBudget(): number {
   }
 }
 
-/** 加载旧版 Vue 中文语言包（BEMP 静态 locale），供 h-ui 组件的 $t(key) 还原标题。 */
-async function loadLegacyZhDictionary(webRoot: string): Promise<Map<string, string>> {
+/**
+ * T08714：PRD 精准拆分——把 PRD 原文转成「匹配词表」。
+ * 只取标题行 / 列表项 / 表格行 / 短行里的短语与显式路径，正文长句不参与：
+ * 否则「用户/支持/管理」这类高频词会让任意页面都算命中，范围退化成全量。
+ */
+const PRD_TERM_STOP = new Set([
+  '功能', '需求', '页面', '系统', '用户', '支持', '配置', '数据', '信息', '列表', '详情',
+  '目标', '背景', '约束', '流程', '规则', '说明', '场景', '步骤', '输入', '输出', '期望',
+  '验收', '标准', '问题', '原因', '方案', '模块', '前端', '后端', '接口', '字段', '状态',
+  '操作', '时间', '内容', '名称', '编号', '类型', '以及', '相关', '当前', '可以', '需要',
+  '优化', '改造', '增加', '移除', '保证', '确保', '提供', '实现', '完成', '执行',
+]);
+const PRD_CJK_RUN = /[\u4e00-\u9fa5]{2,}/g;
+const PRD_WORD = /[A-Za-z][A-Za-z0-9_-]{2,}/g;
+const PRD_PATH = /\/[A-Za-z0-9_-]{2,}(?:\/[A-Za-z0-9_.-]+)*/g;
+
+export function prdScopeTerms(text: string): string[] {
+  const terms = new Set<string>();
+  const add = (raw: string) => {
+    const t = raw.trim().toLowerCase();
+    if (t.length < 2 || t.length > 12) return;
+    if (PRD_TERM_STOP.has(t)) return;
+    terms.add(t);
+  };
+  let inFence = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const structural = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>)/.test(line) || line.trim().length <= 30;
+    if (!structural) continue;
+    for (const run of line.match(PRD_CJK_RUN) ?? []) {
+      if (run.length <= 12) add(run);
+      // 长短语再切 4 字片段：页面名常被写进整句标题里（如「客户账户管理页面」）
+      if (run.length > 6) for (let i = 0; i + 4 <= run.length; i += 2) add(run.slice(i, i + 4));
+    }
+    for (const word of line.match(PRD_WORD) ?? []) add(word);
+    for (const p of line.match(PRD_PATH) ?? []) add(p);
+  }
+  return [...terms];
+}
+
+export function prdScopeScore(haystack: string, terms: string[]): number {
+  const hay = haystack.toLowerCase();
+  let score = 0;
+  for (const term of terms) {
+    if (!hay.includes(term)) continue;
+    // 2~3 字词（任务/计划/设置）在任何 PRD 里都常见，只给最低权重；长词才是指向性证据
+    score += term.length >= 4 ? Math.min(term.length, 6) : 2;
+  }
+  return score;
+}
+
+interface PrdScopeResult {
+  nodes: ParsedNode[];
+  matchedPages: number;
+  matchedMenus: number;
+  /** 'module' 表示页面名与 PRD 对不上、退到模块级命中 */
+  fallback: '' | 'module';
+}
+
+/**
+ * 按 PRD 词表裁剪节点树：命中页面 + 其祖先菜单 + 其下功能点。
+ * 页面级全部落空时退到模块级（模块标题命中则保留该模块全部页面）——BEMP 这类
+ * 中文 PRD 对英文文件名/路由的工程，页面级召回天然偏低。
+ */
+export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: string, label: string): PrdScopeResult {
+  const prdLower = prdText.toLowerCase();
+  const pages = nodes.filter((n) => n.level === 'page');
+  // 路径类证据只认 PRD 里写出的完整路径前缀：否则 PRD 提一句 `/cicd/list`，
+  // 词表里的 `cicd` 会把同模块所有页面（详情/编辑/历史）全部拉进来，范围又变全量。
+  const pathTerms = terms.filter((t) => t.includes('/'));
+  const pathHit = (value: string) => {
+    const v = value.toLowerCase();
+    if (!v) return false;
+    return pathTerms.some((t) => v === t || v.startsWith(`${t}/`) || t.startsWith(`${v}/`));
+  };
+  let keepPages = pages.filter((p) => {
+    const base = prdScopeScore(`${p.title} ${(p.headings ?? []).join(' ')}`, terms);
+    const title = p.title.trim().toLowerCase();
+    // 页面名被 PRD 原样写到才算强证据：2~3 字标题（任务/计划/设置）在全站 PRD 里到处都有，不计分
+    const titleInPrd = title.length >= 4 && prdLower.includes(title) ? Math.min(title.length * 2, 12) : 0;
+    if (base + titleInPrd >= 4) return true;
+    return pathHit(p.route) || pathHit(p.entry);
+  });
+  let fallback: '' | 'module' = '';
+  if (keepPages.length === 0) {
+    const hitMenus = nodes.filter((n) => n.level === 'menu'
+      && (prdScopeScore(n.title, terms) > 0 || (n.title.trim().length >= 2 && prdLower.includes(n.title.trim().toLowerCase()))));
+    if (hitMenus.length > 0) {
+      const codes = new Set(hitMenus.map((m) => m.code));
+      keepPages = pages.filter((p) => Boolean(p.parentCode && codes.has(p.parentCode)));
+      fallback = 'module';
+    }
+  }
+  if (keepPages.length === 0) {
+    throw new Error(`PRD《${label}》未匹配到任何页面：请更换 PRD 文档，或改用「工作空间整体拆分」`);
+  }
+
+  const keep = new Set<string>();
+  const byCode = new Map(nodes.map((n) => [n.code, n]));
+  for (const page of keepPages) {
+    let cur: string | null = page.code;
+    while (cur && !keep.has(cur)) {
+      keep.add(cur);
+      cur = byCode.get(cur)?.parentCode ?? null;
+    }
+    for (const n of nodes) if (n.level === 'function' && n.parentCode === page.code) keep.add(n.code);
+  }
+  return {
+    nodes: nodes.filter((n) => keep.has(n.code)),
+    matchedPages: keepPages.length,
+    matchedMenus: nodes.filter((n) => n.level === 'menu' && keep.has(n.code)).length,
+    fallback,
+  };
+}
+
+/** 读取 PRD 原文（服务端内部用；只取文件名与正文，不暴露给前端）。 */
+function loadPrdDocForScope(prdId: string, projectId: string): { filename: string; content: string } {
+  const row = getDb().prepare('SELECT filename, content_md FROM prd_docs WHERE id = ? AND project_id = ?')
+    .get(prdId, projectId) as { filename: string; content_md: string } | undefined;
+  if (!row) throw new Error('PRD 文档不存在或不属于当前项目，无法按文档划分拆分范围');
+  return { filename: row.filename || prdId, content: String(row.content_md ?? '') };
+}
+
+/** 加载旧版 Vue 中文语言包（BEMP 静态 locale），供 h-ui 组件的 $t(key) 还原标题。 */async function loadLegacyZhDictionary(webRoot: string): Promise<Map<string, string>> {
   const file = await firstFile([
     path.join(webRoot, 'static', 'locale', 'lang', 'zh-CN.js'),
     path.join(webRoot, 'src', 'locale', 'lang', 'zh-CN.js'),
@@ -2526,11 +2663,25 @@ async function parsePythonTkGroups(app: RepoWebApp, workspacePath: string): Prom
 }
 
 /** 解析工作空间并生成节点（纯函数式：不写库，便于单测）。 */
-export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
+export async function parseWorkspaceMap(projectId: string, scope?: UiMapScope): Promise<ParsedMap> {
   const project = loadProject(projectId);
   const workspacePath = path.resolve(project.workspace_path as string);
   const stat = await fs.stat(workspacePath).catch(() => null);
   if (!stat || !stat.isDirectory()) throw new Error(`工作空间不存在或不可访问：${workspacePath}`);
+
+  // T08714：PRD 模式先取词表——后续按模块/页面裁剪，读取量只覆盖 PRD 涉及的范围
+  let prdScope: { id: string; label: string; terms: string[]; text: string } | undefined;
+  if (scope?.mode === 'prd') {
+    const prdId = String(scope.prdId ?? '').trim();
+    if (!prdId) throw new Error('按 PRD 拆分必须指定 prdId');
+    const doc = scope.prdText
+      ? { filename: scope.prdFilename ?? prdId, content: scope.prdText }
+      : loadPrdDocForScope(prdId, projectId);
+    if (!doc.content.trim()) throw new Error(`PRD《${doc.filename}》正文为空，无法划定拆分范围`);
+    const terms = prdScopeTerms(doc.content);
+    if (terms.length === 0) throw new Error(`PRD《${doc.filename}》未能提取出可匹配的页面/模块关键词`);
+    prdScope = { id: prdId, label: doc.filename, terms, text: doc.content };
+  }
 
   const discovery = await discoverNestedRepos(workspacePath, { maxDepth: 2, maxCount: 40 });
   const webApps = await findWebApps(discovery.repos);
@@ -2585,6 +2736,12 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
             routeMapSource: mapSource,
           });
           groups = built.groups;
+          // T08714：PRD 模式先按模块收敛——命中模块只保留这些模块，后续只读这些模块的页面
+          if (prdScope) {
+            const terms = prdScope.terms;
+            const hit = built.groups.filter((g) => prdScopeScore(g.label, terms) > 0);
+            if (hit.length > 0 && hit.length < built.groups.length) groups = hit;
+          }
           mode = 'route-map';
           configFile = app.routeMapFile;
           configAnchor = 'routerMap';
@@ -2943,22 +3100,44 @@ export async function parseWorkspaceMap(projectId: string): Promise<ParsedMap> {
     return { ...n, code };
   });
 
+  // T08714：PRD 精准拆分——按词表把节点树裁到 PRD 覆盖的页面/模块，杜绝非产品项目的全站范围
+  let scopedNodes = cleaned;
+  if (prdScope) {
+    const scopedRes = filterNodesByPrd(cleaned, prdScope.terms, prdScope.text, prdScope.label);
+    scopedNodes = scopedRes.nodes;
+    mapDiagnostics = {
+      ...(mapDiagnostics ?? {}),
+      prd: {
+        mode: 'prd',
+        prdId: prdScope.id,
+        filename: prdScope.label,
+        terms: prdScope.terms.length,
+        candidates: cleaned.filter((n) => n.level === 'page').length,
+        matchedPages: scopedRes.matchedPages,
+        matchedMenus: scopedRes.matchedMenus,
+        fallback: scopedRes.fallback || '',
+      },
+    };
+  } else if (scope?.mode === 'workspace') {
+    mapDiagnostics = { ...(mapDiagnostics ?? {}), prd: { mode: 'workspace' } };
+  }
+
   // 能力图归并（双地图之二）：capability 节点 + covers 边；证据不足不建
-  const edges = buildCapabilities(cleaned);
+  const edges = buildCapabilities(scopedNodes);
 
   const stats = {
-    nodes: cleaned.length,
-    menus: cleaned.filter((n) => n.level === 'menu').length,
-    pages: cleaned.filter((n) => n.level === 'page').length,
-    functions: cleaned.filter((n) => n.level === 'function').length,
-    capabilities: cleaned.filter((n) => n.level === 'capability').length,
+    nodes: scopedNodes.length,
+    menus: scopedNodes.filter((n) => n.level === 'menu').length,
+    pages: scopedNodes.filter((n) => n.level === 'page').length,
+    functions: scopedNodes.filter((n) => n.level === 'function').length,
+    capabilities: scopedNodes.filter((n) => n.level === 'capability').length,
   };
 
   return {
     workspacePath,
     baseCommit,
     workspaceFingerprint: sha1(fileHashes.sort((a, b) => a.localeCompare(b)).join('|')),
-    nodes: cleaned,
+    nodes: scopedNodes,
     edges,
     stats,
     diagnostics: mapDiagnostics,
@@ -3385,7 +3564,7 @@ export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
 async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: ProjectRow): Promise<void> {
   const db = getDb();
   progress(job, JOB_PHASES.discover, 10);
-  const parsed = await withAnalysisDeadline(parseWorkspaceMap(project.id), project.id, opts.createdBy ?? 'agent');
+  const parsed = await withAnalysisDeadline(parseWorkspaceMap(project.id, opts.scope), project.id, opts.createdBy ?? 'agent');
   // T06503：静态解析后先做节点/估算 token 预算闸门，再进入 AI 补全（超限即中止并保留 failed 原因）
   assertAnalysisBudget(project.id, parsed.nodes.length, parsed.nodes.length * 400, opts.createdBy ?? 'agent');
 
