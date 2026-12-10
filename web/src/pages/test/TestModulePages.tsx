@@ -13,6 +13,11 @@ import { useTestRefresh } from '../../ui/testEvents'; // T06485：测试事件 3
 import { saveBlob } from '../../utils/download';
 import { askInput } from '../../ui/dialogs'; // Electron 不支持 window.prompt，统一走自绘输入弹窗
 import { TaskTagBadge } from '../../ui/TaskTagBadge'; // T07152：任务标签带颜色与图标（测试/UI/性能测试/缺陷）
+// T08715：状态/粒度/健康度/优先级与任务标题去项目名——展示层统一中文口径
+import {
+  testAiStateLabel, testArtifactStatusLabel, testGranularityLabel, testHealthLabel, testLevelLabel, testPriorityLabel,
+  testTaskStatusLabel, stripTestTitleProject,
+} from './testLabels';
 
 interface ResolvedScope {
   dimension: 'project' | 'product';
@@ -566,7 +571,7 @@ function MapViewSwitch({ value, onChange }: { readonly value: MapViewMode; reado
 
 const healthDot = (health?: string) => (
   <span
-    aria-label={`健康度 ${health || 'untested'}`}
+    aria-label={`健康度 ${testHealthLabel(health)}`}
     style={{
       display: 'inline-block', width: 8, height: 8, borderRadius: 4, flex: '0 0 auto',
       background: health === 'green' ? '#12a150' : health === 'red' ? '#d92d20' : health === 'flaky' ? '#f79009' : 'var(--text-muted)',
@@ -735,9 +740,9 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
             try { count = (JSON.parse(n.variants_json) as unknown[]).length; } catch { count = 0; }
             return (
               <button key={n.id} type="button" onClick={() => setVariantNode(n)} style={{ display: 'flex', gap: 8, width: '100%', textAlign: 'left', padding: '5px 8px', background: 'none', border: 0, borderBottom: '1px solid var(--border)', cursor: 'pointer', color: 'inherit', fontSize: 12 }}>
-                <span style={{ color: 'var(--text-secondary)', width: 78 }}>{n.level}</span>
+                <span style={{ color: 'var(--text-secondary)', width: 78 }}>{testLevelLabel(n.level)}</span>
                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
-                <span style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'flaky' ? 'var(--warning)' : 'var(--text-secondary)' }}>{n.health}</span>
+                <span style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'flaky' ? 'var(--warning)' : 'var(--text-secondary)' }}>{testHealthLabel(n.health)}</span>
                 <span style={{ color: 'var(--text-secondary)' }}>{`${count} 变体`}</span>
               </button>
             );
@@ -754,7 +759,7 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '6px 0' }}>{`${variantNode.code} · ${variants.length} 个来源`}</div>
             {variants.map((v, i) => (
               <div key={`${v.projectName}-${i}`} style={{ borderTop: '1px solid var(--border)', padding: '6px 0', fontSize: 12 }}>
-                <div><strong>{v.projectName || '(未知项目)'}</strong> <span style={{ color: 'var(--text-secondary)' }}>{v.health}</span></div>
+                <div><strong>{v.projectName || '(未知项目)'}</strong> <span style={{ color: 'var(--text-secondary)' }}>{testHealthLabel(v.health)}</span></div>
                 <div>{v.title}</div>
                 {v.route ? <div style={{ color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{v.route}</div> : null}
               </div>
@@ -1385,9 +1390,9 @@ export function TestMapPage() {
                         <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>层级</th><th>code</th><th>标题</th><th>路由/描述</th><th>健康度</th></tr></thead>
                         <tbody>{uiNodes.map((n) => (
                           <tr key={n.id} style={{ borderTop: '1px solid var(--border)' }}>
-                            <td>{n.level}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td>
+                            <td>{testLevelLabel(n.level)}</td><td style={{ fontFamily: 'monospace' }}>{n.code}</td><td>{n.title}</td>
                             <td>{n.route || n.description || '—'}</td>
-                            <td style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'green' ? 'var(--success)' : 'var(--text-secondary)' }}>{n.health || 'untested'}</td>
+                            <td data-t08715="node-health" style={{ color: n.health === 'red' ? 'var(--danger)' : n.health === 'green' ? 'var(--success)' : 'var(--text-secondary)' }}>{testHealthLabel(n.health)}</td>
                           </tr>
                         ))}</tbody>
                       </table>
@@ -1409,12 +1414,12 @@ export function TestMapPage() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}><strong style={{ fontSize: 13 }}>节点 / 场景详情</strong><span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{uiDetailNode ? '只读预览' : '选择节点后显示'}</span></div>
                   {uiDetailNode ? (
                     <div style={{ display: 'grid', gap: 6, fontSize: 12 }} data-t06961="node-detail">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{healthDot(uiDetailNode.health)}<strong>{uiDetailNode.title}</strong><span style={{ color: 'var(--text-muted)' }}>{uiDetailNode.level}</span></div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{healthDot(uiDetailNode.health)}<strong>{uiDetailNode.title}</strong><span style={{ color: 'var(--text-muted)' }}>{testLevelLabel(uiDetailNode.level)}</span></div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>code：</span><code>{uiDetailNode.code}</code></div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>路由：</span>{uiDetailNode.route || '—'}</div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>描述：</span>{uiDetailNode.description || '—'}</div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>父节点：</span>{uiNodes.find((n) => n.id === uiDetailNode.parent_id)?.title || '—'}</div>
-                      <div><span style={{ color: 'var(--text-secondary)' }}>健康度 / 状态：</span>{`${uiDetailNode.health || 'untested'} / ${uiDetailNode.status || 'active'}`}</div>
+                      <div><span style={{ color: 'var(--text-secondary)' }}>健康度 / 状态：</span>{`${testHealthLabel(uiDetailNode.health)} / ${uiDetailNode.status === 'active' || !uiDetailNode.status ? '启用' : uiDetailNode.status}`}</div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>置信度 / 来源：</span>{`${uiDetailNode.confidence ?? '—'} / ${uiDetailNode.origin || 'analyze'}`}</div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>指纹：</span><code style={{ wordBreak: 'break-all' }}>{uiDetailNode.fingerprint || '—'}</code></div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>证据：</span>{uiDetailNode.source_refs && uiDetailNode.source_refs !== '[]' ? uiDetailNode.source_refs : (Number(uiDetailNode.confidence ?? 0) >= 0.6 ? '已有来源证据' : '缺失/待审')}</div>
@@ -1607,7 +1612,7 @@ export function TestMapPage() {
               <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>负载</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
               <tbody>{scenarios.map((s) => (
                 <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
-                  <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td>{s.status}</td><td>v{s.version}</td>
+                  <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td data-t08715="scenario-status">{testArtifactStatusLabel(s.status)}</td><td>v{s.version}</td>
                   <td style={{ display: 'flex', gap: 6 }}>
                     {s.status === 'draft' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'publish')} style={btn('#12a150')}>发布</button> : null}
                     {s.status === 'published' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'task')} style={btn('#2f6fed')}>生成任务</button> : null}
@@ -2134,9 +2139,10 @@ export function TestTasksPage() {
               <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>任务</th><th>状态</th><th>粒度/健康度</th><th>通过率/运行</th><th>场景/环境</th><th>更新时间</th><th>执行入口</th></tr></thead>
               <tbody>{taskRows.map((row) => (
                 <tr key={row.id} style={{ borderTop: '1px solid var(--border)' }} data-task-no={row.task_no}>
-                  <td><button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: row.task_no, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{row.task_no}</button><div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{row.title}</div></td>
-                  <td>{row.status}{row.ai_state ? ` / ${row.ai_state}` : ''}</td>
-                  <td>{`${row.granularity ?? '—'} · ${row.health ?? 'untested'}`}</td>
+                  <td><button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: row.task_no, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{row.task_no}</button><div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{stripTestTitleProject(row.title, projects.find((p) => p.id === row.project_id)?.name)}</div></td>
+                  {/* T08715：状态与 AI 状态、粒度与健康度全部走中文口径，不再露英文枚举 */}
+                  <td data-t08715="task-status">{testTaskStatusLabel(row.status)}{row.ai_state ? ` / ${testAiStateLabel(row.ai_state)}` : ''}</td>
+                  <td data-t08715="task-granularity">{`${testGranularityLabel(row.granularity)} · ${testHealthLabel(row.health)}`}</td>
                   <td>{`${row.pass_rate == null ? '—' : `${row.pass_rate}%`} / ${row.run_count ?? 0} 次`}</td>
                   <td>{row.scenario_name ? `${row.scenario_name} · ${row.environment ?? ''}` : '—'}</td>
                   <td>{row.updated_at ? new Date(row.updated_at).toLocaleString() : '—'}</td>
@@ -2375,8 +2381,8 @@ export function TestTasksPage() {
                     <td style={{ color: 'var(--text-secondary)' }}>{it.node_path}</td>
                     <td>{targetName}</td>
                     <td>{it.complexity ?? '—'}</td>
-                    <td>{it.granularity ?? active.granularity ?? '—'}</td>
-                    <td>{it.priority}</td>
+                    <td data-t08715="draft-granularity">{testGranularityLabel(it.granularity ?? active.granularity)}</td>
+                    <td data-t08715="draft-priority">{testPriorityLabel(it.priority)}</td>
                     <td style={{ color: it.status === 'skipped' ? '#b26a00' : 'var(--text-secondary)', fontSize: 12 }}>{it.status === 'skipped' ? '已存在（去重命中）' : `键 ${String(it.dedupe_key ?? '').slice(0, 8)}…`}</td>
                     <td>{it.status === 'skipped' ? <span style={{ color: '#b26a00' }}>已存在，占用中</span> : it.status === 'pending' ? (editable ? '可确认' : '待确认') : itemStatusLabel(it.status)}</td>
                     <td>{editable ? (
@@ -3303,18 +3309,18 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
     ['首次通过', k.firstPass == null ? '—' : (k.firstPass ? '是' : '否'), k.firstPass ? '#12a150' : '#b26a00'],
   ];
   return (
-    <PageShell title={view.task.title} subtitle={`${view.task.task_no} · ${view.meta.test_type === 'performance' ? '性能测试' : 'UI 自动化'}`} icon={<Gauge size={18} />}>
+    <PageShell title={stripTestTitleProject(view.task.title, view.task.project_name)} subtitle={`${view.task.task_no} · ${view.meta.test_type === 'performance' ? '性能测试' : 'UI 自动化'}`} icon={<Gauge size={18} />}>
       <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="task-header">
         <StatusChip status={view.meta.test_type} />
         {view.task.tags.map((t) => <TaskTagBadge key={t} tag={t} />)}
         <span>{view.task.project_name}</span>
         {view.map ? <span style={{ color: view.map.status === 'active' ? '#12a150' : '#b26a00' }}>地图 v{view.map.version}</span> : null}
-        <span>粒度 {view.meta.granularity}</span>
+        <span>粒度 {testGranularityLabel(view.meta.granularity)}</span>
         <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-secondary)' }}>实时刷新 {view.live ? '中（2s）' : '已停止（无活跃运行）'}</span>
       </div>
       <div style={{ ...card, fontSize: 13, display: 'flex', gap: 14, flexWrap: 'wrap' }} data-t06483="task-status">
-        <span>任务状态 <strong>{view.task.status}</strong></span>
-        <span>健康度 <strong style={{ color: view.meta.health === 'green' ? '#12a150' : view.meta.health === 'red' ? '#d92d20' : 'inherit' }}>{view.meta.health}</strong></span>
+        <span>任务状态 <strong data-t08715="monitor-task-status">{testTaskStatusLabel(view.task.status)}</strong></span>
+        <span>健康度 <strong data-t08715="monitor-health" style={{ color: view.meta.health === 'green' ? '#12a150' : view.meta.health === 'red' ? '#d92d20' : 'inherit' }}>{testHealthLabel(view.meta.health)}</strong></span>
         <span>质量门 <strong>{view.meta.quality_gate_passed ? '通过' : '未通过'}</strong></span>
         <span>最近运行 {view.latestRun ? <StatusChip status={view.latestRun.status} errorCode={view.latestRun.error_code} /> : '—'}</span>
         {view.latestRun && ['failed', 'blocked', 'timeout'].includes(view.latestRun.status) ? <span style={{ color: '#b26a00' }}>运行结论独立承载，不影响任务状态</span> : null}

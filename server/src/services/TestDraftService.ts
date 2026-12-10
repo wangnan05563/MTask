@@ -184,10 +184,15 @@ function pageContextOf(node: NodeRow): string {
   return (m?.[1] ?? '').trim();
 }
 
-function titleOf(node: NodeRow, granularity: SplitGranularity, map: MapRow, targetName: string): string {
-  const raw = `【测试】【UI】${node.title}·${GRANULARITY_LABEL[granularity]}｜${targetName}｜${shortVersion(map.version)}`;
+/**
+ * T08715：标题不再拼接项目名——同一项目里每条任务都带同样的项目名只是视觉冗余，
+ * 项目上下文由顶部项目选择器/面包屑承载。保留粒度与地图版本用于区分颗粒度与来源。
+ * 历史任务标题里的「｜项目名｜」由前端展示层 stripTestTitleProject 去掉。
+ */
+function titleOf(node: NodeRow, granularity: SplitGranularity, map: MapRow): string {
+  const raw = `【测试】【UI】${node.title}·${GRANULARITY_LABEL[granularity]}｜${shortVersion(map.version)}`;
   if (raw.length <= 60) return raw;
-  const tail = `·${GRANULARITY_LABEL[granularity]}｜${targetName}｜${shortVersion(map.version)}`;
+  const tail = `·${GRANULARITY_LABEL[granularity]}｜${shortVersion(map.version)}`;
   return `${`【测试】【UI】${node.title}`.slice(0, Math.max(6, 60 - tail.length))}${tail}`.slice(0, 60);
 }
 
@@ -414,7 +419,7 @@ export function createDraft(input: CreateDraftInput): {
       const occupiedTaskNo = occupation
         ? String((db.prepare('SELECT task_no FROM tasks WHERE id = ?').get(occupation.task_id) as { task_no: string | null } | undefined)?.task_no ?? occupation.task_id.slice(0, 8))
         : '';
-      const baseTitle = titleOf(node, granularity, map, targetProject.name);
+      const baseTitle = titleOf(node, granularity, map);
       const title = occupiedTaskNo ? `${baseTitle}（已存在 ${occupiedTaskNo}）`.slice(0, 80) : baseTitle;
       const templateKey = templateKeyFor(granularity, input.testType);
       const templateVars = buildTemplateVars(node, granularity, activeNodes, pathText, map, targetProject, input.testType);
