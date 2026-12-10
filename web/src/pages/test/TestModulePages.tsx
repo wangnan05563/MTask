@@ -15,9 +15,13 @@ import { askInput } from '../../ui/dialogs'; // Electron 不支持 window.prompt
 import { TaskTagBadge } from '../../ui/TaskTagBadge'; // T07152：任务标签带颜色与图标（测试/UI/性能测试/缺陷）
 // T08715：状态/粒度/健康度/优先级与任务标题去项目名——展示层统一中文口径
 import {
-  testAiStateLabel, testArtifactStatusLabel, testGranularityLabel, testHealthLabel, testLevelLabel, testPriorityLabel,
-  testTaskStatusLabel, stripTestTitleProject,
+  testGranularityLabel, testHealthLabel, testLevelLabel, stripTestTitleProject,
 } from './testLabels';
+// T08739：状态/优先级统一渲染为色彩标签（颜色 + 圆点/方向图标，深浅主题自动跟随）
+import {
+  TestAiStateBadge, TestArtifactStatusBadge, TestDraftItemStatusBadge, TestPriorityBadge,
+  TestRunStatusBadge, TestTaskStatusBadge,
+} from './TestBadges';
 
 interface ResolvedScope {
   dimension: 'project' | 'product';
@@ -1612,7 +1616,7 @@ export function TestMapPage() {
               <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>场景</th><th>环境</th><th>负载</th><th>状态</th><th>版本</th><th>操作</th></tr></thead>
               <tbody>{scenarios.map((s) => (
                 <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
-                  <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td data-t08715="scenario-status">{testArtifactStatusLabel(s.status)}</td><td>v{s.version}</td>
+                  <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td data-t08715="scenario-status"><TestArtifactStatusBadge value={s.status} /></td><td>v{s.version}</td>
                   <td style={{ display: 'flex', gap: 6 }}>
                     {s.status === 'draft' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'publish')} style={btn('#12a150')}>发布</button> : null}
                     {s.status === 'published' ? <button disabled={busy} onClick={() => void scenarioAction(s, 'task')} style={btn('#2f6fed')}>生成任务</button> : null}
@@ -1710,9 +1714,7 @@ interface DraftItem {
 
 type RejectCode = '误报' | '已覆盖' | '优先级低' | '其他';
 const DRAFT_STATUS_LABEL: Record<string, string> = { draft: '草稿', reviewing: '审查中', confirmed: '已确认', discarded: '已放弃' };
-const ITEM_STATUS_LABEL: Record<string, string> = { pending: '待确认', rejected: '已驳回', skipped: '已跳过', task_created: '已生成任务', failed: '失败', approved: '已通过' };
 const draftStatusLabel = (status: string): string => DRAFT_STATUS_LABEL[status] ?? status;
-const itemStatusLabel = (status: string): string => ITEM_STATUS_LABEL[status] ?? status;
 
 interface DraftPreflightIssue {
   code: string;
@@ -2136,12 +2138,19 @@ export function TestTasksPage() {
         {taskRows.length === 0 ? <Empty text={tasksError ? '任务列表不可用' : '当前项目暂无测试任务：先从草稿确认生成，或在性能地图中生成任务。'} /> : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>任务</th><th>状态</th><th>粒度/健康度</th><th>通过率/运行</th><th>场景/环境</th><th>更新时间</th><th>执行入口</th></tr></thead>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--text-secondary)' }}><th>任务</th><th>状态</th><th style={{ width: 78 }}>优先级</th><th>粒度/健康度</th><th>通过率/运行</th><th>场景/环境</th><th>更新时间</th><th>执行入口</th></tr></thead>
               <tbody>{taskRows.map((row) => (
                 <tr key={row.id} style={{ borderTop: '1px solid var(--border)' }} data-task-no={row.task_no}>
                   <td><button onClick={() => openTestDeepLink({ tab: 'test-task-monitor', taskNo: row.task_no, testType })} style={{ border: 0, background: 'none', color: '#2f6fed', cursor: 'pointer', padding: 0 }}>{row.task_no}</button><div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{stripTestTitleProject(row.title, projects.find((p) => p.id === row.project_id)?.name)}</div></td>
                   {/* T08715：状态与 AI 状态、粒度与健康度全部走中文口径，不再露英文枚举 */}
-                  <td data-t08715="task-status">{testTaskStatusLabel(row.status)}{row.ai_state ? ` / ${testAiStateLabel(row.ai_state)}` : ''}</td>
+                  {/* T08739：状态与 AI 状态用色彩标签；状态变更后随 useTestRefresh 重渲染自动换色 */}
+                  <td data-t08715="task-status" data-t08739-cell="task-status">
+                    <div className="t08739-stack">
+                      <TestTaskStatusBadge value={row.status} />
+                      {row.ai_state ? <TestAiStateBadge value={row.ai_state} /> : null}
+                    </div>
+                  </td>
+                  <td data-t08739-cell="task-priority"><TestPriorityBadge value={row.priority} /></td>
                   <td data-t08715="task-granularity">{`${testGranularityLabel(row.granularity)} · ${testHealthLabel(row.health)}`}</td>
                   <td>{`${row.pass_rate == null ? '—' : `${row.pass_rate}%`} / ${row.run_count ?? 0} 次`}</td>
                   <td>{row.scenario_name ? `${row.scenario_name} · ${row.environment ?? ''}` : '—'}</td>
@@ -2382,9 +2391,15 @@ export function TestTasksPage() {
                     <td>{targetName}</td>
                     <td>{it.complexity ?? '—'}</td>
                     <td data-t08715="draft-granularity">{testGranularityLabel(it.granularity ?? active.granularity)}</td>
-                    <td data-t08715="draft-priority">{testPriorityLabel(it.priority)}</td>
+                    <td data-t08715="draft-priority" data-t08739-cell="draft-priority"><TestPriorityBadge value={it.priority} /></td>
                     <td style={{ color: it.status === 'skipped' ? '#b26a00' : 'var(--text-secondary)', fontSize: 12 }}>{it.status === 'skipped' ? '已存在（去重命中）' : `键 ${String(it.dedupe_key ?? '').slice(0, 8)}…`}</td>
-                    <td>{it.status === 'skipped' ? <span style={{ color: '#b26a00' }}>已存在，占用中</span> : it.status === 'pending' ? (editable ? '可确认' : '待确认') : itemStatusLabel(it.status)}</td>
+                    <td data-t08739-cell="draft-item-status">
+                      {it.status === 'skipped'
+                        ? <TestDraftItemStatusBadge value="skipped" label="已存在，占用中" />
+                        : it.status === 'pending'
+                          ? <TestDraftItemStatusBadge value="pending" label={editable ? '可确认' : '待确认'} />
+                          : <TestDraftItemStatusBadge value={it.status} />}
+                    </td>
                     <td>{editable ? (
                       <span style={{ display: 'flex', gap: 4 }}>
                         <select aria-label={`驳回原因：${it.title}`} value={rejectCodeByItem[it.id] ?? '误报'} onChange={(e) => setRejectCodeByItem((cur) => ({ ...cur, [it.id]: e.target.value as RejectCode }))} style={{ fontSize: 11 }} data-t06495="reject-code">
@@ -2428,31 +2443,17 @@ interface RunRow {
   regression_status?: string | null; baseline_run_id?: string | null;
 }
 
-const RUN_STATUS: Record<string, { label: string; color: string }> = {
-  queued: { label: '排队', color: '#8a94a6' },
-  running: { label: '运行中', color: '#2f6fed' },
-  optimizing: { label: '优化中', color: '#7a5af8' },
-  passed: { label: '通过', color: '#12a150' },
-  failed: { label: '失败', color: '#d92d20' },
-  blocked: { label: '阻塞', color: '#b26a00' },
-  aborted: { label: '已终止', color: '#8a94a6' },
-  timeout: { label: '超时', color: '#d92d20' },
-};
-
 function fmtDur(ms?: number | null): string {
   if (!ms) return '—';
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 }
 
 function StatusChip({ status, errorCode }: { status: string; errorCode?: string | null }) {
-  const s = status === 'blocked' && errorCode === 'TEST_TIMEOUT_LEASE'
-    ? { label: '租约超时', color: '#d92d20' }
-    : (RUN_STATUS[status] ?? { label: status, color: '#8a94a6' });
-  return (
-    <span style={{ color: s.color, border: `1px solid ${s.color}`, borderRadius: 10, padding: '1px 8px', fontSize: 12 }}>
-      {s.label}
-    </span>
-  );
+  // T08739：运行状态复用统一色彩标签；租约超时保留专门文案
+  if (status === 'blocked' && errorCode === 'TEST_TIMEOUT_LEASE') {
+    return <TestRunStatusBadge value="timeout" label="租约超时" size="sm" />;
+  }
+  return <TestRunStatusBadge value={status} size="sm" />;
 }
 
 export function TestRunsPage() {
@@ -3216,7 +3217,7 @@ export function TestRunDetailPage({ runId }: { runId?: string }) {
 
 interface MonitorView {
   deleted?: { batchId: string; purgedAt: string; testType: string | null } | null;
-  task: { task_no: string; title: string; status: string; project_name: string; tags: string[] };
+  task: { task_no: string; title: string; status: string; priority?: string; project_name: string; tags: string[] };
   meta: { test_type: string; granularity: string; health: string; quality_gate_passed: number };
   nodePath: string;
   map: { version: number; status: string } | null;
@@ -3311,15 +3312,15 @@ export function TestTaskMonitorPage({ taskNo }: { taskNo?: string }) {
   return (
     <PageShell title={stripTestTitleProject(view.task.title, view.task.project_name)} subtitle={`${view.task.task_no} · ${view.meta.test_type === 'performance' ? '性能测试' : 'UI 自动化'}`} icon={<Gauge size={18} />}>
       <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="task-header">
-        <StatusChip status={view.meta.test_type} />
         {view.task.tags.map((t) => <TaskTagBadge key={t} tag={t} />)}
         <span>{view.task.project_name}</span>
         {view.map ? <span style={{ color: view.map.status === 'active' ? '#12a150' : '#b26a00' }}>地图 v{view.map.version}</span> : null}
         <span>粒度 {testGranularityLabel(view.meta.granularity)}</span>
         <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-secondary)' }}>实时刷新 {view.live ? '中（2s）' : '已停止（无活跃运行）'}</span>
       </div>
-      <div style={{ ...card, fontSize: 13, display: 'flex', gap: 14, flexWrap: 'wrap' }} data-t06483="task-status">
-        <span>任务状态 <strong data-t08715="monitor-task-status">{testTaskStatusLabel(view.task.status)}</strong></span>
+      <div style={{ ...card, fontSize: 13, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }} data-t06483="task-status">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>任务状态 <TestTaskStatusBadge value={view.task.status} /></span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>优先级 <TestPriorityBadge value={String(view.task.priority ?? '')} /></span>
         <span>健康度 <strong data-t08715="monitor-health" style={{ color: view.meta.health === 'green' ? '#12a150' : view.meta.health === 'red' ? '#d92d20' : 'inherit' }}>{testHealthLabel(view.meta.health)}</strong></span>
         <span>质量门 <strong>{view.meta.quality_gate_passed ? '通过' : '未通过'}</strong></span>
         <span>最近运行 {view.latestRun ? <StatusChip status={view.latestRun.status} errorCode={view.latestRun.error_code} /> : '—'}</span>

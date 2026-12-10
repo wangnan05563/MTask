@@ -1,0 +1,116 @@
+/*
+ * T08739：测试页状态/优先级色彩标签。
+ * 所有颜色引用 theme/tokens.css 的语义 Token，深色/高对比主题自动切换；
+ * 不在业务 CSS 里写十六进制色值（T06290 约束）。
+ */
+
+.t08739-badge {
+  --t08739-bg: var(--mt-semantic-bg-subtle);
+  --t08739-fg: var(--mt-semantic-text-secondary);
+  --t08739-bd: var(--mt-semantic-border-default);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 19px;
+  padding: 1px 7px;
+  border: 1px solid var(--t08739-bd);
+  border-radius: 999px;
+  background: var(--t08739-bg);
+  color: var(--t08739-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.t08739-badge[data-size='sm'] {
+  min-height: 17px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.t08739-icon {
+  flex: 0 0 auto;
+  stroke-width: 2.4;
+}
+
+.t08739-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.t08739-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t08739-tone-neutral {
+  --t08739-bg: var(--mt-semantic-bg-subtle);
+  --t08739-fg: var(--mt-semantic-text-secondary);
+  --t08739-bd: var(--mt-semantic-border-default);
+}
+
+.t08739-tone-muted {
+  --t08739-bg: transparent;
+  --t08739-fg: var(--mt-semantic-text-muted);
+  --t08739-bd: var(--mt-semantic-border-default);
+  font-weight: 500;
+}
+
+.t08739-tone-info {
+  --t08739-bg: var(--mt-semantic-status-info-bg);
+  --t08739-fg: var(--mt-semantic-status-info-fg);
+  --t08739-bd: color-mix(in srgb, var(--mt-semantic-status-info-fg) 30%, transparent);
+}
+
+.t08739-tone-success {
+  --t08739-bg: var(--mt-semantic-status-success-bg);
+  --t08739-fg: var(--mt-semantic-status-success-fg);
+  --t08739-bd: color-mix(in srgb, var(--mt-semantic-status-success-fg) 30%, transparent);
+}
+
+.t08739-tone-warning {
+  --t08739-bg: var(--mt-semantic-status-warn-bg);
+  --t08739-fg: var(--mt-semantic-status-warn-fg);
+  --t08739-bd: color-mix(in srgb, var(--mt-semantic-status-warn-fg) 32%, transparent);
+}
+
+.t08739-tone-danger {
+  --t08739-bg: var(--mt-semantic-status-danger-bg);
+  --t08739-fg: var(--mt-semantic-status-danger-fg);
+  --t08739-bd: color-mix(in srgb, var(--mt-semantic-status-danger-fg) 30%, transparent);
+}
+
+/* 进行中：圆点轻微呼吸，提示动态状态；尊重系统减少动效设置 */
+.t08739-badge[data-pulse='true'] .t08739-dot {
+  animation: t08739-dot-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes t08739-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t08739-badge[data-pulse='true'] .t08739-dot {
+    animation: none;
+  }
+}
+
+/* 高对比主题下透明边框可能不可见，交给 Token 的前景色描边 */
+[data-theme='high-contrast'] .t08739-badge {
+  border-color: var(--t08739-fg);
+}
+
+/* 表格里多个标签换行排列 */
+.t08739-stack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
