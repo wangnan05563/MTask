@@ -7,7 +7,7 @@ import { getDb } from '../db/connection';
  * 安全边界：
  * - 表名/列名无法走参数绑定，必须白名单校验（^[\w]+$ 且必须存在于 sqlite_master / PRAGMA 结果）后才可拼 SQL；
  * - 仅暴露业务表（排除 sqlite_% 系统表）；值一律参数绑定；
- * - BLOB 列（task_images.data）不参与文本搜索，导出时以 base64 呈现。
+ * - BLOB 列（task_images.data / record_images.data）不参与文本搜索，导出时以 base64 呈现。
  */
 
 export interface DbTableInfo {
@@ -37,6 +37,7 @@ const TABLE_LABELS: Record<string, string> = {
   tasks: '任务',
   task_categories: '任务分类',
   task_images: '任务图片',
+  record_images: '记录附件（提示词/通用需求）',
   ai_tools: 'AI 工具',
   queues: '队列',
   queue_jobs: '队列作业',

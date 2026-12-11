@@ -174,6 +174,29 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
     -- 复合索引：分类内按 置顶+更新时间 排序（GET /req-entries 的常见查询路径）
     CREATE INDEX IF NOT EXISTS idx_req_entries_category_order ON req_entries(category_id, pinned, updated_at);
 
+    -- T08751：提示词 / 通用需求记录图片附件。
+    -- 两类记录共用一张表，owner_type 区分归属；图片二进制仍落 SQLite，保持单文件可移植。
+    CREATE TABLE IF NOT EXISTS record_images (
+      id         TEXT PRIMARY KEY,
+      owner_type TEXT NOT NULL CHECK (owner_type IN ('prompt', 'req')),
+      owner_id   TEXT NOT NULL,
+      mime_type  TEXT NOT NULL DEFAULT 'image/png',
+      data       BLOB NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_record_images_owner ON record_images(owner_type, owner_id);
+    -- 记录删除时同步清理附件；分类删除触发的级联删除同样会命中 AFTER DELETE 触发器。
+    CREATE TRIGGER IF NOT EXISTS trg_prompts_record_images
+      AFTER DELETE ON prompts
+      BEGIN
+        DELETE FROM record_images WHERE owner_type = 'prompt' AND owner_id = OLD.id;
+      END;
+    CREATE TRIGGER IF NOT EXISTS trg_req_entries_record_images
+      AFTER DELETE ON req_entries
+      BEGIN
+        DELETE FROM record_images WHERE owner_type = 'req' AND owner_id = OLD.id;
+      END;
+
     -- 应用级键值设置：当前仅承载移动端「默认记事项目」指针（defaultNoteProjectId）。
     -- KV 结构便于未来扩展其它轻量偏好，且随数据迁移整体导出/导入。
     CREATE TABLE IF NOT EXISTS app_settings (

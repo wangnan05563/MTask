@@ -1,4 +1,4 @@
-import { Router, raw } from 'express';
+import { Router, raw, type Request, type Response } from 'express';
 import * as PrdGenService from '../services/PrdGenService'; // T00769：原始需求生成 PRD
 import { generateTestCasesStream, type GenPrefs } from '../services/TestCaseGenService'; // T01491：从 PRD 生成测试用例（SSE）
 import { PlanService } from '../services/PlanService'; // T01491：读取内部 PRD 文档原文（prdDocId 来源）
@@ -43,6 +43,7 @@ import { latestJob } from '../services/AiGenJournal'; // T03316：测试用例�
 import { checkAiReadiness } from '../services/AiReadinessService'; // T03176（D-14）：AI 可用性单源诊断
 import { ArchiveService } from '../services/ArchiveService';
 import { TaskImageService } from '../services/TaskImageService';
+import { RecordImageService, type RecordImageOwner } from '../services/RecordImageService'; // T08751：提示词/通用需求记录附件
 import { TaskCategoryService } from '../services/TaskCategoryService';
 import { FieldService } from '../services/FieldService'; // T03231（PM-203）：项目级自定义字段
 import { ReqCategoryService, ReqEntryService } from '../services/ReqService';
@@ -2379,15 +2380,37 @@ api.get('/tasks/:id/ruling-options', (req, res) => {
 });
 
 // ---------- 任务截图/图片附件（FR1.3 图文混合描述） ----------
+/** 图片上传入参归一：支持 { data: base64 | dataURL, mimeType? } 或直接传 dataURL 字符串 */
+function parseImageUpload(value: unknown): { data: string; mimeType?: string } | null {
+  let data: unknown;
+  let mimeType: unknown;
+  if (typeof value === 'string') {
+    data = value;
+  } else if (value && typeof value === 'object') {
+    const body = value as { data?: unknown; mimeType?: unknown };
+    data = body.data;
+    mimeType = body.mimeType;
+  }
+  if (typeof data !== 'string' || !data) return null;
+  let base64 = data;
+  let detectedMime: string | undefined;
+  const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/is.exec(data);
+  if (m) {
+    detectedMime = m[1];
+    base64 = m[2];
+  }
+  return {
+    data: base64,
+    mimeType: typeof mimeType === 'string' ? mimeType : detectedMime,
+  };
+}
+
 // 上传：body { data: base64（不含 data: 前缀）, mimeType? }，支持 dataURL 自动去前缀
 api.post('/tasks/:id/images', (req, res) => {
-  let { data, mimeType } = req.body ?? {};
-  if (!data || typeof data !== 'string') return res.status(400).json({ error: 'data(base64) 必填' });
-  // 兼容前端直接传 dataURL 的情况
-  const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(data);
-  if (m) { mimeType = mimeType ?? m[1]; data = m[2]; }
+  const image = parseImageUpload(req.body);
+  if (!image) return res.status(400).json({ error: 'data(base64) 必填' });
   try {
-    res.status(201).json(TaskImageService.add(req.params.id, data, mimeType));
+    res.status(201).json(TaskImageService.add(req.params.id, image.data, image.mimeType));
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
@@ -2398,18 +2421,45 @@ api.get('/tasks/:id/images', (req, res) => {
   res.json(TaskImageService.listByTask(req.params.id));
 });
 
-// 读取图片二进制（<img src> 直接使用）
+// T08751：提示词 / 通用需求记录的图片附件（body 口径与任务截图一致）
+function recordImageUploader(ownerType: RecordImageOwner) {
+  return (req: Request, res: Response) => {
+    const image = parseImageUpload(req.body);
+    if (!image) return res.status(400).json({ error: 'data(base64) 必填' });
+    try {
+      res.status(201).json(RecordImageService.add(ownerType, req.params.id, image.data));
+    } catch (e) {
+      res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+}
+
+const uploadPromptImage = recordImageUploader('prompt');
+const uploadReqImage = recordImageUploader('req');
+
+api.post('/prompts/:id/images', uploadPromptImage);
+api.get('/prompts/:id/images', (req, res) => {
+  res.json(RecordImageService.listByOwner('prompt', req.params.id));
+});
+api.post('/req-entries/:id/images', uploadReqImage);
+api.get('/req-entries/:id/images', (req, res) => {
+  res.json(RecordImageService.listByOwner('req', req.params.id));
+});
+
+// 读取图片二进制（<img src> 直接使用）：先查任务附件，再查记录附件
 api.get('/images/:id', (req, res) => {
-  const img = TaskImageService.getData(req.params.id);
+  const img = TaskImageService.getData(req.params.id) ?? RecordImageService.getData(req.params.id);
   if (!img) return res.status(404).json({ error: '图片不存在' });
   res.setHeader('Content-Type', img.mime_type);
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
   res.send(img.data);
 });
 
-// 删除单张图片（替换/移除操作）
+// 删除单张图片（替换/移除操作）：两类附件统一入口
 api.delete('/images/:id', (req, res) => {
-  if (!TaskImageService.remove(req.params.id)) return res.status(404).json({ error: '图片不存在' });
+  if (!TaskImageService.remove(req.params.id) && !RecordImageService.remove(req.params.id)) {
+    return res.status(404).json({ error: '图片不存在' });
+  }
   res.status(204).end();
 });
 
@@ -3995,22 +4045,38 @@ api.get('/prompts', (req, res) => {
   const items = limitN === undefined
     ? getDb().prepare(sql).all(...values)
     : getDb().prepare(sql).all(...values, limitN, parseOffset(offset));
+  // T08751：列表直接带附件元信息，展开记录即可渲染已有图片；图片 BLOB 不进入响应
+  const itemsWithImages = RecordImageService.attach('prompt', items as Array<{ id: string }>);
   // T02284：total=1 加性通道（不带时响应体逐字不变，仍是裸数组）
   if (wantsTotal(total)) {
     const row = getDb().prepare(`SELECT COUNT(*) AS n FROM prompts${whereSql}`).get(...values) as { n: number };
-    return res.json({ items, total: row.n });
+    return res.json({ items: itemsWithImages, total: row.n });
   }
-  res.json(items);
+  res.json(itemsWithImages);
 });
 
 api.post('/prompts', (req, res) => {
-  const { categoryId, title, content = '' } = req.body ?? {};
+  const { categoryId, title, content = '', images } = req.body ?? {};
   if (!categoryId || !title || typeof title !== 'string') return res.status(400).json({ error: 'categoryId 与 title 必填' });
   const id = uuid();
-  getDb().prepare('INSERT INTO prompts (id, category_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, categoryId, title.trim(), content, now(), now());
-  cacheClear('prompt-categories'); // 分类计数变化
-  res.status(201).json(getDb().prepare('SELECT * FROM prompts WHERE id = ?').get(id));
+  const db = getDb();
+  try {
+    // T08751：记录与附件同事务写入——图片解码/超限失败时整条记录回滚，避免留下无图的半成品
+    const created = db.transaction(() => {
+      db.prepare('INSERT INTO prompts (id, category_id, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, categoryId, title.trim(), content, now(), now());
+      for (const raw of Array.isArray(images) ? images : []) {
+        const image = parseImageUpload(raw);
+        if (!image) throw new Error('图片数据无效');
+        RecordImageService.add('prompt', id, image.data);
+      }
+      return db.prepare('SELECT * FROM prompts WHERE id = ?').get(id) as { id: string };
+    })();
+    cacheClear('prompt-categories'); // 分类计数变化
+    res.status(201).json({ ...created, images: RecordImageService.listByOwner('prompt', id) });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
 });
 
 /** PATCH /prompts/:id 的请求体（全部可选：未提供即不更新） */
@@ -4115,7 +4181,8 @@ api.patch('/prompts/:id', (req, res) => {
   db.prepare(`UPDATE prompts SET ${sets.join(', ')} WHERE id = ?`).run(...values, req.params.id);
   cacheClear('prompt-categories'); // 改分类/置顶影响分类计数与顺序
   logPromptGroupChange(before, body);
-  res.json(db.prepare('SELECT * FROM prompts WHERE id = ?').get(req.params.id));
+  const updated = db.prepare('SELECT * FROM prompts WHERE id = ?').get(req.params.id) as { id: string };
+  res.json({ ...updated, images: RecordImageService.listByOwner('prompt', req.params.id) });
 });
 
 api.delete('/prompts/:id', (req, res) => {
@@ -4168,23 +4235,39 @@ api.get('/req-entries', (req, res) => {
   const { categoryId, keyword, favorited, archived } = req.query;
   // T03683 / T03685：查询条件收成对象——布尔轴用与 GET /prompts 相同的显式字符串判定
   // （query 值可能是数组/对象，=== '1' 天然把它们当作未提供）
-  res.json(ReqEntryService.listByCategory({
+  const items = ReqEntryService.listByCategory({
     categoryId: categoryId as string | undefined,
     keyword,
     favorited: favorited === '1' || favorited === 'true',
     archived: archived === '1' || archived === 'true',
-  }));
+  });
+  // T08751：同提示词列表，回包直接带附件元信息
+  res.json(RecordImageService.attach('req', items));
 });
 
 api.post('/req-entries', (req, res) => {
-  const { categoryId, title, content = '' } = req.body ?? {};
+  const { categoryId, title, content = '', images } = req.body ?? {};
   if (!categoryId || !title || typeof title !== 'string') return res.status(400).json({ error: 'categoryId 与 title 必填' });
   // 分类不存在直接映射 400，避免写入悬空外键
   const catExists = getDb().prepare('SELECT 1 FROM req_categories WHERE id = ?').get(categoryId);
   if (!catExists) return res.status(400).json({ error: '归属分类不存在' });
-  const entry = ReqEntryService.create({ categoryId, title, content });
-  cacheClear('req-categories'); // 分类计数变化
-  res.status(201).json(entry);
+  const db = getDb();
+  try {
+    // T08751：记录与附件同事务写入，失败整条回滚
+    const entry = db.transaction(() => {
+      const created = ReqEntryService.create({ categoryId, title, content });
+      for (const raw of Array.isArray(images) ? images : []) {
+        const image = parseImageUpload(raw);
+        if (!image) throw new Error('图片数据无效');
+        RecordImageService.add('req', created.id, image.data);
+      }
+      return created;
+    })();
+    cacheClear('req-categories'); // 分类计数变化
+    res.status(201).json({ ...entry, images: RecordImageService.listByOwner('req', entry.id) });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
 });
 
 api.patch('/req-entries/:id', (req, res) => {
@@ -4197,7 +4280,7 @@ api.patch('/req-entries/:id', (req, res) => {
   const entry = ReqEntryService.update(req.params.id, { title, content, categoryId, pinned, color, isFavorited, archived });
   if (!entry) return res.status(404).json({ error: '条目不存在' });
   cacheClear('req-categories'); // 改分类/置顶/归档影响分类计数与顺序
-  res.json(entry);
+  res.json({ ...entry, images: RecordImageService.listByOwner('req', req.params.id) });
 });
 
 api.delete('/req-entries/:id', (req, res) => {

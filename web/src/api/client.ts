@@ -293,12 +293,18 @@ export interface Project {
   product_key?: string;
 }
 
-export interface TaskImage {
+/** T08751：记录附件元信息（提示词 / 通用需求共用的图片元数据，不含二进制） */
+export interface EntityImage {
   id: string;
-  task_id: string;
   mime_type: string;
   size: number;
   created_at: string;
+  owner_type?: 'prompt' | 'req';
+  owner_id?: string;
+}
+
+export interface TaskImage extends EntityImage {
+  task_id: string;
 }
 
 /** T06642（PRD §7.2）：GET /perf/env 的环境探测回包（与 server PerfEnvView 同构） */
@@ -1462,6 +1468,8 @@ export interface Prompt {
   usage_count?: number;
   /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */
   merged_into?: string | null;
+  /** T08751：记录录入时粘贴/上传的图片附件（列表接口带元信息，不含 BLOB） */
+  images?: EntityImage[];
 }
 
 export interface ReqCategory {
@@ -1496,6 +1504,8 @@ export interface ReqEntry {
   updated_at: string;
   /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */
   merged_into?: string | null;
+  /** T08751：记录录入时粘贴/上传的图片附件（列表接口带元信息，不含 BLOB） */
+  images?: EntityImage[];
 }
 
 // T01115：任务/通用需求/提示词 AI 合并

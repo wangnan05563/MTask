@@ -1,5 +1,6 @@
-import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
+import { newPastedImageId, readClipboardImages, readImageFiles, type PastedImage } from '../ui/imageAttachments'; // T08751：图片粘贴/压缩与记录附件共用
 import { createPortal } from 'react-dom';
 import { api, imageUrl, fetchImage, imageDataURL, type AITool, type CustomField, type CustomFieldType, type Project, type PromptCategory, type ReqCategory, type SavedView, type Task, type TaskCategory, type TaskImage, type TemplateInstanceResult } from '../api/client';
 import { ResultDiffPanel } from '../ui/ResultDiff'; // T01072-FR1.9：结果历史 diff 与回滚
@@ -116,12 +117,6 @@ async function runBatchClassifyModule(target: Array<{ id: string; title: string;
   } finally {
     classifyStore.busy = false;
   }
-}
-
-/** 粘贴截图项：id 为入列时生成的稳定唯一标识，供列表 key 使用，删除中间项不会导致其余项身份错位 */
-interface PastedImage {
-  id: string;
-  url: string;
 }
 
 /** 描述编辑中的图片草稿：added 为待上传的粘贴截图，removed 为待删除的已有图片 id */
@@ -765,35 +760,6 @@ function taskTableStatus(task: Task, kind: 'todo' | 'done' | 'shelved'): { label
 function stripCodeFence(text: string): string {
   const m = /^\s*```(?:markdown|md)?\s*\n?([\s\S]*?)\n?```\s*$/.exec(text);
   return m ? m[1] : text;
-}
-
-/** 为粘贴截图生成稳定唯一 id：时间戳 + 随机段，同一毫秒内多次粘贴也不冲突 */
-function newPastedImageId(): string {
-  return `paste-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** 逐个把图片文件读成 dataURL 后回调。提到组件外：读文件 → onload → setState 三层内联箭头会触发 S2004 */
-function readImageFiles(files: Iterable<File>, onImages: (url: string) => void): void {
-  for (const file of files) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') onImages(reader.result);
-    };
-    reader.readAsDataURL(file);
-  }
-}
-
-/** 从剪贴板读取图片；有图片时阻止默认粘贴并回调 dataURL，无图片则放行文本粘贴（纯函数，提到组件外避免闭包重创建）。
- *  T05704：入参泛化到 HTMLElement——标题 input 与描述 textarea 共用同一条粘贴通道。 */
-function readClipboardImages(e: ClipboardEvent<HTMLElement>, onImages: (url: string) => void): boolean {
-  const files = Array.from(e.clipboardData.items)
-    .filter((i) => i.type.startsWith('image/'))
-    .map((i) => i.getAsFile())
-    .filter((f): f is File => f !== null);
-  if (files.length === 0) return false;
-  e.preventDefault();
-  readImageFiles(files, onImages);
-  return true;
 }
 
 /* PM-302 ③：优先级 → 颜色/文案的定义已收进 ui/priority.ts（看板、列表、矩阵、移动端共用同一映射）。

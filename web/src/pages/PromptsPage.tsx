@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, FolderPlus, ListTodo, Loader2, Move, Palette, Pencil, Plus, RotateCcw, Rocket, Save, SquarePen, Trash2, UnfoldVertical, FoldVertical, Wand2, X, Archive, Layers } from 'lucide-react';
+import { ChevronDown, ChevronUp, FolderPlus, ListTodo, Loader2, Move, Palette, Paperclip, Pencil, Plus, RotateCcw, Rocket, Save, SquarePen, Trash2, UnfoldVertical, FoldVertical, Wand2, X, Archive, Layers } from 'lucide-react';
 import { CopyButton } from '../ui/CopyButton';
 import { FontColorButton } from '../ui/FontColorButton';
 import { api, type AITool, type Project, type Prompt, type PromptCategory, type ReqCategory } from '../api/client';
@@ -19,6 +19,7 @@ import { comparePrompts, type PromptSortKey } from '../ui/promptSort'; // T03248
 import { missingPromptVars, parsePromptVars } from '../ui/promptTemplate'; // T03247（AI-104①②）：{{变量}} 解析（与服务端同口径）
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06288：核心页统一页面壳、页头与吸顶筛选条
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：提示词多选 AI 合并
+import { PendingImageStrip, RecordImageGallery, newPastedImageId, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
 
 /** T00636：剥离大模型常见 ``` 代码围栏（仅整段包裹时），供提示词优化结果回写前清洗 */
 function stripFence(text: string): string {
@@ -107,30 +108,37 @@ function MovePromptModal({ p, categories, reqCats, catId, reqId, setCatId, setRe
 }
 
 /** 新建提示词表单（S3776：条件块下沉为独立组件） */
-function NewPromptForm({ newTitle, setNewTitle, newContent, setNewContent, createPrompt, optimizing, optimizeContent, setCreating }: {
+function NewPromptForm({ newTitle, setNewTitle, newContent, setNewContent, newImages, addImage, removeImage, createPrompt, optimizing, optimizeContent, setCreating, onImageError }: {
   readonly newTitle: string; readonly setNewTitle: React.Dispatch<React.SetStateAction<string>>;
   readonly newContent: string; readonly setNewContent: React.Dispatch<React.SetStateAction<string>>;
+  readonly newImages: PastedImage[];
+  readonly addImage: (url: string) => void;
+  readonly removeImage: (id: string) => void;
   readonly createPrompt: () => Promise<void>;
   readonly optimizing: Record<string, boolean>;
   readonly optimizeContent: (key: string, title: string, content: string) => Promise<void>;
   readonly setCreating: (v: boolean) => void;
+  readonly onImageError: (message: string) => void;
 }) {
   const busy = optimizing['new'];
   return (
     <div style={{ border: '1px solid var(--border-strong)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
+      <PendingImageStrip images={newImages} onRemove={removeImage} onAdd={addImage} onError={onImageError} />
       <input
         value={newTitle}
         aria-label="新提示词的标题"
         onChange={(e) => setNewTitle(e.target.value)}
-        placeholder="提示词标题"
+        onPaste={(e) => readClipboardImages(e, addImage, onImageError)}
+        placeholder="提示词标题（可在框内 Ctrl+V 粘贴截图）"
         style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-l)', boxSizing: 'border-box', marginBottom: 8 }}
       />
       <textarea
         value={newContent}
         aria-label="新提示词的内容"
         onChange={(e) => setNewContent(e.target.value)}
+        onPaste={(e) => readClipboardImages(e, addImage, onImageError)}
         rows={6}
-        placeholder="提示词内容（可用 {{变量}} 标记发起时需填写的部分）"
+        placeholder="提示词内容（可用 {{变量}} 标记发起时需填写的部分；可在框内 Ctrl+V 粘贴截图）"
         style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-m)', boxSizing: 'border-box', fontFamily: 'inherit' }}
       />
       <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
@@ -398,6 +406,7 @@ export function PromptsPage() {
   const [creating, setCreating] = useSessionState('prompts.new.creating', false);
   const [newTitle, setNewTitle] = useSessionState('prompts.new.title', '');
   const [newContent, setNewContent] = useSessionState('prompts.new.content', '');
+  const [newImages, setNewImages] = useSessionState<PastedImage[]>('prompts.new.images', []);
   // 编辑草稿：promptId -> 草稿
   // T03684：草稿是用户正在敲的内容 → 会话级持久化（此前是裸 useState，切一级菜单即整页卸载清空；
   // 且「提示词优化」的结果回填也依赖它存在，否则回切后无处可落）
@@ -682,17 +691,47 @@ export function PromptsPage() {
   }
 
   // ---------- 提示词增删改查 ----------
+  /** 新建表单：把粘贴图片加入待上传列表 */
+  function addNewImage(url: string) {
+    setNewImages((prev) => [...prev, { id: newPastedImageId(), url }]);
+  }
+
+  /** 新建表单：移除尚未上传的粘贴图片 */
+  function removeNewImage(id: string) {
+    setNewImages((prev) => prev.filter((img) => img.id !== id));
+  }
+
+  /** 已保存记录：删除单张附件（附件接口与任务截图共用 /images/:id） */
+  async function removeSavedImage(_promptId: string, imageId: string) {
+    if (!(await askConfirm('删除该附件？删除后不可恢复。'))) return;
+    try {
+      await api.del(`/images/${imageId}`);
+      void loadPrompts(activeCat, search);
+      flash('附件已删除');
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function createPrompt() {
     if (!newTitle.trim() || !activeCat || isAllFav(activeCat)) return;
     try {
-      await api.post('/prompts', { categoryId: activeCat, title: newTitle.trim(), content: newContent });
+      // T08751：图片随记录同事务落库；服务端失败会整条回滚，不会留下半成品
+      await api.post('/prompts', {
+        categoryId: activeCat,
+        title: newTitle.trim(),
+        content: newContent,
+        images: newImages.map((img) => img.url),
+      });
       setNewTitle('');
       setNewContent('');
+      setNewImages([]);
       setCreating(false);
       // 提交成功后清空持久化缓存，避免下次继续显示旧录入内容
       clearSessionState('prompts.new.creating');
       clearSessionState('prompts.new.title');
       clearSessionState('prompts.new.content');
+      clearSessionState('prompts.new.images');
       void loadPrompts(activeCat, search);
       void loadCategories();
     } catch (e) {
@@ -1005,7 +1044,7 @@ export function PromptsPage() {
             </button>
         )}
         <button
-          onClick={() => { setCreating(!creating); setNewTitle(''); setNewContent(''); }}
+          onClick={() => { setCreating(!creating); setNewTitle(''); setNewContent(''); setNewImages([]); }}
           disabled={!activeCat || isAllFav(activeCat)}
           // 无文字纯图标按钮：悬浮提示随状态切换（新建/收起），点击动画由全局 button:active 提供
           // T00760：默认隐藏悬浮显示
@@ -1110,7 +1149,9 @@ export function PromptsPage() {
       {/* 新建提示词表单 */}
       {creating && (
         <NewPromptForm newTitle={newTitle} setNewTitle={setNewTitle} newContent={newContent} setNewContent={setNewContent}
-          createPrompt={createPrompt} optimizing={optimizing} optimizeContent={optimizeContent} setCreating={setCreating} />
+          newImages={newImages} addImage={addNewImage} removeImage={removeNewImage}
+          createPrompt={createPrompt} optimizing={optimizing} optimizeContent={optimizeContent} setCreating={setCreating}
+          onImageError={(message) => flash(`图片处理失败：${message}`)} />
       )}
 
       {/* T01115：多选与 AI 合并入口（全选当前筛选结果，最多合并 10 条） */}
@@ -1128,6 +1169,7 @@ export function PromptsPage() {
         {sortedPrompts.map((p) => {
           const draft = drafts[p.id];
           const editing = draft !== undefined;
+          const imageCount = p.images?.length ?? 0;
           return (
             <li key={`${flashAt[p.id] ?? ''}|${p.id}`}
               id={`prompt-row-${p.id}`} // T03184：命令面板命中后的滚动定位锚点
@@ -1166,6 +1208,7 @@ export function PromptsPage() {
                     rows={6}
                     style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-m)', boxSizing: 'border-box', fontFamily: 'inherit' }}
                   />
+                  <RecordImageGallery images={p.images ?? []} onRemove={(id) => void removeSavedImage(p.id, id)} />
                   <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
                     <button onClick={() => void saveDraft(p)} disabled={!draft.title.trim()} style={{ fontSize: 'var(--fs-s)', color: 'var(--success)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
                       title="保存 — 保存对这条提示词的修改" aria-label="保存：保存对这条提示词的修改">
@@ -1218,6 +1261,12 @@ export function PromptsPage() {
                       style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0, padding: '1px 6px', borderRadius: 10, border: '1px solid var(--border-strong)' }}>
                       使用 {p.usage_count ?? 0} 次
                     </span>
+                    {/* T08751：附件数量常驻可见，提示展开后有图片可看 */}
+                    {imageCount > 0 && (
+                      <span title={`附件 ${imageCount} 张`} style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0, padding: '1px 6px', borderRadius: 10, border: '1px solid var(--border-strong)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <Paperclip size={11} />{imageCount}
+                      </span>
+                    )}
                     {/* T00873 四轮：通用需求归属徽标——此前归属只存在于弹窗下拉里，卡片上完全看不到，
                         用户"归入后无任何变化"、也看不出是否已归入（误判为被拦截的直接诱因） */}
                     {p.req_category_id && (
@@ -1286,6 +1335,7 @@ export function PromptsPage() {
                     // MarkdownContent 默认渲染富文本、可切源码视图，右上角切换/复制按钮悬浮于内容之上
                     <div style={{ marginTop: 6 }}>
                       <MarkdownContent content={p.content} showCopy />
+                      <RecordImageGallery images={p.images ?? []} onRemove={(id) => void removeSavedImage(p.id, id)} />
                     </div>
                   )}
                 </>

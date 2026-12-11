@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, CalendarRange, ChevronDown, ChevronUp, FolderInput, FolderPlus, ListTodo, Loader2, Minimize2, Palette, Pencil, Plus, Save, Sparkles, SquarePen, Trash2, Wand2, X, UnfoldVertical, FoldVertical } from 'lucide-react';
+import { Archive, CalendarRange, ChevronDown, ChevronUp, FolderInput, FolderPlus, ListTodo, Loader2, Minimize2, Palette, Paperclip, Pencil, Plus, Save, Sparkles, SquarePen, Trash2, Wand2, X, UnfoldVertical, FoldVertical } from 'lucide-react';
 import { CopyButton } from '../ui/CopyButton';
 import { FontColorButton } from '../ui/FontColorButton';
 import { api, type ReqCategory, type ReqEntry } from '../api/client';
@@ -20,6 +20,7 @@ import { relTime } from '../ui/format';
 import { useActiveProject } from '../ui/activeProject'; // T06329：转计划默认项目跟随顶栏全局上下文
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统一页面壳、页头与吸顶筛选条
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：通用需求多选 AI 合并
+import { PendingImageStrip, RecordImageGallery, newPastedImageId, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
 
 type ReqSortKey = 'updated_at' | 'created_at' | 'title' | 'manual';
 
@@ -129,6 +130,7 @@ export function ReqPage() {
   const [creating, setCreating] = useSessionState('req.new.creating', false);
   const [newTitle, setNewTitle] = useSessionState('req.new.title', '');
   const [newContent, setNewContent] = useSessionState('req.new.content', '');
+  const [newImages, setNewImages] = useSessionState<PastedImage[]>('req.new.images', []);
   // 编辑草稿：entryId -> 草稿
   // T03684：草稿与展开态升为会话级——切到别的菜单再回来，编辑到一半的正文和展开的行都还在
   // （此前是组件级 useState，页面卸载即丢；这是用户报「状态保持失效」的主症状）
@@ -256,17 +258,47 @@ export function ReqPage() {
   }
 
   // ---------- 条目增删改查 ----------
+  /** 新建表单：把粘贴图片加入待上传列表 */
+  function addNewImage(url: string) {
+    setNewImages((prev) => [...prev, { id: newPastedImageId(), url }]);
+  }
+
+  /** 新建表单：移除尚未上传的粘贴图片 */
+  function removeNewImage(id: string) {
+    setNewImages((prev) => prev.filter((img) => img.id !== id));
+  }
+
+  /** 已保存记录：删除单张附件（与任务截图共用 /images/:id） */
+  async function removeSavedImage(_entryId: string, imageId: string) {
+    if (!(await askConfirm('删除该附件？删除后不可恢复。'))) return;
+    try {
+      await api.del(`/images/${imageId}`);
+      void loadEntries(activeCat, search);
+      flash('附件已删除');
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function createEntry() {
     if (!newTitle.trim() || !activeCat || isAllFav(activeCat)) return;
     try {
-      await api.post('/req-entries', { categoryId: activeCat, title: newTitle.trim(), content: newContent });
+      // T08751：图片随记录同事务落库
+      await api.post('/req-entries', {
+        categoryId: activeCat,
+        title: newTitle.trim(),
+        content: newContent,
+        images: newImages.map((img) => img.url),
+      });
       setNewTitle('');
       setNewContent('');
+      setNewImages([]);
       setCreating(false);
       // 提交成功后清空持久化缓存，避免下次继续显示旧录入内容
       clearSessionState('req.new.creating');
       clearSessionState('req.new.title');
       clearSessionState('req.new.content');
+      clearSessionState('req.new.images');
       void loadEntries(activeCat, search);
       void loadCategories();
     } catch (e) {
@@ -624,7 +656,7 @@ export function ReqPage() {
             </button>
         )}
         <button
-          onClick={() => { setCreating(!creating); setNewTitle(''); setNewContent(''); }}
+          onClick={() => { setCreating(!creating); setNewTitle(''); setNewContent(''); setNewImages([]); }}
           disabled={!activeCat || isAllFav(activeCat)}
           // 无文字纯图标按钮：悬浮提示随状态切换（新建/收起），点击动画由全局 button:active 提供
           // T00760：默认隐藏悬浮显示
@@ -703,19 +735,22 @@ export function ReqPage() {
       {/* 新建条目表单 */}
       {creating && (
         <div style={{ border: '1px solid var(--border-strong)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
+          <PendingImageStrip images={newImages} onRemove={removeNewImage} onAdd={addNewImage} onError={(message) => flash(`图片处理失败：${message}`)} />
           <input
             value={newTitle}
             aria-label="新需求的标题"
             onChange={(e) => setNewTitle(e.target.value)}
-            placeholder="通用需求标题"
+            onPaste={(e) => readClipboardImages(e, addNewImage, (message) => flash(`图片处理失败：${message}`))}
+            placeholder="通用需求标题（可在框内 Ctrl+V 粘贴截图）"
             style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-l)', boxSizing: 'border-box', marginBottom: 8 }}
           />
           <textarea
             value={newContent}
             aria-label="新需求的内容"
             onChange={(e) => setNewContent(e.target.value)}
+            onPaste={(e) => readClipboardImages(e, addNewImage, (message) => flash(`图片处理失败：${message}`))}
             rows={6}
-            placeholder="通用需求内容（描述该优秀实现/解决方案，可用 {占位符} 标记使用时需替换的部分）"
+            placeholder="通用需求内容（描述该优秀实现/解决方案，可用 {占位符} 标记使用时需替换的部分；可在框内 Ctrl+V 粘贴截图）"
             style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-m)', boxSizing: 'border-box', fontFamily: 'inherit' }}
           />
           <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
@@ -758,6 +793,7 @@ export function ReqPage() {
         {visibleEntries.map((p) => {
           const draft = drafts[p.id];
           const editing = draft !== undefined;
+          const imageCount = p.images?.length ?? 0;
           return (
             <li key={flashAt[p.id] ? `f${flashAt[p.id]}-${p.id}` : p.id}
               onPointerDown={(e) => startPress(p.id, e.target)}
@@ -795,6 +831,7 @@ export function ReqPage() {
                     rows={6}
                     style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-m)', boxSizing: 'border-box', fontFamily: 'inherit' }}
                   />
+                  <RecordImageGallery images={p.images ?? []} onRemove={(id) => void removeSavedImage(p.id, id)} />
                   <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
                     {/* T00796 二轮：编辑态同样接入正文美化，结果只回填草稿不直接落库 */}
                     <AiPolishButton
@@ -859,6 +896,12 @@ export function ReqPage() {
                       </span>
                     )}
                     <span className="abtn" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0 }} title={`更新于 ${p.updated_at}`}>{relTime(p.updated_at)}</span>
+                    {/* T08751：附件数量常驻可见 */}
+                    {imageCount > 0 && (
+                      <span title={`附件 ${imageCount} 张`} style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', flexShrink: 0, padding: '1px 6px', borderRadius: 10, border: '1px solid var(--border-strong)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <Paperclip size={11} />{imageCount}
+                      </span>
+                    )}
                     <CopyButton getText={() => p.title + (p.content ? '\n' + p.content : '')} title="复制 — 复制通用需求内容到剪贴板" ariaLabel="复制：复制通用需求内容" />
                     {/* T00436：复制到待办任务 — 转成收集箱项目的待办，悬浮提示按任务规格 */}
                     <button className="abtn" onClick={() => void copyToTask(p)} style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
@@ -939,6 +982,7 @@ export function ReqPage() {
                     // MarkdownContent 默认渲染富文本、可切源码视图，右上角切换/复制按钮悬浮于内容之上
                     <div style={{ marginTop: 6 }}>
                       <MarkdownContent content={p.content} showCopy />
+                      <RecordImageGallery images={p.images ?? []} onRemove={(id) => void removeSavedImage(p.id, id)} />
                       {/* T00842 位置4「详细信息框下方」：展示区为只读，点击进入编辑态可对正文做提示词优化 */}
                       <div style={{ marginTop: 6, display: 'flex', gap: 4, alignItems: 'center' }}>
                         <button onClick={() => {
