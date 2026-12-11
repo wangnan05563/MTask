@@ -57,6 +57,7 @@ export function Drawer({
       className="mt-overlay"
       data-kind="drawer"
       onClick={closeOnOverlay ? onOverlayClick : undefined}
+      onKeyDown={onKeyDown}
     >
       <aside
         ref={panelRef}

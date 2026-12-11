@@ -58,7 +58,7 @@ function sha1(text: string): string {
 }
 
 function slug(text: string): string {
-  return String(text ?? '').trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replace(/^-+|-+$/g, '') || 'node';
+  return String(text ?? '').trim().toLowerCase().replaceAll(/[^a-z0-9\u4e00-\u9fa5]+/gi, '-').replaceAll(/(?:^-+)|(?:-+$)/g, '') || 'node';
 }
 
 function parseJson<T>(value: unknown, fallback: T): T {
@@ -143,7 +143,7 @@ export function buildPerformanceMap(input: BuildPerformanceMapInput): { mapId: s
       if (level === 'service') serviceIds.set(code, id);
       const sourceRefs = Array.isArray(raw.sourceRefs) ? raw.sourceRefs.filter((x) => String(x).trim()) : [];
       const needsReview = sourceRefs.length === 0 ? 1 : 0;
-      const fingerprint = sha1(JSON.stringify({ level, code, env: raw.environment, method: raw.method ?? '', path: raw.path ?? '', tx: raw.transactionName ?? '', refs: sourceRefs.slice().sort() }));
+      const fingerprint = sha1(JSON.stringify({ level, code, env: raw.environment, method: raw.method ?? '', path: raw.path ?? '', tx: raw.transactionName ?? '', refs: sourceRefs.slice().sort((a, b) => String(a).localeCompare(String(b))) }));
       db.prepare(
         `INSERT INTO test_map_nodes (id,test_type,map_id,parent_id,project_id,level,code,title,route,entry,method,path,transaction_name,
            environment,description,source_refs,variants_json,fingerprint,confidence,needs_review,origin,status,sort_order,created_at,updated_at)
@@ -361,6 +361,64 @@ export function listPerformanceScenarios(filter: { projectId?: string; mapId?: s
   if (filter.mapId) { where.push('map_id=?'); args.push(filter.mapId); }
   if (filter.status) { where.push('status=?'); args.push(filter.status); }
   return db.prepare(`SELECT * FROM test_performance_scenarios WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT 200`).all(...args) as Array<Record<string, unknown>>;
+}
+
+/** T06964：读取场景详情（按 id，性能固定类型）。 */
+export function getPerformanceScenario(id: string): Record<string, unknown> {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM test_performance_scenarios WHERE id=? AND test_type='performance'").get(id) as Record<string, unknown> | undefined;
+  if (!row) throw new TestPerformanceError('TEST_404_SCENARIO', 404, `场景不存在：${id}`);
+  return row;
+}
+
+/** 以库内列值还原场景输入，兼容 config_snapshot_json 为空的旧行。 */
+function rowToScenarioInput(row: Record<string, unknown>): ScenarioInput {
+  return {
+    mapId: String(row.map_id ?? ''),
+    serviceNodeId: row.service_node_id ? String(row.service_node_id) : undefined,
+    apiNodeId: row.api_node_id ? String(row.api_node_id) : undefined,
+    transactionNodeId: row.transaction_node_id ? String(row.transaction_node_id) : undefined,
+    name: String(row.name ?? ''),
+    environment: String(row.environment ?? ''),
+    loadModel: String(row.load_model ?? '') as ScenarioInput['loadModel'],
+    concurrency: Number(row.concurrency ?? 0),
+    durationSec: Number(row.duration_sec ?? 0),
+    rampUpSec: Number(row.ramp_up_sec ?? 0),
+    thinkTimeMs: Number(row.think_time_ms ?? 0),
+    datasetJson: parseJson<Record<string, unknown>>(String(row.dataset_json ?? '{}'), {}),
+    thresholdsJson: parseJson<Record<string, number>>(String(row.thresholds_json ?? '{}'), {}),
+  };
+}
+
+/** T06964：编辑 draft 场景配置（校验通过后原地更新，指纹随配置重算）。 */
+export function updatePerformanceScenario(id: string, patch: Partial<ScenarioInput>): Record<string, unknown> {
+  const db = getDb();
+  const row = getPerformanceScenario(id);
+  if (row.status !== 'draft') throw new TestPerformanceError('TEST_409_SCENARIO_IMMUTABLE', 409, `仅 draft 场景可编辑，当前 ${String(row.status)}`);
+  const snapshot = parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput);
+  const current: ScenarioInput = { ...rowToScenarioInput(row), ...snapshot };
+  const merged: ScenarioInput = { ...current, ...patch, mapId: String(patch.mapId ?? current.mapId) };
+  const v = assertScenario(merged);
+  const ts = new Date().toISOString();
+  db.prepare(
+    `UPDATE test_performance_scenarios SET service_node_id=?,api_node_id=?,transaction_node_id=?,name=?,environment=?,load_model=?,
+       concurrency=?,duration_sec=?,ramp_up_sec=?,think_time_ms=?,dataset_json=?,thresholds_json=?,config_snapshot_json=?,fingerprint=?,validation_json=?,updated_at=?
+     WHERE id=?`,
+  ).run(
+    v.normalized.serviceNodeId ?? null, v.normalized.apiNodeId ?? null, v.normalized.transactionNodeId ?? null,
+    v.normalized.name, v.normalized.environment, v.normalized.loadModel, v.normalized.concurrency, v.normalized.durationSec,
+    v.normalized.rampUpSec, v.normalized.thinkTimeMs, JSON.stringify(v.normalized.datasetJson), JSON.stringify(v.normalized.thresholdsJson),
+    JSON.stringify(v.normalized), v.fingerprint, JSON.stringify({ ok: true }), ts, id,
+  );
+  emitTestChange('scenarios', 'performance', { kind: 'scenario', id }, { dimension: 'project', projectId: String(row.project_id) });
+  return getPerformanceScenario(id);
+}
+
+/** T06964：仅校验场景当前配置，不启动运行。 */
+export function validatePerformanceScenario(id: string): ScenarioValidation {
+  const row = getPerformanceScenario(id);
+  const snapshot = parseJson<ScenarioInput>(row.config_snapshot_json, {} as ScenarioInput);
+  return validateScenarioConfig({ ...rowToScenarioInput(row), ...snapshot });
 }
 
 /** 合法场景生成性能任务（粒度 scenario，任务 meta 绑 scenario_id）。 */

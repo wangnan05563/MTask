@@ -9,6 +9,7 @@ import { ProviderIcon, ProviderPresetGrid } from './AIProviderPresets';
 import { LOCAL_PROVIDER_LOGOS, inferProviderId } from '../ui/providerLogos';
 import { contextProfileFor, parseContextCapacity, withContextCapacity } from '../utils/modelContext';
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统一页面壳、页头与吸顶筛选条
+import { AIProxyBar } from './AIProxyBar'; // T08621：AI 调用网络出口（直连被重置时切代理）
 
 /** 配置记录表单草稿（apiKey 留空 = 编辑时保留原密钥） */
 interface ToolForm {
@@ -1185,6 +1186,7 @@ export function AIToolsPage() {
         minimal
         description="管理 AI 厂商接入、模型与默认整理/开发工具；连接测试、用途筛选与用量统计同页完成。"
       />
+      <AIProxyBar />
       {/* 按钮加载旋转动画：供连接测试 / 模型获取等按钮 loading 图标使用 */}
       <style>{`@keyframes aispin{to{transform:rotate(360deg)}}.aispin{animation:aispin .8s linear infinite;display:inline-block}
         /* T00587：复制成功图标弹入动画（对齐全局 tbtn-anim 交互动画基调） */

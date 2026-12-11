@@ -152,7 +152,7 @@ export function DispatchPolicyPanel() {
   };
 
   const run = async (dryRun: boolean) => {
-    if (!dryRun && !window.confirm('确认立即跑一轮自动派发？将按当前策略串行提交候选任务，最多本轮上限。')) return;
+    if (!dryRun && !globalThis.confirm('确认立即跑一轮自动派发？将按当前策略串行提交候选任务，最多本轮上限。')) return;
     setBusy(dryRun ? 'dry' : 'run');
     setError('');
     try {

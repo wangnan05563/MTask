@@ -100,7 +100,7 @@ function mergeCopy(src, dest) {
 function uniqueRuntimePath(runtimeRoot, baseName) {
   let dest = path.join(runtimeRoot, baseName);
   if (!exists(dest)) return dest;
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-');
   dest = path.join(runtimeRoot, `${baseName}-${stamp}`);
   let i = 1;
   while (exists(dest)) {

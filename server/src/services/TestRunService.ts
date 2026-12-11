@@ -83,6 +83,8 @@ export interface FinishRunInput {
     resource?: Record<string, unknown>; metricsIncomplete?: boolean;
   };
   metricsIncomplete?: boolean;
+  /** 看门狗/系统收口时写入的可机读错误码（如 TEST_TIMEOUT_LEASE）。 */
+  errorCode?: string;
   /** T06498：人工标记通过允许覆盖终态（PRD 运行状态机「终态不可回退，除人工重开」）。 */
   force?: boolean;
 }
@@ -143,7 +145,7 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       `UPDATE test_runs SET status=?, ended_at=?, duration_ms=?, total_cases=?, passed=?, failed=?, blocked=?, skipped=?,
         assertions_total=?, assertions_passed=?, assertions_failed=?, summary=?, quality_score=?,
         optimize_rounds=?, p50_ms=?, p95_ms=?, p99_ms=?, throughput_rps=?, error_rate=?, requests=?, failed_requests=?, resource_json=?, metrics_at=?,
-        metrics_incomplete=?, updated_at=?
+        metrics_incomplete=?, error_code=?, updated_at=?
        WHERE id=?`,
     ).run(
       input.status,
@@ -170,6 +172,7 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       JSON.stringify(perf?.resource ?? m.resource ?? {}),
       input.metrics || input.metricsIncomplete ? ts : null,
       incomplete ? 1 : 0,
+      input.errorCode ?? '',
       ts,
       runId,
     );
@@ -249,6 +252,8 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
         runId, ts, passRate, Number(input.optimizeRounds ?? 0), taskHealth ?? String(meta.health ?? 'untested'),
         qualityGatePassed ? 1 : 0, ts, run.task_id, input.testType,
       );
+      // 收口后清除任务执行态，避免任务中心长期显示 running；任务 status 是否完成仍由质量门/自动完成策略决定。
+      db.prepare("UPDATE tasks SET ai_state='unread', ai_state_at=?, updated_at=? WHERE id=?").run(ts, ts, run.task_id);
       // T06855（L-11 P2）：任务挂接手选用例（test_task_meta.case_ids）时，运行收口回写用例 last_result。
       // 未关联用例（大多数由地图节点生成的测试任务）天然无回写对象，不造空关联。
       const caseIds = (() => {
@@ -271,7 +276,7 @@ export function finishRun(runId: string, input: FinishRunInput): FinishRunResult
       input.testType,
       ts,
       runId,
-      JSON.stringify({ status: input.status, nodeHealth, counts: c, qualityGatePassed }),
+      JSON.stringify({ status: input.status, nodeHealth, counts: c, qualityGatePassed, errorCode: input.errorCode ?? null }),
       ts,
     );
     return { nodeHealth, taskHealth, qualityGatePassed, autoComplete };

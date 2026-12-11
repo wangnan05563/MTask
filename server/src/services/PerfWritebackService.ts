@@ -123,7 +123,7 @@ function codeDistribution(codes: Record<string, number>, total: number): string 
 }
 
 function fingerprint(run: RunRow, c: Candidate): string {
-  const codes = Object.keys(c.matchedCodes).sort().join(',');
+  const codes = Object.keys(c.matchedCodes).sort((a, b) => a.localeCompare(b)).join(',');
   return createHash('sha256').update(`${run.project_id}|${run.jmx_sha256}|${c.endpoint.label}|${c.endpoint.method ?? ''}|${c.endpoint.path ?? ''}|${codes}`).digest('hex').slice(0, 16);
 }
 

@@ -3,7 +3,7 @@
  * 隔离实例（MTask_DATA_DIR 落 D: 盘临时目录），tsx 直跑源码，不触生产库。
  */
 import * as fs from 'node:fs';
-process.env.MTask_DATA_DIR = fs.mkdtempSync('D:/tmp/t03160-');
+process.env.MTask_DATA_DIR = fs.mkdtempSync('C:/pyfix_tmp/t03160-');
 process.env.MTask_PORT = '0';
 
 import { initSchema } from '../src/db/schema';

@@ -19,10 +19,10 @@ D 是**应急通道**，不是常规分发路径；每次运行必须由人明�
    才可按只读/零写入任务执行；`running`/`failed` 或 `exec_session_id` 非空的任务不得走 D。
    已被认领/已完成/已归档的任务不得走 D。
 3. 记录本次 D 运行三要素：任务号、操作者、人工确认时间。
-4. 启动审计会话（仓库内脚本，强制人工闸门）：
+4. 启动审计会话（仓库内脚本，强制人工闸门；**必须在 MTask 仓库根执行**，脚本按 cwd 写 `logs/d-channel/`）：
 
 ```
-node D:\code\otherProjects\MTask\scripts\d-gui\d-channel.mjs start ^
+node scripts/d-gui/d-channel.mjs start ^
   --task T05749 ^
   --task-title "<任务标题>" ^
   --prompt-file "<任务提示词文件>" ^
@@ -35,6 +35,7 @@ node D:\code\otherProjects\MTask\scripts\d-gui\d-channel.mjs start ^
 
 - 必须带 `--confirm`；缺省直接拒绝启动。
 - 脚本会拒绝明显含密码/token 赋值的提示词，并写 `logs/d-channel/<session>.jsonl`。
+- 可选 `--max-steps`（1~100，默认 40）、`--max-seconds`（60~1800，默认 900）；`--dryRun` 只校验参数不写日志。
 - 记下返回的 `sessionId`，后续 step/finish 都用它。
 
 ## 人工闸门（不可跳过）
@@ -62,11 +63,12 @@ node D:\code\otherProjects\MTask\scripts\d-gui\d-channel.mjs start ^
 5. 每步调用审计脚本：
 
 ```
-node D:\code\otherProjects\MTask\scripts\d-gui\d-channel.mjs step ^
+node scripts/d-gui/d-channel.mjs step ^
   --session <sessionId> --action "browser_snapshot" --result ok --note "<页面状态摘要>"
 ```
 
-6. 限制：最多 40 步、最长 15 分钟；任一超限立即 `finish --status failed`，不得继续。
+6. 限制：默认最多 40 步、最长 15 分钟。超限时脚本在 `step` 内自动把会话收口为 `failed` 并拒绝后续步骤，
+   **不要再手动补 `finish`**（会报「会话已结束」）；直接按失败路径回传。
 7. 急停：操作者说停、出现非预期弹窗、要求输入凭据、页面跳到外部站点，立即停止并转人工。
 
 ## 截图与脱敏
@@ -106,20 +108,23 @@ node D:\code\otherProjects\MTask\scripts\d-gui\d-channel.mjs step ^
 mtask_update_task_result { taskNo:"Txxxxx", result:"<上述 Markdown>" }
 mtask_report_progress { platform:"d-gui", session_id:"<sessionId>", task_id:"Txxxxx", done:true, pct:100, phase:"D 通道完工" }
 mtask_update_task { taskNo:"Txxxxx", status:"done" }
+node scripts/d-gui/d-channel.mjs finish --session <sessionId> --status success --note "D 通道完工"
 ```
 
+- **必须调 `finish --status success`**：成功路径不收口，审计会话会一直停在 `active`（`--status` 只接受 `success`/`failed`）。
 - **不要传 `verified:false`** 给 `mtask_update_task`：会回退 todo；D 通道结果保持未验证，由人工复核。
 - 结果里必须写「D 通道、人工触发」；如有截图路径，写绝对路径。
 
 ## 失败/超时
 
 ```
-node ...\d-channel.mjs finish --session <sessionId> --status failed --note "<原因>"
+node scripts/d-gui/d-channel.mjs finish --session <sessionId> --status failed --note "<原因>"
 mtask_report_progress { platform:"d-gui", session_id:"<sessionId>", task_id:"Txxxxx", failed:true, phase:"D 通道失败：<原因>" }
 mtask_write_task_status { taskNo:"Txxxxx", state:"failed" }
 mtask_update_task { taskNo:"Txxxxx", verified:false, feedback:"<原因 + 已操作到哪一步>" }
 ```
 
+- 若会话已被脚本自动收口（超步数/超时），跳过 `finish`，直接回传失败。
 - 失败必须转人工，不得自动换任务重试。
 - 若 D 运行期间 B0/A 恢复，停止 D，交回自动通道，不要双跑。
 

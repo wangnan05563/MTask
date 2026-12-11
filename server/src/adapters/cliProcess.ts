@@ -58,7 +58,7 @@ interface CliRunState {
 const runStates = new Map<string, CliRunState>();
 
 function ticketFor(taskId: string): string {
-  const safe = (taskId || 'task').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+  const safe = (taskId || 'task').replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
   return `cli-${safe}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -68,7 +68,7 @@ function trimForError(value: string, max = 1000): string {
 }
 
 function stripAnsi(value: string): string {
-  return value.replace(ANSI_RE, '');
+  return value.replaceAll(ANSI_RE, '');
 }
 
 function cleanupStates(): void {

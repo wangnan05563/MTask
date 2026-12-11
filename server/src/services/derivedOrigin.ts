@@ -93,7 +93,7 @@ export function alreadyMerged(handleResult: string | null | undefined, taskNo: s
 const MERGED_HEADINGS = (no: string) => {
   const esc = no.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(
-    `^(?:(【派生单 ${esc} 处理结果 )([^】]*)】|(##\\s*派生单回填 ${esc}（)([^）]*)）)[ \\t]*$`,
+    String.raw`^(?:(【派生单 ${esc} 处理结果 )([^】]*)】|(##\s*派生单回填 ${esc}（)([^）]*)）)[ \t]*$`,
     'gm',
   );
 };

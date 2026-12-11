@@ -12,7 +12,7 @@
  *  D 组 多选：跨仓库勾选 → 右栏按仓库分组且「跨仓库不可对比」；同仓库两条 → 开放基准选择器，
  *        选基准后出现四段对比分类。
  *
- * 隔离纪律：夹具 git 仓库、DATA_DIR、日志全落 D:/tmp；`web/dist` 由门内构建到临时目录，
+ * 隔离纪律：夹具 git 仓库、DATA_DIR、日志全落 C:/pyfix_tmp；`web/dist` 由门内构建到临时目录，
  * 主仓产物零写入；退出连 Chrome 与本门服务进程树一起回收。
  *
  * 用法：node ./node_modules/tsx/dist/cli.mjs scripts/verify/T05210-git-idea-split-ui.mts
@@ -28,7 +28,7 @@ import { resolveServerLauncher } from '../isolated-server-launcher.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT_DIR = join(ROOT, '.workbuddy');
-const TMP_ROOT = process.env.T05210_TMP_ROOT ?? 'D:/tmp';
+const TMP_ROOT = process.env.T05210_TMP_ROOT ?? 'C:/pyfix_tmp';
 const TMP = mkdtempSync(join(TMP_ROOT, 't05210ui-'));
 const DATA_DIR = join(TMP, 'data');
 const WS = join(TMP, 'ws');
@@ -110,7 +110,7 @@ async function call(method: string, path: string, jsonBody?: unknown) {
 if (boot.up) {
   const created = await call('POST', '/api/projects', { name: 'T05210 双栏门' });
   const pid = created.body?.id as string | undefined;
-  if (pid) await call('PATCH', `/api/projects/${pid}`, { workspacePath: WS.replace(/\\/g, '/') });
+  if (pid) await call('PATCH', `/api/projects/${pid}`, { workspacePath: WS.replaceAll('\\', '/') });
   ok('A-02 夹具项目已绑定含两个仓库的工作空间', !!pid, { pid, text: created.text.slice(0, 200) });
   if (pid) process.env.T05210_PROJECT_ID = pid;
 }
@@ -158,7 +158,7 @@ if (boot.up) {
       localStorage.setItem('mtask.guide.seen.tasks', '1');
     }, only);
     await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'report' } })));
+    await page.evaluate(() => globalThis.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'report' } })));
     for (let i = 0; i < 3; i += 1) {
       if ((await page.locator('button[aria-label="跳过"]').count()) === 0) break;
       await page.locator('button[aria-label="跳过"]').first().click().catch(() => {});

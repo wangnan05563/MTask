@@ -33,8 +33,8 @@ import { randomUUID } from 'node:crypto';
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39903';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const REPO = process.cwd();
-const DB_FILE = process.env.MTASK_UI_DB || path.join(process.env.MTask_DATA_DIR || 'D:/tmp/t04547/data', 'mtask.db');
-const SHOT = (n: string) => path.join(os.tmpdir(), `t04547-${n.replace(/[^\w]+/g, '-').slice(0, 60)}.png`);
+const DB_FILE = process.env.MTASK_UI_DB || path.join(process.env.MTask_DATA_DIR || 'C:/pyfix_tmp/t04547/data', 'mtask.db');
+const SHOT = (n: string) => path.join(os.tmpdir(), `t04547-${n.replaceAll(/[^\w]+/g, '-').slice(0, 60)}.png`);
 
 let pass = 0, fail = 0, blocked = 0;
 const ok = (name: string, cond: boolean, detail = '') => {
@@ -46,7 +46,7 @@ const blockedSite = (name: string, reason: string) => {
   blocked++; console.log(`BLOCKED ${name} :: 触发条件=${reason}`);
 };
 /** Playwright 的超时信息整段都在换行后的 Call log 里，压平才能看出到底是「没命中」还是「被遮罩拦截」 */
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
 
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;
@@ -445,7 +445,7 @@ const sites: Site[] = [
       const rowCount = await page.locator('[data-t03343="git-popover-row"]').count();
       if (!rowCount) {
         const txt = await page.locator(dlg).first().innerText().catch(() => '');
-        throw new Error(`清单浮层已开但行未出（接口回显）：${txt.replace(/\s*\r?\n\s*/g, ' | ').slice(0, 180)}`);
+        throw new Error(`清单浮层已开但行未出（接口回显）：${txt.replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 180)}`);
       }
     },
     /*

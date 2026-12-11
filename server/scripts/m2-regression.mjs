@@ -67,9 +67,7 @@ function runCmd(cmd, args, tag) {
 async function phaseBuild() {
   console.log('\n== 构建 / 类型校验（前置）==');
   const list = [];
-  list.push(await runCmd('npm', ['run', 'typecheck'], 'BUILD_server_tsc_noEmit'));
-  list.push(await runCmd('npm', ['run', 'build:server'], 'BUILD_server_emit_dist'));
-  list.push(await runCmd('npm', ['run', 'build:web'], 'BUILD_web_tsc_and_vite'));
+  list.push(await runCmd('npm', ['run', 'typecheck'], 'BUILD_server_tsc_noEmit'), await runCmd('npm', ['run', 'build:server'], 'BUILD_server_emit_dist'), await runCmd('npm', ['run', 'build:web'], 'BUILD_web_tsc_and_vite'));
   list.push({
     k: 'BUILD_electron_packaging', pass: false, skip: true,
     msg: '完整打包（electron-builder 出安装包）不在本单范围：T01496「全量验收与打包」承接。此处如实标 SKIP，不冒充已验。',
@@ -236,7 +234,7 @@ function renderMd(groups, meta) {
   const skipped = flat.filter((x) => x.skip);
   if (skipped.length > 0) {
     lines.push('', '## 未判定项（逐条列出，不默认算通过）', '', '| 断言 | 为什么判不了 |', '|---|---|');
-    for (const x of skipped) lines.push(`| \`${x.k}\` | ${(x.msg || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} |`);
+    for (const x of skipped) lines.push(`| \`${x.k}\` | ${(x.msg || '').replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ')} |`);
     lines.push('');
   }
   for (const g of groups) {
@@ -246,7 +244,7 @@ function renderMd(groups, meta) {
     lines.push(`## ${g.title}`, '', `条目 ${g.ids.join(' / ')} ｜ 通过 ${gp} · 失败 ${gf} · 跳过 ${gs}`, '', '| 结果 | 断言 | 实测 |', '|---|---|---|');
     for (const x of g.list) {
       const mark = x.skip ? '⚠️ SKIP' : x.pass ? '✅' : '❌';
-      lines.push(`| ${mark} | \`${x.k}\` | ${(x.msg || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} |`);
+      lines.push(`| ${mark} | \`${x.k}\` | ${(x.msg || '').replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ')} |`);
     }
     lines.push('');
   }

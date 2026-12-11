@@ -685,11 +685,11 @@ export function splitLectureParagraphs(text: string): string {
 export function polishSectionText(text: string, label: string): string {
   const SECTION_LABELS: readonly string[] = LECTURE_SECTIONS.map((s) => s.label);
   const isSectionHeading = (heading: string): boolean => {
-    const h = heading.replace(/\s+/g, ' ').trim();
-    const same = (x: string) => h === x.replace(/\s+/g, ' ').trim();
+    const h = heading.replaceAll(/\s+/g, ' ').trim();
+    const same = (x: string) => h === x.replaceAll(/\s+/g, ' ').trim();
     // 模型会在节内写「逐项目-逐模块讲解 — 逐模块讲解」这类带破折号后缀的变体，前缀命中同样按重复标题删掉
     const prefixed = (x: string) => {
-      const base = x.replace(/\s+/g, ' ').trim();
+      const base = x.replaceAll(/\s+/g, ' ').trim();
       return h.startsWith(base) && /^[—\-:：]/.test(h.slice(base.length));
     };
     if (SECTION_LABELS.some((x) => same(x) || prefixed(x))) return true;
@@ -728,10 +728,10 @@ export function polishSectionText(text: string, label: string): string {
       && /(进入|讲稿|正文|环节|部分|展开|讲|按.{0,6}个?文件)/u.test(trimmed)) continue;
     out.push(line);
   }
-  let t = out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  t = t.replace(/\[#([^\]\s]+)\]/g, '[$1]').replace(/#L(\d+)-#L(\d+)/g, '#L$1-L$2');
+  let t = out.join('\n').replaceAll(/\n{3,}/g, '\n\n').trim();
+  t = t.replaceAll(/\[#([^\]\s]+)\]/g, '[$1]').replaceAll(/#L(\d+)-#L(\d+)/g, '#L$1-L$2');
   // Markdown 里被模型多转义一层：`verify:\<id>` → `verify:<id>`（反引号内出现反斜杠会显示成字面 `\`）
-  t = t.replace(/\\([<>|`*_{}[\]()#+.!-])/g, '$1');
+  t = t.replaceAll(/\\([<>|`*_{}[\]()#+.!-])/g, '$1');
   return t.trim();
 }
 

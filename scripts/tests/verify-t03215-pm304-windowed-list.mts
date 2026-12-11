@@ -227,7 +227,7 @@ ok('Q-08 父子装配不改原数组且不丢行（装配是纯函数，memo 缓
   ids(tree).split(',').length === 300 && got.length === 300);
 
 const qBad = await buildReal(join('utils', 'taskListQuery.ts'), 'revert-query',
-  (s) => s.replace('if (k) out.push(...k);', 'void k;'));
+  (s) => s.replace('for (const k of kids.get(t.id) ?? []) walk(k);', 'void kids;'));
 okN('Q-09 反证：父后子不装配的副本在 Q-07 上变红（等价判据确实量到了装配逻辑）',
   ids(qBad.arrangeTaskTree(tree)) !== ids(ore), { 副本前20: ids(qBad.arrangeTaskTree(tree)).split(',').slice(0, 12).join(',') });
 

@@ -51,7 +51,7 @@ export function ProductTagCombobox({
   maxVisible = DEFAULT_MAX_VISIBLE,
 }: ProductTagComboboxProps) {
   const autoId = useId();
-  const baseId = inputId ?? `product-tag-${autoId.replace(/:/g, '')}`;
+  const baseId = inputId ?? `product-tag-${autoId.replaceAll(':', '')}`;
   const listId = `${baseId}-listbox`;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -83,7 +83,7 @@ export function ProductTagCombobox({
   }, [open]);
 
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return;
+    if (!open || typeof globalThis === 'undefined') return;
     // 统一浮层栈在 document capture 上处理 Esc；dropdown 开在弹窗里时，先于它关闭下拉，
     // 避免一次 Esc 直接把整个产品标签弹窗关掉。
     const onWindowEscape = (event: KeyboardEvent) => {
@@ -93,8 +93,8 @@ export function ProductTagCombobox({
       event.stopImmediatePropagation();
       setOpen(false);
     };
-    window.addEventListener('keydown', onWindowEscape, true);
-    return () => window.removeEventListener('keydown', onWindowEscape, true);
+    globalThis.addEventListener('keydown', onWindowEscape, true);
+    return () => globalThis.removeEventListener('keydown', onWindowEscape, true);
   }, [open]);
 
   useEffect(() => {

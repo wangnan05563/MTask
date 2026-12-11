@@ -116,7 +116,7 @@ function installedAppBasesFromRegistry() {
       const m = /^\s*(DisplayIcon|InstallLocation|UninstallString)\s+REG_SZ\s+(.+?)\s*$/i.exec(line);
       if (!m) continue;
       const kind = m[1].toLowerCase();
-      let value = m[2].trim().replace(/^"|"$/g, '');
+      let value = m[2].trim().replaceAll(/(?:^")|(?:"$)/g, '');
       if (kind === 'displayicon') {
         value = value.replace(/,\d+$/, '').trim();
         if (value) bases.push(path.dirname(value));
@@ -279,7 +279,7 @@ function downloadNodePrebuild(root, { log = (m) => console.log(m) } = {}) {
       windowsHide: true,
     });
     if (r.status !== 0) {
-      log(`[ABI][WARN] prebuild-install 下载失败，无法自动创建 dev 缓存（手工重建：cd node_modules\\better-sqlite3 ^&^& node ..\\prebuild-install\\bin.js -r node -t ${process.versions.node}）。`);
+      log(String.raw`[ABI][WARN] prebuild-install 下载失败，无法自动创建 dev 缓存（手工重建：cd node_modules\better-sqlite3 ^&^& node ..\prebuild-install\bin.js -r node -t ${process.versions.node}）。`);
       return null;
     }
     const built = path.join(betterDir, 'build', 'Release', 'better_sqlite3.node');
@@ -590,7 +590,7 @@ export function resolveOutputDir(root, { fail, log = (m) => console.log(m) }) {
  * 成对的双引号原样存进 HKCU\Environment，之后每个进程读到的值都带字面引号（首字符是 `"`）。
  * app-builder.exe 是 Go 写的，缓存目录判定走 filepath.IsAbs——首字符不是盘符就算**相对路径**，
  * 于是被拼到 cwd 后面：
- *   CreateFile D:\code\otherProjects\MTask\"D:\code\Data_npm\electron-builder"\winCodeSign\winCodeSign-2.6.0
+ *   CreateFile D:\code\MTask\"D:\code\Data_npm\electron-builder"\winCodeSign\winCodeSign-2.6.0
  *   The filename, directory name, or volume label syntax is incorrect.
  * signApp 阶段连重试 4 次后整链 ERR_ELECTRON_BUILDER_CANNOT_EXECUTE，打包在 [7/7] 必挂。
  * 这里统一剥掉首尾引号；剥完为空则删除该键，让 electron-builder 回退默认缓存目录（比塞空串安全）。
@@ -602,7 +602,7 @@ export function sanitizeCacheEnv(env) {
   for (const key of ['ELECTRON_BUILDER_CACHE', 'ELECTRON_CACHE']) {
     const raw = env[key];
     if (typeof raw !== 'string') continue;
-    const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+    const cleaned = raw.trim().replaceAll(/(?:^["']+)|(?:["']+$)/g, '').trim();
     if (cleaned) env[key] = cleaned;
     else delete env[key];
   }

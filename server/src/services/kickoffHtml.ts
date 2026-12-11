@@ -142,8 +142,7 @@ export function blocksForKey(key: string, b: KickoffBundle): DeckHtmlBlock[] {
         { label: '人月', value: `${w.manMonth}`, tone: 'neutral' as const, hint: `人月 = 人天 ÷ ${w.manDaysPerManMonth}` },
       ];
       if (w.quote) {
-        items.push({ label: '报价 P50', value: `${Math.round(w.quote.p50ManDays * 10) / 10} 人天`, tone: 'neutral' as const });
-        items.push({ label: '报价 P84', value: `${Math.round(w.quote.p84ManDays * 10) / 10} 人天`, tone: 'neutral' as const });
+        items.push({ label: '报价 P50', value: `${Math.round(w.quote.p50ManDays * 10) / 10} 人天`, tone: 'neutral' as const }, { label: '报价 P84', value: `${Math.round(w.quote.p84ManDays * 10) / 10} 人天`, tone: 'neutral' as const });
       }
       const blocks: DeckHtmlBlock[] = [{ type: 'metrics', items }];
       if (w.phases.length >= 2) {

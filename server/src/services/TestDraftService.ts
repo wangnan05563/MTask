@@ -64,6 +64,9 @@ interface NodeRow {
   fingerprint: string;
   status: string;
   sort_order: number;
+  needs_review?: number;
+  confidence?: number;
+  source_refs?: string;
 }
 
 const sha1 = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex');
@@ -128,10 +131,68 @@ function shortVersion(version: string): string {
   return m?.[1] ?? version.slice(0, 18);
 }
 
-function titleOf(node: NodeRow, granularity: SplitGranularity, map: MapRow, targetName: string): string {
-  const raw = `【测试】【UI】${node.title}·${GRANULARITY_LABEL[granularity]}｜${targetName}｜${shortVersion(map.version)}`;
+function sourceRefSymbol(node: NodeRow): string {
+  const raw = String(node.source_refs ?? '').trim();
+  let refs: string[] = [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) refs = parsed.map(String);
+  } catch { /* 兼容逗号分隔的旧数据 */ }
+  if (refs.length === 0) refs = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  const first = refs[0] ?? '';
+  const hash = first.lastIndexOf('#');
+  return hash >= 0 ? first.slice(hash + 1).trim() : '';
+}
+
+/** 旧地图可能已把表达式 placeholder 写成标题；拆分时不能再给它生成不可执行任务。 */
+function isPlaceholderFunctionNode(node: NodeRow): boolean {
+  if (node.level !== 'function') return false;
+  const title = String(node.title ?? '').trim();
+  if (!title) return true;
+  if (/^填写\s*$/.test(title)) return true;
+  if (/^填写\s*(?:请|如|例如|选填|URL|http|karpathy-|model|api|key|token)/i.test(title)) return true;
+  // 填写p.placeholder / 填写matchedSharedPreset?.model ??
+  if (/^填写\s*[A-Za-z_$][\w$]*(?:(?:\.[\w$]+)|(?:\?\.)[\w$]*)*(?:\s*\?\?[\s\S]*)?$/.test(title)) return true;
+  const symbol = sourceRefSymbol(node);
+  const control = /^(?:el-input|el-select|input|textarea|select|Input|InputNumber|Select|DatePicker|RangePicker):(.+)$/.exec(symbol);
+  if (control) {
+    const name = control[1].trim();
+    if (/^[a-z_$][\w$]*$/.test(name)) return true;
+    if (/^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$/.test(name)) return true;
+    if (/\?\.|\?\?|===|&&|\|\||=>|[{}]/.test(name)) return true;
+    if (/^[a-z][\w-]*$/.test(name)) return true;
+    if (/^(?:如|例如|比如|请输入|请填写|选填)/.test(name)) return true;
+  }
+  if (symbol === 'button:action') return true;
+  return false;
+}
+
+function sourceEvidenceOf(node: NodeRow): string {
+  const raw = String(node.source_refs ?? '').trim();
+  let refs: string[] = [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) refs = parsed.map(String);
+  } catch { /* ignore */ }
+  if (refs.length === 0) refs = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  return refs.length ? refs.slice(0, 3).map((r) => `  - ${r}`).join('\n') : '  - 无（静态分析未记录到控件源码位置）';
+}
+
+function pageContextOf(node: NodeRow): string {
+  const description = String(node.description ?? '');
+  const m = /(?:前置|页面上下文)[:：]\s*([^；）]+)/.exec(description);
+  return (m?.[1] ?? '').trim();
+}
+
+/**
+ * T08715：标题不再拼接项目名——同一项目里每条任务都带同样的项目名只是视觉冗余，
+ * 项目上下文由顶部项目选择器/面包屑承载。保留粒度与地图版本用于区分颗粒度与来源。
+ * 历史任务标题里的「｜项目名｜」由前端展示层 stripTestTitleProject 去掉。
+ */
+function titleOf(node: NodeRow, granularity: SplitGranularity, map: MapRow): string {
+  const raw = `【测试】【UI】${node.title}·${GRANULARITY_LABEL[granularity]}｜${shortVersion(map.version)}`;
   if (raw.length <= 60) return raw;
-  const tail = `·${GRANULARITY_LABEL[granularity]}｜${targetName}｜${shortVersion(map.version)}`;
+  const tail = `·${GRANULARITY_LABEL[granularity]}｜${shortVersion(map.version)}`;
   return `${`【测试】【UI】${node.title}`.slice(0, Math.max(6, 60 - tail.length))}${tail}`.slice(0, 60);
 }
 
@@ -163,7 +224,14 @@ function buildTemplateVars(
 ): Record<string, unknown> {
   const pages = descendantPages(node, nodes);
   const fns = nodes.filter((n) => n.level === 'function' && n.parent_id === node.id);
-  const menuPath = granularity === 'function' ? pathText.split(' / ').slice(0, -1).join(' / ') || pathText : pathText;
+  const menuPath = granularity === 'function' ? pathText.split(/\s*(?:→|\/)\s*/).filter(Boolean).slice(0, -1).join(' / ') || pathText : pathText;
+  const context = granularity === 'function' ? pageContextOf(node) : '';
+  const pathParts = pathText.split(/\s*(?:→|\/)\s*/).filter(Boolean);
+  const pageName = node.level === 'page'
+    ? node.title
+    : node.level === 'function'
+      ? (pathParts.at(-2)! || node.title)
+      : (pathParts.at(-1)! || node.title);
   return {
     产品: targetProject.product_key || targetProject.name,
     项目: targetProject.name,
@@ -172,14 +240,16 @@ function buildTemplateVars(
     验收阈值: DEFAULT_ACCEPTANCE_THRESHOLD,
     证据要求: '截图 + 断言实际值 + 失败日志',
     菜单路径: menuPath,
-    页面: node.level === 'page' ? node.title : pathText.split(' / ').pop() || node.title,
+    页面: pageName,
     功能点: node.title,
     页面清单: pages.length ? pages.map((p) => `  - ${p.title}（${p.route}）`).join('\n') : '  - （无页面节点）',
     baseUrl: '（由运行配置注入）',
     数据准备说明: '按页面实际准备；空态与正常态各一份数据',
     主流程步骤: fns.length ? fns.slice(0, 5).map((f, i) => `${i + 1}. ${f.title}`).join('\n') : '1. 打开页面并完成主操作',
-    前置条件: '已进入所属页面，测试账号具备操作权限。',
-    '步骤 1': `触发「${node.title}」并完成主操作`,
+    前置条件: `已进入「${pageName}」页面，测试账号具备操作权限。${context ? `执行前需满足：${context}。` : ''}`,
+    页面上下文: context || '默认视图（无额外页签/弹层/数据态依赖）',
+    控件证据: sourceEvidenceOf(node),
+    '步骤 1': context ? `先准备前置状态（${context}），再触发「${node.title}」并完成主操作` : `触发「${node.title}」并完成主操作`,
     '预期 1': '功能成功、页面状态正确刷新',
     '步骤 2': `连续执行「${node.title}」两次`,
     '预期 2': '幂等或明确提示，不产生脏数据',
@@ -222,7 +292,7 @@ export interface DraftItemView {
 export function createDraft(input: CreateDraftInput): {
   draft: Record<string, unknown>;
   items: DraftItemView[];
-  stats: { nodeCount: number; itemCount: number; selectedCount: number; occupied: number; affectedCount?: number; recentSkipped?: number };
+  stats: { nodeCount: number; itemCount: number; selectedCount: number; occupied: number; weakSkipped?: number; affectedCount?: number; recentSkipped?: number };
   analysis?: Record<string, unknown> | null;
 } {
   const db = getDb();
@@ -251,6 +321,7 @@ export function createDraft(input: CreateDraftInput): {
   const coverageMode: 'full' | 'incremental' = input.coverageMode === 'incremental' ? 'incremental' : 'full';
   let analysis: Record<string, unknown> | null = null;
   let recentSkipped = 0;
+  let weakSkipped = 0;
   if (coverageMode === 'incremental') {
     analysis = analyzeIncremental({ mapId: input.mapId, testType: input.testType, ...(input.incremental ?? {}) });
     if (analysis.available !== true) {
@@ -278,6 +349,22 @@ export function createDraft(input: CreateDraftInput): {
     analysis.forceReason = String(input.incremental?.reason ?? '');
     auditIncrementalAnalysis(analysis, String(input.createdBy ?? 'local'));
   }
+  // 功能点任务只拆可执行控件：占位标题、表达式 placeholder、条件渲染节点不进待办，避免自动审计“找不到控件”。
+  if (granularity === 'function') {
+    const before = candidates.length;
+    candidates = candidates.filter((n) => {
+      const weak = Number(n.needs_review ?? 0) === 1 || isPlaceholderFunctionNode(n);
+      if (weak) weakSkipped += 1;
+      return !weak;
+    });
+    if (before > 0 && candidates.length === 0) {
+      throw new TestDraftError(
+        'TEST_422_NO_EXECUTABLE_FUNCTIONS',
+        422,
+        `该地图的 ${before} 个功能点均为占位/依赖前置状态，已全部跳过；请先重新分析 UI 地图并复核被标记节点`,
+      );
+    }
+  }
   if (candidates.length === 0 && analysis === null) throw new TestDraftError('TEST_422_EMPTY_SCOPE', 422, `地图没有可拆分的 ${level} 节点`);
 
   const ts = now();
@@ -302,6 +389,7 @@ export function createDraft(input: CreateDraftInput): {
       JSON.stringify({
         granularity, targetProjectId, scope: map.map_scope, source: 'manual',
         coverageMode,
+        weakSkipped,
         ...(analysis ? {
           baseMapId: analysis.baseMapId, baseCommit: analysis.baseCommit, changedFiles: analysis.changedFiles,
           affected: (analysis.affectedNodeIds as string[] | undefined)?.length ?? 0, ratio: analysis.ratio,
@@ -331,7 +419,7 @@ export function createDraft(input: CreateDraftInput): {
       const occupiedTaskNo = occupation
         ? String((db.prepare('SELECT task_no FROM tasks WHERE id = ?').get(occupation.task_id) as { task_no: string | null } | undefined)?.task_no ?? occupation.task_id.slice(0, 8))
         : '';
-      const baseTitle = titleOf(node, granularity, map, targetProject.name);
+      const baseTitle = titleOf(node, granularity, map);
       const title = occupiedTaskNo ? `${baseTitle}（已存在 ${occupiedTaskNo}）`.slice(0, 80) : baseTitle;
       const templateKey = templateKeyFor(granularity, input.testType);
       const templateVars = buildTemplateVars(node, granularity, activeNodes, pathText, map, targetProject, input.testType);
@@ -396,6 +484,7 @@ export function createDraft(input: CreateDraftInput): {
     items,
     stats: {
       nodeCount: candidates.length, itemCount: items.length, selectedCount: items.filter((i) => i.selected === 1).length, occupied: occupiedCount,
+      weakSkipped,
       ...(coverageMode === 'incremental' ? { affectedCount: (analysis?.affectedNodeIds as string[] | undefined)?.length ?? 0, recentSkipped } : {}),
     },
     analysis,
@@ -521,7 +610,7 @@ function loadProjectRow(projectId: string): ProjectRow | undefined {
 
 function dedupeKeyForItem(item: Record<string, unknown>, draft: Record<string, unknown>, targetProjectId: string, testType: TestType): string {
   const code = String(
-    (getDb().prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? '',
+    String((getDb().prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? ''),
   );
   const fingerprint = String(
     (getDb().prepare('SELECT fingerprint FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { fingerprint?: string } | undefined)?.fingerprint ?? '',
@@ -745,7 +834,7 @@ export function updateDraft(draftId: string, testType: TestType, input: UpdateDr
           set.push('title=?');
           args.push(String(patch.title).trim().slice(0, 120));
         }
-        const nodeCode = String((db.prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? '');
+        const nodeCode = String(String((db.prepare('SELECT code FROM test_map_nodes WHERE id=?').get(String(item.node_id)) as { code?: string } | undefined)?.code ?? item.node_id ?? ''));
         const draftRules = (() => { try { return JSON.parse(String(draft.rules_json || '{}')) as Record<string, unknown>; } catch { return {}; } })();
         writeTestAudit(String(draft.test_type), 'draft.item_reject', 'draft_item', String(patch.itemId), {
           draftId, nodeCode, nodePath: String(item.node_path ?? ''),
@@ -923,7 +1012,8 @@ export function confirmDraft(draftId: string, testType: TestType, actor = 'local
       db.prepare('INSERT OR IGNORE INTO task_tags (task_id, tag, created_at) VALUES (?,?,?)').run(taskId, '测试', ts);
       db.prepare('INSERT OR IGNORE INTO task_tags (task_id, tag, created_at) VALUES (?,?,?)').run(
         taskId,
-        testType === 'performance' ? '性能测试' : 'UI自动化',
+        testType === 'performance' ? '性能测试' : 'UI', // T07152：UI 地图任务固定「测试」+「UI」两枚标签
+
         ts,
       );
       db.prepare(

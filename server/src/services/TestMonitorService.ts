@@ -27,6 +27,7 @@ const ACTIVE_PROJECT = "COALESCE(p.history_at,'') = '' AND p.archived = 0";
 export interface RunListFilter {
   testType?: string;
   projectId?: string;
+  productKey?: string;
   platform?: string;
   status?: string;
   taskNo?: string;
@@ -55,6 +56,7 @@ export function listRuns(filter: RunListFilter = {}): unknown[] {
   const args: unknown[] = [testType];
   if (!filter.includeHidden) where.push(`EXISTS (SELECT 1 FROM projects p WHERE p.id = r.project_id AND ${ACTIVE_PROJECT})`);
   if (filter.projectId) { where.push('r.project_id = ?'); args.push(filter.projectId); }
+  if (filter.productKey) { where.push("p.product_key = ?"); args.push(filter.productKey); }
   if (filter.platform) { where.push('r.platform = ?'); args.push(filter.platform); }
   if (filter.status) { where.push('r.status = ?'); args.push(filter.status); }
   if (filter.taskNo) {
@@ -76,6 +78,41 @@ export function listRuns(filter: RunListFilter = {}): unknown[] {
     )
     .all(...args) as Array<Record<string, unknown> & { passed: number; failed: number }>;
   return rows.map((r) => ({ ...r, pass_rate: passRateOf(r) }));
+}
+
+export interface TestTaskListFilter {
+  testType: TestType;
+  projectId?: string;
+  productKey?: string;
+  status?: string;
+  limit?: number;
+}
+
+/** T06960（FR-MON-02）：测试任务中心列表——test_task_meta 关联任务/项目，按类型隔离。 */
+export function listTestTasks(filter: TestTaskListFilter): unknown[] {
+  const db = getDb();
+  const where: string[] = ['m.test_type = ?', `EXISTS (SELECT 1 FROM projects p2 WHERE p2.id = t.project_id AND ${ACTIVE_PROJECT.replaceAll('p.', 'p2.')})`];
+  const args: unknown[] = [filter.testType];
+  if (filter.projectId) { where.push('t.project_id = ?'); args.push(filter.projectId); }
+  if (filter.productKey) { where.push('m.product_key = ?'); args.push(filter.productKey); }
+  if (filter.status) { where.push('t.status = ?'); args.push(filter.status); }
+  const limit = Math.min(Math.max(Number(filter.limit ?? 100), 1), 300);
+  return db.prepare(
+    `SELECT t.id, t.task_no, t.title, t.status, t.priority, t.project_id, t.ai_state, t.updated_at,
+       m.test_type, m.granularity, m.health, m.pass_rate, m.run_count, m.optimize_rounds,
+       m.scenario_id, m.map_id, m.node_id, m.product_key, m.quality_gate_passed, m.latest_run_id, m.last_run_at,
+       p.name AS project_name, s.name AS scenario_name, s.environment,
+       (SELECT ar.id FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_id,
+       (SELECT ar.status FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_status,
+       (SELECT ar.heartbeat_at FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_heartbeat_at,
+       (SELECT ar.lease_expire_at FROM test_runs ar WHERE ar.task_id=t.id AND ar.test_type=m.test_type AND ar.status IN ('queued','running','optimizing') ORDER BY ar.created_at DESC LIMIT 1) AS active_run_lease_expire_at
+     FROM test_task_meta m
+     JOIN tasks t ON t.id = m.task_id
+     LEFT JOIN projects p ON p.id = t.project_id
+     LEFT JOIN test_performance_scenarios s ON s.id = m.scenario_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY t.updated_at DESC LIMIT ?`,
+  ).all(...args, limit);
 }
 
 export interface TaskMonitorView {
@@ -166,7 +203,7 @@ export function getTaskMonitor(taskNo: string, testTypeRaw?: string): TaskMonito
   const projectName = String((db.prepare('SELECT name FROM projects WHERE id = ?').get(task.project_id) as { name?: string } | undefined)?.name ?? '');
   const runs = listRuns({ testType, taskNo, limit: 300, includeHidden: true }) as Array<Record<string, unknown>>;
   const latestRun = runs[0] ?? null;
-  const firstRun = runs.length ? runs[runs.length - 1] : null;
+  const firstRun = runs.length ? runs.at(-1)! : null;
   const recent = runs.slice(0, 5);
   const assertionTotal = recent.reduce((n, r) => n + Number(r.assertions_total ?? 0), 0);
   const assertionFailed = recent.reduce((n, r) => n + Number(r.assertions_failed ?? 0), 0);

@@ -191,11 +191,18 @@ router.get('/config', (req, res) => {
     accessToken: isLocalRequest(req) ? t.accessToken : '',
     accessTokenMasked: maskToken(t.accessToken),
     accessTokenConfigured: Boolean(t.accessToken),
+    // 仅用于界面判断“重新生成”等本机管理动作是否可用，不包含令牌内容。
+    localRequest: isLocalRequest(req),
   });
 });
 
 /** 生成/重置访问令牌：用于公网保护数据接口 */
-router.post('/reset-token', (_req, res) => {
+router.post('/reset-token', (req, res) => {
+  // 公网持有旧令牌的访问者不能轮换令牌，否则会把本机所有者锁在门外。
+  if (!isLocalRequest(req)) {
+    res.status(403).json({ detail: '仅本机可重新生成访问令牌' });
+    return;
+  }
   const token = regenerateAccessToken();
   res.json({ ok: true, accessToken: token, message: '访问令牌已更新，旧的令牌将立即失效' });
 });

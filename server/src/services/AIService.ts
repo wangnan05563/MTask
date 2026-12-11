@@ -14,6 +14,7 @@ import { isRateLimitError, sleepMs } from '../util/rateLimit'; // T03700：限�
 import { recordUsage } from '../util/aiUsageRecord'; // T03296：写入单源下沉 util，直连适配器的卡可复用同一口径
 import { classifyItems, type BatchCategory, type BatchItem, type BatchPriority, type ClassifyItemsResult } from './classifyBatch'; // T03297：批量分类分批调用与结果合并
 import { buildOptimizePrompt } from './optimizePrompt'; // T04808：提示词构造单源（含「仅标题」分支）
+import { polishTimeoutMs, withDoubledTimeout } from '../util/aiTimeout'; // T08720：短任务通道超时翻倍（标题美化/简化/提示词优化/正文美化）
 import { armTaskReady, armTaskRunning } from './taskArming'; // T05747：CodeBuddy 网关异步失败
 import { buildQueueWebContext } from './WebSearchService'; // T06076：队列任务轻量联网检索/超时 → MCP 就绪池（纯 SQL 单源，避免与 Relay 循环依赖）
 
@@ -400,7 +401,7 @@ export const AIService = {
     // T04808：提示词构造抽到 optimizePrompt.ts —— 常规输入逐字保持原 7 条要求与 user 结构；
     // description 为空且 title 非空时进入「仅标题」分支，标题作为唯一输入源并追加第 8 条要求。
     const { system, user } = buildOptimizePrompt(title, description, scope);
-    const res = await adapter.chat(system, user, config);
+    const res = await adapter.chat(system, user, withDoubledTimeout(config));
     // 兜底剥离文档级标题，确保回填为任务描述后不会被误判成提示词任务
     if (res.ok && res.content) res.content = stripPromptHeading(res.content);
     const cost = Date.now() - startedAt;
@@ -429,7 +430,7 @@ export const AIService = {
       // 与 optimizeText 同口径锁定简体：标题可能来自繁体输入，需显式要求输出简体
       '5. 输出统一使用简体中文（简体字），严禁任何繁体字',
     ].join('\n');
-    const res = await adapter.chat(system, `【任务标题】${title}`, config);
+    const res = await adapter.chat(system, `【任务标题】${title}`, withDoubledTimeout(config));
     // 先剥离思考过程（部分思考型模型会附带内心推理），再折叠空白为单行干净标题，
     // 确保回填标题输入框时不会污染（双保险，不依赖模型是否遵守“只输出标题”约束）
     if (res.ok && res.content) res.content = stripThinking(res.content).replaceAll(/\s+/g, ' ').trim();
@@ -458,7 +459,12 @@ export const AIService = {
     const startedAt = Date.now();
     // 预算 = 原文字数 ×0.8（中文保守折算）+ 余量，取「用户配置 / 下限 4096 / 预算」的最大值，封顶 8192
     const budget = Math.min(Math.max(config.maxTokens ?? 4096, 4096, Math.ceil(text.length * 0.8) + 512), 8192);
-    const polishConfig: ToolConfig = { ...config, maxTokens: budget, timeoutMs: Math.max(config.timeoutMs ?? 60_000, 120_000) };
+    const polishConfig: ToolConfig = {
+      ...config,
+      maxTokens: budget,
+      // T08720：原 max(超时, 120s) → 翻倍为 max(超时, 120s) × 2 = 至少 240s
+      timeoutMs: polishTimeoutMs(config),
+    };
     const system = [
       '你是 MTask 的文本润色专家。给定一段用户随手写的反馈/说明文本，将其润色为表达规范、结构清晰、便于他人复现与归档的书面文本。',
       '要求：',
@@ -493,7 +499,7 @@ export const AIService = {
       '4. 只输出简化后的标题文本（单行），不要任何解释、序号、引号或 Markdown 标记',
       '5. 输出统一使用简体中文（简体字），严禁任何繁体字',
     ].join('\n');
-    const res = await adapter.chat(system, `【任务标题】${title}\n\n【任务详情】${description}`, config);
+    const res = await adapter.chat(system, `【任务标题】${title}\n\n【任务详情】${description}`, withDoubledTimeout(config));
     if (res.ok && res.content) {
       res.content = stripThinking(res.content).replaceAll(/\s+/g, ' ').trim();
       // 双保险：模型未严格遵守 40 字约束时强制截断到 40 字（不截断则在半个词处收尾）

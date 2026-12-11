@@ -21,7 +21,7 @@ import { writeGateResults } from '../lib/gate-results.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT_DIR = join(ROOT, '.workbuddy');
-const TMP = mkdtempSync('D:/tmp/t05210-');
+const TMP = mkdtempSync('C:/pyfix_tmp/t05210-');
 const DATA_DIR = join(TMP, 'data');
 process.env.MTask_DATA_DIR = DATA_DIR;
 

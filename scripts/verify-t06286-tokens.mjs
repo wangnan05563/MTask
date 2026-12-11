@@ -18,7 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..');
 const tokenFile = path.join(repoRoot, 'web/src/theme/tokens.css');
 const css = fs.readFileSync(tokenFile, 'utf8');
-const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+const cssWithoutComments = css.replaceAll(/\/\*[\s\S]*?\*\//g, '');
 let braceDepth = 0;
 for (const ch of cssWithoutComments) {
   if (ch === '{') braceDepth += 1;
@@ -162,7 +162,7 @@ function parseOpaqueColor(v, map, depth = 0) {
   }
   const hex = normHex(s);
   if (hex) {
-    return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+    return [Number.parseInt(hex.slice(1, 3), 16), Number.parseInt(hex.slice(3, 5), 16), Number.parseInt(hex.slice(5, 7), 16)];
   }
   const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(s);
   if (rgb) {

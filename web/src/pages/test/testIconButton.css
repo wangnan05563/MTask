@@ -1,0 +1,128 @@
+/* T08744：测试模块四页统一图标按钮（BEM: mt-test-icon-btn）。 */
+.mt-test-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    transform 140ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.mt-test-icon-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  transform: none !important;
+}
+
+.mt-test-icon-btn:active:not(:disabled) {
+  transform: scale(0.92) !important;
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 18%);
+}
+
+.mt-test-icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mt-test-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mt-test-icon-btn[data-variant='primary'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.mt-test-icon-btn[data-variant='primary']:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-text);
+  filter: brightness(1.06);
+}
+
+.mt-test-icon-btn[data-variant='success'] {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.mt-test-icon-btn[data-variant='success']:hover:not(:disabled) {
+  background: var(--success);
+  color: var(--accent-text);
+}
+
+.mt-test-icon-btn[data-variant='warning'] {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+.mt-test-icon-btn[data-variant='warning']:hover:not(:disabled) {
+  background: var(--warning);
+  color: var(--accent-text);
+}
+
+.mt-test-icon-btn[data-variant='danger'] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.mt-test-icon-btn[data-variant='danger']:hover:not(:disabled) {
+  background: var(--danger);
+  color: var(--accent-text);
+}
+
+.mt-test-icon-btn[data-variant='ghost'] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.mt-test-icon-btn[data-variant='ghost']:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+/* 工具条右侧起排 */
+.mt-test-icon-btn--push-right {
+  margin-left: auto;
+}
+
+/* 紧跟在错误/说明文字后的重试按钮 */
+.mt-test-icon-btn--inline-right {
+  margin-left: 8px;
+}
+
+/* 树形展开/折叠：嵌在行首，保持 18px 紧凑尺寸 */
+.mt-test-icon-btn--tree .mt-test-icon-btn {
+  width: 18px;
+  height: 18px;
+  border-color: transparent;
+  border-radius: 4px;
+  background: transparent;
+}
+
+/* 网格布局中左对齐（如预检通过后的主操作） */
+.mt-test-icon-btn--justify-start {
+  justify-self: start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-test-icon-btn {
+    transition: none;
+  }
+
+  .mt-test-icon-btn:active:not(:disabled) {
+    transform: none !important;
+  }
+}

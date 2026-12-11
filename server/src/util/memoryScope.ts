@@ -67,9 +67,7 @@ export function buildMemoryScopeWhere(
   }
   if (!opts.includeInvalidated) {
     // T06071：旧 invalidated_at 与新双时间轴同时生效；expired_at 是到期不再召回、仍可审计的第三种状态。
-    clauses.push('invalidated_at IS NULL');
-    clauses.push('invalid_at IS NULL');
-    clauses.push('expired_at IS NULL');
+    clauses.push('invalidated_at IS NULL', 'invalid_at IS NULL', 'expired_at IS NULL');
   }
   return { sql: clauses.join(' AND '), params };
 }

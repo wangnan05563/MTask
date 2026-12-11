@@ -1,0 +1,29 @@
+/**
+ * T08716：任务项表格的操作列默认隐藏，仅在悬浮（或键盘聚焦）该行时显示。
+ * 纯 CSS 过渡，不挂 JS 事件，不触发重渲染；触屏/无 hover 设备退化为常显，避免无法操作。
+ */
+.qj-row .qj-ops {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+}
+
+.qj-row:hover .qj-ops,
+.qj-row:focus-within .qj-ops,
+.qj-row.is-expanded .qj-ops {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .qj-row .qj-ops {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qj-row .qj-ops {
+    transition: none;
+  }
+}

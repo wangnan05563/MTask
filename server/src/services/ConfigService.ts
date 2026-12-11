@@ -2,6 +2,7 @@ import { getDb } from '../db/connection';
 import { encrypt, decrypt, maskSecret } from '../util/crypto';
 import { v4 as uuid } from 'uuid';
 import { listAdapterTypes, testAdapter, listAdapterModels, probeAdapter } from '../adapters';
+import { aiProxyInfo, proxyLabel } from '../adapters/netutil'; // T08621：实调失败时点明本次出口，避免「代理挂了」被误读成厂商故障
 import { checkToolConfig, summarizeIssues } from '../adapters/configCheck';
 import type { ConfigIssue } from '../adapters/configCheck';
 import type { CliProcessConfig } from '../adapters/types';
@@ -326,11 +327,14 @@ export const ConfigService = {
     const res = await probeAdapter(type, config);
     const ms = Date.now() - startedAt;
     recordProbeUsage(id, config.model, res.ok, ms, res.content?.length ?? 0, res.error);
+    // 失败时补一句本次出口：代理一停，所有厂商会同时报同一句 fetch failed，用户无从判断该先查哪边
+    const outlet = aiProxyInfo().url;
+    const outletNote = res.ok || !outlet ? '' : `（本次经代理 ${proxyLabel(outlet)} 发起；代理不通时到「模型」页把 AI 请求出口改回直连）`;
     return {
       ok: res.ok,
       message: res.ok
         ? `实调通过（${ms}ms，输出 ${res.content?.length ?? 0} 字符）：该模型当前可正常调用`
-        : `实调失败（${ms}ms）：${res.error ?? '模型未返回内容'}`,
+        : `实调失败（${ms}ms）：${res.error ?? '模型未返回内容'}${outletNote}`,
       ms,
     };
   },

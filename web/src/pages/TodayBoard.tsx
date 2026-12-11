@@ -6,7 +6,7 @@ import type { TodayAlert, TodayRunningItem, TodayTaskItem, TodayView, TodayWaitR
 import { Badge, Button, Card, EmptyState, Skeleton } from '../ui/components';
 import { focusTaskByNo } from '../ui/focusTask';
 import { PlatformLogo } from '../ui/PlatformLogo'; // T06396：首页运行态平台标识复用执行会话的真实 Logo，不再显示工具名文字
-import { priorityBadgeLabel, priorityColor, priorityTone } from '../ui/priority';
+import { priorityBadgeLabel, priorityColor } from '../ui/priority';
 import './todayBoard.css';
 
 /**

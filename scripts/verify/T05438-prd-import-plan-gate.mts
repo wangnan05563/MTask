@@ -29,10 +29,7 @@ function fixture(groups: number): QualityPlan[] {
   const out: QualityPlan[] = [];
   const suffix = ['一', '二', '三', '四', '五', '六', '七', '八'];
   for (let g = 0; g < groups; g += 1) {
-    out.push({ title: `1 阶段A${suffix[g]}`, kind: 'milestone', durationDays: 2, include: true });
-    out.push({ title: `1.1 明细A${suffix[g]}`, kind: 'normal', durationDays: 1, include: true });
-    out.push({ title: `2 阶段B${suffix[g]}`, kind: 'milestone', durationDays: 2, include: true });
-    out.push({ title: `2.1 明细B${suffix[g]}`, kind: 'normal', durationDays: 1, include: true });
+    out.push({ title: `1 阶段A${suffix[g]}`, kind: 'milestone', durationDays: 2, include: true }, { title: `1.1 明细A${suffix[g]}`, kind: 'normal', durationDays: 1, include: true }, { title: `2 阶段B${suffix[g]}`, kind: 'milestone', durationDays: 2, include: true }, { title: `2.1 明细B${suffix[g]}`, kind: 'normal', durationDays: 1, include: true });
   }
   return out;
 }

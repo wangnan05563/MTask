@@ -1017,8 +1017,15 @@ export const TaskService = {
    *
    *  同时取消原 `LIMIT 20`：主进程每轮先 notifySeen.clear() 再只装本轮条目，窗口外的任务
    *  一旦后续挤进前 20（用户读掉更靠前的条目），prev 为 undefined 就会被误判成「新完成」再弹一次。
-   *  过滤后清单只剩真正新鲜的条目（生产约 456 条），全量返回的负载可接受。 */
-  listAiPending(): Array<{ task_no: string; title: string; ai_state: string; project_name: string; state_at: string }> {
+   *  过滤后清单只剩真正新鲜的条目（生产约 456 条），全量返回的负载可接受。
+   *
+   *  性能修复：通知轮询仍每 30s 一次，原查询的逐行相关子查询已能被
+   *  task_events(task_id, kind, detail, created_at) 复合索引覆盖；这里保留原判定口径，
+   *  只把返回量压到最近 500 条。新增状态变化的 state_at 一定在最新序列里，主进程的
+   *  diff 快照不会漏掉新通知。
+   */
+  listAiPending(limit = 500): Array<{ task_no: string; title: string; ai_state: string; project_name: string; state_at: string }> {
+    const safeLimit = Math.max(1, Math.min(2000, Math.trunc(limit) || 500));
     return getDb().prepare(
       `SELECT t.task_no, t.title, t.ai_state, t.ai_state_at AS state_at, p.name AS project_name
          FROM tasks t JOIN projects p ON p.id = t.project_id
@@ -1041,8 +1048,9 @@ export const TaskService = {
               )
             )
           )
-        ORDER BY t.ai_state_at DESC`,
-    ).all() as Array<{ task_no: string; title: string; ai_state: string; project_name: string; state_at: string }>;
+        ORDER BY t.ai_state_at DESC
+        LIMIT ?`,
+    ).all(safeLimit) as Array<{ task_no: string; title: string; ai_state: string; project_name: string; state_at: string }>;
   },
 
   /** T01057-FR1.2：失败一键重试——ai_state=failed 的任务回待办并累计重试次数；

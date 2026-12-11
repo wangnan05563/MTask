@@ -213,12 +213,12 @@ export function getTestStats(input: StatsInput = {}): Record<string, unknown> {
 
   // ---------- Top 失败 / 成本 ----------
   const topFails = db.prepare(
-    `SELECT s.title, r.node_id, n.title AS node_title, COUNT(*) AS failures
+    `SELECT s.title, r.node_id, n.title AS node_title, MAX(r.id) AS run_id, COUNT(*) AS failures
      FROM test_run_steps s JOIN test_runs r ON r.id=s.run_id AND r.test_type=s.test_type
      LEFT JOIN test_map_nodes n ON n.id=r.node_id
      WHERE s.test_type=? AND s.status='failed' AND r.created_at>=?${projectClause}
      GROUP BY s.title, r.node_id ORDER BY failures DESC LIMIT 10`,
-  ).all(testType, windowStart, ...projectArgs) as Array<{ title: string; node_id: string | null; node_title: string | null; failures: number }>;
+  ).all(testType, windowStart, ...projectArgs) as Array<{ title: string; node_id: string | null; node_title: string | null; run_id: string | null; failures: number }>;
   const costRows = db.prepare(
     `SELECT COALESCE(r.platform,'') AS platform, COALESCE(r.model,'') AS model, COALESCE(n.title,'') AS node,
        SUM(r.tokens) AS tokens, SUM(r.cost) AS cost, COUNT(*) AS runs
@@ -298,7 +298,7 @@ export function getTestStats(input: StatsInput = {}): Record<string, unknown> {
     },
     heatmap,
     trend,
-    topFailures: topFails.map((r) => ({ title: r.title, nodeId: r.node_id, nodeTitle: r.node_title ?? '', failures: Number(r.failures) })),
+    topFailures: topFails.map((r) => ({ title: r.title, nodeId: r.node_id, nodeTitle: r.node_title ?? '', runId: r.run_id, failures: Number(r.failures) })),
     flaky: flakyList,
     costs: costRows.map((r) => ({ platform: r.platform, model: r.model, node: r.node, tokens: Number(r.tokens), cost: Number(r.cost), runs: Number(r.runs) })),
     performance,

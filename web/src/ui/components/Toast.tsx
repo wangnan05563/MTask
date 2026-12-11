@@ -112,7 +112,7 @@ export function ToastProvider({ children, duration = 4500, max = 4 }: ToastProvi
   // 单一 timer 管理点：清掉已不在队列里的 timer（含 max 淘汰），再为还没有 timer 的 toast 建定时器。
   // 先清后建，保证新 toast 的 id 不在 timers 中时不会被误清；items 稳定后同一个 id 不会重复建 timer。
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof globalThis === 'undefined') return;
     const liveIds = new Set(items.map((item) => item.id));
     for (const [id, timer] of timers.current) {
       if (!liveIds.has(id)) {

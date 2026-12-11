@@ -9,7 +9,7 @@ import threading
 import time
 import urllib.request
 
-OUT_DIR = r"d:\code\otherProjects\MTask\perf\out-20261201-t06871"
+OUT_DIR = r"d:\code\MTask\perf\out-20261201-t06871"
 URL = "http://127.0.0.1:39872/api/tasks?limit=100"
 REQS = 60
 CONC = 15

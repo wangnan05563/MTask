@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ProjectSortButton } from './ui/nav/ProjectSortButton'; // T06408：项目排序入口迁到框架顶栏
+import { ProjectSwitcher } from './ui/nav/ProjectSwitcher'; // 非测试菜单保留全局项目/工作区切换
 import { TasksPage } from './pages/TasksPage';
 import { DashboardPage } from './pages/DashboardPage'; // T06289：Dashboard 从设置页提升为「首页」入口
 import { InboxPage } from './pages/InboxPage'; // T06295（REQ-032）：可操作收件箱
@@ -15,7 +16,7 @@ import { PlanPage } from './pages/PlanPage';
 import { NotifyBell } from './ui/NotifyBell'; // T01064-FR1.4：全局通知中心
 import { InboxBell } from './ui/InboxBell'; // T06295（REQ-032）：收件箱顶栏入口（角标=open）
 import { focusTaskByNo } from './ui/focusTask'; // T01057 建议：通知点击跨项目定位（写齐 focusId/项目/tab）
-import { api, apiBase, setAccessToken } from './api/client';
+import { api, apiBase, isAuthError, setAccessToken } from './api/client';
 import { HoverCard } from './ui/HoverCard'; // T06084：后端连接状态悬浮显示地址与端口
 import { desktopApi } from './ui/desktop'; // T02976：菜单通道下载进度的桌面桥（浏览器环境无此桥）
 import { MarkdownStyles } from './ui/Markdown';
@@ -23,7 +24,7 @@ import { CommandPalette } from './pages/CommandPalette';
 import { QuickCapture } from './ui/QuickCapture'; // T06297（REQ-034 / PRD §A5）：全局快速捕获
 import { SettingsProvider } from './settings';
 import { MobileShell } from './mobile/MobileShell';
-import { Compass, Loader2, Zap } from 'lucide-react'; // T03184（PM-102）：菜单图标随 TABS 一并迁入 ui/tabs.ts，此处只留命令面板入口图标
+import { Compass, KeyRound, Loader2, Zap } from 'lucide-react'; // T03184（PM-102）：菜单图标随 TABS 一并迁入 ui/tabs.ts，此处只留命令面板入口图标
 import { PageGuideDialog, hasSeenGuide, markGuideSeen } from './pages/PageGuide'; // T00706：通用使用向导
 import { GUIDES } from './pages/guides'; // T00706：各菜单向导内容配置
 import { useReportStream } from './reportStream'; // T01038：AI 工作台运行态（周报生成）
@@ -534,7 +535,8 @@ function Shell() {
           <header className="mt-top-switcher" aria-label="页面切换">
             <span className="mt-top-group">{activeGroup.label}</span>
             {scopeNotice && <span role="status" data-t06480="scope-collapsed" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warning)' }}>{scopeNotice}</span>}
-            <ScopeSwitcher testGroupActive={activeGroup.key === 'test'} />
+            {/* 测试菜单保留「项目/产品」维度切换；其余菜单只保留全局项目/工作区切换 */}
+            {activeGroup.key === 'test' ? <ScopeSwitcher /> : <ProjectSwitcher />}
             <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
             {visibleNavTabs(activeGroup).length > 1 && (
               <div className="mt-top-tabs" role="tablist" aria-label={`${activeGroup.label}子页面`}>
@@ -736,6 +738,120 @@ function resolveUiMode(): 'mobile' | 'desktop' {
   return touch && small ? 'mobile' : 'desktop';
 }
 
+/**
+ * 桌面端公网访问口令闸门。
+ *
+ * 移动端 MobileShell 早就有令牌屏，但桌面 Shell 没有：从 Tailscale/Funnel 打开
+ * `/mtask/` 时，后端按设计只对本机下发明文 accessToken，远端 `/api/tunnel/config`
+ * 返回空串；Shell 启动时拿不到令牌，点任何菜单都是 401 unauthorized。
+ *
+ * 这里在桌面壳挂载前先探测 `/projects`：
+ *  - 本地/已带令牌：直接放行（Electron 与 localhost 行为不变）；
+ *  - 401/403：显示与移动端一致的口令屏，校验通过后才挂载 Shell；
+ *  - 后端未启动/其他错误：放行，让 Shell 自己的断连态接管，避免误判成鉴权问题。
+ * 出于安全考虑，不支持 `?token=`：页面 URL 会进入 Funnel/反向代理访问日志和浏览器历史，
+ * 令牌只能从本机配置自动回填或由用户手工粘贴。
+ */
+function DesktopTokenGate({ children }: { children: ReactNode }) {
+  const [phase, setPhase] = useState<'checking' | 'need' | 'ready'>('checking');
+  const [tokenInput, setTokenInput] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const probeSignal = () => {
+      const controller = new AbortController();
+      const timer = globalThis.setTimeout(() => controller.abort(), 4000);
+      return { signal: controller.signal, done: () => globalThis.clearTimeout(timer) };
+    };
+    (async () => {
+      // 本机访问时后端会把明文令牌回填到 localStorage；公网返回空串，不会覆盖已有令牌。
+      const cfgProbe = probeSignal();
+      try {
+        const cfg = await api.get<{ accessToken?: string }>('/tunnel/config', cfgProbe.signal);
+        if (!cancelled && cfg.accessToken) setAccessToken(cfg.accessToken);
+      } catch { /* 配置读不到/超时不阻断，交给 /projects 判鉴权 */ } finally {
+        cfgProbe.done();
+      }
+      const probe = probeSignal();
+      try {
+        await api.get('/projects', probe.signal);
+        if (!cancelled) setPhase('ready');
+      } catch (e) {
+        if (cancelled) return;
+        setPhase(isAuthError(e) ? 'need' : 'ready');
+      } finally {
+        probe.done();
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  async function submitToken() {
+    const token = tokenInput.trim();
+    if (!token || submitting) return;
+    setSubmitting(true);
+    setAccessToken(token);
+    const probe = new AbortController();
+    const timer = globalThis.setTimeout(() => probe.abort(), 4000);
+    try {
+      await api.get('/projects', probe.signal);
+      setPhase('ready');
+    } catch (e) {
+      if (isAuthError(e)) {
+        setAccessToken('');
+        setError('访问口令不正确，请重新输入');
+      } else {
+        // 网络/5xx 不清除已有令牌，避免一次瞬断把用户踢回口令屏。
+        setError('暂时无法连接后端，请稍后重试');
+      }
+    } finally {
+      globalThis.clearTimeout(timer);
+      setSubmitting(false);
+    }
+  }
+
+  if (phase === 'ready') return <>{children}</>;
+  if (phase === 'checking') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 'var(--fs-m)' }}>
+        <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> 正在验证访问权限…
+      </div>
+    );
+  }
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', padding: 16 }}>
+      <div style={{ width: '100%', maxWidth: 420, background: 'var(--card-bg)', border: '1px solid var(--border)', borderRadius: 14, padding: 24, boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-2xl)', fontWeight: 700, marginBottom: 8 }}>
+          <KeyRound size={20} /> 访问口令
+        </div>
+        <div style={{ fontSize: 'var(--fs-m)', color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 16 }}>
+          当前通过公网地址访问，需输入访问口令。可在桌面端「设置 → 内网穿透 → 访问令牌」查看并复制。
+        </div>
+        <input
+          value={tokenInput}
+          onChange={(e) => { setTokenInput(e.target.value); setError(''); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') void submitToken(); }}
+          aria-label="公网访问口令"
+          placeholder="粘贴访问口令"
+          autoFocus
+          style={{ width: '100%', padding: 12, border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 'var(--fs-xl)', boxSizing: 'border-box' }}
+        />
+        {error && <div style={{ color: 'var(--danger)', fontSize: 'var(--fs-s)', marginTop: 8 }}>{error}</div>}
+        <button
+          type="button"
+          onClick={() => void submitToken()}
+          disabled={submitting}
+          style={{ width: '100%', marginTop: 14, padding: '11px 14px', border: 'none', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 'var(--fs-l)', fontWeight: 600, cursor: submitting ? 'wait' : 'pointer', opacity: submitting ? 0.7 : 1 }}
+        >
+          {submitting ? '验证中…' : '进入'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   // T05767：独立置顶监控窗口以 ?view=exec-monitor 打开——不渲染主应用导航/通知铃铛，
   // 只承载执行会话双栏页面，避免独立窗口里再出现一套应用外壳。
@@ -743,14 +859,14 @@ export function App() {
   if (standaloneMonitor) {
     return (
       <SettingsProvider>
-        <ExecSessionsPage standalone />
+        <DesktopTokenGate><ExecSessionsPage standalone /></DesktopTokenGate>
       </SettingsProvider>
     );
   }
   const ui = resolveUiMode();
   return (
     <SettingsProvider>
-      {ui === 'mobile' ? <MobileShell /> : <Shell />}
+      {ui === 'mobile' ? <MobileShell /> : <DesktopTokenGate><Shell /></DesktopTokenGate>}
     </SettingsProvider>
   );
 }

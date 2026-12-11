@@ -16,7 +16,7 @@
  * 前置（R-332：不得用 vite preview）：
  *   1) 先构建：`cd web && D:/UserData/Data_node/nodejs24/node.exe ../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && D:/UserData/Data_node/nodejs24/node.exe ../node_modules/vite/bin/vite.js build`
  *   2) 再起隔离后端：
- *      `MTask_DATA_DIR=D:/tmp/t04577/data MTask_PORT=39908 MTASK_STATIC_DIR=<repo>/web/dist \
+ *      `MTask_DATA_DIR=C:/pyfix_tmp/t04577/data MTask_PORT=39908 MTASK_STATIC_DIR=<repo>/web/dist \
  *       D:/UserData/Data_node/nodejs24/node.exe node_modules/tsx/dist/cli.mjs server/src/index.ts`
  *   3) 运行：`D:/UserData/Data_node/nodejs24/node.exe node_modules/tsx/dist/cli.mjs scripts/verify/T04577-git-badge-click.mts`
  *
@@ -38,7 +38,7 @@ const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { pass++; console.log(`PASS ${name}${detail ? ' :: ' + detail : ''}`); }
   else { fail++; console.log(`FAIL ${name} :: ${detail}`); }
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;
 try { chromium = pick(await import('playwright')); } catch { chromium = null; }

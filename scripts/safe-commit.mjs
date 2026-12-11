@@ -148,7 +148,7 @@ function runVisual(paths, checkOnly) {
   console.log(touched
     ? '— 视觉回归（本次改动触及视觉面，全量 14 格逐字节比对）—'
     : '— 视觉回归（提交前自检，全量 14 格逐字节比对）—');
-  const r = spawnSync(process.execPath, [VISUAL, '--out', `D:/tmp/mtask-visual-${process.pid}`],
+  const r = spawnSync(process.execPath, [VISUAL, '--out', `C:/pyfix_tmp/mtask-visual-${process.pid}`],
     { cwd: ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
   for (const l of `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split('\n')) console.log(`  ${l.trim()}`);
   if (r.status === 1) {

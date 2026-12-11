@@ -215,7 +215,7 @@ export function parseQuickCapture(raw: string, opts: ParseQuickCaptureOptions): 
 
   // 标记可紧跟中文/英文正文（`修bug#项目`），也可由空格/标点分隔；未命中的标记原样保留。
   const tokenRe = /([!！#＃/／@＠])([^\s，。；、!！?#＃@＠]+)/g;
-  const title = raw.replace(tokenRe, (full: string, marker: string, value: string) => {
+  const title = raw.replaceAll(tokenRe, (full: string, marker: string, value: string) => {
     const kind = markerKind(marker);
     if (!kind) return full;
     const tokenRaw = `${marker}${value}`;
@@ -253,7 +253,7 @@ export function parseQuickCapture(raw: string, opts: ParseQuickCaptureOptions): 
   });
 
   const cleanTitle = title
-    .replace(/\s{2,}/g, ' ')
+    .replaceAll(/\s{2,}/g, ' ')
     .replace(/[，,；;、]\s*$/, '')
     .trim();
 

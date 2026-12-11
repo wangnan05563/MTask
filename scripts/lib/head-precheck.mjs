@@ -28,9 +28,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const TSX = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const GATE = path.join(ROOT, 'scripts', 'verify-head-selfconsistency.mts');
 
-/** 预检子门自己的 worktree 副本根：落在仓库同级目录——不猜盘符（本机 C: 常年 0 可用，
- *  指过去会假性写失败/SQLITE_FULL，把绿 HEAD 报成红）。 */
-const TMP_ROOT_DEFAULT = () => path.join(path.dirname(ROOT), '.mtask-pack-tmp');
+/** 预检子门自己的 worktree 副本根：放在仓库内已被 .gitignore 忽略的 tmp/pack——
+ *  与仓库同盘，避免 C: 空间不足导致的假失败；同时不在 D:\code 等共享目录留下散落文件。 */
+const TMP_ROOT_DEFAULT = () => path.join(ROOT, 'tmp', 'pack');
 
 export function shortHead(root = ROOT) {
   const r = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8', shell: false });

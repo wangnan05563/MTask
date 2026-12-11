@@ -152,7 +152,7 @@ export function QuickCapture({ open, onClose }: Props) {
     for (const t of parsed.tokens) {
       if (t.kind === kind) next = next.split(t.raw).join('');
     }
-    setText(next.replace(/\s{2,}/g, ' ').trim());
+    setText(next.replaceAll(/\s{2,}/g, ' ').trim());
   }
 
   function changePriority(value: QuickCapturePriority): void {

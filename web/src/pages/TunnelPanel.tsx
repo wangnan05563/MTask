@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, setAccessToken } from '../api/client';
 import { askConfirm } from '../ui/dialogs';
-import { Copy, Network, Pause, Play, Save, ExternalLink, RefreshCw, PlugZap, KeyRound } from 'lucide-react';
+import { Check, Copy, Network, Pause, Play, Save, ExternalLink, RefreshCw, PlugZap, KeyRound } from 'lucide-react';
 import { SettingsHelpIcon } from '../ui/settingsHelp'; // T06019：子页说明文字改为语义图标
 
 /** T02149：tailscale_not_ready 的服务端 reason → 可操作指引文案（if/return 链，不留嵌套三元） */
@@ -64,11 +64,17 @@ export function TunnelPanel() {
   const [cfHostname, setCfHostname] = useState('');
   const [pathPrefix, setPathPrefix] = useState('');
   const [tokenVal, setTokenVal] = useState('');
+  const [accessTokenConfigured, setAccessTokenConfigured] = useState(false);
+  const [accessTokenMasked, setAccessTokenMasked] = useState('');
+  const [localAccess, setLocalAccess] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [fieldError, setFieldError] = useState('');
   const [authUrl, setAuthUrl] = useState('');
+  const [copiedKey, setCopiedKey] = useState<'public' | 'token' | ''>('');
+  const [copyTick, setCopyTick] = useState(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flash = (m: string, isErr = false) => { setNotice(m); setFieldError(isErr ? m : ''); setTimeout(() => { setNotice(''); setFieldError(''); }, 6000); };
 
@@ -90,10 +96,18 @@ export function TunnelPanel() {
       setCfHostname((c.hostname as string) ?? '');
       setPathPrefix((c.pathPrefix as string) ?? '');
       setTokenVal((c.accessToken as string) ?? '');
+      // 公网访问时后端只下发脱敏串和“是否已配置”，不能把空 accessToken 误报成未生成。
+      setAccessTokenConfigured(Boolean(c.accessTokenConfigured));
+      setAccessTokenMasked((c.accessTokenMasked as string) ?? '');
+      // 旧服务端没有 localRequest 字段时，用“是否下发明文令牌”兜底判断本机。
+      setLocalAccess(Boolean(c.localRequest ?? c.accessToken));
     } catch (e) { flash(e instanceof Error ? e.message : String(e), true); }
   };
   useEffect(() => { void loadStatus(); void loadConfig(); }, []);
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+  useEffect(() => () => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   // T01386：配置载荷统一构造——保存与启动共用，保证「启动的就是界面所见」
   const cfgPayload = () => ({
@@ -133,15 +147,31 @@ export function TunnelPanel() {
     try { setStatus(await api.post('/tunnel/stop')); flash('隧道已停止'); } catch (e) { flash(e instanceof Error ? e.message : String(e), true); } finally { setBusy(false); }
   };
 
-  const copy = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); } catch { /* 忽略 */ }
+  const copy = async (text: string, key: 'public' | 'token') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      // 每次成功复制都自增 copyTick，并让 CSS 在 pulse-0/pulse-1 两套等价动画间切换；
+      // 只改 is-copied 时，1.5s 内连续点击 class 不变，CSS animation 不会重新开始。
+      setCopiedKey(key);
+      setCopyTick((n) => n + 1);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedKey(''), 1500);
+    } catch {
+      flash('复制失败，请手动选择文本', true);
+    }
   };
 
   const resetAccess = async () => {
+    if (!localAccess) {
+      flash('仅本机可重新生成访问令牌', true);
+      return;
+    }
     if (!(await askConfirm('重新生成访问令牌？旧令牌将立即失效，需在其它已登录设备重新配置。'))) return;
     try {
       const r = await api.post<{ accessToken: string; message: string }>('/tunnel/reset-token');
       setTokenVal(r.accessToken);
+      setAccessTokenConfigured(true);
+      setAccessTokenMasked('');
       setAccessToken(r.accessToken); // 同步前端随后的请求都带新令牌，避免立即 401
       flash(r.message);
     } catch (e) { flash(e instanceof Error ? e.message : String(e), true); }
@@ -178,10 +208,40 @@ export function TunnelPanel() {
   const label = { display: 'block', fontSize: 'var(--fs-s)', color: 'var(--text-secondary)', marginBottom: 3 } as const;
   const card = { border: '1px solid var(--border)', borderRadius: 8, padding: 14, background: 'var(--card-bg)', marginBottom: 12 } as const;
   const ctrl = { fontSize: 'var(--fs-m)', padding: '6px 10px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' } as const;
+  const hasAccessToken = Boolean(tokenVal) || accessTokenConfigured;
+  const tokenDisplay = tokenVal || (accessTokenConfigured ? (accessTokenMasked || '已配置（公网不回显）') : '未生成');
 
   return (
     <div data-t06005="layout" style={{ maxWidth: '100%' }}>
-      <style>{`@media (max-width: 900px) { [data-t06005="row-status-token"], [data-t06005="row-config-provider"] { grid-template-columns: 1fr !important; } }`}</style>
+      <style>{`
+        @media (max-width: 900px) { [data-t06005="row-status-token"], [data-t06005="row-config-provider"] { grid-template-columns: 1fr !important; } }
+        /* T06005：复制按钮点击反馈——pulse-0/pulse-1 两套等价动画交替，保证连续点击也重放 */
+        @keyframes tunnel-copy-bounce-a {
+          0% { transform: scale(1); }
+          35% { transform: scale(.88); }
+          70% { transform: scale(1.06); }
+          100% { transform: scale(1); }
+        }
+        @keyframes tunnel-copy-bounce-b {
+          0% { transform: scale(1); }
+          35% { transform: scale(.88); }
+          70% { transform: scale(1.06); }
+          100% { transform: scale(1); }
+        }
+        @keyframes tunnel-copy-pop {
+          0% { transform: scale(.35) rotate(-10deg); opacity: .4; }
+          65% { transform: scale(1.25) rotate(4deg); opacity: 1; }
+          100% { transform: scale(1) rotate(0); opacity: 1; }
+        }
+        .tunnel-copy-btn { transition: transform .18s ease, color .18s ease, border-color .18s ease; }
+        .tunnel-copy-btn:active:not(:disabled) { transform: scale(.88); }
+        .tunnel-copy-btn.is-copied.pulse-0 { animation: tunnel-copy-bounce-a .36s ease; }
+        .tunnel-copy-btn.is-copied.pulse-1 { animation: tunnel-copy-bounce-b .36s ease; }
+        .tunnel-copy-btn.is-copied svg { animation: tunnel-copy-pop .3s ease-out; }
+        @media (prefers-reduced-motion: reduce) {
+          .tunnel-copy-btn, .tunnel-copy-btn.is-copied, .tunnel-copy-btn.is-copied svg { animation: none !important; transition: none; }
+        }
+      `}</style>
       <div style={{ marginBottom: 12 }}>
         <SettingsHelpIcon icon={Network} label="内网穿透" ariaDescription="将本机 Web 服务暴露到公网，手机/远程浏览器可通过隧道地址访问使用。支持 Cloudflare / cpolar / Tailscale。" description="将本机 Web 服务暴露到公网，手机/远程浏览器可通过隧道地址访问使用。支持 Cloudflare / cpolar / Tailscale。" />
       </div>
@@ -197,7 +257,17 @@ export function TunnelPanel() {
               {status.publicUrl && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, minWidth: 0 }}>
                   <a href={status.publicUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', fontSize: 'var(--fs-m)', overflowWrap: 'anywhere' }}>{status.publicUrl}</a>
-                  <button onClick={() => void copy(status.publicUrl ?? '')} title="复制 — 复制公网地址" aria-label="复制公网地址" style={{ display: 'inline-flex', alignItems: 'center', padding: '2px', cursor: 'pointer' }}><Copy size={13} /></button>
+                  <button
+                    type="button"
+                    data-copy-key="public"
+                    className={`tunnel-copy-btn${copiedKey === 'public' ? ` is-copied pulse-${copyTick % 2}` : ''}`}
+                    onClick={() => void copy(status.publicUrl ?? '', 'public')}
+                    title={copiedKey === 'public' ? '已复制公网地址' : '复制 — 复制公网地址'}
+                    aria-label={copiedKey === 'public' ? '已复制公网地址' : '复制公网地址'}
+                    style={{ display: 'inline-flex', alignItems: 'center', padding: '2px', cursor: 'pointer', color: copiedKey === 'public' ? 'var(--success)' : undefined }}
+                  >
+                    {copiedKey === 'public' ? <Check key={`public-${copyTick}`} size={13} /> : <Copy size={13} />}
+                  </button>
                   <a href={status.publicUrl} target="_blank" rel="noreferrer" title="打开 — 在新窗口打开公网地址" aria-label="打开公网地址" style={{ display: 'inline-flex', alignItems: 'center', padding: '2px' }}><ExternalLink size={13} /></a>
                 </div>
               )}
@@ -210,7 +280,7 @@ export function TunnelPanel() {
                   本次启动自动开启：{status.autoStartResult.started ? '成功' : `跳过（${status.autoStartResult.reason}）`}
                 </div>
               )}
-              {!running && !tokenVal && (
+              {!running && !hasAccessToken && (
                 <div style={{ fontSize: 'var(--fs-m)', color: 'var(--danger)', marginTop: 2 }}>
                   未配置访问令牌：穿透会把数据接口无鉴权暴露到公网，启动会被拒绝——请先「重新生成」令牌。
                 </div>
@@ -238,10 +308,33 @@ export function TunnelPanel() {
             启用隧道后，通过公网访问数据接口需携带此令牌（本地使用不受影响）。请妥善保管，可在其它设备填写该令牌。
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <code style={{ flex: '1 1 100%', minWidth: 0, padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--surface)', fontSize: 'var(--fs-m)', wordBreak: 'break-all' }}>{tokenVal || '未生成'}</code>
-            <button onClick={() => void copy(tokenVal)} disabled={!tokenVal} title="复制 — 复制访问令牌" aria-label="复制访问令牌" style={ctrl}><Copy size={13} />复制</button>
-            <button onClick={() => void resetAccess()} title="重新生成 — 生成新的访问令牌并使旧令牌失效" aria-label="重新生成访问令牌" style={ctrl}><RefreshCw size={13} />重新生成</button>
+            <code style={{ flex: '1 1 100%', minWidth: 0, padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--surface)', fontSize: 'var(--fs-m)', wordBreak: 'break-all' }}>{tokenDisplay}</code>
+            <button
+              type="button"
+              data-copy-key="token"
+              className={`tunnel-copy-btn${copiedKey === 'token' ? ` is-copied pulse-${copyTick % 2}` : ''}`}
+              onClick={() => void copy(tokenVal, 'token')}
+              disabled={!tokenVal}
+              title={tokenVal ? (copiedKey === 'token' ? '已复制访问令牌' : '复制 — 复制访问令牌') : '公网不回显令牌，请在本机桌面端复制'}
+              aria-label={copiedKey === 'token' ? '已复制访问令牌' : '复制访问令牌'}
+              style={{ ...ctrl, color: copiedKey === 'token' ? 'var(--success)' : 'var(--text)', borderColor: copiedKey === 'token' ? 'var(--success)' : 'var(--border-strong)' }}
+            >
+              {copiedKey === 'token' ? <><Check key={`token-${copyTick}`} size={13} />已复制</> : <><Copy size={13} />复制</>}
+            </button>
+            <button
+              type="button"
+              onClick={() => void resetAccess()}
+              disabled={!localAccess}
+              title={localAccess ? '重新生成 — 生成新的访问令牌并使旧令牌失效' : '仅本机可重新生成访问令牌'}
+              aria-label="重新生成访问令牌"
+              style={{ ...ctrl, cursor: localAccess ? 'pointer' : 'not-allowed', opacity: localAccess ? 1 : 0.6 }}
+            ><RefreshCw size={13} />重新生成</button>
           </div>
+          {accessTokenConfigured && !tokenVal && (
+            <div style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)', marginTop: 6 }}>
+              公网页面只显示脱敏令牌，不提供复制；请在本机桌面端「设置 → 内网穿透」复制。
+            </div>
+          )}
         </div>
       </div>
 

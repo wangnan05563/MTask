@@ -6,7 +6,7 @@ import urllib.request
 import urllib.error
 
 BASE = "http://127.0.0.1:39876/api/settings/export?tables=tasks"
-OUT = r"d:\code\otherProjects\MTask\perf\out-20261201-t06873"
+OUT = r"d:\code\MTask\perf\out-20261201-t06873"
 
 
 def sut_pid():

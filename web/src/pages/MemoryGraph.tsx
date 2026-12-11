@@ -180,7 +180,7 @@ export function MemoryGraphFallback({ onSwitchToList, detail }: {
 function glowOf(color: string, alpha: number): string {
   const m = /^#([0-9a-f]{6})$/i.exec(color);
   if (!m) return `rgba(148,163,184,${alpha})`;
-  const n = parseInt(m[1], 16);
+  const n = Number.parseInt(m[1], 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
 
@@ -503,7 +503,7 @@ export function MemoryGraph({ productKey, onFallbackToList }: { productKey: stri
           // sigma v4：传入 styles.nodes 会整体覆盖默认样式；必须先展开默认绑定，
           // 否则 color/x/y/size 等绑定丢失，节点会回落为默认灰色 #666。
           ...DEFAULT_STYLES.nodes,
-          cursor: { whenState: 'isDragged', then: 'grabbing', else: 'grab' },
+          cursor: { whenState: 'isDragged', then: 'grabbing', else: 'grab' }, // NOSONAR: sigma.js 样式 API 固定字段名，非 Promise then
           labelColor: theme.label,
           labelSize: 12,
           labelFont: 'system-ui, sans-serif',

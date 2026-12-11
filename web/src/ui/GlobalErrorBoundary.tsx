@@ -29,7 +29,7 @@ export function toErrorMessage(value: unknown, maxLength = 240): string {
       text = String(value);
     }
   }
-  text = text.replace(/\s+/g, ' ').trim() || '未知异常';
+  text = text.replaceAll(/\s+/g, ' ').trim() || '未知异常';
   return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 }
 
@@ -199,7 +199,7 @@ export function GlobalErrorWatcher({ children }: { readonly children: ReactNode 
   const lastRef = useRef<{ key: string; at: number } | null>(null);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (typeof globalThis === 'undefined') return undefined;
 
     const report = (value: unknown, source: GlobalErrorNotice['source']) => {
       if (!isReportableGlobalError(value)) return;
@@ -221,11 +221,11 @@ export function GlobalErrorWatcher({ children }: { readonly children: ReactNode 
       report(event.reason, 'promise');
     };
 
-    window.addEventListener('error', onError);
-    window.addEventListener('unhandledrejection', onRejection);
+    globalThis.addEventListener('error', onError);
+    globalThis.addEventListener('unhandledrejection', onRejection);
     return () => {
-      window.removeEventListener('error', onError);
-      window.removeEventListener('unhandledrejection', onRejection);
+      globalThis.removeEventListener('error', onError);
+      globalThis.removeEventListener('unhandledrejection', onRejection);
     };
   }, []);
 

@@ -29,6 +29,8 @@ interface PrdPlan {
   /** 2026-11-17：WBS 结构字段（与 server prdWbs / PlanService 同口径） */
   wbsCode?: string; parentCode?: string; phaseCode?: string; priority?: string; sourceSection?: string;
   deliverable?: string; acceptanceRefs?: string[]; dependsOn?: string[]; taskType?: string; estimateDays?: number;
+  /** 2026-12-04：本次导入未勾选、保留在面板里的草稿行（不落库；勾选后可再次导入） */
+  draftOnly?: boolean;
 }
 
 /**
@@ -310,6 +312,8 @@ function logQualityWarnings(s: QualitySummary): void {
   } else {
     aiImportStore.log('✓ 质量门通过：结构、粒度、依赖与 AC 映射均满足导入条件', 'ok');
   }
+  // 2026-12-04：中性提示不改变结论，单独一行播报，避免和「需复核」混在一起被当成缺陷
+  if (s.qualityNotes.length > 0) aiImportStore.log(`· ${s.qualityNotes.join('；')}`, 'info');
   if (s.wbsGroups > 1) {
     aiImportStore.log(`⚠ 检测到 ${s.wbsGroups} 套并行 WBS（分片各自产出完整里程碑后直接拼接）——建议导入前点「合并重复 WBS」统一编号；否则同一业务模块会重复排期`, 'error');
   }
@@ -339,7 +343,7 @@ function logQualityWarnings(s: QualitySummary): void {
  * 2026-11-10 质量复核优化⑧：把质量检查报告做成「导入附加产物」——只读 Markdown，随用户下载。
  * 与 tmp/质量检查报告-BEMP审批-PRD导入-20261110.md 的检查项同口径，便于逐次回归对照。
  */
-function formatQualityReport(s: QualitySummary, baseline: string, sources: QualitySource[]): string {
+function formatQualityReport(s: QualitySummary, baseline: string, sources: QualitySource[], acceptedGaps: Record<string, string> = {}): string {
   const lines: string[] = [
     '# PRD 导入质量自检报告',
     '',
@@ -388,15 +392,19 @@ function formatQualityReport(s: QualitySummary, baseline: string, sources: Quali
   for (const g of s.coverage) {
     lines.push(`| ${g.label} | ${g.covered}/${g.total} | ${g.missing.slice(0, 40).join('、') || '—'}${g.missing.length > 40 ? ` 等 ${g.missing.length} 项` : ''} |`);
   }
-  lines.push('', '## 五、里程碑工期不符', '');
-  if (s.durationDetails.length === 0) lines.push('（无）', '');
+  const acceptedEntries = Object.entries(acceptedGaps);
+  if (acceptedEntries.length > 0) {
+    lines.push('', '> 已人工接受的覆盖缺口（导入时放行，逐条留痕）：', '', '| 缺口编号 | 接受原因 |', '|---|---|');
+    for (const [id, reason] of acceptedEntries) lines.push(`| ${id} | ${(reason || '（未填）').replaceAll('|', '\\|')} |`);
+    lines.push('');
+  }
+  lines.push('', '## 五、里程碑工期不符', '');  if (s.durationDetails.length === 0) lines.push('（无）', '');
   else {
     lines.push('| 里程碑 | 声明工期 | 明细合计 | 子项数 |', '|---|---:|---:|---:|');
     for (const d of s.durationDetails.slice(0, 40)) lines.push(`| ${d.title} | ${d.declared} | ${d.computed} | ${d.children} |`);
     lines.push('');
   }
-  lines.push('## 六、同题重复计划（示例）', '');
-  lines.push(...(s.duplicateExamples.length ? s.duplicateExamples.map((x) => `- ${x}`) : ['（无）']), '');
+  lines.push('## 六、同题重复计划（示例）', '', ...(s.duplicateExamples.length ? s.duplicateExamples.map((x) => `- ${x}`) : ['（无）']), '');
   lines.push(
     '## 七、处置建议',
     '',
@@ -427,7 +435,7 @@ function QualityMetric({ label, value, bad, hint }: {
 }
 
 /** 2026-11-10 质量复核优化①③⑤⑦：预演增强卡片——所有数值只读，处置必须用户显式点按钮 */
-function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy, onNormalize, onDisable, onRefresh, onExport, onFillCoverage, allowCoverageGap, onAllowCoverageGap }: {
+function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy, onNormalize, onDisable, onRefresh, onExport, onFillCoverage, acceptedGaps, openGapIds, onAcceptGap, onUnacceptGap, onAcceptAllGaps, onGapReason }: {
   readonly s: QualitySummary;
   readonly sources: QualitySource[];
   readonly baselineDoc: string;
@@ -440,8 +448,13 @@ function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy
   readonly onExport: () => void;
   /** T05575：覆盖缺口一键补齐（补 normal 占位行） */
   readonly onFillCoverage: () => void;
-  readonly allowCoverageGap: boolean;
-  readonly onAllowCoverageGap: (v: boolean) => void;
+  /** 2026-12-04：逐条接受缺口（编号 → 原因），未接受的缺口数决定导入是否放行 */
+  readonly acceptedGaps: Record<string, string>;
+  readonly openGapIds: string[];
+  readonly onAcceptGap: (id: string) => void;
+  readonly onUnacceptGap: (id: string) => void;
+  readonly onAcceptAllGaps: () => void;
+  readonly onGapReason: (id: string, reason: string) => void;
 }) {
   const severe = s.readiness === 'blocked' || s.traceabilityErrors > 0 || s.wbsGroups > 1 || s.versionConflicts > 0 || s.durationIssues > 0 || s.constraintReqs > 0;
   const prdNames = sources.filter((x) => (x.role ?? 'prd') === 'prd').map((x) => x.name);
@@ -481,15 +494,24 @@ function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy
           style={{ fontSize: 'var(--fs-xs)', border: `1px solid ${s.coverageGaps > 0 ? 'var(--danger)' : 'var(--border-strong)'}`, borderRadius: 6, background: 'transparent', color: s.coverageGaps > 0 ? 'var(--danger)' : 'var(--text-muted)', cursor: busy || s.coverageGaps === 0 ? 'default' : 'pointer', padding: '3px 8px' }}>
           补齐覆盖缺口（{s.coverageGaps}）
         </button>
-        <label data-t05575="allow-coverage-gap" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <input type="checkbox" checked={allowCoverageGap} disabled={busy} onChange={(e) => onAllowCoverageGap(e.target.checked)} />
-          接受缺口
+        <label data-t05575="allow-coverage-gap" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+          title="逐条接受缺口：在下方「查看冲突 / 覆盖缺口」明细里勾选并填原因；未接受的缺口仍会阻断导入">
+          <button onClick={onAcceptAllGaps} disabled={busy || openGapIds.length === 0} className="tbtn-anim"
+            style={{ fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'transparent', color: 'var(--text)', cursor: busy || openGapIds.length === 0 ? 'default' : 'pointer', padding: '3px 8px' }}>
+            接受全部缺口（{openGapIds.length}）
+          </button>
+          已接受 {Object.keys(acceptedGaps).length} 项
         </label>
       </div>
       <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)', margin: '6px 0' }}>{formatQualitySummary(s)}</div>
+      {s.qualityNotes.length > 0 && (
+        <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', margin: '0 0 6px', lineHeight: 1.6 }}>
+          {s.qualityNotes.map((n) => <div key={n}>· {n}</div>)}
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
         <QualityMetric label="来源 PRD/设计/测试" value={`${s.docCounts.prd}/${s.docCounts.design}/${s.docCounts.test}`} bad={s.docCounts.prd === 0} hint="设计/测试文档按当前设计只归档、不参与 AI 解析" />
-        <QualityMetric label="原文需求" value={`${s.sourceReqCount} 条 / AC ${s.sourceAcCount}`} bad={s.traceabilityErrors > 0} hint="从原文 FR/NFR/AC/EX 表格与标题确定性提取；原文有编号时矩阵必须同号同题" />
+        <QualityMetric label="原文需求" value={`${s.sourceReqCount} 条 / AC ${s.sourceAcCount}`} bad={s.traceabilityErrors > 0} hint="从原文 FR/NFR/UX/UI/AC/EX 表格、标题与列表项确定性提取；原文有编号时矩阵必须同号同题" />
         <QualityMetric label="追溯阻断" value={s.traceabilityErrors} bad={s.traceabilityErrors > 0} hint="编号缺失/自造、同号不同题、计划引用不在 req_ids；先修追溯再导入" />
         <QualityMetric label="并行 WBS" value={`${s.wbsGroups} 套`} bad={s.wbsGroups > 1} hint="分片各自产出完整里程碑后直接拼接会造成重复排期" />
         <QualityMetric label="同题重复" value={`${s.duplicateGroups} 组 / ${s.duplicateRows} 行`} bad={s.duplicateRows > 0} hint="归一化标题（去掉章号/空白/标点）后相同" />
@@ -551,7 +573,28 @@ function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy
           <div style={{ marginBottom: 6 }}>
             <strong style={{ color: 'var(--text)' }}>源文档条目覆盖</strong>
             {gapGroups.length === 0 ? <div>— 全部命中</div> : gapGroups.map((g) => (
-              <div key={g.label}>{g.label}：{g.covered}/{g.total}，缺口 {g.missing.slice(0, 25).join('、')}{g.missing.length > 25 ? ` 等 ${g.missing.length} 项` : ''}</div>
+              <div key={g.label} style={{ marginBottom: 4 }}>
+                <div>{g.label}：{g.covered}/{g.total}{g.soft ? '（软定位提示，不阻断）' : ''}</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                  {g.missing.slice(0, 40).map((id) => {
+                    const accepted = id in acceptedGaps;
+                    return (
+                      <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, border: '1px solid var(--border)', borderRadius: 4, padding: '1px 4px', color: accepted ? 'var(--text-muted)' : 'var(--danger)' }}>
+                        <input type="checkbox" checked={accepted} disabled={busy || !!g.soft} aria-label={`接受缺口 ${id}`}
+                          title={g.soft ? '章节号/设计决策只作定位，无需接受' : '勾选即接受该缺口（可填原因留痕）'}
+                          onChange={(e) => (e.target.checked ? onAcceptGap(id) : onUnacceptGap(id))} />
+                        {id}
+                        {accepted && (
+                          <input defaultValue={acceptedGaps[id]} placeholder="接受原因" aria-label={`接受原因 ${id}`}
+                            onBlur={(e) => onGapReason(id, e.target.value)}
+                            style={{ width: 110, border: 'none', borderBottom: '1px solid var(--border)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-xs)' }} />
+                        )}
+                      </span>
+                    );
+                  })}
+                  {g.missing.length > 40 && <span>…另有 {g.missing.length - 40} 项</span>}
+                </div>
+              </div>
             ))}
           </div>
           <div style={{ marginBottom: 6 }}>
@@ -706,6 +749,44 @@ const PERSIST_KEYS = {
 } as const;
 
 /**
+ * 2026-12-04：解析结果 diff 播报。
+ * 同一份 PRD 反复解析会得到数量不同的需求/计划（模型输出非确定），但面板只显示最终数字，
+ * 用户看到「26 条 → 15 条」时无从判断少了哪 11 条、是不是把整章丢了。
+ * 这里按编号/标题对比上一轮快照，只点名新增、消失与改题，条数超限截断。
+ */
+function diffParseSnapshot(
+  prevReqs: ReadonlyArray<{ reqNo?: string; title?: string }>,
+  prevPlans: ReadonlyArray<{ title?: string }>,
+  nextReqs: ReadonlyArray<{ reqNo?: string; title?: string }>,
+  nextPlans: ReadonlyArray<{ title?: string }>,
+): string[] {
+  if (prevReqs.length === 0 && prevPlans.length === 0) return [];
+  const noOf = (r: { reqNo?: string; title?: string }) => (r.reqNo ?? '').trim() || `「${(r.title ?? '').trim().slice(0, 16)}」`;
+  const prevMap = new Map(prevReqs.map((r) => [noOf(r), (r.title ?? '').trim()] as const));
+  const nextMap = new Map(nextReqs.map((r) => [noOf(r), (r.title ?? '').trim()] as const));
+  const reqAdded = [...nextMap.keys()].filter((k) => !prevMap.has(k));
+  const reqRemoved = [...prevMap.keys()].filter((k) => !nextMap.has(k));
+  const reqRetitled = [...nextMap.entries()]
+    .filter(([k, t]) => prevMap.has(k) && prevMap.get(k) !== t)
+    .map(([k, t]) => `${k}「${prevMap.get(k) ?? ''}」→「${t}」`);
+  const titles = (rows: ReadonlyArray<{ title?: string }>) => new Set(rows.map((p) => (p.title ?? '').trim()).filter(Boolean));
+  const prevT = titles(prevPlans);
+  const nextT = titles(nextPlans);
+  const planAdded = [...nextT].filter((t) => !prevT.has(t));
+  const planRemoved = [...prevT].filter((t) => !nextT.has(t));
+  const cut = (xs: string[], n: number) => `${xs.slice(0, n).join('、')}${xs.length > n ? `…（共 ${xs.length}）` : ''}`;
+  const out: string[] = [];
+  out.push(`需求 ${prevReqs.length} → ${nextReqs.length} 条，计划 ${prevPlans.length} → ${nextPlans.length} 条`);
+  if (reqAdded.length > 0) out.push(`新增需求 ${reqAdded.length}：${cut(reqAdded, 6)}`);
+  if (reqRemoved.length > 0) out.push(`消失需求 ${reqRemoved.length}：${cut(reqRemoved, 6)}`);
+  if (reqRetitled.length > 0) out.push(`改题 ${reqRetitled.length}：${cut(reqRetitled, 3)}`);
+  if (planAdded.length > 0) out.push(`新增计划 ${planAdded.length}：${cut(planAdded.map((t) => `「${t}」`), 4)}`);
+  if (planRemoved.length > 0) out.push(`消失计划 ${planRemoved.length}：${cut(planRemoved.map((t) => `「${t}」`), 4)}`);
+  if (out.length === 1) out.push('编号与标题无变化（仅字段/描述调整）');
+  return out;
+}
+
+/**
  * T00982：解析结果同步落盘。
  * 解析期间切页会让本面板卸载：React 会丢弃卸载后的 setState，而 useSessionState 的持久化写在
  * useEffect 里（卸载后不再执行）→ 解析出的需求/计划整批丢失，控制台却仍显示「解析完成」
@@ -810,9 +891,28 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
   const [baselineDoc, setBaselineDoc] = useSessionState<string>('prd-import.baselineDoc', '');
   /** 冲突未裁定 → 导入软闸：不静默把矛盾口径一起落库（未检测到冲突时完全不干预既有流程） */
   const baselineRequired = (qualitySnapshot?.versionConflicts ?? 0) > 0 && !baselineDoc.trim();
-  // T05575：覆盖缺口默认阻断（与质量门 B-13 默认 FAIL 同口径）——缺口必须要么补齐、要么显式接受
-  const [allowCoverageGap, setAllowCoverageGap] = useSessionState<boolean>('prd-import.allowCoverageGap', false);
-  const coverageRequired = (qualitySnapshot?.coverageGaps ?? 0) > 0 && !allowCoverageGap;
+  // T05575：覆盖缺口默认阻断（与质量门 B-13 默认 FAIL 同口径）——缺口必须要么补齐、要么显式接受。
+  // 2026-12-04：接受口径改为逐条留痕（缺口编号 → 接受原因）。旧版是一个全局布尔，
+  // 一次勾选放行全部缺口且事后无从追溯「为什么接受」，与「缺口要可解释」的质量门初衷相悖。
+  const [acceptedGaps, setAcceptedGaps] = useSessionState<Record<string, string>>('prd-import.acceptedGaps', {});
+  const hardGapIds = useMemo(
+    () => (qualitySnapshot?.coverage ?? []).filter((g) => !g.soft).flatMap((g) => g.missing),
+    [qualitySnapshot],
+  );
+  const openGapIds = useMemo(() => hardGapIds.filter((id) => !(id in acceptedGaps)), [hardGapIds, acceptedGaps]);
+  const coverageRequired = openGapIds.length > 0;
+  const acceptGap = (id: string) => setAcceptedGaps((prev) => (id in prev ? prev : { ...prev, [id]: '' }));
+  const unacceptGap = (id: string) => setAcceptedGaps((prev) => {
+    const next = { ...prev };
+    delete next[id];
+    return next;
+  });
+  const setGapReason = (id: string, reason: string) => setAcceptedGaps((prev) => (id in prev ? { ...prev, [id]: reason } : prev));
+  const acceptAllGaps = () => setAcceptedGaps((prev) => {
+    const next = { ...prev };
+    for (const id of hardGapIds) if (!(id in next)) next[id] = '批量接受（未填写原因）';
+    return next;
+  });
 
   // T06509：会话键清除只覆盖 useSessionState 管理的字段；进度、质量快照、预览引用是组件本地态，
   // 必须跟随重置广播一起清零，否则重置后仍会看到上一轮的质量结论/文档预览入口。
@@ -821,6 +921,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       setParseProgress(null);
       setQualitySnapshot(null);
       setPreviewDocRefs([]);
+      setAcceptedGaps({});
     };
     globalThis.addEventListener(CONSOLE_RESET_EVENT, onConsoleReset);
     return () => globalThis.removeEventListener(CONSOLE_RESET_EVENT, onConsoleReset);
@@ -915,13 +1016,13 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
     const s2 = refreshQuality({ planRows: next });
     if (filled.added === 0) {
       aiImportStore.log(
-        `表格中已有未勾选占位模板；硬覆盖缺口仍为 ${s2.coverageGaps} 项——请改写并勾选模板，或勾选「接受缺口」直接导入现有计划`,
+        `表格中已有未勾选占位模板；硬覆盖缺口仍为 ${s2.coverageGaps} 项——请改写并勾选模板，或在缺口明细里逐条接受后再导入`,
         'info',
       );
       return;
     }
     aiImportStore.log(
-      `已加入 ${filled.added} 条未勾选占位模板（需改写标题/描述、补 WBS/优先级并勾选后才计入覆盖；也可勾选「接受缺口」直接导入现有计划）；硬覆盖缺口仍为 ${s2.coverageGaps} 项`,
+      `已加入 ${filled.added} 条未勾选占位模板（需改写标题/描述、补 WBS/优先级并勾选后才计入覆盖；也可在缺口明细里逐条接受后再导入）；硬覆盖缺口仍为 ${s2.coverageGaps} 项`,
       'ok',
     );
   }
@@ -929,7 +1030,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
   /** 优化意见⑧：质量报告作为导入附加产物（只读 Markdown 下载，不落库、不改源文档） */
   function downloadQualityReport() {
     const s = refreshQuality();
-    const md = formatQualityReport(s, baselineDoc, currentSources());
+    const md = formatQualityReport(s, baselineDoc, currentSources(), acceptedGaps);
     saveBlob(new Blob([md], { type: EXPORT_MIME.md }), `PRD导入质量自检-${new Date().toISOString().slice(0, 10)}.md`);
     aiImportStore.log(`已导出导入前质量自检报告（只读 Markdown）：版本冲突 ${s.versionConflicts} 项、覆盖缺口 ${s.coverageGaps} 项、工期不符 ${s.durationIssues} 个、并行 WBS ${s.wbsGroups} 套`, 'ok');
   }
@@ -1130,6 +1231,15 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       include: !(/p[23]/i.test(x.priority ?? '') || /backlog|future/i.test(x.taskType ?? '')),
       key: `pp-${stamp}-${i}`,
     })));
+    // 2026-12-04：先播报与上一轮的差异——此刻 sessionStorage 仍是上一轮快照，persistParseResult 在下方才覆盖。
+    try {
+      const prevReqs = JSON.parse(sessionStorage.getItem(PERSIST_KEYS.reqs) ?? '[]') as PrdReq[];
+      const prevPlans = JSON.parse(sessionStorage.getItem(PERSIST_KEYS.plans) ?? '[]') as PrdPlan[];
+      const diff = Array.isArray(prevReqs) && Array.isArray(prevPlans)
+        ? diffParseSnapshot(prevReqs, prevPlans, reqRows, planRows)
+        : [];
+      if (diff.length > 0) aiImportStore.log(`本轮解析与上次对比：\n- ${diff.join('\n- ')}`, 'ok');
+    } catch { /* 快照损坏只影响播报，不影响解析与导入 */ }
     setReqs(reqRows);
     setPlans(planRows);
     setPreviewDocRefs([]); // 上一轮的预演引用数作废，避免新解析结果还挂着旧文档统计
@@ -1140,6 +1250,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       reqs: reqRows, plans: planRows,
     });
     setQualitySnapshot(quality);
+    setAcceptedGaps({}); // 2026-12-04：新一轮结果的缺口编号已变，旧的接受留痕作废，避免「已接受」虚高
     logQualityWarnings(quality);
     // T00982：同步落盘 + 递增完成戳（解析期间切页导致组件卸载时，这两处是结果不丢的关键）
     persistParseResult(reqRows, planRows, sources);
@@ -1251,9 +1362,9 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
     }
     // T05575：覆盖缺口默认阻断（与质量门 B-13 默认 FAIL 同口径）——要么补齐、要么显式接受
     if (coverageRequired) {
-      aiImportStore.patch({ error: '源文档条目存在覆盖缺口，请先补齐或显式接受缺口' });
+      aiImportStore.patch({ error: `还有 ${openGapIds.length} 个覆盖缺口未接受，请先补齐或逐条接受` });
       aiImportStore.log(
-        `导入已中止：源文档有 ${qualitySnapshot?.coverageGaps ?? 0} 个编号未在解析结果中承载——请点「补齐覆盖缺口」，或勾选「接受缺口」后再导入`,
+        `导入已中止：${openGapIds.length} 个源文档编号未在解析结果中承载且未接受（${openGapIds.slice(0, 8).join('、')}${openGapIds.length > 8 ? '…' : ''}）——请点「补齐覆盖缺口」，或在「查看冲突 / 覆盖缺口」明细里逐条勾选接受并填原因`,
         'error',
       );
       return;
@@ -1285,9 +1396,24 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       logImportResult(r);
       // T00982：导入成功即清空完成戳，避免后续再按旧戳把已导入的结果拉回界面
       aiImportStore.patch({ lastSaved: r.plans, parseStamp: 0 });
-      setReqs([]); setPlans([]); setPrdSources([]); setFailedShards([]);
+      // 2026-12-04：未勾选/未提交的计划不直接消失，转为草稿行留在面板（不落库、勾选后可再次导入）。
+      // 旧行为是整批清空：被取消勾选的行既没进库也不在界面，等于静默丢弃，事后无从找回。
+      const leftovers = plans
+        .filter((p) => !p.include || !p.title.trim())
+        .map((p) => ({ ...p, include: false, draftOnly: true }));
+      // 草稿计划引用的需求行也要留下（同样置未勾选），否则再次导入时没有需求锚点，草稿成了死行。
+      const leftoverNos = new Set(leftovers.flatMap((p) => [...p.reqNos, ...(p.acceptanceRefs ?? [])]));
+      const leftoverReqs = reqs.filter((r) => leftoverNos.has(r.reqNo)).map((r) => ({ ...r, include: false }));
+      setReqs(leftoverReqs); setPlans(leftovers); setPrdSources([]); setFailedShards([]);
       setQualitySnapshot(null); setPreviewDocRefs([]); // 快照/预演引用数随本批数据作废
+      setAcceptedGaps({}); // 2026-12-04：缺口接受留痕随本批数据一起清空
       setDemoDraft(null); // T06417：Demo 已随本批导入落库，清空避免下一批误带旧文件
+      if (leftovers.length > 0) {
+        aiImportStore.log(
+          `已导入 ${plCount} 条计划；未勾选的 ${leftovers.length} 条保留为草稿（未落库）——勾选后可再次导入，清空面板即丢弃`,
+          'info',
+        );
+      }
       onSaved?.(r);
     } catch (e) {
       const msg = String((e as Error).message ?? e);
@@ -1647,8 +1773,12 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
           onNormalize={normalizeWbsNow}
           onDisable={disableConstraintNow}
           onFillCoverage={fillCoverageGapsNow}
-          allowCoverageGap={allowCoverageGap}
-          onAllowCoverageGap={setAllowCoverageGap}
+          acceptedGaps={acceptedGaps}
+          openGapIds={openGapIds}
+          onAcceptGap={acceptGap}
+          onUnacceptGap={unacceptGap}
+          onAcceptAllGaps={acceptAllGaps}
+          onGapReason={setGapReason}
           onRefresh={() => refreshQuality({ log: true })}
           onExport={downloadQualityReport}
         />
@@ -1714,6 +1844,18 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
               WBS 计划 {plans.length} 条（勾选 {includedPlans}，其中里程碑 {plans.filter((x) => isMilestoneRow(x)).length} 条）——
               关联需求编号显示在标题后；里程碑工期为其下任务工期汇总，改任务即联动，不可手工调整
             </div>
+            {plans.some((p) => p.draftOnly) && (
+              <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span>
+                  其中 {plans.filter((p) => p.draftOnly).length} 条是上批未导入的草稿（未落库）：勾选后可再次导入，清空面板即丢弃
+                </span>
+                <button className="tbtn-anim" disabled={busy}
+                  onClick={() => setPlans((prev) => prev.map((p) => (p.draftOnly && p.title.trim() ? { ...p, include: true } : p)))}
+                  style={{ fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 4, background: 'transparent', color: 'var(--text)', cursor: busy ? 'default' : 'pointer', padding: '1px 6px' }}>
+                  勾选全部草稿
+                </button>
+              </div>
+            )}
             <div style={{ maxHeight: 260, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6 }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-s)' }}>
                 <thead>
@@ -1722,7 +1864,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
                     <th style={{ padding: 4 }}>WBS 任务</th>
                     <th style={{ padding: 4 }}>类型</th>
                     <th style={{ padding: 4 }}>工期</th>
-                    <th style={{ padding: 4 }}>关联需求</th>
+                    <th style={{ padding: 4 }} title="可直接编辑：多个编号用「、」或逗号分隔">关联需求</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1755,8 +1897,21 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
                           onChange={(e) => patchPlan(i, { durationDays: Number(e.target.value) || 1 })}
                           style={{ width: 50, border: '1px solid var(--border)', borderRadius: 4, background: ms ? 'transparent' : 'var(--card-bg)', color: ms ? 'var(--text-muted)' : 'var(--text)', fontSize: 'var(--fs-s)', padding: '1px 4px', fontWeight: ms ? 700 : undefined }} />
                       </td>
-                      <td style={{ padding: 4, fontSize: 'var(--fs-xs)', color: 'var(--accent)', maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.reqNos.join('、')}>
-                        {p.reqNos.length > 0 ? p.reqNos.join('、') : '—'}
+                      {/* 2026-12-04：关联需求列改为可编辑——质量门提示「请补关联」，但旧版是只读文本，
+                          提示在 UI 上不可执行。逗号/顿号/空格分隔，失焦或回车提交。 */}
+                      <td style={{ padding: 4, maxWidth: 160 }}>
+                        <input
+                          key={`reqnos-${p.key}-${p.reqNos.join(',')}`}
+                          defaultValue={p.reqNos.join('、')}
+                          aria-label={`关联需求 ${p.title}`}
+                          title="可编辑：多个编号用「、」或逗号分隔；留空表示无关联（未关联的可执行任务会被质量门拦截）"
+                          placeholder="如 UX-03、UI-02"
+                          onBlur={(e) => {
+                            const next = [...new Set(e.target.value.split(/[、,，;；\s]+/).map((x) => x.trim()).filter(Boolean))];
+                            if (next.join('、') !== p.reqNos.join('、')) patchPlan(i, { reqNos: next });
+                          }}
+                          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                          style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 4, background: 'var(--card-bg)', color: 'var(--accent)', fontSize: 'var(--fs-xs)', padding: '1px 4px' }} />
                       </td>
                     </tr>
                     );
@@ -1791,7 +1946,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
           <button onClick={() => void doImport()} disabled={busy || submittableReqs === 0 || baselineRequired || coverageRequired} className="tbtn-anim"
             title={submittableReqs === 0 ? '需先勾选至少一条需求 — 计划的需求关联以需求行为锚点，只勾计划会留下悬空关联'
               : baselineRequired ? '存在跨文档版本冲突且未指定版本基线 — 请先在「导入前质量自检」选定唯一需求依据'
-                : coverageRequired ? '存在源文档条目覆盖缺口 — 请先在「导入前质量自检」点「补齐覆盖缺口」，或显式勾选「接受缺口」'
+                : coverageRequired ? `存在 ${openGapIds.length} 个未接受的覆盖缺口 — 请先「补齐覆盖缺口」，或在「查看冲突 / 覆盖缺口」明细里逐条勾选接受并填原因`
                   : '导入勾选的条目——需求进矩阵、计划进甘特（含需求关联）、可选生成待办任务'}
             aria-label="导入 PRD 解析结果"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 14px', borderRadius: 6, border: 'none', background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)', cursor: (busy || submittableReqs === 0) ? 'default' : 'pointer' }}>
@@ -1810,8 +1965,8 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
           )}
           {coverageRequired && (
             <span role="alert" data-t05575="coverage-required" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>
-              导入已暂停：源文档有 {qualitySnapshot?.coverageGaps ?? 0} 个编号在解析结果里没有任何承载。请先点「补齐覆盖缺口」补占位计划，
-              或在上方勾选「接受缺口」（需承担该内容不进 WBS 的风险）。预演仍可正常使用。
+              导入已暂停：源文档有 {openGapIds.length} 个编号在解析结果里没有任何承载（{openGapIds.slice(0, 6).join('、')}{openGapIds.length > 6 ? '…' : ''}）。
+              请先点「补齐覆盖缺口」补占位计划，或在「查看冲突 / 覆盖缺口」明细里逐条勾选接受并填写原因（已接受 {Object.keys(acceptedGaps).length} 项）。预演仍可正常使用。
             </span>
           )}
         </div>

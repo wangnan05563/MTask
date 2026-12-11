@@ -1,5 +1,5 @@
 /**
- * T04527（方案见 `docs/T04525-Git视图同一分支多仓库展示区分方案.md`）：
+ * T04527（方案见 `docs/技术方案-Git视图同一分支多仓库展示区分-T04525.md`）：
  * Git 视图「同一分支 → 多个仓库」的**纯视图层函数**。
  *
  * 为什么单独成模块（与 `gitTreeSelect.ts` 同族理由）：弹窗是 DOM 密集交互，分组/归一化/折叠
@@ -333,7 +333,7 @@ export function defaultExpandedBranches(groups: RepoBranchGroup[], activeProject
 /**
  * 仓库行默认展开：一个分支组里默认展开**当前项目的全部仓库**（根仓库 + 它工作空间目录里的子仓库）。
  *
- * T04525 的需求原话就是「`D:\code\QJ\BEMP5.0DEV` 下有 master 与 feature/hnnxbank/dev，
+ * T04525 的需求原话就是「`D:\QJ\BEMP5.0DEV` 下有 master 与 feature/hnnxbank/dev，
  * 还有 adapter/banks/deploy/served… 多个仓库」——只默认展开根仓库的话，
  * 用户第一屏看到的仍是「一个仓库」，与验收失败前没有区别。
  * 返回值是 `repoKeyOf` 口径（调用方直接拿去填 `openRepos`）。

@@ -290,9 +290,9 @@ function displayReportPath(projectId: string, stored: string | null): { absolute
   if (!isAbsolute(stored)) return { absolute: null, relativePath: stored };
   const workspace = projectWorkspace(projectId);
   if (workspace && stored.startsWith(resolve(workspace))) {
-    return { absolute: stored, relativePath: relative(workspace, stored).replace(/\\/g, '/') };
+    return { absolute: stored, relativePath: relative(workspace, stored).replaceAll('\\', '/') };
   }
-  return { absolute: stored, relativePath: stored.replace(/\\/g, '/') };
+  return { absolute: stored, relativePath: stored.replaceAll('\\', '/') };
 }
 
 function failureOf(run: RunRow): PerfFailureView | null {
@@ -529,7 +529,7 @@ export function renderEndpointsCsv(view: PerfRunResultView): string {
     String(ep.errDefect), String(ep.errRateHttp), String(ep.p50Ms), String(ep.p95Ms), String(ep.p99Ms),
     String(ep.avgMs), JSON.stringify(ep.codes),
   ]);
-  const escape = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const escape = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
   return [header, ...rows].map((r) => r.map(escape).join(',')).join('\n');
 }
 
@@ -544,7 +544,7 @@ export function reportFileName(run: Pick<PerfRunOverview, 'scenario' | 'threads'
   const stamp = Number.isNaN(date.getTime())
     ? '000000000000'
     : `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}${pad(date.getHours())}${pad(date.getMinutes())}`;
-  const scenario = (run.scenario || 'run').replace(/[^A-Za-z0-9_-]/g, '-');
+  const scenario = (run.scenario || 'run').replaceAll(/[^A-Za-z0-9_-]/g, '-');
   return `perf-${scenario}-${run.threads}-${stamp}.${format}`;
 }
 
@@ -574,7 +574,7 @@ export function exportPerfReport(runId: string, format: PerfReportFormat): PerfR
   writeFileSync(absolutePath, content, 'utf8');
   const db = getDb();
   db.prepare(`UPDATE perf_runs SET report_path = ? WHERE id = ?`).run(absolutePath, runId);
-  const relativePath = workspace ? relative(workspace, absolutePath).replace(/\\/g, '/') : `output/results/${filename}`;
+  const relativePath = workspace ? relative(workspace, absolutePath).replaceAll('\\', '/') : `output/results/${filename}`;
   return { filename, absolutePath, relativePath, content, format };
 }
 

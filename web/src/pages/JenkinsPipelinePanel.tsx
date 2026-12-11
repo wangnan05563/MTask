@@ -105,7 +105,7 @@ function stepName(n: number): string {
 }
 
 function productSlug(name: string): string {
-  return name.trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'product';
+  return name.trim().replaceAll(/[^A-Za-z0-9_-]+/g, '-').replaceAll(/(?:^-+)|(?:-+$)/g, '').slice(0, 40) || 'product';
 }
 
 /** 缺环境时的出口：先写 Jenkins 页签再切设置菜单（顺序反了设置页会按上次页签挂载、错过定位）。
@@ -162,6 +162,8 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
   const [error, setError] = useState('');
   const [createResult, setCreateResult] = useState<CreateResponse | null>(null);
   const [existingJobs, setExistingJobs] = useState<Array<{ id: string; productId: string; jobFullName: string }>>([]);
+  const [existingJobsLoading, setExistingJobsLoading] = useState(false);
+  const [existingJobsError, setExistingJobsError] = useState('');
   const [checkOutput, setCheckOutput] = useState('');
 
   /** 项目切换时让在途的仓库/预览/校验/创建响应失效，避免旧项目结果回填到新项目 */
@@ -187,6 +189,8 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     setConfirmed(false);
     setCreateResult(null);
     setExistingJobs([]);
+    setExistingJobsLoading(false);
+    setExistingJobsError('');
     setError('');
     setCheckOutput('');
     setBusy('');
@@ -218,10 +222,16 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     [settings?.jobPrefix, project?.name, environment],
   );
   const jobPrefix = settings?.jobPrefix || 'MTask-';
-  const resolvedJobFullName = useMemo(() => {
-    const raw = (jobName || defaultJobName).trim();
-    return raw.startsWith(jobPrefix) ? raw : `${jobPrefix}${productSlug(raw)}`;
-  }, [jobName, defaultJobName, jobPrefix]);
+  /** AC-15：非当前前缀的输入必须原样暴露并阻止创建，不能静默补前缀掩盖用户输入。 */
+  const rawJobName = jobName.trim();
+  const nonPrefixInput = Boolean(rawJobName && !rawJobName.startsWith(jobPrefix));
+  const jobSuffix = rawJobName.startsWith(jobPrefix) ? rawJobName.slice(jobPrefix.length) : '';
+  const invalidJobSuffix = Boolean(rawJobName && !nonPrefixInput && (!jobSuffix || !/^[A-Za-z0-9_-]{1,100}$/.test(jobSuffix)));
+  const invalidJobName = nonPrefixInput || invalidJobSuffix;
+  const effectiveJobFullName = useMemo(() => {
+    if (!rawJobName) return defaultJobName;
+    return rawJobName;
+  }, [rawJobName, defaultJobName]);
 
   useEffect(() => {
     void api.get<SettingsView>('/settings/jenkins')
@@ -242,12 +252,20 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
   useEffect(() => {
     if (step !== 4) return;
     const epoch = projectEpoch.current;
+    setExistingJobsLoading(true);
+    setExistingJobsError('');
     void api.get<{ jobs: Array<{ id: string; productId: string; jobFullName: string }> }>('/jenkins/jobs')
       .then((r) => {
         if (epoch === projectEpoch.current) setExistingJobs(r.jobs);
       })
       .catch(() => {
-        if (epoch === projectEpoch.current) setExistingJobs([]);
+        if (epoch === projectEpoch.current) {
+          setExistingJobs([]);
+          setExistingJobsError('同名 Job 检查失败，暂时无法确认是否会覆盖已有 Job；请关闭后重试');
+        }
+      })
+      .finally(() => {
+        if (epoch === projectEpoch.current) setExistingJobsLoading(false);
       });
   }, [step]);
 
@@ -368,6 +386,10 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
 
   async function create(): Promise<void> {
     if (!preview || !validation?.ok) return;
+    if (existingJobsLoading) { setError('正在检查同名 Job，请稍候'); return; }
+    if (existingJobsError) { setError(existingJobsError); return; }
+    if (nonPrefixInput) { setError(`Job 名必须以当前前缀「${jobPrefix}」开头，禁止创建非当前前缀 Job`); return; }
+    if (invalidJobSuffix) { setError('Job 名前缀后只能包含字母、数字、下划线、短横线，且不能为空（最长 100 字符）'); return; }
     if (crossProductConflict) { setError('该 Job 全名已被其他产品占用，禁止跨产品覆盖'); return; }
     if (environment === 'prod' && !globalThis.confirm('当前环境为 prod。请确认分支、安装目录与 Job 全名无误，继续创建/更新？')) return;
     const epoch = projectEpoch.current;
@@ -376,7 +398,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
     try {
       const r = await api.post<CreateResponse>('/jenkins/jobs', {
         productId: projectId, productName: project?.name ?? '',
-        environment, jobName: resolvedJobFullName,
+        environment, jobName: effectiveJobFullName,
         repoUrl: selectedRepo?.repoUrl ?? '', branch, installDir, scriptPath, nodeLabel,
         template, stageEnabled, script, previewHash: script === preview.script ? preview.configHash : undefined, confirmedPreview: true,
       });
@@ -420,7 +442,7 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
   }
 
   const gate = !settings || !settings.configured || !settings.healthy;
-  const existingMatch = existingJobs.find((j) => j.jobFullName === resolvedJobFullName) ?? null;
+  const existingMatch = existingJobs.find((j) => j.jobFullName === effectiveJobFullName) ?? null;
   const crossProductConflict = Boolean(existingMatch && existingMatch.productId !== projectId);
 
   if (gate) {
@@ -532,8 +554,8 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
             <div><label style={LABEL} htmlFor="jenkins-install">安装目录（Windows 绝对路径）</label><input id="jenkins-install" style={FIELD} value={installDir} onChange={(e) => setInstallDir(e.target.value)} placeholder="C:/deploy/product" /></div>
             <div><label style={LABEL} htmlFor="jenkins-script">产物路径（可选）</label><input id="jenkins-script" style={FIELD} value={scriptPath} onChange={(e) => setScriptPath(e.target.value)} placeholder={TEMPLATE_SPECS[template].artifactHint} /></div>
             <div><label style={LABEL} htmlFor="jenkins-node">节点标签</label><input id="jenkins-node" style={FIELD} value={nodeLabel} onChange={(e) => setNodeLabel(e.target.value)} /></div>
-            <div><label style={LABEL} htmlFor="jenkins-jobname">Job 名（可留空自动生成）</label><input id="jenkins-jobname" style={FIELD} value={jobName} onChange={(e) => setJobName(e.target.value)} placeholder={defaultJobName} /></div>
           </div>
+          <div style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>Job 全名将在第 4 步确认，必须以当前前缀「{jobPrefix}」开头。</div>
           <div style={{ marginTop: 12, fontSize: 'var(--fs-xs)', fontWeight: 600 }}>阶段开关（关闭只跳过执行，保留 stage 定义）</div>
           <div className="jenkins-stage-grid">
             {TEMPLATE_SPECS[template].stages.map((s) => (
@@ -587,16 +609,39 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
           {!preview && busy !== 'preview' && <div role="alert" style={{ fontSize: 'var(--fs-s)', color: 'var(--danger)' }}>预览未生成，请返回上一步修正参数后重试。</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" style={BTN} onClick={() => setStep(2)}>上一步</button>
-            <button type="button" style={PRIMARY} disabled={!preview || !validation?.ok || !confirmed} onClick={() => setStep(4)}>下一步</button>
+            <button type="button" style={PRIMARY} disabled={!preview || !validation?.ok || !confirmed} onClick={() => { setExistingJobsLoading(true); setStep(4); }}>下一步</button>
           </div>
         </section>
       )}
 
       {step === 4 && (
         <section data-t06689="step4">
+          <div style={{ marginBottom: 10 }}>
+            <label style={LABEL} htmlFor="jenkins-job-fullname">Job 全名（必须以「{jobPrefix}」开头）</label>
+            <input
+              id="jenkins-job-fullname"
+              data-t06689="job-name"
+              style={FIELD}
+              value={jobName}
+              onChange={(e) => setJobName(e.target.value)}
+              placeholder={defaultJobName}
+              aria-invalid={invalidJobName}
+              aria-describedby={invalidJobName ? 'jenkins-job-name-error' : undefined}
+            />
+            {nonPrefixInput && (
+              <div id="jenkins-job-name-error" role="alert" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>
+                Job 名必须以当前前缀「{jobPrefix}」开头，禁止创建或覆盖非当前前缀的 Job。
+              </div>
+            )}
+            {invalidJobSuffix && (
+              <div id="jenkins-job-name-error" role="alert" style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>
+                前缀后只能包含字母、数字、下划线、短横线，且不能为空（最长 100 个字符）。
+              </div>
+            )}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', fontSize: 'var(--fs-s)' }}>
             <span style={{ color: 'var(--text-muted)' }}>产品</span><span>{project?.name}</span>
-            <span style={{ color: 'var(--text-muted)' }}>Job 全名</span><span><b>{resolvedJobFullName}</b> <span style={{ color: existingMatch ? '#15803d' : 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{existingMatch ? '（将更新，保留构建历史）' : '（将创建）'}</span></span>
+            <span style={{ color: 'var(--text-muted)' }}>Job 全名</span><span><b>{effectiveJobFullName}</b> <span style={{ color: existingMatch ? '#15803d' : 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>{existingJobsLoading ? '（正在检查同名 Job…）' : existingJobsError ? '（检查失败）' : existingMatch ? '（将更新，保留构建历史）' : '（将创建）'}</span></span>
             <span style={{ color: 'var(--text-muted)' }}>环境</span><span>{environment}</span>
             <span style={{ color: 'var(--text-muted)' }}>分支</span><span>{branch}</span>
             <span style={{ color: 'var(--text-muted)' }}>安装目录</span><span style={{ wordBreak: 'break-all' }}>{installDir}</span>
@@ -607,10 +652,11 @@ export function JenkinsPipelinePanel({ projects, initialProjectId, onClose, onFl
             同名且同产品的 Job 将走更新并保留构建历史；当前前缀下跨产品同名、或非当前前缀的 Job 会被拒绝。{environment === 'prod' ? '这是生产环境，请再次确认目录与分支。' : ''}
           </div>
           {error && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</div>}
+          {existingJobsError && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{existingJobsError}</div>}
           {crossProductConflict && <div role="alert" style={{ marginTop: 8, fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>该 Job 全名已被其他产品占用，禁止跨产品覆盖。请修改 Job 名或返回上一步更换产品。</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button type="button" style={BTN} onClick={() => setStep(3)}>上一步</button>
-            <button type="button" style={PRIMARY} data-t06689="create" disabled={busy === 'create' || crossProductConflict} onClick={() => void create()}>{busy === 'create' ? '创建中…' : '确认创建 / 更新'}</button>
+            <button type="button" style={PRIMARY} data-t06689="create" disabled={busy === 'create' || crossProductConflict || invalidJobName || existingJobsLoading || Boolean(existingJobsError)} onClick={() => void create()}>{busy === 'create' ? '创建中…' : '确认创建 / 更新'}</button>
           </div>
         </section>
       )}

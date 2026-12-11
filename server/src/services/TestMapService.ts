@@ -23,7 +23,7 @@ export class TestMapError extends Error {
 
 const now = () => new Date().toISOString();
 const sha1 = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex');
-const trim = (s: unknown, max: number) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const trim = (s: unknown, max: number) => String(s ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, max);
 
 export type NodeEditAction = 'rename' | 'merge' | 'deprecate' | 'split' | 'restore';
 
@@ -117,7 +117,7 @@ function deleteTombstone(map: Record<string, unknown>, code: string): number {
 }
 
 function manualCode(level: string, parentCode: string | null): string {
-  const tag = uuidv4().replace(/-/g, '').slice(0, 8);
+  const tag = uuidv4().replaceAll('-', '').slice(0, 8);
   if (level === 'function') {
     const pageKey = (parentCode ?? '').replace(/^page:/, '');
     return `fn:${pageKey || 'manual'}:manual:${tag}`;

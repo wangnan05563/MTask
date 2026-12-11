@@ -36,7 +36,7 @@ const fail = (k, msg) => results.push({ k, pass: false, msg });
 
 /** 从 `export const NAME = [...] as const` 抽值数组——按源码文本解析，不引入 ts 运行时依赖 */
 function readTsArray(src, name) {
-  const m = new RegExp(`export const ${name} = \\[([^\\]]*)\\] as const`).exec(src);
+  const m = new RegExp(String.raw`export const ${name} = \[([^\]]*)\] as const`).exec(src);
   if (!m) throw new Error(`源码里找不到 export const ${name} = [...] as const 的既有写法`);
   return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
 }

@@ -111,4 +111,4 @@ createRoot(document.getElementById('root')!).render(
     <div style={wrap}><Demo /></div>
   </StrictMode>,
 );
-requestAnimationFrame(() => requestAnimationFrame(() => { window.__READY = true; }));
+requestAnimationFrame(() => requestAnimationFrame(() => { globalThis.__READY = true; }));

@@ -67,12 +67,12 @@ function isNewsLikeText(text: string): boolean {
 /** 从文本提取 http(s) 链接并去掉中英文尾随标点，用于来源白名单。 */
 function extractHttpUrls(text: string): string[] {
   return [...new Set((text.match(/https?:\/\/[^\s)\]>"']+/g) ?? [])
-    .map((url) => url.replace(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '')))];
+    .map((url) => url.replaceAll(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '')))];
 }
 
 /** URL 只在 scheme/host 上做归一；path 通常大小写敏感，不能整体 lowerCase */
 function normalizeSourceUrl(raw: string): string {
-  const trimmed = raw.replace(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '').replace(/\/$/, '');
+  const trimmed = raw.replaceAll(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '').replace(/\/$/, '');
   try {
     const url = new URL(trimmed);
     url.hash = '';
@@ -112,7 +112,7 @@ function parseWebContextItems(webContext: string): Array<{ title: string; url: s
   const re = /^\s*\d+\.\s*(.+?)\n\s*(https?:\/\/[^\s]+)/gm;
   for (const match of webContext.matchAll(re)) {
     const title = match[1].trim();
-    const url = match[2].replace(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '');
+    const url = match[2].replaceAll(/[.,;:!?)\]}）】。，、；："'”’]+$/g, '');
     if (title && url) items.push({ title, url });
     if (items.length >= 20) break;
   }
@@ -349,6 +349,16 @@ export type QueueJobDetailRow = QueueJobRow & {
   task_project_id: string | null;
   task_project_name: string | null;
   tool_name: string | null;
+  tool_type: string | null;
+  /** 发送/等待阶段的有效超时（已把 CLI 长任务配置折算进去） */
+  tool_timeout_ms: number;
+  /** 服务端判定的阶段：connecting=发送中（无 ticket）；waiting=已受理（有 ticket） */
+  sending_phase: 'queued' | 'connecting' | 'waiting' | 'done';
+};
+
+type QueueJobDetailQueryRow = Omit<QueueJobDetailRow, 'tool_timeout_ms' | 'sending_phase'> & {
+  tool_timeout_ms: number | null;
+  tool_cli_json: string | null;
 };
 
 export interface QueueJobSummaryRow {
@@ -372,6 +382,52 @@ export interface QueueItemInput {
 
 function now(): string {
   return new Date().toISOString();
+}
+
+/** 发送阶段兜底：工具声明的超时之外再留 5s，给网络收尾/状态落库留余量。 */
+const PRE_SEND_TIMEOUT_GRACE_MS = 5_000;
+/** 轮询兜底：超过“工具超时 + 宽限 + 30s”仍无 ticket，视为发送调用悬挂（含服务重启遗留）。 */
+const ORPHAN_SWEEP_GRACE_MS = 30_000;
+const DEFAULT_TOOL_TIMEOUT_MS = 60_000;
+const MAX_TOOL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+/** pollPending 是 5s 定时器驱动的，慢轮询时避免上一轮未结束又叠加下一轮。 */
+let queuePollInFlight = false;
+
+/** T06837：恢复发送的防重入锁（同一队列不能并发点两次「继续发送剩余」）。 */
+const queueResumeInFlight = new Set<string>();
+
+/** 合法超时值；非法/缺失返回 null，由调用方决定默认值。 */
+function positiveTimeout(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), MAX_TOOL_TIMEOUT_MS) : null;
+}
+
+/** 与 AIService.buildPoller 的等待口径对齐：CLI 是长任务，不能被工具默认 60s 提前截断。 */
+function resolveToolTimeoutMs(type: string | null | undefined, timeoutMs: unknown, cliJson?: string | null): number {
+  let timeout = positiveTimeout(timeoutMs) ?? DEFAULT_TOOL_TIMEOUT_MS;
+  if (type === 'doubao-cli') timeout = Math.max(timeout, 30 * 60 * 1000);
+  if (type === 'cli-process' && cliJson) {
+    try {
+      const cli = JSON.parse(cliJson) as { timeoutMs?: unknown };
+      timeout = Math.max(timeout, positiveTimeout(cli.timeoutMs) ?? 0);
+    } catch { /* 坏 JSON 不阻断工具，按工具默认超时处理 */ }
+  }
+  return timeout;
+}
+
+function toolTimeoutMs(toolId: string): number {
+  const row = getDb()
+    .prepare('SELECT type, timeout_ms, cli_json FROM ai_tools WHERE id = ?')
+    .get(toolId) as { type: string | null; timeout_ms: number | null; cli_json: string | null } | undefined;
+  return resolveToolTimeoutMs(row?.type, row?.timeout_ms, row?.cli_json);
+}
+
+/** 在途 Job 的展示阶段；服务端只给事实，文案由前端按同一口径渲染。 */
+function sendingPhaseOf(job: Pick<QueueJobRow, 'status' | 'ticket'>): 'queued' | 'connecting' | 'waiting' | 'done' {
+  if (job.status === 'queued') return 'queued';
+  if (job.status !== 'sending') return 'done';
+  return job.ticket ? 'waiting' : 'connecting';
 }
 
 /**
@@ -442,6 +498,54 @@ function autoCompleteQueueTask(
   }
 }
 
+/** 队列内没有在途/待发送 Job 时才收口为 finished；返回是否真的改了状态。 */
+function finishQueueIfIdle(queueId: string): boolean {
+  const db = getDb();
+  // 只查 sending 会把「强制超时一个 Job、后面还有 queued」的队列误判为完成，
+  // 导致队列状态先变 finished、后续任务失去继续发送入口；queued 必须一起算作未完成。
+  const pending = db.prepare(
+    "SELECT COUNT(*) AS c FROM queue_jobs WHERE queue_id = ? AND status IN ('sending', 'queued')",
+  ).get(queueId) as { c: number };
+  if (pending.c > 0) return false;
+  const row = db.prepare('SELECT status FROM queues WHERE id = ?').get(queueId) as { status: string } | undefined;
+  if (!row || row.status === 'finished') return false;
+  db.prepare("UPDATE queues SET status = 'finished' WHERE id = ?").run(queueId);
+  return true;
+}
+
+/**
+ * 发送阶段看门狗：只处理“sending 且始终没有 ticket”的 Job。
+ * 这类 Job 从未进入 pollPending 的收口范围（旧逻辑只扫 ticket 非空），服务重启或适配器悬挂时会永久卡住。
+ * 阈值取工具有效超时 + 30s，给 submitOneJob 自己的 5s 宽限留出先后顺序，避免和正常提交竞态。
+ */
+function sweepStaleSendingJobs(): number {
+  const db = getDb();
+  const rows = db.prepare("SELECT * FROM queue_jobs WHERE status = 'sending' AND ticket IS NULL").all() as QueueJobRow[];
+  if (rows.length === 0) return 0;
+  const affected = new Set<string>();
+  let changed = 0;
+  for (const job of rows) {
+    const started = Date.parse(job.sent_at ?? '');
+    if (!Number.isFinite(started)) continue; // 没有起点无法判断，留给人工处理
+    const timeout = toolTimeoutMs(job.tool_id);
+    if (Date.now() - started < timeout + ORPHAN_SWEEP_GRACE_MS) continue;
+    const msg = `发送阶段超过 ${Math.round((timeout + ORPHAN_SWEEP_GRACE_MS) / 1000)} 秒仍无受理回执，已自动标记超时；可直接重试或移除`;
+    const r = db.prepare(
+      "UPDATE queue_jobs SET status = 'timeout', error = ?, finished_at = ? WHERE id = ? AND status = 'sending' AND ticket IS NULL",
+    ).run(msg, now(), job.id);
+    if (r.changes > 0) {
+      changed += 1;
+      affected.add(job.queue_id);
+      logService.log('WARN', 'queue', `队列发送阶段悬挂已收口：job=${job.id.slice(0, 8)}（${Math.round((Date.now() - started) / 1000)}s）`);
+    }
+  }
+  if (changed > 0) {
+    for (const qid of affected) finishQueueIfIdle(qid);
+    notifyChange('queue');
+  }
+  return changed;
+}
+
 async function submitOneJob(
   job: QueueJobRow,
   submit: (job: QueueJobRow) => Promise<SubmitResult>,
@@ -449,41 +553,92 @@ async function submitOneJob(
   const db = getDb();
   db.prepare("UPDATE queue_jobs SET status = 'sending', sent_at = ? WHERE id = ?").run(now(), job.id);
   logService.log('INFO', 'queue', `队列任务提交：job=${job.id.slice(0, 8)}（task=${job.task_id.slice(0, 8)}）`);
-  try {
-    const result = await submit(job);
-    if (result.ok && typeof result.content === 'string') {
-      // 同步完成：直接置 success（ticket 清空、submitted_at 记为完成时刻）
+
+  const limit = toolTimeoutMs(job.tool_id) + PRE_SEND_TIMEOUT_GRACE_MS;
+  let settled = false;
+  let accepted = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      if (settled) { resolve(); return; }
+      settled = true;
+      const msg = `发送阶段超过 ${Math.round(limit / 1000)} 秒仍未返回受理结果，已自动标记超时；可直接重试或移除`;
       db.prepare(
-        "UPDATE queue_jobs SET status = 'success', response_payload = ?, error = NULL, ticket = NULL, submitted_at = ?, finished_at = ? WHERE id = ?",
-      ).run(result.content, now(), now(), job.id);
-      logService.log('INFO', 'queue', `队列任务同步完成：job=${job.id.slice(0, 8)}（响应 ${result.content.length} 字符）`);
-      autoCompleteQueueTask(job.task_id, latestRequestPayload(job.id, job.request_payload), result.content);
+        "UPDATE queue_jobs SET status = 'timeout', error = ?, finished_at = ? WHERE id = ? AND status = 'sending' AND ticket IS NULL",
+      ).run(msg, now(), job.id);
+      logService.log('WARN', 'queue', `队列提交阶段超时：job=${job.id.slice(0, 8)}（${limit}ms）`);
       notifyChange('queue');
-      return false;
+      resolve();
+    }, limit);
+  });
+
+  const work = submit(job).then((result) => {
+    if (settled) return;
+    settled = true;
+    try {
+      if (result.ok && typeof result.content === 'string') {
+        // 同步完成：直接置 success（ticket 清空、submitted_at 记为完成时刻）
+        const updated = db.prepare(
+          "UPDATE queue_jobs SET status = 'success', response_payload = ?, error = NULL, ticket = NULL, submitted_at = ?, finished_at = ? WHERE id = ? AND status = 'sending'",
+        ).run(result.content, now(), now(), job.id);
+        if (updated.changes > 0) {
+          logService.log('INFO', 'queue', `队列任务同步完成：job=${job.id.slice(0, 8)}（响应 ${result.content.length} 字符）`);
+          autoCompleteQueueTask(job.task_id, latestRequestPayload(job.id, job.request_payload), result.content);
+        }
+        notifyChange('queue');
+        return;
+      }
+      if (result.ok && result.accepted) {
+        const ticket = result.ticket?.trim();
+        if (!ticket) {
+          // 工具声称已受理却没有回执标识，poller 永远无法收口；直接失败，避免再制造一条无 ticket 的悬挂 Job。
+          const failed = db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'sending'")
+            .run('工具已受理但未返回回执 ticket，无法轮询收口', now(), job.id);
+          if (failed.changes > 0) logService.log('ERROR', 'queue', `队列任务受理缺少 ticket：job=${job.id.slice(0, 8)}`);
+          notifyChange('queue');
+          return;
+        }
+        // 异步受理：记录回执标识与提交时间，等待 poller 收敛
+        const updated = db.prepare("UPDATE queue_jobs SET status = 'sending', ticket = ?, submitted_at = ? WHERE id = ? AND status = 'sending'")
+          .run(ticket, now(), job.id);
+        if (updated.changes > 0) {
+          accepted = true;
+          logService.log('INFO', 'queue', `队列任务已受理（异步）：job=${job.id.slice(0, 8)}，ticket=${ticket.slice(0, 12)}`);
+        }
+        notifyChange('queue');
+        return;
+      }
+      const failed = db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'sending'")
+        .run(result.error ?? '提交失败', now(), job.id);
+      if (failed.changes > 0) logService.log('ERROR', 'queue', `队列任务提交失败：job=${job.id.slice(0, 8)}，原因=${result.error ?? '提交失败'}`);
+      notifyChange('queue');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'sending'")
+        .run(msg, now(), job.id);
+      logService.log('ERROR', 'queue', `队列任务提交落库失败：job=${job.id.slice(0, 8)}，${msg}`);
+      notifyChange('queue');
     }
-    if (result.ok && result.accepted) {
-      // 异步受理：记录回执标识与提交时间，等待 poller 收敛
-      db.prepare("UPDATE queue_jobs SET status = 'sending', ticket = ?, submitted_at = ? WHERE id = ?")
-        .run(result.ticket ?? null, now(), job.id);
-      logService.log('INFO', 'queue', `队列任务已受理（异步）：job=${job.id.slice(0, 8)}，等待回执收敛`);
-      return true;
-    }
-    db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
-      .run(result.error ?? '提交失败', now(), job.id);
-    logService.log('ERROR', 'queue', `队列任务提交失败：job=${job.id.slice(0, 8)}，原因=${result.error ?? '提交失败'}`);
-    return false;
-  } catch (e) {
+  }).catch((e) => {
+    if (settled) return;
+    settled = true;
     const msg = e instanceof Error ? e.message : String(e);
-    db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
+    db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'sending'")
       .run(msg, now(), job.id);
     logService.log('ERROR', 'queue', `队列任务提交异常：job=${job.id.slice(0, 8)}，${msg}`);
-    return false;
-  }
+    notifyChange('queue');
+  });
+
+  await Promise.race([work, deadline]);
+  if (timer) clearTimeout(timer);
+  return accepted;
 }
 
 /**
  * M6-6.1：单 Job 的发送与状态落库（与 submitOneJob 同构；原 sendAll 内联的逐 job 逻辑）。
  * 抛错在内部收敛为 failed，不中断整轮队列——个别 Job 失败不应让后续 Job 不发。
+ * 同步发送同样受工具超时约束：请求悬挂时置 timeout，而不是让队列永远停在 sending。
  */
 async function sendOneJob(
   job: QueueJobRow,
@@ -491,17 +646,44 @@ async function sendOneJob(
 ): Promise<void> {
   const db = getDb();
   db.prepare("UPDATE queue_jobs SET status = 'sending', sent_at = ? WHERE id = ?").run(now(), job.id);
-  try {
-    const result = await send(job);
-    db.prepare(
-      "UPDATE queue_jobs SET status = ?, response_payload = ?, error = ?, finished_at = ? WHERE id = ?",
+
+  const limit = toolTimeoutMs(job.tool_id) + PRE_SEND_TIMEOUT_GRACE_MS;
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      if (settled) { resolve(); return; }
+      settled = true;
+      const msg = `发送阶段超过 ${Math.round(limit / 1000)} 秒仍无响应，已自动标记超时；可直接重试或移除`;
+      db.prepare("UPDATE queue_jobs SET status = 'timeout', error = ?, finished_at = ? WHERE id = ? AND status = 'sending'")
+        .run(msg, now(), job.id);
+      logService.log('WARN', 'queue', `队列同步发送超时：job=${job.id.slice(0, 8)}（${limit}ms）`);
+      notifyChange('queue');
+      resolve();
+    }, limit);
+  });
+
+  const work = send(job).then((result) => {
+    if (settled) return;
+    settled = true;
+    const updated = db.prepare(
+      "UPDATE queue_jobs SET status = ?, response_payload = ?, error = ?, finished_at = ? WHERE id = ? AND status = 'sending'",
     ).run(result.ok ? 'success' : 'failed', result.content ?? null, result.error ?? null, now(), job.id);
-    if (result.ok) autoCompleteQueueTask(job.task_id, latestRequestPayload(job.id, job.request_payload), result.content ?? null);
+    if (updated.changes > 0 && result.ok) {
+      autoCompleteQueueTask(job.task_id, latestRequestPayload(job.id, job.request_payload), result.content ?? null);
+    }
     notifyChange('queue');
-  } catch (e) {
-    db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
+  }).catch((e) => {
+    if (settled) return;
+    settled = true;
+    db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'sending'")
       .run(e instanceof Error ? e.message : String(e), now(), job.id);
-  }
+    notifyChange('queue');
+  });
+
+  await Promise.race([work, deadline]);
+  if (timer) clearTimeout(timer);
 }
 
 /**
@@ -635,7 +817,7 @@ export const QueueService = {
    * （task/工具/项目都可能已删，一律 LEFT JOIN 保行，前端按 null 展示占位）。
    */
   listJobsDetailed(queueId: string): QueueJobDetailRow[] {
-    return getDb().prepare(
+    const rows = getDb().prepare(
       `SELECT j.*,
               t.title       AS task_title,
               t.task_no     AS task_no,
@@ -643,14 +825,105 @@ export const QueueService = {
               t.status      AS task_status,
               t.project_id  AS task_project_id,
               p.name        AS task_project_name,
-              a.name        AS tool_name
+              a.name        AS tool_name,
+              a.type        AS tool_type,
+              a.timeout_ms  AS tool_timeout_ms,
+              a.cli_json    AS tool_cli_json
        FROM queue_jobs j
        LEFT JOIN tasks t    ON t.id = j.task_id
        LEFT JOIN projects p ON p.id = t.project_id
        LEFT JOIN ai_tools a ON a.id = j.tool_id
        WHERE j.queue_id = ?
        ORDER BY j.order_index`
-    ).all(queueId) as QueueJobDetailRow[];
+    ).all(queueId) as QueueJobDetailQueryRow[];
+    return rows.map((row) => {
+      const { tool_cli_json, ...rest } = row;
+      return {
+        ...rest,
+        tool_timeout_ms: resolveToolTimeoutMs(rest.tool_type, rest.tool_timeout_ms, tool_cli_json),
+        sending_phase: sendingPhaseOf(rest),
+      };
+    });
+  },
+
+  /**
+   * T08716：任务项列表分页 + 排序（服务端切片）。
+   * 口径与前端 queueMetrics.matchesJobFilter / filterJobs 保持一致：
+   * running 覆盖 sending、failed 覆盖 failed+timeout，关键词命中任务编号/标题/工具/项目/错误。
+   * 耗时排序只对已收口项有值，未收口一律排最后（不能让「没有耗时」占据榜首）。
+   */
+  listJobsPage(queueId: string, query: {
+    page?: number; pageSize?: number; sort?: string; dir?: string; status?: string; keyword?: string;
+  } = {}): {
+    jobs: Array<QueueJobDetailRow & { quality_warnings: ReceiptWarning[] }>;
+    total: number; totalAll: number; page: number; pageSize: number; pageCount: number;
+    sort: string; dir: string; statusCounts: Record<string, number>;
+  } {
+    const all = this.listJobsDetailed(queueId);
+    const bucket = (status: string) => {
+      if (status === 'all' || status === '') return all;
+      if (status === 'running') return all.filter((j) => j.status === 'sending');
+      if (status === 'queued') return all.filter((j) => j.status === 'queued');
+      if (status === 'success') return all.filter((j) => j.status === 'success');
+      if (status === 'failed') return all.filter((j) => j.status === 'failed' || j.status === 'timeout');
+      return all;
+    };
+    const kw = String(query.keyword ?? '').trim().toLowerCase();
+    const matched = bucket(String(query.status ?? 'all')).filter((j) => {
+      if (!kw) return true;
+      return [j.task_no, j.task_title, j.tool_name, j.task_project_name, j.error]
+        .filter(Boolean).join(' ').toLowerCase().includes(kw);
+    });
+
+    const sort = ['task', 'cost'].includes(String(query.sort)) ? String(query.sort) : '';
+    const dir = ['asc', 'desc', 'max', 'min'].includes(String(query.dir)) ? String(query.dir) : '';
+    const costOf = (j: QueueJobDetailRow): number | null => {
+      if (!['success', 'failed', 'timeout'].includes(j.status)) return null;
+      const start = Date.parse(j.sent_at ?? j.submitted_at ?? '');
+      const end = Date.parse(j.finished_at ?? '');
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+      return Math.max(0, end - start);
+    };
+    const sorted = [...matched].sort((a, b) => {
+      if (sort === 'task') {
+        const ka = String(a.task_no ?? a.task_title ?? a.task_id);
+        const kb = String(b.task_no ?? b.task_title ?? b.task_id);
+        const cmp = ka.localeCompare(kb, 'zh-CN', { numeric: true });
+        return dir === 'desc' ? -cmp : cmp;
+      }
+      if (sort === 'cost') {
+        const ca = costOf(a);
+        const cb = costOf(b);
+        if (ca == null && cb == null) return a.order_index - b.order_index;
+        if (ca == null) return 1;
+        if (cb == null) return -1;
+        const cmp = dir === 'min' ? ca - cb : cb - ca;
+        return cmp === 0 ? a.order_index - b.order_index : cmp;
+      }
+      return a.order_index - b.order_index;
+    });
+
+    const pageSize = [20, 50, 100, 200].includes(Number(query.pageSize)) ? Number(query.pageSize) : 20;
+    const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
+    const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
+    const slice = sorted.slice((page - 1) * pageSize, page * pageSize);
+    return {
+      jobs: slice.map((j) => ({ ...j, quality_warnings: receiptWarnings(j) })),
+      total: sorted.length,
+      totalAll: all.length,
+      page,
+      pageSize,
+      pageCount,
+      sort,
+      dir,
+      statusCounts: {
+        all: all.length,
+        queued: all.filter((j) => j.status === 'queued').length,
+        running: all.filter((j) => j.status === 'sending').length,
+        success: all.filter((j) => j.status === 'success').length,
+        failed: all.filter((j) => j.status === 'failed' || j.status === 'timeout').length,
+      },
+    };
   },
 
   /**
@@ -791,8 +1064,9 @@ export const QueueService = {
 
   /** FR4.5 失败重试：将 failed/timeout Job 重置为 queued */
   resetFailed(queueId: string): void {
-    getDb().prepare("UPDATE queue_jobs SET status = 'queued', error = NULL, finished_at = NULL WHERE queue_id = ? AND status IN ('failed', 'timeout')")
-      .run(queueId);
+    getDb().prepare(
+      "UPDATE queue_jobs SET status = 'queued', error = NULL, finished_at = NULL, ticket = NULL, submitted_at = NULL, sent_at = NULL WHERE queue_id = ? AND status IN ('failed', 'timeout')",
+    ).run(queueId);
   },
 
   /** T01434：队列级暂停/继续 */
@@ -802,9 +1076,33 @@ export const QueueService = {
 
   /** T01434：失败 Job 单条重试——仅 failed/timeout 可重试，重置为 queued */
   retryJob(queueId: string, jobId: string): void {
-    const r = getDb().prepare("UPDATE queue_jobs SET status = 'queued', error = NULL, response_payload = NULL, finished_at = NULL WHERE id = ? AND queue_id = ? AND status IN ('failed', 'timeout')")
-      .run(jobId, queueId);
+    const r = getDb().prepare(
+      "UPDATE queue_jobs SET status = 'queued', error = NULL, response_payload = NULL, finished_at = NULL, ticket = NULL, submitted_at = NULL, sent_at = NULL WHERE id = ? AND queue_id = ? AND status IN ('failed', 'timeout')",
+    ).run(jobId, queueId);
     if (r.changes === 0) throw new Error('仅失败/超时的 Job 可重试');
+  },
+
+  /**
+   * 单 Job 强制超时：只允许“发送中且没有 ticket”的 Job。
+   * 有 ticket 的 Job 已经进入异步回执链路，强行改 timeout 可能让仍在执行的 Agent 与队列状态脱节；
+   * 应等待 poller 按工具超时收口，或从任务侧停止。无 ticket 的 Job 没有可等待的回执，安全收口。
+   */
+  forceTimeoutJob(queueId: string, jobId: string, reason?: string): QueueJobRow {
+    const db = getDb();
+    const job = this.getJob(jobId);
+    if (!job || job.queue_id !== queueId) throw new Error('任务项不存在');
+    if (job.status !== 'sending') throw new Error('只有发送中的任务项可以强制超时');
+    if (job.ticket) throw new Error('该任务项已受理（存在回执 ticket），请等待轮询收口或从任务侧停止');
+    const msg = (reason?.trim() || '用户手动终止：发送阶段长时间无响应，已标记超时');
+    const r = db.prepare(
+      "UPDATE queue_jobs SET status = 'timeout', error = ?, finished_at = ? WHERE id = ? AND queue_id = ? AND status = 'sending' AND ticket IS NULL",
+    ).run(msg, now(), jobId, queueId);
+    if (r.changes === 0) throw new Error('任务项状态已变化，请刷新后重试');
+    finishQueueIfIdle(queueId);
+    this.clearListCache();
+    logService.log('WARN', 'queue', `队列任务被用户强制超时：job=${jobId.slice(0, 8)}`);
+    notifyChange('queue');
+    return this.getJob(jobId)!;
   },
 
   /**
@@ -838,40 +1136,86 @@ export const QueueService = {
   },
 
   /**
+   * T06837：恢复“上一轮发送中断、仍为 running 但已无在途”的队列。
+   * 只提交 queued 项，不自动重发 failed/timeout；避免用户点「继续」时把刚强制超时的任务悄悄重跑。
+   */
+  async resumeQueued(queueId: string, submit: (job: QueueJobRow) => Promise<SubmitResult>): Promise<QueueJobRow[]> {
+    const db = getDb();
+    const queue = this.getById(queueId);
+    if (!queue) throw new Error('队列不存在');
+    if (queue.paused) throw new Error('队列已暂停，请先继续后再发送');
+    if (queue.status !== 'running') throw new Error('队列当前不在发送中，请直接点「发送队列」');
+    if (queueResumeInFlight.has(queueId)) throw new Error('队列正在恢复发送，请稍后刷新');
+    const sending = db.prepare("SELECT COUNT(*) AS c FROM queue_jobs WHERE queue_id = ? AND status = 'sending'").get(queueId) as { c: number };
+    if (sending.c > 0) throw new Error('队列仍有在途任务，请等收口或强制超时后再继续');
+    queueResumeInFlight.add(queueId);
+    try {
+      const jobs = db.prepare(
+        "SELECT * FROM queue_jobs WHERE queue_id = ? AND status = 'queued' ORDER BY order_index",
+      ).all(queueId) as QueueJobRow[];
+      let anySending = false;
+      try {
+        for (const job of jobs) {
+          if (await submitOneJob(job, submit)) anySending = true;
+        }
+        db.prepare("UPDATE queues SET status = ? WHERE id = ?").run(anySending ? 'running' : 'finished', queueId);
+        return this.listJobs(queueId);
+      } catch (e) {
+        db.prepare("UPDATE queues SET status = 'failed' WHERE id = ?").run(queueId);
+        throw e;
+      }
+    } finally {
+      queueResumeInFlight.delete(queueId);
+    }
+  },
+
+  /** 供路由/测试触发发送阶段看门狗；日常由 pollPending 每 5s 自动调用。 */
+  sweepStaleSending(): number {
+    return sweepStaleSendingJobs();
+  },
+
+  /**
    * 异步收口（FR4.2 回调/轮询路径）：轮询所有"已受理待回执"（sending + 有 ticket）的 Job。
+   * - 先扫“sending 但始终无 ticket”的发送阶段悬挂 Job，避免它们永远不进入 timeout 收口
    * - success → 写回 response_payload 并完成
    * - failed/timeout → 写失败并打时间戳
    * - running → 保持 sending 继续等待（超时判定由 buildPoller 依据各工具 timeoutMs 完成）
    * 队列内无在途 sending 时收敛为 finished。
    */
   async pollPending(poll: (job: QueueJobRow, ticket: string) => Promise<PollResult>): Promise<void> {
-    const db = getDb();
-    const jobs = db
-      .prepare("SELECT * FROM queue_jobs WHERE status = 'sending' AND ticket IS NOT NULL")
-      .all() as QueueJobRow[];
-    const affectedQueues = new Set<string>();
-    for (const job of jobs) {
-      affectedQueues.add(job.queue_id);
-      try {
-        const result = await poll(job, job.ticket!);
-        if (result.status === 'success') {
-          db.prepare("UPDATE queue_jobs SET status = 'success', response_payload = ?, error = NULL, finished_at = ? WHERE id = ?")
-            .run(result.content ?? null, now(), job.id);
-          autoCompleteQueueTask(job.task_id, latestRequestPayload(job.id, job.request_payload), result.content ?? job.response_payload);
-          notifyChange('queue');
-        } else if (result.status === 'failed' || result.status === 'timeout') {
-          db.prepare("UPDATE queue_jobs SET status = ?, error = ?, finished_at = ? WHERE id = ?")
-            .run(result.status, result.error ?? null, now(), job.id);
+    if (queuePollInFlight) return;
+    queuePollInFlight = true;
+    try {
+      sweepStaleSendingJobs();
+      const db = getDb();
+      const jobs = db
+        .prepare("SELECT * FROM queue_jobs WHERE status = 'sending' AND ticket IS NOT NULL")
+        .all() as QueueJobRow[];
+      const affectedQueues = new Set<string>();
+      for (const job of jobs) {
+        affectedQueues.add(job.queue_id);
+        try {
+          const result = await poll(job, job.ticket!);
+          if (result.status === 'success') {
+            db.prepare("UPDATE queue_jobs SET status = 'success', response_payload = ?, error = NULL, finished_at = ? WHERE id = ?")
+              .run(result.content ?? null, now(), job.id);
+            autoCompleteQueueTask(job.task_id, latestRequestPayload(job.id, job.request_payload), result.content ?? job.response_payload);
+            notifyChange('queue');
+          } else if (result.status === 'failed' || result.status === 'timeout') {
+            db.prepare("UPDATE queue_jobs SET status = ?, error = ?, finished_at = ? WHERE id = ?")
+              .run(result.status, result.error ?? null, now(), job.id);
+          }
+          // running → 不动
+        } catch (e) {
+          db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
+            .run(e instanceof Error ? e.message : String(e), now(), job.id);
         }
-        // running → 不动
-      } catch (e) {
-        db.prepare("UPDATE queue_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
-          .run(e instanceof Error ? e.message : String(e), now(), job.id);
       }
-    }
-    for (const qid of affectedQueues) {
-      const pending = db.prepare("SELECT COUNT(*) AS c FROM queue_jobs WHERE queue_id = ? AND status = 'sending'").get(qid) as { c: number };
-      if (pending.c === 0) db.prepare("UPDATE queues SET status = 'finished' WHERE id = ?").run(qid);
+      for (const qid of affectedQueues) {
+        finishQueueIfIdle(qid);
+      }
+    } finally {
+      queuePollInFlight = false;
     }
   },
 

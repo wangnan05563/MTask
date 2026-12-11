@@ -30,6 +30,8 @@ export const gitLinksApi = Router();
 
 /** 摘要缓存 TTL（§3.1.6：60s 内复用，翻页/筛选变化即失效——键里含 SHA 集合与任务当前工作空间，换绑即失效） */
 const SUMMARIES_TTL_MS = 60_000;
+/** 同一页 SHA 集合的并发请求合流：多个窗口/React StrictMode 同时打进来时只跑一趟 git。 */
+const summariesInflight = new Map<string, Promise<{ groups: unknown[] }>>();
 
 function httpError(res: import('express').Response, e: unknown): void {
   if (e instanceof GitLinkError) {
@@ -70,9 +72,18 @@ gitLinksApi.post('/git/commit-summaries', async (req, res) => {
   const hit = cacheGet<{ groups: unknown[] }>(`git-summaries:${key}`);
   if (hit) return res.json(hit);
   try {
-    const out = await buildSummaryGroups(clean);
-    cacheSet(`git-summaries:${key}`, out, SUMMARIES_TTL_MS);
-    res.json(out);
+    let pending = summariesInflight.get(key);
+    if (!pending) {
+      const job = buildSummaryGroups(clean).then((out) => {
+        cacheSet(`git-summaries:${key}`, out, SUMMARIES_TTL_MS);
+        return out;
+      });
+      pending = job.finally(() => {
+        if (summariesInflight.get(key) === pending) summariesInflight.delete(key);
+      });
+      summariesInflight.set(key, pending);
+    }
+    res.json(await pending);
   } catch (e) {
     httpError(res, e);
   }

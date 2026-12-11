@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
-import { Eraser, Pause, Play, RefreshCw, Search } from 'lucide-react';
+import { Eraser, Pause, Play, RefreshCw } from 'lucide-react';
 
 /** 后台日志条目（对应后端 GET /logs 返回结构） */
 interface LogEntry {

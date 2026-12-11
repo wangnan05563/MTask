@@ -138,8 +138,8 @@ function forcedConfig(config: ToolConfig, probeArgsOverride?: string[]): ToolCon
 function normalizeCliError(error: string | undefined): string {
   // Electron-as-node 在 Windows 会额外打印注册协议调试噪声；过滤掉，保留真正的 CLI 错误。
   const cleaned = (error ?? '')
-    .replace(/\[[^\]]*registration_protocol_win\.cc[^\]]*\]\s*/gi, '')
-    .replace(/TransactNamedPipe:[^\r\n]*/gi, '')
+    .replaceAll(/\[[^\]]*registration_protocol_win\.cc[^\]]*\]\s*/gi, '')
+    .replaceAll(/TransactNamedPipe:[^\r\n]*/gi, '')
     .trim();
   const raw = cleaned || '豆包 CLI 执行失败';
   if (/login_required|需要登录|请先登录|未登录/i.test(raw)) {

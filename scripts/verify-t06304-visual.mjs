@@ -199,7 +199,7 @@ try {
   say('T06304-04 1440 截图有效且无横向溢出', Boolean(s1440?.bytes > 10_000 && p1?.scrollWidth <= 1441), { shot: s1440, scrollWidth: p1?.scrollWidth });
 
   const clicked = await clickConfirm();
-  const toast = await until(`(() => { const t = document.body.innerText; return /CSV 导入完成：2 条任务已创建/.test(t) ? t.match(/CSV 导入完成：[^\\n]+/)?.[0] : ''; })()`, 12_000);
+  const toast = await until(String.raw`(() => { const t = document.body.innerText; return /CSV 导入完成：2 条任务已创建/.test(t) ? t.match(/CSV 导入完成：[^\n]+/)?.[0] : ''; })()`, 12_000);
   say('T06304-05 确认导入 2 条并回执', Boolean(clicked && toast), { clicked, toast });
   const todoRows = await fetch(`${API}/api/tasks?projectId=${encodeURIComponent(projectId)}&limit=100&status=todo`).then(json);
   const doneRows = await fetch(`${API}/api/tasks?projectId=${encodeURIComponent(projectId)}&limit=100&status=done`).then(json);

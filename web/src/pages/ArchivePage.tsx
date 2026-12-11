@@ -150,6 +150,8 @@ export function ArchivePage() {
   // T06482（M2.3 续1 / FR-ARCH-02）：测试资产 sheet——按项目归档批次
   const [testBatches, setTestBatches] = useState<TestArchiveBatch[]>([]);
   const [testBatchErr, setTestBatchErr] = useState('');
+  const [testAssetMsg, setTestAssetMsg] = useState('');
+  const [testImpact, setTestImpact] = useState<Record<string, Record<string, unknown>>>({});
   // T06506（AC-50/L-09）：归档 sheet 内按 testType 检索，沉淀项目的性能/UI 资产分开可查。
   const [testAssetType, setTestAssetType] = useState<'' | 'ui' | 'performance'>('');
 
@@ -698,6 +700,34 @@ export function ArchivePage() {
     return () => { alive = false; };
   }, [archiveTabSafe]);
 
+  // T06962（FR-ARCH-03）：批次级恢复 / 彻底删除影响预览 / 彻底删除。
+  const previewTestBatch = async (b: TestArchiveBatch) => {
+    setTestAssetMsg('');
+    try {
+      const r = await api.get<{ data: Record<string, unknown> }>(`/test/archive-batches/${encodeURIComponent(b.id)}/purge-impact`);
+      setTestImpact((cur) => ({ ...cur, [b.id]: r.data ?? {} }));
+      setTestAssetMsg(`影响预览已加载：${b.project_name || b.project_id}`);
+    } catch (e) { setTestAssetMsg(`影响预览失败：${e instanceof Error ? e.message : String(e)}`); }
+  };
+  const restoreTestBatch = async (b: TestArchiveBatch) => {
+    if (!globalThis.confirm(`恢复项目「${b.project_name || b.project_id}」及其全部测试资产？`)) return;
+    setTestAssetMsg('');
+    try {
+      await api.post(`/test/archive-batches/${encodeURIComponent(b.id)}/restore`, {});
+      setTestAssetMsg(`已恢复：${b.project_name || b.project_id}`);
+      setTestBatches((cur) => cur.filter((x) => x.id !== b.id));
+    } catch (e) { setTestAssetMsg(`恢复失败：${e instanceof Error ? e.message : String(e)}`); }
+  };
+  const purgeTestBatch = async (b: TestArchiveBatch) => {
+    if (!globalThis.confirm(`彻底删除「${b.project_name || b.project_id}」的测试资产？不影响任务/计划/PRD/用例。`)) return;
+    setTestAssetMsg('');
+    try {
+      await api.del(`/test/archive-batches/${encodeURIComponent(b.id)}`);
+      setTestAssetMsg(`已彻底删除测试资产：${b.project_name || b.project_id}`);
+      setTestBatches((cur) => cur.filter((x) => x.id !== b.id));
+    } catch (e) { setTestAssetMsg(`彻底删除失败：${e instanceof Error ? e.message : String(e)}`); }
+  };
+
   // T06000：页签切换联动筛选——隐藏的筛选项回默认值；分页与多选选择一并复位，避免跨页签残留。
   const switchArchiveTab = (key: string) => {
     setArchiveTab(key);
@@ -1001,6 +1031,7 @@ export function ArchivePage() {
       {!testBatchErr && testBatches.length > 0 && visibleTestBatches.length === 0 && (
         <p style={{ color: 'var(--text-muted)' }}>当前类型/关键词下没有历史测试资产。</p>
       )}
+      {testAssetMsg ? <p role="status" data-t06962="test-asset-msg" style={{ color: /失败/.test(testAssetMsg) ? 'var(--danger)' : 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>{testAssetMsg}</p> : null}
       <div style={{ display: 'grid', gap: 8 }}>
         {visibleTestBatches.map((b) => {
           const s = b.stats?.overall;
@@ -1017,6 +1048,14 @@ export function ArchivePage() {
                   ? `${testAssetType === 'performance' ? '性能' : 'UI'}：地图 ${b.stats.byType[testAssetType].maps} · 节点 ${b.stats.byType[testAssetType].nodes} · 场景 ${b.stats.byType[testAssetType].scenarios} · 草稿 ${b.stats.byType[testAssetType].drafts} · 任务 ${b.stats.byType[testAssetType].testTasks} · 运行 ${b.stats.byType[testAssetType].runs} · 报告 ${b.stats.byType[testAssetType].reports}`
                   : `地图 ${s?.maps ?? 0} · 节点 ${s?.nodes ?? 0} · 草稿 ${s?.drafts ?? 0} · 测试任务 ${s?.testTasks ?? 0} · 运行 ${s?.runs ?? 0} · 报告 ${s?.reports ?? 0}${s?.lastRunAt ? ` · 最近运行 ${relTime(s.lastRunAt)}` : ''}`}
               </div>
+              <div data-t06962="test-asset-actions" style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                <button type="button" data-t06962="restore" onClick={() => void restoreTestBatch(b)} style={{ padding: '3px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer', fontSize: 'var(--fs-s)' }}>恢复项目及资产</button>
+                <button type="button" data-t06962="purge-impact" onClick={() => void previewTestBatch(b)} style={{ padding: '3px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer', fontSize: 'var(--fs-s)' }}>彻底删除影响预览</button>
+                <button type="button" data-t06962="purge" onClick={() => void purgeTestBatch(b)} style={{ padding: '3px 10px', borderRadius: 6, border: '1px solid var(--danger)', background: 'transparent', color: 'var(--danger)', cursor: 'pointer', fontSize: 'var(--fs-s)' }}>彻底删除测试资产</button>
+              </div>
+              {testImpact[b.id] ? (
+                <pre data-t06962="purge-impact-result" style={{ marginTop: 6, maxHeight: 160, overflow: 'auto', fontSize: 'var(--fs-xs)', background: 'var(--surface-2)', padding: 8, borderRadius: 6 }}>{JSON.stringify(testImpact[b.id], null, 2)}</pre>
+              ) : null}
             </div>
           );
         })}

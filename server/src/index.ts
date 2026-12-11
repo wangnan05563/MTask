@@ -23,6 +23,7 @@ import { reconcileReqStatuses } from './services/reqStatusSync'; // T02087：需
 import { reconcileDerivedFrom } from './services/derivedOrigin'; // T02320：派生单溯源（正文首行「来源：Txxxx」）启动回填
 import { reconcileMilestoneProgresses } from './services/milestoneProgress'; // T02090：里程碑进度启动对账
 import { TaskService, startStaleRunningGuard } from './services/TaskService'; // T01368 后续（P1）：running 超时兜底定时收敛（移出读路径）
+import { inboxService } from './services/InboxService'; // 收件箱后台同步：读接口只读，定时器负责派生条目刷新
 import { IterationService } from './services/IterationService'; // T03227（PM-201⑥）：迭代周报卡跨结束日补生成
 import { startEventRetentionTimer } from './services/EventRetention'; // T01064 后续：事件表 90 天保留期清理
 import { startReportTmpSweeper } from './services/ReportService'; // T02144：导出令牌临时文件回收
@@ -31,6 +32,7 @@ import { WebhookService } from './services/WebhookService'; // T03196：PM-401 W
 import { maybeOrganizeMemories } from './services/MemoryMaintenanceService'; // T04150（MEM-307/F9）：记忆月度整理
 import { sweepPerfReportRetention } from './services/PerfArchiveService'; // T06655：性能报告 7 天保留到期清理
 import { startJenkinsReconciler } from './services/jenkins/reconcile'; // T06684：Jenkins 孤儿 Job 定时对账
+import { expireStaleTestRuns } from './services/TestAgentService'; // 测试 run 租约/心跳看门狗
 
 const PORT = Number(process.env.MTask_PORT ?? 39876);
 const HOST = '127.0.0.1';
@@ -239,10 +241,18 @@ if (existsSync(path.join(webDist, 'index.html'))) {
       else if (/\/(index\.html|sw\.js)$/.test(posix)) res.setHeader('Cache-Control', 'no-cache');
     },
   }));
-  // SPA 兜底：非 /api、未命中静态文件的 GET 一律回显 index.html
-  app.get(/^\/(?!api(?:\/|$)).*/, (_req, res) => {
+  // SPA 兜底：非 /api、未命中静态文件的 GET 回显 index.html。
+  // T07153-followup：缺失的 .js/.css/图片等静态资源不能也回 200 HTML，否则浏览器只报 MIME 错误、页面白屏。
+  const staticAssetPath = /\.(?:js|mjs|css|map|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|wasm|pdf|txt|xml)$/i;
+  app.get(/^\/(?!api(?:\/|$)).*/, (req, res, next) => {
+    if (staticAssetPath.test(req.path)) return next();
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(webDist, 'index.html'));
+    // T07153：补齐 sendFile 回调——入口文档缺失时回 503 可读提示，不再冒 500 + 本机绝对路径
+    res.sendFile(path.join(webDist, 'index.html'), (err) => {
+      if (!err) return;
+      if (res.headersSent) { res.destroy(); return; }
+      res.status(503).json({ error: '前端资源缺失，请重新安装或重新构建 web/dist' });
+    });
   });
   console.log(`[mtask] web 静态已伺服: ${webDist}`);
 } else {
@@ -250,7 +260,19 @@ if (existsSync(path.join(webDist, 'index.html'))) {
 }
 
 // 统一错误兜底
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+/** 兜底 500 不把本机绝对路径/超长内部细节原样回给调用方；详细错误只进服务端日志。 */
+function safePublicErrorMessage(err: Error): string {
+  const raw = typeof err.message === 'string' ? err.message.trim() : '';
+  if (!raw || raw.length > 500) return '服务内部错误，请稍后重试';
+  if (/(?:^|[\s("'=])(?:[A-Za-z]:[\\/]|\/(?:Users|home|root|var|tmp|opt|etc|private)\/)/.test(raw)) {
+    return '服务内部错误，请稍后重试';
+  }
+  return raw;
+}
+
+app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  // 响应头已发出时不能直接 return：Express 不会再走默认错误处理，连接会悬挂到超时。
+  if (res.headersSent) return next(err);
   // T00711（D-3 修复）：请求体超限（如 PRD 上传 > 30mb）映射 413 + 可操作中文提示，不再冒 500
   const payloadErr = err as Error & { type?: string; status?: number; statusCode?: number };
   if (payloadErr?.type === 'entity.too.large' || payloadErr?.status === 413 || payloadErr?.statusCode === 413) {
@@ -260,8 +282,22 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
     || (payloadErr instanceof SyntaxError && (payloadErr.status === 400 || payloadErr.statusCode === 400))) {
     return res.status(400).json({ error: '请求体不是合法 JSON', code: 'INVALID_JSON' });
   }
+  // T07153：文件系统类异常统一收口，响应体不回显本机绝对路径。
+  // T07153-followup：只对证据文件路由做 404/403 映射；全局把所有 ENOENT 都当 404
+  // 会把数据库/配置/模板缺失伪装成“资源不存在”，掩盖真实服务端故障。
+  const fsErr = err as NodeJS.ErrnoException;
+  if (fsErr?.code === 'ENOENT' || fsErr?.code === 'EISDIR' || fsErr?.code === 'EACCES') {
+    console.warn(`[mtask] file ${fsErr.code} ${req.method} ${req.originalUrl} path=${fsErr.path ?? ''}`);
+    if (req.path.startsWith('/api/test/evidence/')) {
+      if (fsErr.code === 'EACCES') {
+        return res.status(403).json({ error: '证据文件无读取权限，请联系管理员检查数据目录 ACL', code: 'FILE_EACCES' });
+      }
+      return res.status(404).json({ error: '文件不存在或已被清理', code: `FILE_${fsErr.code}` });
+    }
+    return res.status(500).json({ error: '文件读取失败，请稍后重试', code: 'FILE_READ_FAILED' });
+  }
   console.error('[mtask] unhandled error:', err);
-  res.status(500).json({ error: err.message ?? 'internal error' });
+  res.status(500).json({ error: safePublicErrorMessage(err) });
 });
 
 /** 启动计时：冷启动曾把首包 /app.js 拖到 30s，分项耗时用于回归对比（见 docs/ui-review 评审报告 P0-1） */
@@ -421,6 +457,8 @@ app.listen(PORT, HOST, () => {
   console.log(`[mtask] health: http://${HOST}:${PORT}/api/health`);
   // P0-1：对账/备份/快照等重活全部转入 startupQueue（见上），这里只注册轻量定时器与周期性调度，
   // 保证 ready 日志之后的第一批请求立刻能被服务。
+  // 收件箱同步移出读接口：启动先同步一轮，之后每分钟刷新；读请求只查库。
+  inboxService.startScheduler();
   setInterval(() => {
     try { RecurringService.tick(); } catch { /* 单轮失败不中断定时 */ }
     try { maybeOrganizeMemories(); } catch (e) { console.error('[memory] 定期整理失败:', e); }
@@ -434,6 +472,13 @@ app.listen(PORT, HOST, () => {
   DispatchScheduler.startScheduler();
   // T03196（PM-401）：Webhook 待重试投递续跑 + 每日逾期事件扫描（重启后 pending 记录可继续重试）
   WebhookService.startDeliveryTimer();
+  // 测试 run 租约/心跳看门狗：启动 1s 后扫一轮（不阻塞 ready），之后按 30s 周期收口失联 run。
+  setTimeout(() => {
+    try {
+      const swept = expireStaleTestRuns();
+      if (swept > 0) console.log(`[mtask] test-run watchdog: startup swept ${swept}`);
+    } catch (e) { console.error('[mtask] test-run watchdog startup error:', e); }
+  }, 1000);
   // T03312：勾选「后端启动时自动开启隧道」时按 POST /start 同一套门禁自动拉起。
   // 不阻塞就绪、不抛错；结果既写日志，也经 /api/tunnel/status 的 autoStartResult 回显到面板。
   void tryAutoStartTunnel().then(
@@ -457,3 +502,14 @@ setInterval(() => {
     console.error('[mtask] queue poller error:', e),
   );
 }, QUEUE_POLL_INTERVAL_MS);
+
+// 测试 run 租约/心跳看门狗：独立于 supervisor 与队列 poller；单轮异常不终止定时器。
+const TEST_RUN_WATCHDOG_INTERVAL_MS = 30_000;
+setInterval(() => {
+  try {
+    const swept = expireStaleTestRuns();
+    if (swept > 0) console.log(`[mtask] test-run watchdog: swept ${swept} stale run(s)`);
+  } catch (e) {
+    console.error('[mtask] test-run watchdog error:', e);
+  }
+}, TEST_RUN_WATCHDOG_INTERVAL_MS);

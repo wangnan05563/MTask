@@ -20,14 +20,14 @@ import { pathToFileURL } from 'node:url';
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39915';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const ROOT = process.cwd();
-const SCRATCH = 'D:/tmp/t05063-ui';
+const SCRATCH = 'C:/pyfix_tmp/t05063-ui';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { pass += 1; console.log(`[PASS] ${name}${detail ? ` :: ${detail}` : ''}`); }
   else { fail += 1; console.log(`[FAIL] ${name} :: ${detail}`); }
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
 
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;
@@ -149,7 +149,7 @@ try {
   ok('A-01 点击瞬间按钮真的挂上动画（不是只有声明）',
     !!probe && probe.animationName.includes('git-tree-confirm-pop'), JSON.stringify(probe));
   ok('A-02 动画时长为 250ms（落在需求 200-300ms 区间）',
-    !!probe && Math.round(parseFloat(probe.animationDuration) * 1000) === 250,
+    !!probe && Math.round(Number.parseFloat(probe.animationDuration) * 1000) === 250,
     probe?.animationDuration);
   ok('A-03 动画期间按钮置灰且 aria-busy 可读（防连点、无障碍可见）',
     !!probe && probe.disabled === true && probe.busy === 'true');

@@ -14,7 +14,7 @@ import { TaskCalendar } from '../components/TaskCalendar'; // T06302（REQ-009�
 import { SavedViewMenu } from '../components/SavedViewMenu'; // T06303（REQ-009 / PRD §B1）：保存视图入口
 import { TemplateMenu } from '../components/TemplateMenu'; // T06305（REQ-010 / PRD §B2）：任务/项目模板一键实例化与撤销
 import { focusPlanNode, focusTaskByNo, type FocusTaskIntent } from '../ui/focusTask'; // T01568：外部跳转定位意图（通知/铃铛/就绪条）；T02196：徽标点击定位
-import { ProjectListHint, getProjectListSnapshot, patchProject, refreshProjectList, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
+import { getProjectListSnapshot, patchProject, refreshProjectList, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
 import { ALL_PROJECTS, useActiveProject } from '../ui/activeProject'; // T06329：顶栏全局项目上下文
 import { ResourceHint, useResource } from '../ui/resourceState'; // T02213：选中项有效性校验失败态提示；T02257：AI 工具列表同层接入
 import { PinToggle } from '../ui/PinToggle';
@@ -35,9 +35,9 @@ import { isValidIanaTz, tzOptions } from '../utils/timezone'; // T03268（PRD 4.
 import { buildImportFailureReceipt, buildImportReceipt } from '../utils/importReceipt'; // T03214（UX-02 ④）：导入结果分列成功/跳过/失败
 import { arrangeTaskTree, makeTaskMatcher, matchVerified, sortOptions, sortTasks, type SortKey } from '../utils/taskListQuery'; // T03215（PM-304）：列表派生计算提为模块级纯函数，供 useMemo 稳定缓存
 import { useTaskListWindow } from '../utils/taskListWindow'; // T03215（PM-304）：文档滚动 + 变高行的窗口化
-import { isProjectPinned, toggleProjectPin as togglePinShared } from '../ui/projectOrder'; // T00663：置顶逻辑复用共享模块；T06408：排序入口迁至框架顶栏
+import { toggleProjectPin as togglePinShared } from '../ui/projectOrder'; // T00663：置顶逻辑复用共享模块；T06408：排序入口迁至框架顶栏
 import { useBusy, setBusy } from '../ui/busy';
-import { AlertTriangle, AlignLeft, Archive, CalendarDays, Check, CheckCheck, ChevronDown, ChevronUp, Circle, CirclePause, ClipboardEdit, ClipboardList, Copy, CopyPlus, Download, FolderPlus, GitBranch, ImagePlus, LayoutGrid, ListChecks, ListTodo, Loader2, Minimize2, MoreHorizontal, Palette, PanelRightOpen, Pin, Plus, Save, ScanSearch, MessageSquareText, Sparkle, Sparkles, SquarePen, Table2, Tags, Trash2, Wand2, X, UnfoldVertical, FoldVertical, RotateCcw } from 'lucide-react';
+import { AlertTriangle, AlignLeft, Archive, CalendarDays, Check, CheckCheck, ChevronDown, ChevronUp, Circle, CirclePause, ClipboardEdit, ClipboardList, Copy, CopyPlus, Download, FolderPlus, GitBranch, ImagePlus, LayoutGrid, ListChecks, ListTodo, Loader2, Minimize2, MoreHorizontal, Palette, PanelRightOpen, Plus, Save, ScanSearch, MessageSquareText, Sparkle, Sparkles, SquarePen, Table2, Tags, Trash2, Wand2, X, UnfoldVertical, FoldVertical, RotateCcw } from 'lucide-react';
 import { FontColorButton } from '../ui/FontColorButton';
 import { TaskMoreMenu, type TaskMoreMenuItem } from '../ui/TaskMoreMenu'; // T05712：低频功能「...」下拉
 import { CopyButton } from '../ui/CopyButton'; // T04544：项目下拉条右缘的项目名复制按钮（复用全站统一按钮，动画/交互一致）
@@ -49,6 +49,7 @@ import { AiMergeDialog, mergeLimitNotice, mergeSourceList } from '../ui/aiMerge'
 import { AiUnavailableHint, aiBlocked, aiBlockedTitle, useAiReadiness, type AiReadiness } from '../ui/aiReadiness'; // T03176（D-14）：AI 不可用入口可见但禁用 + 原因/修复动作
 import { classifyResultMessage, createClassifyStore, runClassifyBatch, type ClassifyResponse, type ClassifyStoreState } from './tasksClassifyBatch'; // T02307：批量分类三态分流 + 账户级门禁/连续失败熔断
 import { Badge, IconButton, Table, Tooltip, type BadgeTone, type TableColumn } from '../ui/components'; // T06301：表格视图复用 Design System 原语；T06334：摘要入口复用 IconButton + Tooltip
+import { TaskTagBadge } from '../ui/TaskTagBadge'; // T07152：任务标签带颜色与图标（测试/UI/性能测试/缺陷）
 
 /** 顶部 tab 三态：待办 / 已完成 / 搁置（S4323：具名类型别名替代内联联合类型） */
 type ActiveTab = 'todo' | 'done' | 'shelved';
@@ -924,6 +925,10 @@ export function TasksPage() {
   const hasConcreteProject = activeProject !== ALL_PROJECTS;
   // 任务列表请求代际：切项目/筛选/刷新都会失效在途响应，防止旧项目数据写进新作用域。
   const fetchSeqRef = useRef(0);
+  /** 最近一次整页重取（loadTasks）的起始时刻：用于合并「本地保存 → SSE 回推 → 10s 轮询」的重复刷新 */
+  const lastReloadAtRef = useRef(0);
+  /** 项目列表刷新的最小间隔：SSE 短时间多条通知（批量写库）只取一次，避免 200ms 级请求叠加 */
+  const lastProjectsAtRef = useRef(0);
   const loadedTasksScopeRef = useRef<string | null>(null);
   const setActiveProject = useCallback((projectId: string) => {
     setGlobalProject(projectId === ALL_PROJECTS ? '' : projectId);
@@ -1176,7 +1181,7 @@ export function TasksPage() {
 
   // T06303：首次进入按 URL 恢复筛选/视图（刷新可恢复）；无相关参数时保留会话默认。
   useEffect(() => {
-    const parsed = parseTaskViewUrl(window.location.search);
+    const parsed = parseTaskViewUrl(globalThis.location.search);
     if (parsed.viewMode) setViewMode(parsed.viewMode);
     if (parsed.search !== undefined) setSearch(parsed.search);
     if (parsed.catFilter !== undefined) setCatFilter(parsed.catFilter);
@@ -1193,13 +1198,13 @@ export function TasksPage() {
   // T06303：视图状态变化写回 URL（保留无关参数），刷新/复制链接即可恢复。
   useEffect(() => {
     if (!viewUrlReady) return;
-    const next = writeTaskViewUrl(window.location.search, {
+    const next = writeTaskViewUrl(globalThis.location.search, {
       viewMode, search, catFilter, priorityFilter, fieldFilterField, fieldFilterOp,
       fieldFilterValue, fieldSort, density, boardHideEmpty,
     });
-    if (next === window.location.search.replace(/^\?/, '')) return;
-    const url = `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`;
-    window.history.replaceState(null, '', url);
+    if (next === globalThis.location.search.replace(/^\?/, '')) return;
+    const url = `${globalThis.location.pathname}${next ? `?${next}` : ''}${globalThis.location.hash}`;
+    globalThis.history.replaceState(null, '', url);
   }, [viewUrlReady, viewMode, search, catFilter, priorityFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort, density, boardHideEmpty]);
 
   // T06303：保存视图按项目加载；全部项目视图没有单一项目作用域，故清空。
@@ -1376,7 +1381,8 @@ export function TasksPage() {
     // 整表刷新（切项目/筛选/操作后/SSE）优先于「加载更多」：旧追加请求即使未返回也已被本代际作废，
     // 必须在这里收掉它的 loading，否则 loadingMore 会卡在 true 让后续分页永远进不去。
     if (replace) setLoadingMore(false);
-    if (!projectId) return seq;
+    // 无项目：本代次请求立即结束，返回代次号供调用方丢弃旧响应
+    if (!projectId) return fetchSeqRef.current;
     const p = buildTaskListParams(projectId, offset, {
       search, catFilter, priorityFilter, tagFilter, fieldFilterField, fieldFilterOp, fieldFilterValue, fieldSort,
     });
@@ -1452,6 +1458,8 @@ export function TasksPage() {
 
   const loadTasks = useCallback(async (projectId: string) => {
     if (!projectId) return;
+    // 记录本次整页重取的起点：SSE 自源回推与 10s 轮询据此判断「这轮刷新是否已经有人做了」
+    lastReloadAtRef.current = Date.now();
     await fetchTasks(projectId, 0, true);
     // T00466：刷新后打时间戳，updated_at 晚于该值的行播 flush 动画（与提示词页统一）
     setRefreshFlash(Date.now());
@@ -1479,6 +1487,23 @@ export function TasksPage() {
   const visibleTodo = useMemo(() => arrangeTaskTree(sortTasks(todo.filter(matches), todoSort)), [todo, matches, todoSort]);
   const visibleDone = useMemo(() => arrangeTaskTree(sortTasks(done.filter(matches).filter((t) => matchVerified(t, doneFilter)), doneSort)), [done, matches, doneSort, doneFilter]);
   const visibleShelved = useMemo(() => arrangeTaskTree(sortTasks(shelvedTasks.filter(matches), shelvedSort)), [shelvedTasks, matches, shelvedSort]);
+  // T08621：父子层级可能超过两层（如 项目 → 阶段 → 子任务），行缩进按真实层级计算，而不是「有父就一级」
+  const taskDepthById = useMemo(() => {
+    const parent = new Map<string, string | undefined>();
+    for (const t of [...todo, ...done, ...shelvedTasks]) parent.set(t.id, t.parent_id ?? undefined);
+    const depth = new Map<string, number>();
+    const calc = (id: string, guard: Set<string>): number => {
+      const cached = depth.get(id);
+      if (cached !== undefined) return cached;
+      guard.add(id);
+      const p = parent.get(id);
+      const d = p && parent.has(p) && !guard.has(p) ? calc(p, guard) + 1 : 0;
+      depth.set(id, d);
+      return d;
+    };
+    for (const id of parent.keys()) calc(id, new Set<string>());
+    return depth;
+  }, [todo, done, shelvedTasks]);
   // 行内拖拽重排需要整表 id 顺序：原实现让每个渲染行都重算一次整表 id（O(n²)），这里一次算好传下去
   const todoIds = useMemo(() => visibleTodo.map((t) => t.id), [visibleTodo]);
   const doneIds = useMemo(() => visibleDone.map((t) => t.id), [visibleDone]);
@@ -2056,7 +2081,11 @@ export function TasksPage() {
         sigQ.set('limit', '500');
         const { sig } = await api.get<{ sig: string; rows: number }>(`/tasks/change-sig?${sigQ.toString()}`);
         if (sig === externalSigRef.current) return;
+        // 先对齐基线：签名变化若就发生在本窗口保存后的这一轮，重取已由 loadTasks/SSE 完成
         externalSigRef.current = sig;
+        // 保存后 10s 内必然走到这里：本地写入改了 updated_at，签名与上次轮询不同；
+        // 若刚做过整页重取（≤12s），这轮只更新基线，不再白跑一次 500KB 列表
+        if (Date.now() - lastReloadAtRef.current < 12000) return;
         await loadTasks(activeProject);
       } catch { /* 后端瞬时不可达：忽略本轮 */ }
     };
@@ -2072,9 +2101,15 @@ export function TasksPage() {
     if (!activeProject) return;
     return api.openChangeStream((kind) => {
       if (kind === 'tasks' || kind === 'queue' || kind === 'plans') {
-        void loadTasks(activeProject);
-        // T00657：项目下拉的待办/未验证计数随任务变化 → 实时刷新项目列表
-        void loadProjects();
+        // 本地保存 PATCH 成功后服务端会立刻回推同一条变更；此时保存函数自己的 loadTasks
+        // 已在途（或刚结束），再重取一次整页只会白跑 500KB 列表并被序号守卫丢弃。
+        if (Date.now() - lastReloadAtRef.current >= 800) void loadTasks(activeProject);
+        // T00657：项目下拉的待办/未验证计数随任务变化 → 实时刷新项目列表（1s 内多条通知合并一次）
+        const now = Date.now();
+        if (now - lastProjectsAtRef.current >= 1000) {
+          lastProjectsAtRef.current = now;
+          void loadProjects();
+        }
         // 评审 P2-1 修复：选中项有效性校验移出 setState updater（原嵌套异步 setState 为反模式）；
         // 串行 SSE 通知下幂等：重复校验以 alive 集合为准，size 不变时返回原引用避免重渲染
         if (selectedIds.size > 0) validateSelected();
@@ -3109,7 +3144,7 @@ export function TasksPage() {
         key: 'tags', title: '标签', ariaLabel: '标签', width: 130, minWidth: 90,
         render: (t) => (
           t.tags?.length
-            ? <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>{t.tags.map((tag) => <Badge key={tag} tone="neutral">{tag}</Badge>)}</span>
+            ? <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>{t.tags.map((tag) => <TaskTagBadge key={tag} tag={tag} />)}</span>
             : <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-xs)' }}>—</span>
         ),
       },
@@ -3859,8 +3894,10 @@ export function TasksPage() {
             派生自 {t.derived_from}
           </button>
         )}
-        {/* T02949：派生单裁决徽标——待裁决（ accent 实底，点击弹裁决面板）/ 已裁决（灰底点名结果） */}
-        {t.derived_from && t.ruling_state === '待裁决' && (
+        {/* T02949：裁决徽标——待裁决（ accent 实底，点击弹裁决面板）/ 已裁决（灰底点名结果）。
+            不再用 derived_from 门控：服务端 T02963 起把「标题自带裁决徽标 / 描述写有裁决结论」的单
+            也算裁决主体，前端只按 ruling_state 展示，否则非派生单即使标了也看不见（T06926）。 */}
+        {t.ruling_state === '待裁决' && (
           <button type="button" className="tbtn-anim" onClick={() => void openRulingPanel(t)}
             title="待裁决 — 点击打开裁决面板（预设选项或自定义结果）"
             aria-label="待裁决：点击打开裁决面板"
@@ -3868,7 +3905,7 @@ export function TasksPage() {
             待裁决
           </button>
         )}
-        {t.derived_from && t.ruling_state === '已裁决' && (
+        {t.ruling_state === '已裁决' && (
           <span title={`已裁决：${t.ruling_result ?? ''}${rulingAtSuffix(t.ruling_at)}`}
             style={{ fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)', border: '1px solid var(--border-strong)', borderRadius: 4, padding: '0 4px', lineHeight: '16px', flexShrink: 0 }}>
             已裁决
@@ -4767,12 +4804,13 @@ export function TasksPage() {
 
   /** M6-6.1：任务行 style 预计算（避免 JSX 内联三元） */
   function buildTaskItemStyle(t: Task, sortMode: SortKey): React.CSSProperties {
+    const depth = (taskDepthById.get(t.id) ?? 0) || (t.parent_id ? 1 : 0);
     return {
       borderBottom: '1px solid var(--surface-2)', padding: 'var(--task-density-pad-y, 5px) 0',
       fontSize: 'var(--task-density-title-size, 14px)', lineHeight: 'var(--task-density-line-height, 20px)',
-      marginLeft: t.parent_id ? 28 : 0,
-      borderLeft: t.parent_id ? '2px solid var(--border-strong)' : undefined,
-      paddingLeft: t.parent_id ? 10 : undefined,
+      marginLeft: depth > 0 ? Math.min(depth, 4) * 28 : 0,
+      borderLeft: depth > 0 ? '2px solid var(--border-strong)' : undefined,
+      paddingLeft: depth > 0 ? 10 : undefined,
       cursor: sortMode === 'manual' ? 'grab' : undefined,
     };
   }

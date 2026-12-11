@@ -77,7 +77,7 @@ const CONFIRM_ANIM_MS = 250;
  *  2. **跨页与搜索不丢选择**：已选 SHA 存在组件外的 `selectedByProject` 里，翻页/换分支只是改可视集；
  *  3. **上限由两端同口径把关**：前端截到 200 并说明被截条数，服务端 `normalizeSelectedCommits` 仍会拒。
  *
- * T04527 新增「分支聚合（多仓库）」视图（方案 `docs/T04525-Git视图同一分支多仓库展示区分方案.md`）：
+ * T04527 新增「分支聚合（多仓库）」视图（方案 `docs/技术方案-Git视图同一分支多仓库展示区分-T04525.md`）：
  * 单仓库形态是缺省且逐字节不变——多一层折叠只在用户显式开启、或普查确认某分支真的跨了 ≥2 个仓库之后才出现；
  * 判据（归一化/聚合/失败仓库保留/确认口径）全部在 `utils/gitRepoBranchGroups.ts`，本文件只做渲染。
  *
@@ -405,7 +405,7 @@ export function GitTreePickerModal({ projects, activeProjectId, selectedByProjec
    * 引用普查，两相位：① 逐项目问 `/git/repos`「这个工作空间目录里装着哪些仓库」，② 逐仓库取引用清单。
    *
    * 相位 ① 是 T04525 的需求修订本体：修订前把「一个项目 = 一个仓库」当成事实去普查，
-   * 于是 `D:\code\QJ\BEMP5.0DEV` 里 7 个子仓库在视图上根本不存在（服务端 `--is-inside-work-tree`
+   * 于是 `D:\QJ\BEMP5.0DEV` 里 7 个子仓库在视图上根本不存在（服务端 `--is-inside-work-tree`
    * 在子目录也回 true，读起来就是「只有根仓库」）。
    * 未绑定工作空间的项目在本地直接判死（一条 git 都不该 fork），服务端拒绝与网络异常各留一句话原因。
    */

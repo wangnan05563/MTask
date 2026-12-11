@@ -107,7 +107,7 @@ function paragraphLines(raw: string): string[] {
 }
 
 function attrValue(seg: string, name: string): string {
-  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(seg);
+  const m = new RegExp(String.raw`(?:^|\s)${name}\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))`, 'i').exec(seg);
   if (!m) return '';
   return decodeEntities(m[2] ?? m[3] ?? m[4] ?? '').trim();
 }

@@ -50,7 +50,7 @@ function parseJson<T>(value: unknown, fallback: T): T {
 }
 
 function esc(value: unknown): string {
-  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 function dataDir(): string {
@@ -58,7 +58,7 @@ function dataDir(): string {
 }
 
 function safeId(value: string): string {
-  return String(value).replace(/[^a-zA-Z0-9-]/g, '');
+  return String(value).replaceAll(/[^a-zA-Z0-9-]/g, '');
 }
 
 function loadRun(runId: string, testType: TestType): Record<string, unknown> {
@@ -132,7 +132,7 @@ function renderHtml(data: Record<string, unknown>): string {
 </head><body><h1>性能运行报告</h1><p class="muted">run ${esc(run.id)} · 生成于 ${esc(new Date().toISOString())}</p>
 <h2>运行指标</h2><table><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v ?? 'N/A')}</td></tr>`).join('')}</tbody></table>
 <h2>基线对比与阈值</h2>${comps.length ? `<table><thead><tr><th>指标</th><th>基线</th><th>当前</th><th>阈值</th><th>突破</th></tr></thead><tbody>${comps.map((c) => `<tr><td>${esc(c.metric)}</td><td>${esc(c.baseline)}</td><td>${esc(c.current)}</td><td>${esc(c.limit)}</td><td>${c.breached ? '是' : '否'}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">无基线或指标不完整，未做回归判定。</p>'}
-<p class="muted">基线：${esc(baseline ? `${baseline.id} (${baseline.ended_at ?? ''})` : '尚未建立基线')}</p>
+<p class="muted">基线：${esc(baseline ? `${baseline.id} (${String(baseline.ended_at ?? '')})` : '尚未建立基线')}</p>
 <h2>场景配置快照</h2><pre>${esc(JSON.stringify(data.config ?? {}, null, 2))}</pre>
 <h2>阈值</h2><pre>${esc(JSON.stringify(data.thresholds ?? {}, null, 2))}</pre>
 <h2>趋势（最近 10 次）</h2><pre>${esc(JSON.stringify(data.trend ?? [], null, 2))}</pre>
@@ -155,13 +155,13 @@ function renderCsv(data: Record<string, unknown>): string {
   ];
   return rows.map((r) => r.map((v) => {
     const s = String(v ?? '');
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
   }).join(',')).join('\n') + '\n';
 }
 
 function renderMarkdown(data: Record<string, unknown>): string {
   const run = data.run as Record<string, unknown>;
-  return `# 性能运行报告\n\n- run: ${run.id}\n- 状态: ${run.status}\n- 环境: ${run.environment}\n- P50/P95/P99: ${run.p50} / ${run.p95} / ${run.p99} ms\n- 吞吐: ${run.throughputRps} req/s\n- 错误率: ${run.errorRate}\n- 指标完整: ${run.metricsIncomplete ? '否' : '是'}\n- 回归结论: ${run.regressionStatus}\n- 基线 run: ${run.baselineRunId ?? '尚未建立基线'}\n\n## 阈值\n\n\`\`\`json\n${JSON.stringify(data.thresholds ?? {}, null, 2)}\n\`\`\`\n`;
+  return `# 性能运行报告\n\n- run: ${run.id}\n- 状态: ${run.status}\n- 环境: ${run.environment}\n- P50/P95/P99: ${run.p50} / ${run.p95} / ${run.p99} ms\n- 吞吐: ${run.throughputRps} req/s\n- 错误率: ${run.errorRate}\n- 指标完整: ${run.metricsIncomplete ? '否' : '是'}\n- 回归结论: ${run.regressionStatus}\n- 基线 run: ${String(run.baselineRunId ?? '尚未建立基线')}\n\n## 阈值\n\n\`\`\`json\n${JSON.stringify(data.thresholds ?? {}, null, 2)}\n\`\`\`\n`;
 }
 
 function render(format: string, data: Record<string, unknown>): string {

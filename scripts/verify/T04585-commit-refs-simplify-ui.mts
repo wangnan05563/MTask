@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39910';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const REPO = process.cwd();
-const SHOT = (n: string) => path.join(os.tmpdir(), `t04585-${n.replace(/[^\w]+/g, '-').slice(0, 60)}.png`);
+const SHOT = (n: string) => path.join(os.tmpdir(), `t04585-${n.replaceAll(/[^\w]+/g, '-').slice(0, 60)}.png`);
 const HIDDEN_TAG = 'BEMP5.0V202301-02-036M006';
 
 let pass = 0, fail = 0, blocked = 0;
@@ -24,7 +24,7 @@ const ok = (name: string, cond: boolean, detail = '') => {
   else { fail++; console.log(`FAIL ${name} :: ${detail}`); }
 };
 const blockedSite = (name: string, reason: string) => { blocked++; console.log(`BLOCKED ${name} :: ${reason}`); };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 300);
 
 const pick = (m: any) => m?.chromium ?? m?.default?.chromium;
 let chromium: any = null;

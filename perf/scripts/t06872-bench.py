@@ -12,7 +12,7 @@ import time
 import urllib.request
 
 BASE = "http://127.0.0.1:39876/api/git/log"
-OUT_DIR = r"d:\code\otherProjects\MTask\perf\out-20261201-t06872"
+OUT_DIR = r"d:\code\MTask\perf\out-20261201-t06872"
 PROJECT = "t06872-project"
 REQS = 120
 CONC = 10

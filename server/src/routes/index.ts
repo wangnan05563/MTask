@@ -33,6 +33,8 @@ import { AIProviderService } from '../services/AIProviderService'; // T05784：�
 import { ConsoleJobService } from '../services/ConsoleJobService';
 import { renderPromptTemplate } from '../services/PromptTemplate'; // T03247（AI-104①）：模板变量渲染（服务端单源）
 import { QueueService } from '../services/QueueService';
+import { getCodeBuddyRunSnapshot } from '../adapters/codebuddyGateway'; // T07003：队列执行控制台读取 CodeBuddy SSE 片段
+import { aiProxyInfo, AI_PROXY_SETTING_KEY, normalizeProxyUrl, probeProxy } from '../adapters/netutil'; // T08621：AI 调用网络出口
 import { AIService } from '../services/AIService';
 import { cardCoverage, currentMonthStr } from '../services/AiCardStats'; // T03172：G-2 卡片覆盖率出数（/ai/coverage）
 import { usageJobBreakdown } from '../services/AiUsageStats'; // T04085：ai_usage 的 job/段维度回看
@@ -1472,8 +1474,10 @@ api.get('/tasks/by-no/:taskNo', (req, res) => {
 
 // T01057-FR1.1：系统通知轮询数据源——AI 处理完成（unread）/失败（failed）的任务轻量清单；
 // Electron 主进程 30s 轮询 diff 快照后发 OS 通知（点击通知聚焦窗口并定位任务）。
-api.get('/notify/pending', (_req, res) => {
-  res.json(TaskService.listAiPending());
+api.get('/notify/pending', (req, res) => {
+  const raw = Number(req.query.limit);
+  const limit = Number.isFinite(raw) && raw > 0 ? raw : undefined;
+  res.json(TaskService.listAiPending(limit));
 });
 
 // T01057-FR1.2：失败一键重试——ai_state=failed 的任务回待办，retry_count+1，历史结果追加保留
@@ -2340,8 +2344,9 @@ api.post('/tasks/:id/ai-summary', async (req, res) => {
   }
 });
 
-// ---------- T02949：派生单裁决（标记待裁决 / 提交裁决 / 预设选项） ----------
-// 裁决只针对派生单（derived_from 非空）——对象就是 AI 派生待办的结论采纳与否；
+// ---------- T02949：裁决（标记待裁决 / 提交裁决 / 预设选项） ----------
+// 裁决主体 = 派生单，或标题自带裁决徽标（【待裁决/待决策…】）的单；T02963 起服务端判定已放宽，
+// 唯一口径是 TaskService 的 isRulingSubject（本注释不再收窄成「仅派生单」）；
 // 状态走 ruling_* 独立列，不占用 status 的待办/已完成语义（筛选/计数依赖它）。
 // 标记「待裁决」（幂等：已标记原样返回；已裁决拒绝）
 api.post('/tasks/:id/ruling-mark', (req, res) => {
@@ -2580,6 +2585,22 @@ api.get('/queues/:id', (req, res) => {
   res.json({ ...queue, jobs });
 });
 
+// T08716：任务项分页 + 排序（服务端切片）。不带参数时等价于「全量 order_index」，
+// 与 /queues/:id 的 jobs 口径一致，仅多了分页元信息，避免前端在几百条上全量渲染。
+api.get('/queues/:id/jobs', (req, res) => {
+  const queue = QueueService.getById(req.params.id);
+  if (!queue) return res.status(404).json({ error: '队列不存在' });
+  const page = QueueService.listJobsPage(req.params.id, {
+    page: Number(req.query.page),
+    pageSize: Number(req.query.pageSize),
+    sort: String(req.query.sort ?? ''),
+    dir: String(req.query.dir ?? ''),
+    status: String(req.query.status ?? ''),
+    keyword: String(req.query.keyword ?? ''),
+  });
+  res.json(page);
+});
+
 api.post('/queues', (req, res) => {
   const { name, date, kind } = req.body ?? {};
   if (!name || !date) return res.status(400).json({ error: 'name 与 date 必填' });
@@ -2653,6 +2674,17 @@ api.post('/queues/:id/submit', async (req, res) => {
   }
 });
 
+// T06837：上一轮发送中断/悬挂收口后，队列仍为 running 且后面还有 queued 项时，
+// 只继续提交 queued，不自动重发 timeout/failed（重试仍由用户逐条决定）。
+api.post('/queues/:id/resume', async (req, res) => {
+  try {
+    const jobs = await QueueService.resumeQueued(req.params.id, AIService.buildSubmitter());
+    res.json(jobs);
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
 // T01434：队列级暂停/继续（移动端半操作）
 api.post('/queues/:id/pause', (req, res) => {
   try {
@@ -2682,6 +2714,15 @@ api.post('/queues/:id/jobs/:jobId/unadopt', (req, res) => {
   }
 });
 
+// T06837：单 Job 强制超时——只允许“发送中且无 ticket”的悬挂 Job；有 ticket 的异步回执仍由 poller 收口
+api.post('/queues/:id/jobs/:jobId/timeout', (req, res) => {
+  try {
+    res.json(QueueService.forceTimeoutJob(req.params.id, req.params.jobId, req.body?.reason));
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
 // T01434：失败 Job 单条重试
 api.post('/queues/:id/jobs/:jobId/retry', (req, res) => {
   try {
@@ -2690,6 +2731,149 @@ api.post('/queues/:id/jobs/:jobId/retry', (req, res) => {
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
+});
+
+// T07003：队列执行控制台——按 job 订阅 CodeBuddy 网关 SSE 片段；其他工具至少回传阶段变化。
+// 只读内存态与 queue_jobs，不重复触发网关请求，也不把 prompt/凭据写进事件流。
+const queueStreamConnections = new Map<string, number>();
+let queueStreamTotal = 0;
+const MAX_QUEUE_STREAM_TOTAL = 32;
+const MAX_QUEUE_STREAM_PER_JOB = 4;
+
+/** 事件流里的错误可能来自网关响应体；截断并遮掉 token/Authorization 形式的值。 */
+function sanitizeQueueStreamError(value: unknown): string {
+  const raw = typeof value === 'string'
+    ? value
+    : value instanceof Error
+      ? value.message
+      : String(value ?? '');
+  return raw
+    // Authorization 可能带 Basic/Bearer/Digest scheme；整段值一次遮掉，避免只遮 scheme。
+    .replaceAll(/\bAuthorization\s*:\s*(?:(?:Bearer|Basic|Digest)\s+)?\S+/gi, 'Authorization: ***')
+    .replaceAll(/\bBearer\s+\S+/gi, 'Bearer ***')
+    .replaceAll(/((?:access[_-]?token|api[_-]?token|token|password|secret|api[_-]?key)\s*[:=]\s*)(?:(?:Bearer|Basic|Digest)\s+)?(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500);
+}
+
+api.post('/queues/jobs/:jobId/stream', (req, res) => {
+  const jobId = req.params.jobId;
+  const initial = QueueService.getJob(jobId);
+  if (!initial) return res.status(404).json({ error: '任务项不存在' });
+
+  const current = queueStreamConnections.get(jobId) ?? 0;
+  if (queueStreamTotal >= MAX_QUEUE_STREAM_TOTAL || current >= MAX_QUEUE_STREAM_PER_JOB) {
+    return res.status(429).json({ error: '执行控制台连接过多，请关闭其他窗口后重试', code: 'QUEUE_STREAM_LIMIT' });
+  }
+  queueStreamTotal += 1;
+  queueStreamConnections.set(jobId, current + 1);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    queueStreamTotal = Math.max(0, queueStreamTotal - 1);
+    const next = (queueStreamConnections.get(jobId) ?? 1) - 1;
+    if (next <= 0) queueStreamConnections.delete(jobId);
+    else queueStreamConnections.set(jobId, next);
+  };
+
+  try {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    startSseKeepalive(res);
+  } catch {
+    release();
+    try { res.end(); } catch { /* 连接已断 */ }
+    return;
+  }
+
+  let closed = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let lastStatus = '';
+  let lastPhase = '';
+  let lastText = '';
+  let lastError = '';
+  let sentAny = false;
+
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    if (timer) clearInterval(timer);
+    try { if (!res.writableEnded && !res.destroyed) res.end(); } catch { /* 连接已断 */ }
+    release();
+  };
+
+  const send = (event: string, payload: unknown) => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    try {
+      // 慢客户端/半开连接不能让 400ms tick 继续堆积内存：write 返回 false 直接收口，客户端可重连。
+      if (!res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)) finish();
+    } catch {
+      finish();
+    }
+  };
+
+  const tick = () => {
+    if (closed) return;
+    let job: ReturnType<typeof QueueService.getJob>;
+    try {
+      job = QueueService.getJob(jobId);
+    } catch (e) {
+      send('error', { error: `读取任务项失败：${sanitizeQueueStreamError(e)}` });
+      finish();
+      return;
+    }
+    if (!job) {
+      send('error', { error: '任务项已被移除' });
+      finish();
+      return;
+    }
+
+    const snapshot = job.ticket ? getCodeBuddyRunSnapshot(job.ticket) : null;
+    const text = snapshot?.partial ?? '';
+    const status = job.status;
+    const phase = status === 'sending' ? (job.ticket ? 'waiting' : 'connecting') : status;
+    const error = sanitizeQueueStreamError(job.error ?? snapshot?.error ?? '');
+    const textChanged = text !== lastText;
+    // 首帧、文本被清空/替换时发全量并带 reset；正常增长只发 chunk，避免每 400ms 重传全文。
+    const reset = !sentAny || !text.startsWith(lastText);
+    const chunk = reset ? text : text.slice(lastText.length);
+
+    if (status !== lastStatus || phase !== lastPhase || textChanged || error !== lastError) {
+      lastStatus = status;
+      lastPhase = phase;
+      lastError = error;
+      if (textChanged) lastText = text;
+      sentAny = true;
+      send('snapshot', {
+        status,
+        phase,
+        reset,
+        ...(reset ? { text } : { chunk }),
+        error: error || null,
+      });
+    }
+
+    if (status !== 'sending' && status !== 'queued') {
+      // content 可能为空串（网关只回 partial），此时回退到最后一次流式文本，不要清空控制台。
+      const finalText = snapshot?.content?.trim() ? snapshot.content : text;
+      send('done', { status, reset: true, text: finalText, error: error || null });
+      finish();
+    }
+  };
+
+  res.on('error', finish);
+  res.on('close', () => {
+    closed = true;
+    if (timer) clearInterval(timer);
+    release();
+  });
+  timer = setInterval(tick, 400);
+  tick();
 });
 
 api.post('/queues/:id/reset', (req, res) => {
@@ -4071,6 +4255,32 @@ api.post('/settings/queue-web-search', (req, res) => {
   setSetting('queue.webSearch', mode);
   res.json({ ok: true, mode });
 });
+
+// ---------- T08621：AI 调用的网络出口（代理） ----------
+// 为什么需要：Node 侧 fetch 不读系统代理，国际厂商直连常被 TLS 重置（`read ECONNRESET`）。
+// 只影响 AI 适配器（openai-compatible / claude / ollama / codebuddy 全部经 modelDispatcher），
+// 不影响任务队列、Web 搜索等既有出口；空串=直连，保存后下一次调用生效。
+api.get('/settings/ai-proxy', (_req, res) => {
+  const info = aiProxyInfo();
+  res.json({ proxy: info.url, source: info.source });
+});
+api.post('/settings/ai-proxy', (req, res) => {
+  const raw = typeof req.body?.proxy === 'string' ? req.body.proxy : '';
+  const normalized = normalizeProxyUrl(raw);
+  if ('error' in normalized) return res.status(400).json({ error: normalized.error });
+  setSetting(AI_PROXY_SETTING_KEY, normalized.url);
+  const info = aiProxyInfo(); // 清空后可能回落到环境变量，回显以实际出口为准
+  res.json({ ok: true, proxy: info.url, source: info.source });
+});
+// 出口连通性：用手填但还没保存的地址也能先测；只证明拿到了 HTTP 响应，不代表厂商可调用
+api.post('/settings/ai-proxy/test', async (req, res) => {
+  const raw = typeof req.body?.proxy === 'string' ? req.body.proxy : aiProxyInfo().url;
+  const normalized = normalizeProxyUrl(raw);
+  if ('error' in normalized) return res.status(400).json({ error: normalized.error });
+  const result = await probeProxy(normalized.url);
+  res.json({ ...result, proxy: normalized.url });
+});
+
 
 // ---------- 设置中心：数据迁移（换机重装用） ----------
 // T00789：exportBundle() 曾为纯同步重活（4.4MB 全量序列化，实测 122ms/次），同步期间无法接受后续请求、

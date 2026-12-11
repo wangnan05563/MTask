@@ -17,6 +17,8 @@ build/native/
 server/data/
 logs/
 perf/
+# 性能测试输出：可由 perf/scripts 重新生成，本地保留但不入库
+/perf/out-*/
 
 # 日志 / 测试临时输出
 *.log
@@ -32,6 +34,8 @@ perf/
 /.cleanup-quarantine/
 /cleanup-logs/
 .scannerwork/
+scanner-report/
+.sonartmp/
 *.tsbuildinfo
 
 # ---------- 清理 round-4 自动生成规则 (2026-09-18) ----------
@@ -71,10 +75,15 @@ generated-images
 __pycache__/
 *.py[cod]
 /skills/mtask/.tmp-*.py
+# 技能本地批量查询/导出探针（含本机绝对路径，不入库）
+/skills/**/.mtask-*.py
 
 # T02312：验收门截图产物（历史固定名目录 + 现在的隔离根）一律不入库
 .t0*-shots/
 .gate-shots/
+
+# docs 过程证据：按 docs/README 维护约定归档到 .workbuddy/，不再入库
+/docs/evidence/
 
 # ---------- AI 待办任务生成过程文件（统一归纳至 tmp/ai-scratch/，不入库） ----------
 # 根目录过程产物：.t<编号>-* 文件与目录
@@ -116,6 +125,11 @@ scripts/tests/
 # 统一归纳的过程文件暂存区（本任务搬迁目标）
 tmp/
 
+# 调试脚本与运行截图（临时验证用，不入库）
+tmp-*.mjs
+tmp-*.js
+.tasks-*.png
+
 # 其它命名的过程散件（与 .t* 同批发现，一并归纳至 tmp/ai-scratch/）
 tmp_*
 prd_p*.json
@@ -153,3 +167,11 @@ build/social-preview.jpg
 /.qoder-collab-runtime/
 # 根 skills/ 下技能打包导出件（由 skill 目录打包生成，含 __pycache__ 与临时文件，不入库）
 /skills/*.zip
+
+# 打包隔离暂存目录（构建时临时创建，避免并发构建互相覆盖 dist）
+/.release-stage/
+
+# ---------- 覆盖率与 Sonar 本地临时产物（2026-12-09 质量治理） ----------
+# 覆盖率报告为流水线生成物，正式扫描结论归档在 docs/sonar-reports/
+/coverage/
+/lcov-report/

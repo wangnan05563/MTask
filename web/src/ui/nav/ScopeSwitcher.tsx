@@ -19,11 +19,10 @@ interface ProductRow {
   message?: string;
 }
 
-export function ScopeSwitcher({ testGroupActive }: { testGroupActive: boolean }) {
+export function ScopeSwitcher() {
   const [scope] = useActiveScope();
   const [projectId] = useActiveProject();
   const [products, setProducts] = useState<ProductRow[]>([]);
-  const [notice, setNotice] = useState('');
   const prevProjectId = useRef(projectId);
 
   // 深链覆盖本次打开（仅内存，不写回持久化）；先于下方全局项目对齐执行
@@ -48,20 +47,9 @@ export function ScopeSwitcher({ testGroupActive }: { testGroupActive: boolean })
       .catch(() => setProducts([]));
   }, []);
 
-  useEffect(() => {
-    if (!notice) return;
-    const t = globalThis.setTimeout(() => setNotice(''), 4000);
-    return () => globalThis.clearTimeout(t);
-  }, [notice]);
-
   const switchDimension = (dimension: 'project' | 'product') => {
     if (dimension === scope.dimension) return;
-    if (dimension === 'product' && !testGroupActive) {
-      // 非测试页签切产品维度：立即收敛回项目维度并说明（PRD §4.11.1）
-      setScopeDimension('project');
-      setNotice('产品维度仅用于测试模块，已切回项目维度');
-      return;
-    }
+    // T06628：控件只在测试菜单挂载，产品维度不再需要「非测试页拦截」，这里只做维度切换
     setScopeDimension(dimension);
   };
 
@@ -119,7 +107,6 @@ export function ScopeSwitcher({ testGroupActive }: { testGroupActive: boolean })
       {scope.dimension === 'product' && !selectedProduct && (
         <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>全部产品为只读聚合</span>
       )}
-      {notice && <span role="status" data-t06480="scope-notice" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warning)' }}>{notice}</span>}
     </div>
   );
 }

@@ -285,13 +285,13 @@ export function ExecSessionsPage({ standalone = false }: { readonly standalone?:
     const oldSelect = document.body.style.userSelect;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
-    window.addEventListener('pointermove', resize);
-    window.addEventListener('pointerup', stop, { once: true });
-    window.addEventListener('pointercancel', stop, { once: true });
+    globalThis.addEventListener('pointermove', resize);
+    globalThis.addEventListener('pointerup', stop, { once: true });
+    globalThis.addEventListener('pointercancel', stop, { once: true });
     return () => {
-      window.removeEventListener('pointermove', resize);
-      window.removeEventListener('pointerup', stop);
-      window.removeEventListener('pointercancel', stop);
+      globalThis.removeEventListener('pointermove', resize);
+      globalThis.removeEventListener('pointerup', stop);
+      globalThis.removeEventListener('pointercancel', stop);
       document.body.style.cursor = oldCursor;
       document.body.style.userSelect = oldSelect;
     };

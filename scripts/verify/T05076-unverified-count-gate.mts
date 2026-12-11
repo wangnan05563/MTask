@@ -35,7 +35,7 @@ const patch = (u: string, b: any) => fetch(BASE + u, { method: 'PATCH', headers:
 const get = (u: string) => fetch(BASE + u).then((r) => r.json());
 
 const stamp = Date.now();
-const ws = path.join('D:/tmp/t05076/ws', String(stamp));
+const ws = path.join('C:/pyfix_tmp/t05076/ws', String(stamp));
 fs.mkdirSync(ws, { recursive: true });
 
 console.log('—— A 组 · 数据级复现口径分叉 ——');
@@ -128,7 +128,7 @@ if (!chromium || !proj) {
       return el ? { text: (el.textContent ?? '').trim(), title: el.getAttribute('title') ?? '' } : null;
     });
     const badgeUnv = Number(badge?.text ?? -1);
-    ok('C-01 页签「未验证」显示项目级全量 2（不是本页过滤值）', tabUnv === 2, `tab="${tabText.replace(/\s+/g, ' ')}"`);
+    ok('C-01 页签「未验证」显示项目级全量 2（不是本页过滤值）', tabUnv === 2, `tab="${tabText.replaceAll(/\s+/g, ' ')}"`);
     ok('C-02 下拉徽标同样显示 2', badgeUnv === 2, JSON.stringify(badge));
     ok('C-03 两处数字一致（本单要修的就是这个）', tabUnv === badgeUnv && tabUnv === 2, `tab=${tabUnv} badge=${badgeUnv}`);
     await ctx.close();

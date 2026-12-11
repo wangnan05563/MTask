@@ -942,7 +942,7 @@ export const ModelRoutingService = {
     const rows = this.costAttribution(projectId);
     const head = ['project_id', 'model', 'tool_id', 'run_id', 'decisions', 'estimated_cost'];
     const body = rows.map((r) => [r.projectId, r.model, r.toolId, r.runId, String(r.decisions), r.estimatedCost.toFixed(6)]
-      .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+      .map((v) => `"${String(v).replaceAll('"', '""')}"`).join(','));
     return [head.join(','), ...body].join('\n') + '\n';
   },
 };

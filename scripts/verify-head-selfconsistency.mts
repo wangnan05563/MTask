@@ -12,9 +12,9 @@
  * 本门把它前置成一条可随时复跑的判据，且不看工作树一眼。T02321 再把本门接进打包链路：
  * 成为第 [3] 步 **HEAD 自洽性预检**，判红即中止打包（`--skip-head-check` 是显式逃生开关）。
  *
- * 用法（不需要起服务、不读生产数据；只在 D: 上建临时 worktree 副本）：
+ * 用法（不需要起服务、不读生产数据；只在仓库内 tmp/pack 建临时 worktree 副本）：
  *   node node_modules/tsx/dist/cli.mjs scripts/verify-head-selfconsistency.mts
- *   环境变量：T02295_TMP_ROOT（副本根，默认 D:/code/tmp，**勿指 C:**——常年 0 可用会假性失败）、
+ *   环境变量：T02295_TMP_ROOT（副本根，默认 <repo>/tmp/pack，**勿指 C:**——常年 0 可用会假性失败）、
  *             T02295_KEEP=1 保留副本便于排障（默认跑完 `git worktree remove` + prune）。
  *
  * 纪律：`git worktree add --detach` 只读 HEAD 建副本，不动工作树、不动别人的 WIP；
@@ -23,13 +23,13 @@
  * H-07 是反证：在副本里把一处导出名删掉，tsc 必须报 TS2305——证明本门不是恒绿摆设。
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeGateResults } from './lib/gate-results.mts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const TMP_ROOT = process.env.T02295_TMP_ROOT || 'D:/code/tmp';
+const TMP_ROOT = process.env.T02295_TMP_ROOT || join(ROOT, 'tmp', 'pack');
 const COPY = join(TMP_ROOT, `t02295-headwt-${process.pid}`);
 const LINES: string[] = [];
 let pass = 0;
@@ -144,7 +144,7 @@ ok(`H-08 清理${KEEP ? '（T02295_KEEP=1：只确认仓库根依赖未被波及
   `junction 已解除=${unlinked} worktree 移除=${removed} 根依赖在位=${rootIntact}`);
 const registry = (() => { try { return git('worktree', 'list').trim().split(/\r?\n/).length; } catch { return -1; } })();
 ok('H-09 worktree 注册表无残留（本门跑完不污染并发会话的 worktree 列表）',
-  registry >= 0 && (KEEP || !git('worktree', 'list').includes(COPY.replace(/\\/g, '/'))),
+  registry >= 0 && (KEEP || !git('worktree', 'list').includes(COPY.replaceAll('\\', '/'))),
   `注册表条目 ${registry}`);
 
 const summary = `PASS=${pass} FAIL=${fail}\n门：verify-head-selfconsistency · HEAD ${HEAD_SHA.slice(0, 7)} · 副本 ${COPY}\n${LINES.join('\n')}\n`;

@@ -18,14 +18,14 @@ import { pathToFileURL } from 'node:url';
 const ROOT = process.cwd();
 const BASE = process.env.MTASK_UI_BASE || 'http://127.0.0.1:39915';
 const CHROME = process.env.MTASK_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const SCRATCH = 'D:/tmp/t05557/ui';
+const SCRATCH = 'C:/pyfix_tmp/t05557/ui';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { pass += 1; console.log(`[PASS] ${name}${detail ? ` :: ${detail}` : ''}`); }
   else { fail += 1; console.log(`[FAIL] ${name} :: ${detail}`); }
 };
-const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
+const why = (e: unknown) => String((e as Error)?.message ?? e).replaceAll(/\s*\r?\n\s*/g, ' | ').slice(0, 240);
 const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 const modal = src('web/src/ui/GitTreePickerModal.tsx');

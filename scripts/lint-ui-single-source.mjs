@@ -36,7 +36,7 @@ const EXEMPT = new Set([
 
 const STYLE_CONST_NAMES = ['fieldStyle', 'inputStyle', 'btnStyle', 'buttonStyle', 'chipStyle', 'pillStyle', 'FIELD', 'BTN', 'PLAIN_INPUT', 'CELL_INPUT', 'ICON_BTN', 'BATCH_SELECT', 'CHIP', 'badgeTones'];
 const RULES = [
-  { id: 'U-1', re: new RegExp(`const (${STYLE_CONST_NAMES.join('|')})(:\\s*[^=]+?)?\\s*=\\s*\\{`), hint: '改为消费 ui/primitives.ts 的单源常量（BTN_*/FIELD*/SELECT*/CHIP）' },
+  { id: 'U-1', re: new RegExp(String.raw`const (${STYLE_CONST_NAMES.join('|')})(:\s*[^=]+?)?\s*=\s*\{`), hint: '改为消费 ui/primitives.ts 的单源常量（BTN_*/FIELD*/SELECT*/CHIP）' },
   { id: 'U-2', re: /\b(PRIO_COLOR|PRIO_TONE|PRIO_P_LABEL|PRIO_LABEL|PRIORITY_COLOR|PRIORITY_TONE)\s*(?::[^=]+?)?\s*[=:]\s*\{/, hint: '优先级 → 颜色/文案的唯一映射在 ui/priority.ts' },
   { id: 'U-3', re: /var\(--(bg|warning)(?![\w-])/, hint: '该令牌在主题表里不存在（见 settings.tsx）；底色用 --card-bg、警告用 --warn' },
   // 满屏遮罩（inset:0 的铺底 + 黑色半透明）必须走 --overlay；boxShadow 里的 rgba 不是遮罩，不误伤

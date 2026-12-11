@@ -23,6 +23,18 @@ skills/mtask-test/
 
 `scripts/mtask-test.mjs` 是唯一实现；仓库根 `scripts/mtask-test.mjs` 仅作兼容转发。触发语：「领取 MTask 测试任务并执行」「回写测试运行结果」「处理 T06401 测试任务」。
 
+## 按需读取（references/）
+
+主流程已在本文件；以下细节只在对应场景读取，不要一次全读：
+
+| 场景 | 文件 |
+|---|---|
+| 上下文字段、截断与脱敏口径 | `references/1-context.md` |
+| claim/report/step/finish 时序与幂等、409/422 语义 | `references/2-run-protocol.md` |
+| 截图/录屏/日志命名、大小、路径限制 | `references/3-evidence.md` |
+| 失败分类、缺陷与回归口径 | `references/4-failure-triage.md` |
+| token scope、路径与数据边界 | `references/5-security.md` |
+
 ## 凭据与 scope
 
 - 本机 REST：`http://127.0.0.1:39876`；MCP：`http://127.0.0.1:39877/api/mcp`。

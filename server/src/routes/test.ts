@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { existsSync } from 'node:fs'; // T07153：证据文件先判存在再 sendFile，避免裸 ENOENT 冒到全局错误处理器
 import { getDb } from '../db/connection';
 import { notifyChange } from '../services/ChangeBus';
 import {
@@ -9,7 +10,7 @@ import {
   TestAgentError,
 } from '../services/TestAgentService';
 import { appendTestStep, attachTestEvidence, listTestRunTimeline, TestStepError } from '../services/TestStepService';
-import { deletePerformanceBaseline, listPerformanceBaselines, assertValidMetrics, TestMetricsError } from '../services/TestPerformanceMetricsService';
+import { deletePerformanceBaseline, listPerformanceBaselines, TestMetricsError } from '../services/TestPerformanceMetricsService';
 import { getTestStats } from '../services/TestStatsService';
 import { ensureRegressionDraft, regressionDraftOfIssue, TestRegressionError } from '../services/TestRegressionService';
 import {
@@ -18,6 +19,7 @@ import {
 import {
   buildPerformanceMap, publishPerformanceMap, validatePerformanceMap, validateScenarioConfig,
   createPerformanceScenario, publishPerformanceScenario, createTaskFromScenario, listPerformanceScenarios,
+  getPerformanceScenario, updatePerformanceScenario, validatePerformanceScenario,
   TestPerformanceError, type ScenarioInput,
 } from '../services/TestPerformanceService';
 import {
@@ -54,6 +56,7 @@ import {
   listBatches,
   purgeBatch,
   purgePreview,
+  restoreBatch,
   statsForProject,
   TestArchiveError,
 } from '../services/TestArchiveService';
@@ -72,10 +75,10 @@ import {
 } from '../services/TestDraftService';
 import { listTaskTemplates, renderTaskTemplate, type TaskTemplateKey } from '../services/TestTaskTemplateService';
 import { listProductScopes, resolveScope, setProductLabel } from '../services/TestScopeService';
-import { getTaskMonitor, listRuns, TestMonitorError } from '../services/TestMonitorService';
+import { getTaskMonitor, listRuns, listTestTasks, TestMonitorError } from '../services/TestMonitorService';
 import { listTestNotifications } from '../services/TestNotificationService'; // T06486：测试通知按类型隔离
 import { actorOf, can, listTestAudits, rbacEnabled, roleOf, TestPermissionError, writePermissionAudit, type TestAction } from '../services/TestPermissionService'; // T06487：RBAC 与审计
-import { getSetting, setSetting } from '../services/AppSettings';
+import { setSetting } from '../services/AppSettings';
 import { assertTestTokenAccess, TestScopeError } from '../services/TestTokenService'; // T06488：test:read/write/admin
 import { analyzeIncremental, getIncrementalFeedbackStats, TestIncrementalError } from '../services/TestIncrementalService'; // T06495：增量分析/误报统计
 import { attachmentHeader, exportDraft, exportMap } from '../services/TestExportService'; // T06497：地图/草稿导出
@@ -213,16 +216,35 @@ testApi.post('/maps/analyze', (req, res) => {
     const projectId = String(body.projectId ?? '').trim();
     if (!projectId) return fail(res, 400, 'TEST_422_PROJECT_REQUIRED', '必须指定 projectId');
     const testType = requestTestType(req, true, 'ui');
-    if (testType !== 'ui') {
-      return fail(res, 409, 'TEST_409_NOT_IMPLEMENTED', '性能地图分析在 P1 开放，本期先交付 UI 地图（M1.1）');
+    // T08714：UI 地图必须先定拆分范围——默认按 PRD 精准拆分；整工作空间全量拆分仅对绑定了产品标签的项目开放
+    const scopeMode = String(body.scopeMode ?? '').trim();
+    const prdId = String(body.prdId ?? '').trim();
+    let scope: { mode: 'prd' | 'workspace'; prdId?: string } | undefined;
+    if (testType === 'ui') {
+      if (scopeMode === 'workspace') {
+        const project = getDb().prepare('SELECT product_key FROM projects WHERE id = ?').get(projectId) as { product_key?: string | null } | undefined;
+        if (!project) return fail(res, 404, 'TEST_404_PROJECT', `项目不存在：${projectId}`);
+        if (!String(project.product_key ?? '').trim()) {
+          return fail(res, 422, 'TEST_422_WORKSPACE_MODE_PRODUCT_ONLY', '非产品类项目必须选择 PRD 文档做精准拆分；整工作空间拆分仅对已绑定产品标签的项目开放');
+        }
+        scope = { mode: 'workspace' };
+      } else {
+        if (!prdId) return fail(res, 422, 'TEST_422_PRD_REQUIRED', '请选择该项目的 PRD 文档，系统按「PRD + 工作空间」划定拆分范围');
+        const doc = getDb().prepare('SELECT id FROM prd_docs WHERE id = ? AND project_id = ? AND archived = 0').get(prdId, projectId);
+        if (!doc) return fail(res, 422, 'TEST_422_PRD_NOT_FOUND', 'PRD 文档不存在、已归档或不属于当前项目');
+        scope = { mode: 'prd', prdId };
+      }
     }
+    // T06493 已完成性能地图发现与 buildPerformanceMap；这里不再按 M1.1 的旧边界拦截 performance。
     const job = startAnalyze({
       projectId,
       testType,
       createdBy: String(body.createdBy ?? 'local'),
       baseMapId: body.baseMapId ? String(body.baseMapId) : undefined,
+      scope,
     });
-    emitTestChange('maps', testType, { kind: 'map', id: job.mapId }, { dimension: 'project', projectId });
+    // 性能分析在 buildPerformanceMap 完成前 mapId 为空，完成后再由轮询/详情读取；空 id 不广播，避免前端拿到无效深链。
+    if (job.mapId) emitTestChange('maps', testType, { kind: 'map', id: job.mapId }, { dimension: 'project', projectId });
     res.status(202).json({ data: job, streamUrl: `/api/test/maps/analyze/${job.jobId}/stream` });
   } catch (e) {
     handleError(res, e, 'TEST_500_ANALYZE_START');
@@ -338,11 +360,28 @@ testApi.post('/maps/:id/reanalyze', (req, res) => {
   try {
     const { map, testType } = loadMapOfType(req, req.params.id, true);
     if (!map.project_id) return fail(res, 409, 'TEST_409_MAP_SCOPE', '产品级地图不扫描工作空间，不能直接重分析');
+    // T08714：重分析沿用该版本记录的拆分口径；旧版本没记录时按项目是否绑定产品标签兜底，
+    // 非产品类项目拒绝隐式全站扫描，要求回到「AI 分析 UI 地图」重新选 PRD。
+    let scope: { mode: 'prd' | 'workspace'; prdId?: string } | undefined;
+    if (testType === 'ui') {
+      const source = (() => { try { return JSON.parse(String(map.source_json ?? '{}')) as { prd?: { mode?: string; prdId?: string } }; } catch { return {}; } })();
+      const prd = source.prd;
+      if (prd?.mode === 'prd' && prd.prdId) scope = { mode: 'prd', prdId: String(prd.prdId) };
+      else if (prd?.mode === 'workspace') scope = { mode: 'workspace' };
+      else {
+        const project = getDb().prepare('SELECT product_key FROM projects WHERE id = ?').get(String(map.project_id)) as { product_key?: string | null } | undefined;
+        if (!String(project?.product_key ?? '').trim()) {
+          return fail(res, 422, 'TEST_422_PRD_REQUIRED', '该版本没有记录拆分口径，且项目未绑定产品标签：请点「AI 分析 UI 地图」重新选择 PRD 文档');
+        }
+        scope = { mode: 'workspace' };
+      }
+    }
     const job = startAnalyze({
       projectId: String(map.project_id),
       testType,
       createdBy: 'local',
       baseMapId: req.params.id,
+      scope,
     });
     notifyChange('projects');
     emitTestChange('maps', testType, { kind: 'map', id: job.mapId }, scopeOfMap(map));
@@ -652,6 +691,35 @@ testApi.patch('/drafts/:id', (req, res) => {
   }
 });
 
+/** T06969（PRD §6.5）：单条草稿编辑兼容入口（内部复用 updateDraft）。 */
+testApi.patch('/drafts/:id/items/:itemId', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = updateDraft(req.params.id, testType, {
+      items: [{
+        itemId: req.params.itemId,
+        selected: body.selected === undefined ? undefined : Boolean(body.selected),
+        title: body.title === undefined ? undefined : String(body.title),
+        description: body.description === undefined ? undefined : String(body.description),
+        priority: body.priority === undefined ? undefined : String(body.priority),
+        rejectReason: body.rejectReason === undefined ? undefined : String(body.rejectReason),
+        rejectCode: body.rejectCode === undefined ? undefined : String(body.rejectCode) as '误报' | '已覆盖' | '优先级低' | '其他',
+        rejected: body.rejected === undefined ? undefined : Boolean(body.rejected),
+      }],
+    });
+    res.json({ data: result });
+  } catch (e) { handleError(res, e, 'TEST_500_DRAFT_ITEM_UPDATE'); }
+});
+
+/** T06969：放弃草稿（写接口：testType 必填）。 */
+testApi.post('/drafts/:id/discard', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui');
+    res.json({ data: updateDraft(req.params.id, testType, { status: 'discarded' }) });
+  } catch (e) { handleError(res, e, 'TEST_500_DRAFT_DISCARD'); }
+});
+
 /** T06507/FR-SPLIT-10：确认前预检（目标项目、权限/产品归属、地图版本、同名/占用、节点归属）。只读。 */
 testApi.get('/drafts/:id/preflight', (req, res) => {
   try {
@@ -700,6 +768,120 @@ testApi.post('/drafts/:id/confirm', (req, res) => {
  * T06483（M2.4）：运行列表与任务专属监控
  * ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ *
+ * T06960（FR-MON-02）：测试任务中心列表/详情/手动触发
+ * ------------------------------------------------------------------ */
+
+/** 测试任务列表：test_task_meta + 任务，按 testType/项目/产品/状态过滤。 */
+testApi.get('/tasks', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    res.json({
+      data: listTestTasks({
+        testType: testType as TestType,
+        projectId: String(req.query.projectId ?? '').trim() || undefined,
+        productKey: String(req.query.productKey ?? '').trim() || undefined,
+        status: String(req.query.status ?? '').trim() || undefined,
+        limit: Number(req.query.limit ?? 100) || 100,
+      }),
+    });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_TASK_LIST');
+  }
+});
+
+/** 单个测试任务详情：复用任务监控聚合（任务/地图路径/运行/KPI/缺陷）。 */
+testApi.get('/tasks/:taskNo', (req, res) => {
+  try {
+    res.json({ data: getTaskMonitor(req.params.taskNo, String(req.query.testType ?? '') || undefined) });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_TASK_DETAIL');
+  }
+});
+
+/** 手动触发测试运行：复用 Agent claim 通道（原子创建 run，任务置 running）。 */
+testApi.post('/tasks/:taskNo/runs', (req, res) => {
+  try {
+    const testType = requestTestType(req, true, 'ui') as TestType;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const result = claimTestTask({
+      taskNo: req.params.taskNo,
+      testType,
+      platform: String(body.platform ?? 'manual-ui'),
+      sessionId: String(body.sessionId ?? `ui-${Date.now()}`),
+      leaseMinutes: body.leaseMinutes === undefined ? undefined : Number(body.leaseMinutes),
+    });
+    notifyChange('tasks');
+    res.json({ data: result });
+  } catch (e) {
+    handleError(res, e, 'TEST_500_TASK_RUN_CREATE');
+  }
+});
+
+/** T06963（PRD §6.5）：运行详情别名——timeline 已含 run 头、步骤与证据。 */
+testApi.get('/runs/:runId', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    res.json({ data: listTestRunTimeline(req.params.runId, testType) });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_DETAIL'); }
+});
+
+/** T06963：步骤分页别名（timeline.steps 为当前全量步骤，后续可加 limit/offset）。 */
+testApi.get('/runs/:runId/steps', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const view = listTestRunTimeline(req.params.runId, testType) as { steps?: unknown[] };
+    res.json({ data: view.steps ?? [] });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_STEPS'); }
+});
+
+/** T06963：性能指标（仅 performance；UI 运行 404）。 */
+testApi.get('/runs/:runId/metrics', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    if (testType !== 'performance') return fail(res, 404, 'TEST_404_TEST_TYPE_MISMATCH', '仅性能运行有指标');
+    const row = getDb().prepare('SELECT p50_ms,p95_ms,p99_ms,throughput_rps,error_rate,requests,failed_requests,resource_json,metrics_at,metrics_incomplete,baseline_run_id,regression_status FROM test_runs WHERE id=? AND test_type=?').get(req.params.runId, testType) as Record<string, unknown> | undefined;
+    if (!row) return fail(res, 404, 'TEST_404_RUN', '运行不存在');
+    res.json({ data: row });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_METRICS'); }
+});
+
+/** T06963：运行报告汇总（含生成状态），无报告时返回空列表。 */
+testApi.get('/runs/:runId/report', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const reports = listRunReports(req.params.runId, testType);
+    res.json({ data: { reports, latest: reports[0] ?? null } });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_REPORT'); }
+});
+
+/** T06963：报告失败重试别名（body.reportId 缺省取该 run 最新 failed 报告）。 */
+testApi.post('/runs/:runId/report/retry', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    let reportId = String(body.reportId ?? '').trim();
+    if (!reportId) {
+      const latest = getDb().prepare("SELECT id FROM test_run_reports WHERE run_id=? AND test_type=? AND status='failed' ORDER BY created_at DESC LIMIT 1").get(req.params.runId, testType) as { id?: string } | undefined;
+      reportId = String(latest?.id ?? '');
+    }
+    if (!reportId) return fail(res, 404, 'TEST_404_REPORT', '没有可重试的失败报告');
+    res.json({ data: retryRunReport(reportId, testType) });
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_REPORT_RETRY'); }
+});
+
+/** T06963：报告导出别名（与 /runs/:runId/reports/export 同源）。 */
+testApi.get('/runs/:runId/report/export', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const actor = actorOf(req);
+    const out = exportRunReportBundle(req.params.runId, testType, String(req.query.format ?? 'html'), actor.id, actor.type);
+    res.type(out.mime);
+    res.setHeader('Content-Disposition', attachmentHeader(out.fileName));
+    res.send(out.content);
+  } catch (e) { handleError(res, e, 'TEST_500_RUN_REPORT_EXPORT'); }
+});
+
 /** 运行列表：按项目/平台/状态/任务编号筛选，默认隐藏历史沉淀/归档项目的运行。 */
 testApi.get('/runs', (req, res) => {
   try {
@@ -707,6 +889,7 @@ testApi.get('/runs', (req, res) => {
       data: listRuns({
         testType: String(req.query.testType ?? '') || undefined,
         projectId: String(req.query.projectId ?? '').trim() || undefined,
+        productKey: String(req.query.productKey ?? '').trim() || undefined,
         platform: String(req.query.platform ?? '').trim() || undefined,
         status: String(req.query.status ?? '').trim() || undefined,
         taskNo: String(req.query.taskNo ?? '').trim() || undefined,
@@ -924,6 +1107,50 @@ testApi.post('/runs/:runId/issues', (req, res) => {
   }
 });
 
+/** T06969（PRD §6.5）：缺陷列表（按类型/项目/状态/运行过滤）。 */
+testApi.get('/issues', (req, res) => {
+  try {
+    const testType = requestTestType(req, false, 'ui');
+    const where: string[] = ['i.test_type = ?'];
+    const args: unknown[] = [testType];
+    if (req.query.runId) { where.push('i.run_id = ?'); args.push(String(req.query.runId)); }
+    if (req.query.status) { where.push('i.status = ?'); args.push(String(req.query.status)); }
+    if (req.query.projectId) { where.push('r.project_id = ?'); args.push(String(req.query.projectId)); }
+    const rows = getDb().prepare(
+      `SELECT i.*, t.task_no, t.title AS task_title, p.name AS project_name
+       FROM test_issues i
+       LEFT JOIN test_runs r ON r.id = i.run_id
+       LEFT JOIN tasks t ON t.id = i.task_id
+       LEFT JOIN projects p ON p.id = r.project_id
+       WHERE ${where.join(' AND ')} ORDER BY i.created_at DESC LIMIT ?`,
+    ).all(...args, Math.min(Math.max(Number(req.query.limit ?? 100), 1), 300));
+    res.json({ data: rows });
+  } catch (e) { handleError(res, e, 'TEST_500_ISSUE_LIST'); }
+});
+
+/** T06969：证据元信息（文件流走 /evidence/:id/file）。 */
+testApi.get('/evidence/:id', (req, res) => {
+  try {
+    const row = getDb().prepare('SELECT id,run_id,step_id,kind,path,url,mime,caption,created_at FROM test_evidence WHERE id=?').get(req.params.id) as Record<string, unknown> | undefined;
+    if (!row) return fail(res, 404, 'TEST_404_EVIDENCE', '证据不存在');
+    res.json({ data: row });
+  } catch (e) { handleError(res, e, 'TEST_500_EVIDENCE'); }
+});
+
+/** T06969：按 runId 导出报告（PRD /test/export/report 兼容入口）。 */
+testApi.get('/export/report', (req, res) => {
+  try {
+    const testType = requestTestType(req, true);
+    const runId = String(req.query.runId ?? '').trim();
+    if (!runId) return fail(res, 422, 'TEST_422_RUN_ID', '缺少 runId');
+    const actor = actorOf(req);
+    const out = exportRunReportBundle(runId, testType, String(req.query.format ?? 'html'), actor.id, actor.type);
+    res.type(out.mime);
+    res.setHeader('Content-Disposition', attachmentHeader(out.fileName));
+    res.send(out.content);
+  } catch (e) { handleError(res, e, 'TEST_500_EXPORT_REPORT'); }
+});
+
 /** 缺陷状态流转；verified 必须绑定 passed 回归 run，失败回归回退 open。写接口：testType 必填。 */
 testApi.patch('/issues/:issueId', (req, res) => {
   try {
@@ -1031,9 +1258,27 @@ testApi.get('/evidence/:id/file', (req, res) => {
   try {
     const ev = getDb().prepare('SELECT path,mime FROM test_evidence WHERE id=?').get(req.params.id) as { path?: string; mime?: string } | undefined;
     if (!ev?.path) { fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件不存在或为外链'); return; }
-    res.type(ev.mime || 'application/octet-stream');
+    // T07153：先判在不在再 sendFile——证据文件可能在临时目录被回收，直接 sendFile 的快路径会把
+    // 裸 ENOENT 抛到全局错误处理器；这里提前返回可读 404，且响应体不带本机绝对路径。
+    if (!existsSync(ev.path)) {
+      console.warn(`[mtask] evidence file missing: id=${req.params.id} path=${ev.path}`);
+      fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件已被清理或不可访问，请让执行 Agent 重新回写');
+      return;
+    }
+    // T07153-security：HTML/SVG 等主动内容不能在同源下 inline 渲染，否则证据文件可读取
+    // localStorage 中的访问令牌；仅图片/视频/JSON 允许内联，其余强制附件下载。
+    const mime = ev.mime || 'application/octet-stream';
+    const baseMime = mime.split(';', 1)[0].trim().toLowerCase();
+    res.type(mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (!/^(image\/(png|jpeg|webp)|video\/mp4|application\/json)$/.test(baseMime)) {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
     res.sendFile(ev.path, (err) => {
-      if (err && !res.headersSent) fail(res, 404, 'TEST_404_EVIDENCE_FILE', `证据文件读取失败：${err.message}`);
+      if (!err) return;
+      if (res.headersSent) { res.destroy(); return; }
+      console.warn(`[mtask] evidence sendFile failed: id=${req.params.id} err=${(err as NodeJS.ErrnoException).code ?? err.message}`);
+      fail(res, 404, 'TEST_404_EVIDENCE_FILE', '证据文件读取失败，请让执行 Agent 重新回写');
     });
   } catch (e) { handleError(res, e, 'TEST_500_EVIDENCE_FILE'); }
 });
@@ -1301,12 +1546,63 @@ testApi.post('/performance/scenarios/:id/create-task', (req, res) => {
   } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_TASK'); }
 });
 
+/** T06964（PRD §6.5）：场景详情/编辑/校验/从场景发起 run。 */
+testApi.get('/performance/scenarios/:id', (req, res) => {
+  try {
+    res.json({ data: getPerformanceScenario(req.params.id) });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_DETAIL'); }
+});
+
+testApi.patch('/performance/scenarios/:id', (req, res) => {
+  try {
+    res.json({ data: updatePerformanceScenario(req.params.id, (req.body ?? {}) as Partial<ScenarioInput>) });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_UPDATE'); }
+});
+
+testApi.post('/performance/scenarios/:id/validate', (req, res) => {
+  try {
+    const v = validatePerformanceScenario(req.params.id);
+    res.json({ data: { ok: v.ok, errors: v.errors, fingerprint: v.fingerprint } });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_VALIDATE_ONE'); }
+});
+
+testApi.post('/performance/scenarios/:id/runs', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const taskNo = createTaskFromScenario(req.params.id);
+    const run = claimTestTask({
+      taskNo,
+      testType: 'performance',
+      platform: String(body.platform ?? 'manual-ui'),
+      sessionId: String(body.sessionId ?? `ui-${Date.now()}`),
+      leaseMinutes: body.leaseMinutes === undefined ? undefined : Number(body.leaseMinutes),
+    });
+    notifyChange('tasks');
+    res.status(201).json({ data: { ...run, taskNo } });
+  } catch (e) { handleError(res, e, 'TEST_500_SCENARIO_RUN'); }
+});
+
 testApi.get('/archive-batches/:id/preview', (req, res) => {
   try {
     res.json({ data: purgePreview(req.params.id) });
   } catch (e) {
     handleError(res, e, 'TEST_500_ARCHIVE_PREVIEW');
   }
+});
+
+/** T06962（PRD §6.5）：彻底删除影响预览别名。 */
+testApi.get('/archive-batches/:id/purge-impact', (req, res) => {
+  try {
+    res.json({ data: purgePreview(req.params.id) });
+  } catch (e) { handleError(res, e, 'TEST_500_ARCHIVE_PURGE_IMPACT'); }
+});
+
+/** T06962：批次级恢复（快照/归档两种状态），恢复后测试资产保持只读不重跑。 */
+testApi.post('/archive-batches/:id/restore', (req, res) => {
+  try {
+    const actor = actorOf(req).id;
+    res.json({ data: restoreBatch(req.params.id, actor) });
+  } catch (e) { handleError(res, e, 'TEST_500_ARCHIVE_RESTORE'); }
 });
 
 /** 彻底删除测试资产（仅 snapshotted/archived；幂等；不触碰任务/计划/PRD/需求/手工用例）。 */

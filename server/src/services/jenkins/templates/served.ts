@@ -126,21 +126,21 @@ export interface JenkinsfileValidation {
 }
 
 function asPosix(path: string): string {
-  return path.replace(/\\/g, '/');
+  return path.replaceAll('\\', '/');
 }
 
 function escapeSingleQuoted(value: string): string {
   // 先转义反斜杠，否则以 \ 结尾的输入会转义闭合引号，导致字符串越界。
-  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return value.replaceAll('\\', '\\\\').replaceAll('\'', "\\'");
 }
 
 function escapeDoubleQuoted(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$');
+  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('$', '\\$');
 }
 
 /** 模板文本变量禁止控制字符、引号、反斜杠和 Groovy 插值符号。 */
 function hasTemplateUnsafeChars(value: string): boolean {
-  return /[\u0000-\u001f\u007f"'`\\$]/.test(value);
+  return /[\p{Cc}"'`\\$]/u.test(value);
 }
 
 function environmentChoices(current: JenkinsEnvironment): string {
@@ -220,10 +220,10 @@ ${stages}
   }
 }
 `;
-  const normalized = content.replace(/\r\n/g, '\n');
+  const normalized = content.replaceAll('\r\n', '\n');
   const validation = validateJenkinsfile(normalized);
   const physicalLines = normalized.split('\n');
-  const lineCount = physicalLines[physicalLines.length - 1] === '' ? physicalLines.length - 1 : physicalLines.length;
+  const lineCount = physicalLines.at(-1) === '' ? physicalLines.length - 1 : physicalLines.length;
   return {
     version: TEMPLATE_NAME,
     content: normalized,
@@ -238,7 +238,7 @@ ${stages}
 
 /** T06682/T06688：Jenkinsfile 指纹（预览脚本与提交脚本同一算法，换行归一） */
 export function jenkinsfileHash(content: string): string {
-  return `sha256:${createHash('sha256').update((content ?? '').replace(/\r\n/g, '\n')).digest('hex')}`;
+  return `sha256:${createHash('sha256').update((content ?? '').replaceAll('\r\n', '\n')).digest('hex')}`;
 }
 
 /** 输入层校验：必填值、Windows 路径、节点标签、环境与 9 个开关完整性。 */
@@ -247,11 +247,11 @@ export function validateTemplateInput(input: ServedTemplateInput): JenkinsfileVa
   const add = (code: string, message: string) => errors.push({ line: 0, code, message });
   if (!input || typeof input !== 'object') { add('bad-input', '模板参数不能为空'); return errors; }
   if (!input.productName?.trim()) add('missing-product', '产品名不能为空');
-  else if (/[\u0000-\u001f\u007f\\"`$]/.test(input.productName)) {
+  else if (/[\p{Cc}\\"`$]/u.test(input.productName)) {
     add('bad-product', '产品名不能包含换行、引号、反斜杠或 $ 插值符号');
   }
   if (!input.repoUrl?.trim()) add('missing-repo', '仓库地址不能为空');
-  else if (/[\u0000-\u001f\u007f\\"'`$]/.test(input.repoUrl)) {
+  else if (/[\p{Cc}\\"'`$]/u.test(input.repoUrl)) {
     add('bad-repo', '仓库地址不能包含换行、引号、反斜杠或 $ 插值符号');
   } else if (/:\/\/[^/\s@]+@/.test(input.repoUrl)) {
     add('repo-credentials', '仓库地址不能内嵌用户名/Token，请改用 Jenkins Credentials');
@@ -264,9 +264,9 @@ export function validateTemplateInput(input: ServedTemplateInput): JenkinsfileVa
   else {
     const installDir = asPosix(input.installDir);
     if (!/^[A-Za-z]:\/[^/]/.test(installDir)) add('bad-install-dir', '安装目录必须是 Windows 绝对路径并使用正斜杠');
-    else if (/[\u0000-\u001f\u007f\\"'`$]/.test(installDir)) add('bad-install-dir', '安装目录不能包含换行、引号、反斜杠或 $ 插值符号');
+    else if (/[\p{Cc}\\"'`$]/u.test(installDir)) add('bad-install-dir', '安装目录不能包含换行、引号、反斜杠或 $ 插值符号');
   }
-  if (input.scriptPath?.trim() && /[\u0000-\u001f\u007f\\"'`$]/.test(input.scriptPath)) {
+  if (input.scriptPath?.trim() && /[\p{Cc}\\"'`$]/u.test(input.scriptPath)) {
     add('bad-artifact-path', '产物路径不能包含换行、引号、反斜杠或 $ 插值符号');
   }
   if (!input.nodeLabel?.trim()) add('missing-node-label', '节点标签不能为空');
@@ -276,7 +276,7 @@ export function validateTemplateInput(input: ServedTemplateInput): JenkinsfileVa
     if (typeof input.stageEnabled?.[s.key] !== 'boolean') add('missing-stage-switch', `阶段 ${s.title} 缺少开关`);
   }
   if (Object.values(input.stageEnabled ?? {}).every((v) => v === false)) add('no-stage-enabled', '至少启用一个阶段');
-  return errors;
+  return [...errors];
 }
 
 function braceDelta(line: string): number {
@@ -296,7 +296,7 @@ function braceDelta(line: string): number {
 /** 行级静态校验：生成后、预览前、用户编辑后走同一套判据。 */
 export function validateJenkinsfile(content: string): JenkinsfileValidation {
   const errors: JenkinsfileValidationError[] = [];
-  const lines = (content ?? '').replace(/\r\n/g, '\n').split('\n');
+  const lines = (content ?? '').replaceAll('\r\n', '\n').split('\n');
   const add = (line: number, code: string, message: string) => errors.push({ line, code, message });
   if (!content?.trim()) { add(1, 'empty', '脚本为空'); return { ok: false, errors }; }
   if (!/pipeline\s*\{/.test(content)) add(1, 'missing-pipeline', '缺少 pipeline {');

@@ -80,6 +80,8 @@ const PROVIDER_HINTS: readonly ProviderHint[] = [
   { id: 'volcengine', names: ['火山方舟', '火山引擎', 'volcengine', '豆包', 'doubao', '方舟'], urls: ['ark.cn-beijing.volces.com', 'volces.com'] },
   { id: 'siliconflow', names: ['硅基流动', 'siliconflow'], urls: ['siliconflow.cn'] },
   { id: 'ollama', names: ['ollama'], urls: ['127.0.0.1:11434', 'localhost:11434'] },
+  // T08719：LM Studio 与 Ollama 同为本地推理，默认端口 1234；未打包图标，回落 preset.icon_url
+  { id: 'lmstudio', names: ['lm studio', 'lmstudio'], urls: ['localhost:1234', '127.0.0.1:1234'] },
 ];
 
 const GENERIC_NAME_RE = /compatible|兼容|自定义|代理|proxy|aggregator|聚合/i;

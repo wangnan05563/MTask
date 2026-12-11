@@ -127,11 +127,11 @@ export function isTestType(value: unknown): value is TestType {
 /** PRD §4.3.5 的 normalize：去首尾空白、转小写、空白与标点折叠为 '-'、全角转半角。 */
 export function normalizeNodeKey(input: string): string {
   const halfWidth = input
-    .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-    .replace(/\u3000/g, ' ');
+    .replaceAll(/[\uFF01-\uFF5E]/g, (ch) => String.fromCodePoint(ch.charCodeAt(0) - 0xfee0))
+    .replaceAll('　', ' ');
   return halfWidth
     .trim()
     .toLowerCase()
-    .replace(/[\s\p{P}\p{S}]+/gu, '-')
-    .replace(/^-+|-+$/g, '');
+    .replaceAll(/[\s\p{P}\p{S}]+/gu, '-')
+    .replaceAll(/(?:^-+)|(?:-+$)/g, '');
 }

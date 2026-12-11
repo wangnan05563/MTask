@@ -3,7 +3,7 @@
  *
  * 上一轮的偏差（母单【验证失败 2026-11-07】原话）：
  *   「当前是看到了多个工作空间下的不同分支 git 记录，原需求是希望能看到同一工作空间目录下的分支和多个仓库，
- *     如 `D:\code\QJ\BEMP5.0DEV` 下存在 master 和 feature/hnnxbank/dev 分支和 …served.git、…deploy.git、
+ *     如 `D:\QJ\BEMP5.0DEV` 下存在 master 和 feature/hnnxbank/dev 分支和 …served.git、…deploy.git、
  *     …adapter.git、…banks.git 等多个仓库」
  * 也就是：把「一个 MTask 项目 = 一个仓库」当成了事实。本门钉的就是**去掉这个假设**之后的行为。
  *
@@ -18,14 +18,14 @@
  *      读成「没有这些提交」，比报错更难查；
  *   C 组（前端视图判据）：仓库身份是 `项目 + 相对路径`，窗口键/勾选/确认/默认展开全部按它算，
  *      漏掉任何一处都会让根仓库与子仓库互相顶掉；
- *   D 组（真实夹具 LIVE）：真的读 `D:\code\QJ\BEMP5.0DEV`——根仓库 `master`、子仓库 `feature/hnnxbank/dev`，
+ *   D 组（真实夹具 LIVE）：真的读 `D:\QJ\BEMP5.0DEV`——根仓库 `master`、子仓库 `feature/hnnxbank/dev`，
  *      并断言两者引用清单**互不包含**（这才是「确实是两个仓库」的证据，而不是页面看起来多了几行）。
  *
  * 用法：
  *   1) 纯判据（A/B/C）：`node node_modules/tsx/dist/cli.mjs scripts/verify/T04525-nested-repos-gate.mts`
  *   2) 加 D 组：先起隔离后端
- *      `MTask_DATA_DIR=D:/tmp/t04525/data MTask_PORT=39907 MTASK_STATIC_DIR=<repo>/web/dist node node_modules/tsx/dist/cli.mjs server/src/index.ts`
- *      再带 `MTASK_LIVE_BASE=http://127.0.0.1:39907 MTASK_LIVE_REPO=D:/code/QJ/BEMP5.0DEV` 跑同一条命令。
+ *      `MTask_DATA_DIR=C:/pyfix_tmp/t04525/data MTask_PORT=39907 MTASK_STATIC_DIR=<repo>/web/dist node node_modules/tsx/dist/cli.mjs server/src/index.ts`
+ *      再带 `MTASK_LIVE_BASE=http://127.0.0.1:39907 MTASK_LIVE_REPO=D:/QJ/BEMP5.0DEV` 跑同一条命令。
  *      未传这两个环境变量时 D 组打 `[SKIP]`（不计绿也不计红），避免门在没夹具的机器上假失败。
  */
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
@@ -165,7 +165,7 @@ try {
 
   /* ============================ C 组：前端视图判据 ============================ */
   group('C 组 · 仓库身份 = 项目 + 目录内相对路径');
-  const WS = 'D:/code/QJ/BEMP5.0DEV';
+  const WS = 'D:/QJ/BEMP5.0DEV';
   const rootInput: RepoBranchInput = {
     projectId: 'p1', projectName: 'BEMP 5.0', workspacePath: WS, repoSub: '',
     refs: [{ name: 'master', type: 'branch' }, { name: 'HEAD', type: 'head' }], available: true,
@@ -304,7 +304,7 @@ try {
 
 /* ============================ D 组：真实夹具 LIVE ============================ */
 const BASE = (process.env.MTASK_LIVE_BASE ?? '').trim();
-const REPO = (process.env.MTASK_LIVE_REPO ?? 'D:/code/QJ/BEMP5.0DEV').trim();
+const REPO = (process.env.MTASK_LIVE_REPO ?? 'D:/QJ/BEMP5.0DEV').trim();
 if (!BASE) {
   group('D 组 · 真实工作空间（BEMP5.0DEV）');
   for (const n of ['D-01 /git/repos 列出根仓库与全部子仓库', 'D-02 子仓库取到 feature/hnnxbank/dev',
@@ -431,7 +431,7 @@ if (!existsSync(REPO)) {
     const subLog = await queryGitLog({ projectId: 'e-probe', repoSub: sub, all: true, limit: 5 });
     ok('E-04 子仓库取到的是它自己的历史（成功且回显 repoSub，不是把根仓库再读一遍）',
       sub !== '' && subLog.ok === true && subLog.repoSub === sub
-      && subLog.workspacePath.replace(/\\/g, '/') === REPO.replace(/\\/g, '/'),
+      && subLog.workspacePath.replaceAll('\\', '/') === REPO.replaceAll('\\', '/'),
       { sub, ok: subLog.ok, repoSub: subLog.repoSub, n: subLog.commits.length, error: subLog.error });
 
     closeDb();

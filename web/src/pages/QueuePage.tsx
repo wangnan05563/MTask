@@ -25,6 +25,7 @@ import { useActiveProject } from '../ui/activeProject'; // T06329：编排区项
 import { computeQueueMetrics, type JobFilter } from './queueMetrics';
 import { DispatchRecordsPanel } from './DispatchRecordsPanel'; // T06266：内部派发队列只读视图
 import { PendingDispatchPanel } from './PendingDispatchPanel'; // FR-1.5：待派发任务选择器 + B0 批量入队
+import { QueueConsole } from './QueueConsole'; // T07003：执行中的默认收起控制台
 import { withContextCapacity } from '../utils/modelContext';
 import {
   JobTable, PoolPanel, QueueComposer, QueueEmptyState, QueueHeadline, QueueMonitor,
@@ -33,6 +34,19 @@ import {
 
 /** T03272（UX-12/D-10）：任务池 15s 自动刷新；队列任务项执行中 2s 刷新——两个口径分别验收 */
 const POOL_POLL_MS = 15000;
+
+/** T08716：任务项分页接口返回（服务端切片 + 状态计数） */
+interface JobsPageResponse {
+  jobs: QueueJob[];
+  total: number;
+  totalAll: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+  sort: '' | 'task' | 'cost';
+  dir: '' | 'asc' | 'desc' | 'max' | 'min';
+  statusCounts: Record<string, number>;
+}
 const JOB_POLL_MS = 2000;
 /** 空闲时把本队列刷新降频：没有在途任务时 2s 一次纯属浪费 */
 const IDLE_POLL_MS = 8000;
@@ -54,7 +68,7 @@ function errText(e: unknown): string {
 /** 发送按钮的禁用原因（按钮 title 与 aria-label 共用，避免两处文案漂移） */
 function sendHintOf(queue: Queue | null, pending: number, total: number): string {
   if (!queue) return '先选择一个队列';
-  if (queue.status === 'running') return '队列正在发送中，等本批收口后可再次发送';
+  if (queue.status === 'running') return '队列正在发送中；如监控区提示“发送已中断”，可用「继续发送剩余」';
   if (queue.paused) return '队列已暂停：先在工具条点「继续队列」';
   if (total === 0) return '队列还没有任务项：先在「编排队列」选任务和 AI 工具加入';
   if (pending === 0) return '没有待发送的任务项：全部已成功；可继续加入新任务';
@@ -133,6 +147,12 @@ export function QueuePage() {
 
   const [jobFilter, setJobFilter] = useState<JobFilter>('all');
   const [jobKeyword, setJobKeyword] = useState('');
+  // T08716：任务项列表分页与排序（服务端切片，筛选/翻页时保持条件不变）
+  const [jobPage, setJobPage] = useState(1);
+  const [jobPageSize, setJobPageSize] = useState(20);
+  const [jobSort, setJobSort] = useState<{ sort: '' | 'task' | 'cost'; dir: '' | 'asc' | 'desc' | 'max' | 'min' }>({ sort: '', dir: '' });
+  const [jobsPage, setJobsPage] = useState<JobsPageResponse | null>(null);
+  const [jobsPageError, setJobsPageError] = useState('');
   const [selectedJobs, setSelectedJobs] = useState<string[]>([]);
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -232,6 +252,24 @@ export function QueuePage() {
       if (opts.manual) setRefreshingActive(false);
     }
   }, []);
+
+  // T08716：任务项分页/排序走后端切片。筛选、关键词、每页条数、排序任一变化都重取，
+  // activeUpdatedAt 变化（发送/采纳/移除后的 refreshActive）也重取，保证当前页内容不过期。
+  useEffect(() => {
+    const id = active?.id;
+    if (!id) { setJobsPage(null); setJobsPageError(''); return; }
+    let alive = true;
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({ page: String(jobPage), pageSize: String(jobPageSize) });
+      if (jobSort.sort) { qs.set('sort', jobSort.sort); qs.set('dir', jobSort.dir || 'asc'); }
+      if (jobFilter !== 'all') qs.set('status', jobFilter);
+      if (jobKeyword.trim()) qs.set('keyword', jobKeyword.trim());
+      api.get<JobsPageResponse>(`/queues/${id}/jobs?${qs.toString()}&t=${Date.now()}`)
+        .then((r) => { if (alive) { setJobsPage(r); setJobsPageError(''); } })
+        .catch((e) => { if (alive) setJobsPageError(errText(e)); });
+    }, 180);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [active?.id, activeUpdatedAt, jobPage, jobPageSize, jobSort, jobFilter, jobKeyword]);
 
   const loadTasks = useCallback(async (pid: string) => {
     setTasksLoading(true);
@@ -383,6 +421,21 @@ export function QueuePage() {
     }
   }
 
+  /** T06837：上一轮发送悬挂被收口后，继续提交仍在排队的剩余项。 */
+  async function resumeQueue() {
+    if (!active) return;
+    setBusy(true);
+    try {
+      await api.post(`/queues/${active.id}/resume`);
+      await Promise.all([open(active.id), loadQueues({ silent: true })]);
+      flash('已继续发送剩余排队任务；超时/失败项不会自动重发');
+    } catch (e) {
+      flash(`继续发送失败：${errText(e)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function retryFailed() {
     if (!active) return;
     try {
@@ -483,12 +536,26 @@ export function QueuePage() {
     }
   }
 
+  /** T06837：发送阶段无 ticket 的悬挂项，允许人工强制超时，避免只能刷新计时。 */
+  async function forceTimeoutJob(job: QueueJob) {
+    if (!active) return;
+    const title = job.task_title ?? job.task_no ?? job.task_id.slice(0, 8);
+    if (!(await askConfirm(`强制结束「${title}」的发送等待？\n\n该任务项会标记为超时，不会写入回执；之后可点重试重新发送，或直接移除。`))) return;
+    try {
+      await api.post(`/queues/${active.id}/jobs/${job.id}/timeout`);
+      await Promise.all([open(active.id), loadQueues({ silent: true })]);
+      flash(`「${title}」已标记超时，可重试或移除`);
+    } catch (e) {
+      flash(`强制超时失败：${errText(e)}`, 'error');
+    }
+  }
+
   async function adopt(job: QueueJob) {
     if (!active || !job.response_payload) return;
     const warns = job.quality_warnings ?? [];
     if (warns.length > 0) {
       const detail = warns.map((w) => `· ${w.label}：${w.detail}`).join('\n');
-      if (!window.confirm(`该回执有 ${warns.length} 项质量提示：\n${detail}\n\n仍要写入任务「处理结果」吗？`)) return;
+      if (!globalThis.confirm(`该回执有 ${warns.length} 项质量提示：\n${detail}\n\n仍要写入任务「处理结果」吗？`)) return;
     }
     try {
       const r = await api.post<{ already: boolean; task: { task_no?: string | null; handle_result?: string } }>(
@@ -506,7 +573,7 @@ export function QueuePage() {
 
   async function unadopt(job: QueueJob) {
     if (!active) return;
-    if (!window.confirm(`撤回「${job.task_no ?? job.task_title ?? '该任务'}」的采纳？将恢复采纳前的处理结果与任务状态。`)) return;
+    if (!globalThis.confirm(`撤回「${job.task_no ?? job.task_title ?? '该任务'}」的采纳？将恢复采纳前的处理结果与任务状态。`)) return;
     try {
       await api.post(`/queues/${active.id}/jobs/${job.id}/unadopt`, {});
       if (activeIdRef.current) await open(activeIdRef.current);
@@ -771,6 +838,9 @@ export function QueuePage() {
             updatedAt={activeUpdatedAt}
             onSend={() => void sendQueue()}
             sending={busy}
+            onResume={() => void resumeQueue()}
+            resuming={busy}
+            onForceTimeout={(job) => void forceTimeoutJob(job)}
           />
 
           <div style={{ height: 10 }} />
@@ -800,12 +870,33 @@ export function QueuePage() {
 
           <div style={{ height: 10 }} />
 
+          <QueueConsole jobs={activeJobs} now={now} />
+
+          <div style={{ height: 10 }} />
+
+          {/* T08716：分页/排序均由后端切片，筛选与排序条件随请求一起下发 */}
+          {jobsPageError ? (
+            <div role="alert" data-t08716="jobs-page-error" style={{ color: 'var(--danger)', fontSize: 'var(--fs-s)', marginBottom: 6 }}>
+              {`任务项分页加载失败：${jobsPageError}`}
+            </div>
+          ) : null}
           <JobTable
-            allJobs={activeJobs}
+            rows={jobsPage?.jobs ?? []}
+            totalAll={jobsPage?.totalAll ?? activeJobs.length}
+            totalMatched={jobsPage?.total ?? 0}
+            statusCounts={jobsPage?.statusCounts ?? {}}
+            page={jobsPage?.page ?? 1}
+            pageCount={jobsPage?.pageCount ?? 1}
+            pageSize={jobPageSize}
+            sort={jobSort.sort}
+            dir={jobSort.dir}
             filter={jobFilter}
-            onFilterChange={setJobFilter}
+            onFilterChange={(f) => { setJobFilter(f); setJobPage(1); }}
             keyword={jobKeyword}
-            onKeywordChange={setJobKeyword}
+            onKeywordChange={(v) => { setJobKeyword(v); setJobPage(1); }}
+            onPageChange={setJobPage}
+            onPageSizeChange={(n) => { setJobPageSize(n); setJobPage(1); }}
+            onSortChange={(next) => { setJobSort(next); setJobPage(1); }}
             selected={selectedJobs}
             onToggleSelect={(id) => setSelectedJobs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))}
             onSelectAll={(ids) => setSelectedJobs([...ids])}
@@ -816,6 +907,7 @@ export function QueuePage() {
             onCopy={(job) => void copy(job)}
             onRemove={(job) => void removeJob(job)}
             onRetry={(job) => void retryJob(job)}
+            onForceTimeout={(job) => void forceTimeoutJob(job)}
             onBatchRemove={() => void batchRemove()}
             busy={busy}
             now={now}

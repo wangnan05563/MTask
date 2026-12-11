@@ -58,7 +58,7 @@ export function Tabs({
     if (enabledIndexes.length === 0) return;
     let next = index;
     if (event.key === 'Home') next = enabledIndexes[0];
-    else if (event.key === 'End') next = enabledIndexes[enabledIndexes.length - 1];
+    else if (event.key === 'End') next = enabledIndexes.at(-1)!;
     else {
       const currentPos = enabledIndexes.indexOf(index);
       const step = event.key === 'ArrowRight' ? 1 : -1;

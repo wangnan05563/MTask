@@ -63,7 +63,7 @@ function runCmd(cmd, args, tag) {
     child.on('close', (code) => {
       const ok = code === 0;
       console.log(`  ${ok ? 'PASS' : 'FAIL'} ${tag} exit=${code} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-      resolve({ k: tag, pass: ok, skip: false, msg: `exit=${code} 用时 ${((Date.now() - t0) / 1000).toFixed(1)}s${ok ? '' : ' | 尾部: ' + tail.slice(-400).replace(/\s+/g, ' ')}` });
+      resolve({ k: tag, pass: ok, skip: false, msg: `exit=${code} 用时 ${((Date.now() - t0) / 1000).toFixed(1)}s${ok ? '' : ' | 尾部: ' + tail.slice(-400).replaceAll(/\s+/g, ' ')}` });
     });
     child.on('error', (e) => resolve({ k: tag, pass: false, skip: false, msg: 'spawn 失败: ' + e.message }));
   });
@@ -131,9 +131,7 @@ async function launchChrome() {
 async function phaseBuild() {
   console.log('\n== A14 构建 / 类型校验 ==');
   const list = [];
-  list.push(await runCmd('npm', ['run', 'typecheck'], 'A14_tsc_noEmit'));
-  list.push(await runCmd('npm', ['run', 'build:server'], 'A14_build_server'));
-  list.push(await runCmd('npm', ['run', 'build:web'], 'A14_build_web'));
+  list.push(await runCmd('npm', ['run', 'typecheck'], 'A14_tsc_noEmit'), await runCmd('npm', ['run', 'build:server'], 'A14_build_server'), await runCmd('npm', ['run', 'build:web'], 'A14_build_web'));
   return { name: 'build', list };
 }
 
@@ -168,7 +166,7 @@ async function phasePackage(buildOk) {
     k: 'A14_pack_installer', pass: produced, skip: false,
     msg: produced
       ? `安装包已产出：release\\${fresh.f}（${(fresh.size / 1048576).toFixed(1)} MB，mtime 晚于本次打包起点）`
-      : `electron-builder exit=${pack.code} 且未在 release\\ 发现本次新产 Setup .exe（详见 pack 尾部输出）`,
+      : String.raw`electron-builder exit=${pack.code} 且未在 release\ 发现本次新产 Setup .exe（详见 pack 尾部输出）`,
   });
   return { name: 'package', list };
 }
@@ -264,70 +262,36 @@ function renderMd(agg, ctx) {
   const skip = flat.filter((x) => x.skip).length;
   const fail = flat.filter((x) => !x.pass && !x.skip).length;
   const L = [];
-  L.push('# MTask 测试用例管理 · 全量验收报告（T01496）');
-  L.push('');
-  L.push(`> 生成时间 ${ctx.time} ｜ HEAD=${ctx.head}`);
-  L.push(`> 无头浏览器(CDP)：${ctx.chrome.ok ? '✅ ' + ctx.chrome.cdp : '⚠️ 未启用——' + (ctx.chrome.reason || '')}`);
-  L.push(`> 断言合计：**通过 ${pass} / 失败 ${fail} / 跳过 ${skip}** ｜ 退出码 ${ctx.exit}`);
-  L.push('');
+  L.push('# MTask 测试用例管理 · 全量验收报告（T01496）', '', `> 生成时间 ${ctx.time} ｜ HEAD=${ctx.head}`, `> 无头浏览器(CDP)：${ctx.chrome.ok ? '✅ ' + ctx.chrome.cdp : '⚠️ 未启用——' + (ctx.chrome.reason || '')}`, `> 断言合计：**通过 ${pass} / 失败 ${fail} / 跳过 ${skip}** ｜ 退出码 ${ctx.exit}`, '');
   const partials = agg.rows.filter((r) => r.verdict.startsWith('🟡')).map((r) => r.id);
-  L.push(`> 一句话结论：${fail === 0 ? `A1-A15 已实测项全部通过（${agg.rows.filter((r) => r.verdict.startsWith('✅')).length}/15 判 ✅），0 FAIL。` : '存在 FAIL，见下。'}${partials.length ? `以下因不可离线判定的成分如实留 SKIP 而标 🟡 部分：${partials.join('、')}（主因 Sonar 在线扫描需服务端、A5 批量导出真实落盘属交互层）——详见「未判定项」。` : '无 SKIP。'}`);
-  L.push('');
-  L.push('本报告由 `node server/scripts/full-acceptance.mjs` 聚合生成：');
-  L.push('- **M1**（`m1-regression.mjs`，`--skip-build --cdp`）：A1-A6/A13/A15 API + CDP 交互；');
-  L.push('- **M2**（`m2-regression.mjs`，`--skip-build`）：A8 HTTP 双通道契约 + A9-A12 桩 adapter 流水线；');
-  L.push('- **M3-UI**（`m3-checks-ui.mjs`，CDP）：把 M1/M2 遗留标 SKIP 的 A7 卡片一致、A8 确认门控、A13 AI 草稿、M3 虚拟滚动 DOM 打成真实浏览器实测；');
-  L.push('- **构建/打包**：tsc + build + `electron-builder --win` 出安装包；**Sonar**：本环境无服务端，如实 SKIP。');
-  L.push('');
-  L.push(`**退出码 ${ctx.exit}（故意不给假绿）**：0=全通过；1=有 FAIL；2=无 FAIL 但有 SKIP。`);
-  L.push('');
-  L.push('## A1-A15 主验收表（三路断言 + 构建打包按编号取并集）');
-  L.push('');
-  L.push('| # | 验收项 | 结论 | 断言(通过/失败/跳过) | 覆盖来源 |');
-  L.push('|---|---|---|---|---|');
+  L.push(`> 一句话结论：${fail === 0 ? `A1-A15 已实测项全部通过（${agg.rows.filter((r) => r.verdict.startsWith('✅')).length}/15 判 ✅），0 FAIL。` : '存在 FAIL，见下。'}${partials.length ? `以下因不可离线判定的成分如实留 SKIP 而标 🟡 部分：${partials.join('、')}（主因 Sonar 在线扫描需服务端、A5 批量导出真实落盘属交互层）——详见「未判定项」。` : '无 SKIP。'}`, '', '本报告由 `node server/scripts/full-acceptance.mjs` 聚合生成：', '- **M1**（`m1-regression.mjs`，`--skip-build --cdp`）：A1-A6/A13/A15 API + CDP 交互；', '- **M2**（`m2-regression.mjs`，`--skip-build`）：A8 HTTP 双通道契约 + A9-A12 桩 adapter 流水线；', '- **M3-UI**（`m3-checks-ui.mjs`，CDP）：把 M1/M2 遗留标 SKIP 的 A7 卡片一致、A8 确认门控、A13 AI 草稿、M3 虚拟滚动 DOM 打成真实浏览器实测；', '- **构建/打包**：tsc + build + `electron-builder --win` 出安装包；**Sonar**：本环境无服务端，如实 SKIP。', '', `**退出码 ${ctx.exit}（故意不给假绿）**：0=全通过；1=有 FAIL；2=无 FAIL 但有 SKIP。`, '', '## A1-A15 主验收表（三路断言 + 构建打包按编号取并集）', '', '| # | 验收项 | 结论 | 断言(通过/失败/跳过) | 覆盖来源 |', '|---|---|---|---|---|');
   for (const r of agg.rows) {
     L.push(`| ${r.id} | ${r.what} | ${r.verdict} | ${r.p}/${r.f}/${r.s}（共${r.total}） | ${r.sources.join('、') || '—'} |`);
   }
-  L.push('');
-  L.push('## 构建与打包（A14 明细）');
-  L.push('');
-  L.push('| 结果 | 断言 | 实测 |');
-  L.push('|---|---|---|');
+  L.push('', '## 构建与打包（A14 明细）', '', '| 结果 | 断言 | 实测 |', '|---|---|---|');
   for (const a of flat.filter((x) => x.k.startsWith('A14_'))) {
     const mark = a.skip ? '⚠️ SKIP' : a.pass ? '✅' : '❌';
-    L.push(`| ${mark} | \`${a.k}\` | ${(a.msg || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} |`);
+    L.push(`| ${mark} | \`${a.k}\` | ${(a.msg || '').replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ')} |`);
   }
-  L.push('');
-  L.push('## M3-UI（CDP 实测，补齐 M1/M2 遗留 SKIP）');
-  L.push('');
+  L.push('', '## M3-UI（CDP 实测，补齐 M1/M2 遗留 SKIP）', '');
   if (ctx.m3ui.length === 0) {
     L.push('> 本次未产出 M3-UI 断言（无头浏览器不可用或 --skip-ui）——A7/A8门控/A13草稿/M3DOM 保持未判定。');
   } else {
-    L.push('| 结果 | 断言 | 实测 |');
-    L.push('|---|---|---|');
+    L.push('| 结果 | 断言 | 实测 |', '|---|---|---|');
     for (const a of ctx.m3ui) {
       const mark = a.skip ? '⚠️ SKIP' : a.pass ? '✅' : '❌';
-      L.push(`| ${mark} | \`${a.k}\` | ${(a.msg || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} |`);
+      L.push(`| ${mark} | \`${a.k}\` | ${(a.msg || '').replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ')} |`);
     }
   }
   L.push('');
   const skipped = flat.filter((x) => x.skip);
-  L.push('## 未判定项（逐条列出，不默认算通过）');
-  L.push('');
+  L.push('## 未判定项（逐条列出，不默认算通过）', '');
   if (skipped.length === 0) { L.push('（无）'); }
   else {
-    L.push('| 断言 | 为什么判不了 |');
-    L.push('|---|---|');
-    for (const x of skipped) L.push(`| \`${x.k}\` | ${(x.msg || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} |`);
+    L.push('| 断言 | 为什么判不了 |', '|---|---|');
+    for (const x of skipped) L.push(`| \`${x.k}\` | ${(x.msg || '').replaceAll('|', '\\|').replaceAll(/\r?\n/g, ' ')} |`);
   }
-  L.push('');
-  L.push('## 分段报告索引');
-  L.push('');
-  L.push(`- M1：${ctx.m1.counts}（报告 docs/M1-验收回归报告.md）`);
-  L.push(`- M2：${ctx.m2.counts}（报告 docs/M2-验收回归报告.md）`);
-  L.push(`- 虚拟滚动命令级探针（T01495）：${ctx.probe.counts}`);
-  L.push(`- 安装包：${ctx.installer || '（未产出）'}`);
-  L.push('');
+  L.push('', '## 分段报告索引', '', `- M1：${ctx.m1.counts}（报告 docs/M1-验收回归报告.md）`, `- M2：${ctx.m2.counts}（报告 docs/M2-验收回归报告.md）`, `- 虚拟滚动命令级探针（T01495）：${ctx.probe.counts}`, `- 安装包：${ctx.installer || '（未产出）'}`, '');
   return L.join('\n');
 }
 

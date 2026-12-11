@@ -1894,8 +1894,8 @@ export function ReportPage() {
       event.preventDefault();
       setSplitCollapsed(false);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    globalThis.addEventListener('keydown', onKeyDown);
+    return () => globalThis.removeEventListener('keydown', onKeyDown);
   }, [splitCollapsed]);
 
   return (

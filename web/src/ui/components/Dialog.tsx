@@ -52,6 +52,7 @@ export function Dialog({
       className="mt-overlay"
       data-kind="dialog"
       onClick={closeOnOverlay ? onOverlayClick : undefined}
+      onKeyDown={onKeyDown}
     >
       <section
         ref={panelRef}

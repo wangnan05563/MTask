@@ -5,6 +5,8 @@ import { assertJenkinsReady, recordJenkinsAudit } from '../jenkinsSettings.js';
 import { getJobRowById, JenkinsJobValidationError, type JobRow } from './jobs.js';
 import { SERVED_STAGES } from './templates/served.js';
 
+const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
 /**
  * T06690~T06696（十一期 PRD-Jenkins CI/CD 集成 §5.2 / FR-8~FR-10）：
  * 构建触发、状态轮询、阶段三源降级、日志尾 500 行与脱敏、审计、中止。
@@ -112,7 +114,7 @@ const STAGE_STATUS: Record<string, StageState> = {
   NOT_EXECUTED: 'skipped', SKIPPED: 'skipped', QUEUED: 'pending', UNKNOWN: 'unknown',
 };
 
-function mapStages(raw: unknown, source: StageSource): BuildStage[] {
+function mapStages(raw: unknown): BuildStage[] {
   const list = Array.isArray(raw) ? raw : [];
   const stages: BuildStage[] = [];
   for (const item of list as Array<Record<string, unknown>>) {
@@ -124,25 +126,68 @@ function mapStages(raw: unknown, source: StageSource): BuildStage[] {
     const durationMs = intOrNull(item.durationMillis) ?? intOrNull(item.durationInMillis) ?? undefined;
     stages.push({ name, status, startedAt, durationMs });
   }
-  return source === 'log' ? list.map((name) => ({ name: String(name), status: 'unknown' as const })) : stages;
+  return stages;
+}
+
+/** T06692：日志降级时按“实际执行到的最后一个阶段”推导状态，避免 9 个阶段全 unknown。 */
+function mapLogStages(logText: string, overallStatus: BuildStatus): BuildStage[] {
+  const text = logText.replaceAll(ANSI_ESCAPE_RE, '');
+  const starts = [...text.matchAll(/\[Pipeline\] \{ \(([^)]+)\)/g)];
+  const stages: BuildStage[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    const name = starts[i][1]?.trim() ?? '';
+    if (!name) continue;
+    const segEnd = starts[i + 1]?.index ?? text.length;
+    const segment = text.slice(starts[i].index, segEnd);
+    stages.push({
+      name,
+      status: /skipped due to (when conditional|earlier failure)/.test(segment) ? 'skipped' : 'unknown',
+    });
+  }
+  if (stages.length === 0) return stages;
+
+  // Declarative 的 post actions 在失败后仍会执行，不能拿它当失败阶段。
+  const isPost = (name: string) => /^Declarative:\s*Post Actions$/i.test(name);
+  const executed = stages.map((s, i) => ({ s, i })).filter(({ s }) => s.status !== 'skipped' && !isPost(s.name));
+  const lastExecuted = executed.length > 0 ? executed.at(-1)!.i : -1;
+
+  for (let i = 0; i < stages.length; i++) {
+    if (stages[i].status === 'skipped') continue;
+    if (isPost(stages[i].name)) {
+      stages[i].status = overallStatus === 'unknown' ? 'unknown' : 'success';
+      continue;
+    }
+    if (overallStatus === 'success') {
+      stages[i].status = 'success';
+    } else if (overallStatus === 'failure' || overallStatus === 'aborted') {
+      if (i < lastExecuted) stages[i].status = 'success';
+      else if (i === lastExecuted) stages[i].status = overallStatus === 'failure' ? 'failure' : 'aborted';
+      else stages[i].status = 'skipped';
+    } else if (overallStatus === 'running') {
+      if (i < lastExecuted) stages[i].status = 'success';
+      else if (i === lastExecuted) stages[i].status = 'running';
+      else stages[i].status = 'skipped';
+    }
+  }
+  return stages;
 }
 
 /** T06692：wfapi → blueocean → 日志三段式降级；每段失败不阻断，最终至少能给出 source。 */
-async function resolveStages(client: JenkinsClient, jobName: string, buildNumber: number, logText?: string): Promise<{ stages: BuildStage[]; source: StageSource }> {
+async function resolveStages(client: JenkinsClient, jobName: string, buildNumber: number, logText?: string, overallStatus: BuildStatus = 'unknown'): Promise<{ stages: BuildStage[]; source: StageSource }> {
   try {
     const wf = await client.getWorkflowStages(jobName, buildNumber) as { stages?: unknown };
-    const stages = mapStages(wf?.stages, 'wfapi');
+    const stages = mapStages(wf?.stages);
     if (stages.length > 0) return { stages, source: 'wfapi' };
   } catch { /* 无 workflow-api 插件，降级 */ }
   try {
     const blue = await client.getBlueOceanStages(jobName, buildNumber);
-    const stages = mapStages(blue, 'blueocean');
+    const stages = mapStages(blue);
     if (stages.length > 0) return { stages, source: 'blueocean' };
   } catch { /* 无 Blue Ocean，降级 */ }
   // 日志来源只使用调用方已缓存的文本；这里不再每次都拉完整 consoleText。
   if (logText) {
-    const names = [...logText.matchAll(/\[Pipeline\] \{ \(([^)]+)\)/g)].map((m) => m[1]?.trim() ?? '').filter(Boolean);
-    if (names.length > 0) return { stages: mapStages(names, 'log'), source: 'log' };
+    const stages = mapLogStages(logText, overallStatus);
+    if (stages.length > 0) return { stages, source: 'log' };
   }
   return {
     stages: SERVED_STAGES.map((s) => ({ name: s.title, status: 'unknown' as const })),
@@ -160,7 +205,7 @@ export function sanitizeBuildLog(raw: string, keepLines = 500): { text: string; 
     /("(?:api[_-]?token|access[_-]?token|token|password|passwd|secret|client[_-]?secret|access[_-]?key)"\s*:\s*)("[^"]*")/gi,
     /((?:^|\s)--(?:token|password|secret)[=\s]+)[^\s]+/gi,
   ];
-  let text = (raw ?? '').replace(/\r\n/g, '\n');
+  let text = (raw ?? '').replaceAll('\r\n', '\n');
   for (const re of patterns) {
     text = text.replace(re, (...args: unknown[]) => {
       redacted += 1;
@@ -202,6 +247,37 @@ function rowToDto(row: BuildRow): BuildDto {
     updatedAt: row.updated_at,
   };
 }
+
+/** AC-21：失败构建必须落可执行的 error_code/error_hint，详情抽屉与日志页才能给出下一步动作。 */
+function failureDiagnosis(
+  stages: BuildStage[],
+  unstable = false,
+): Pick<BuildRow, 'error_code' | 'error_message' | 'error_hint'> {
+  const failed = stages.filter((stage) => stage.status === 'failure' || stage.status === 'aborted');
+  const failedNames = [...new Set(failed.map((stage) => stage.name).filter(Boolean))];
+  const reason = unstable ? '构建结果为 UNSTABLE（测试失败/质量门禁未通过）' : '构建失败';
+  const stageHint = failedNames.length > 0
+    ? `${reason}，失败阶段「${failedNames.slice(0, 3).join('、')}」${failedNames.length > 3 ? `等 ${failedNames.length} 个阶段` : ''}：查看该阶段日志中的第一条错误，检查命令退出码、测试报告、依赖下载、路径与目录权限后重试。`
+    : `${reason}：查看日志尾部第一条错误，检查命令退出码、测试报告、依赖下载、路径与目录权限后重试。`;
+  return {
+    error_code: unstable ? 'JENKINS_BUILD_UNSTABLE' : 'JENKINS_BUILD_FAILED',
+    error_message: unstable ? '构建不稳定（测试失败）' : '构建失败',
+    error_hint: stageHint,
+  };
+}
+
+/** 长日志只缓存尾 500 行；阶段标记在日志开头，缓存里没有时必须回源完整日志。 */
+function hasStageMarkers(logText: string | undefined): boolean {
+  return Boolean(logText && /\[Pipeline\] \{ \(/.test(logText.replaceAll(ANSI_ESCAPE_RE, '')));
+}
+
+function hasTerminalStage(stages: BuildStage[]): boolean {
+  return stages.some((stage) => stage.status === 'failure' || stage.status === 'aborted');
+}
+
+/** 失败日志回源有成本；同一构建 60s 内只尝试一次，避免日志 SSE 每 2s 重拉整份 consoleText。 */
+const fullLogStageParseAt = new Map<string, number>();
+const FULL_LOG_STAGE_PARSE_COOLDOWN_MS = 60_000;
 
 function readBuild(id: string): BuildRow | null {
   return (getDb().prepare(`SELECT * FROM jenkins_builds WHERE id = ?`).get(id) as BuildRow | undefined) ?? null;
@@ -425,17 +501,37 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
     }
     const building = raw.building === true;
     const result = String(raw.result ?? '').toUpperCase();
+    const unstable = result === 'UNSTABLE';
     const mapped: BuildStatus = building || !result ? 'running'
       : result === 'SUCCESS' ? 'success' : result === 'ABORTED' ? 'aborted'
-        : (result === 'FAILURE' || result === 'UNSTABLE') ? 'failure' : 'unknown';
+        : (result === 'FAILURE' || unstable) ? 'failure' : 'unknown';
     const startedAt = typeof raw.timestamp === 'number' ? new Date(raw.timestamp).toISOString() : row.started_at;
     const finishedAt = typeof raw.timestamp === 'number' && typeof raw.duration === 'number'
       ? new Date(raw.timestamp + raw.duration).toISOString()
       : (row.finished_at ?? nowIso());
     let stages = parseJson<BuildStage[]>(row.stages_json, []);
     let stageSource = row.stage_source;
-    if (mapped === 'running' || stages.length === 0) {
-      const resolved = await resolveStages(client, job.job_full_name, buildNumber, row.log_text || undefined);
+    // 默认的 9 阶段占位也会让 stages.length > 0；只看长度会永久停在 unknown，
+    // 后续拿到日志缓存后也不再重试降级。阶段来源仍为 unknown 时必须继续重算。
+    if (mapped === 'running'
+      || stages.length === 0
+      || stageSource === 'unknown'
+      // 运行中缓存的阶段可能停在 running/success；终态必须再解析一次，否则失败阶段会一直缺失。
+      || (['failure', 'aborted'].includes(mapped) && !hasTerminalStage(stages))) {
+      let stageLog = row.log_text || undefined;
+      let resolved = await resolveStages(client, job.job_full_name, buildNumber, stageLog, mapped);
+      // AC-21：尾 500 行缓存可能早已把开头的 [Pipeline] { (Stage) 截掉；
+      // 失败终态且尚未落 error_code 时，回源一次完整日志做阶段降级。
+      const needFullLog = mapped === 'failure'
+        && !row.error_code
+        && (!hasStageMarkers(stageLog) || !hasTerminalStage(resolved.stages));
+      if (needFullLog) {
+        try {
+          stageLog = (await client.getBuildLog(job.job_full_name, buildNumber)).text;
+          const retry = await resolveStages(client, job.job_full_name, buildNumber, stageLog, mapped);
+          if (retry.source !== 'unknown' || !hasTerminalStage(resolved.stages)) resolved = retry;
+        } catch { /* 日志不可用则保留已有阶段来源 */ }
+      }
       stages = resolved.stages;
       stageSource = resolved.source;
     }
@@ -444,6 +540,10 @@ export async function pollBuild(buildId: string): Promise<BuildDto> {
       started_at: startedAt, duration_ms: intOrNull(raw.duration),
       finished_at: mapped === 'running' ? null : (row.finished_at ?? finishedAt),
       stages_json: JSON.stringify(stages), stage_source: stageSource,
+      // UNSTABLE 仍按 failure 收口给列表/KPI，但错误码与文案必须区分“测试不稳定”和“构建失败”。
+      ...(mapped === 'failure' && (!row.error_code || row.error_code === 'JENKINS_BUILD_FAILED' || row.error_code === 'JENKINS_BUILD_UNSTABLE')
+        ? failureDiagnosis(stages, unstable)
+        : {}),
       abort_confirmed_at: mapped !== 'running' && row.abort_requested_at && !row.abort_confirmed_at
         ? nowIso() : row.abort_confirmed_at,
     });
@@ -486,6 +586,35 @@ export async function getBuildLog(buildId: string, requestedOffset?: number): Pr
       log_start_line: startLine,
       log_redacted_count: clean.redacted,
     });
+    // 终态轮询早退时日志尚未缓存，pollBuild 只能用空日志探测阶段而落为 unknown。
+    // 详情/SSE 拉到日志后必须再降级一次，否则 AC-28 的“日志标记”来源永远不会生效。
+    // 解析必须用完整 combined（阶段标记在日志开头），存储时仍只保留脱敏后的尾 500 行。
+    const currentStages = parseJson<BuildStage[]>(row.stages_json, []);
+    const needStageRefresh = row.stage_source === 'unknown'
+      || (['failure', 'aborted'].includes(row.status) && !hasTerminalStage(currentStages));
+    if (needStageRefresh) {
+      // combined 可能是“旧尾 500 行 + 本次增量”，阶段标记仍在更早的历史里；
+      // 终态失败且缓存无标记时回源完整 consoleText，仅用于解析，不落库。
+      let parseLog = combined;
+      const lastFullLogParse = fullLogStageParseAt.get(row.id) ?? 0;
+      if (['failure', 'aborted'].includes(row.status)
+        && !hasStageMarkers(parseLog)
+        && Date.now() - lastFullLogParse > FULL_LOG_STAGE_PARSE_COOLDOWN_MS) {
+        fullLogStageParseAt.set(row.id, Date.now());
+        if (fullLogStageParseAt.size > 512) fullLogStageParseAt.clear();
+        try { parseLog = (await client.getBuildLog(job.job_full_name, row.build_number, 0)).text; } catch { /* 保留 combined */ }
+      }
+      const resolved = await resolveStages(client, job.job_full_name, row.build_number, parseLog, row.status);
+      const patch: Partial<BuildRow> = {
+        stages_json: JSON.stringify(resolved.stages),
+        stage_source: resolved.source,
+      };
+      if (row.status === 'failure'
+        && (!row.error_code || row.error_code === 'JENKINS_BUILD_FAILED' || row.error_code === 'JENKINS_BUILD_UNSTABLE')) {
+        Object.assign(patch, failureDiagnosis(resolved.stages, row.error_code === 'JENKINS_BUILD_UNSTABLE'));
+      }
+      updateBuild(row.id, patch);
+    }
   } catch (e) {
     if (row.log_text) {
       return {

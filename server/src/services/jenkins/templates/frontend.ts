@@ -106,11 +106,11 @@ export interface FrontendTemplateResult {
 }
 
 function asPosix(path: string): string {
-  return path.replace(/\\/g, '/');
+  return path.replaceAll('\\', '/');
 }
 
 function escapeSingleQuoted(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return value.replaceAll('\\', '\\\\').replaceAll('\'', "\\'");
 }
 
 function quote(value: string): string {
@@ -128,11 +128,11 @@ export function validateFrontendTemplateInput(input: FrontendTemplateInput): Jen
   const add = (code: string, message: string) => errors.push({ line: 0, code, message });
   if (!input || typeof input !== 'object') { add('bad-input', '模板参数不能为空'); return errors; }
   if (!input.productName?.trim()) add('missing-product', '产品名不能为空');
-  else if (/[\u0000-\u001f\u007f\\"`$]/.test(input.productName)) {
+  else if (/[\p{Cc}\\"`$]/u.test(input.productName)) {
     add('bad-product', '产品名不能包含换行、引号、反斜杠或 $ 插值符号');
   }
   if (!input.repoUrl?.trim()) add('missing-repo', '仓库地址不能为空');
-  else if (/[\u0000-\u001f\u007f\\"'`$]/.test(input.repoUrl)) {
+  else if (/[\p{Cc}\\"'`$]/u.test(input.repoUrl)) {
     add('bad-repo', '仓库地址不能包含换行、引号、反斜杠或 $ 插值符号');
   } else if (/:\/\/[^/\s@]+@/.test(input.repoUrl)) {
     add('repo-credentials', '仓库地址不能内嵌用户名/Token，请改用 Jenkins Credentials');
@@ -145,9 +145,9 @@ export function validateFrontendTemplateInput(input: FrontendTemplateInput): Jen
   else {
     const installDir = asPosix(input.installDir);
     if (!/^[A-Za-z]:\/[^/]/.test(installDir)) add('bad-install-dir', '安装目录必须是 Windows 绝对路径并使用正斜杠');
-    else if (/[\u0000-\u001f\u007f\\"'`$]/.test(installDir)) add('bad-install-dir', '安装目录不能包含换行、引号、反斜杠或 $ 插值符号');
+    else if (/[\p{Cc}\\"'`$]/u.test(installDir)) add('bad-install-dir', '安装目录不能包含换行、引号、反斜杠或 $ 插值符号');
   }
-  if (input.scriptPath?.trim() && /[\u0000-\u001f\u007f\\"'`$]/.test(input.scriptPath)) {
+  if (input.scriptPath?.trim() && /[\p{Cc}\\"'`$]/u.test(input.scriptPath)) {
     add('bad-artifact-path', '产物路径不能包含换行、引号、反斜杠或 $ 插值符号');
   }
   if (!input.nodeLabel?.trim()) add('missing-node-label', '节点标签不能为空');
@@ -157,7 +157,7 @@ export function validateFrontendTemplateInput(input: FrontendTemplateInput): Jen
     if (typeof input.stageEnabled?.[s.key] !== 'boolean') add('missing-stage-switch', `阶段 ${s.title} 缺少开关`);
   }
   if (Object.values(input.stageEnabled ?? {}).every((v) => v === false)) add('no-stage-enabled', '至少启用一个阶段');
-  return errors;
+  return [...errors];
 }
 
 /** 生成 P1 frontend Jenkinsfile（6 阶段，PowerShell + Nginx）。 */
@@ -215,15 +215,15 @@ ${stages}
   }
   post {
     always {
-      echo "构建结束：${input.productName.replace(/["\\$]/g, '')} / ${input.environment}"
+      echo "构建结束：${input.productName.replaceAll(/["\\$]/g, '')} / ${input.environment}"
     }
   }
 }
 `;
-  const normalized = content.replace(/\r\n/g, '\n');
+  const normalized = content.replaceAll('\r\n', '\n');
   const validation = validateFrontendJenkinsfile(normalized);
   const physicalLines = normalized.split('\n');
-  const lineCount = physicalLines[physicalLines.length - 1] === '' ? physicalLines.length - 1 : physicalLines.length;
+  const lineCount = physicalLines.at(-1) === '' ? physicalLines.length - 1 : physicalLines.length;
   return {
     version: FRONTEND_TEMPLATE_NAME,
     content: normalized,
@@ -253,7 +253,7 @@ function braceDelta(line: string): number {
 /** frontend 专用校验：6 阶段口径、允许 npm/nginx、禁止 Maven 与 shell 解释器。 */
 export function validateFrontendJenkinsfile(content: string): JenkinsfileValidation {
   const errors: JenkinsfileValidationError[] = [];
-  const lines = (content ?? '').replace(/\r\n/g, '\n').split('\n');
+  const lines = (content ?? '').replaceAll('\r\n', '\n').split('\n');
   const add = (line: number, code: string, message: string) => errors.push({ line, code, message });
   if (!content?.trim()) { add(1, 'empty', '脚本为空'); return { ok: false, errors }; }
   if (!/pipeline\s*\{/.test(content)) add(1, 'missing-pipeline', '缺少 pipeline {');

@@ -296,6 +296,23 @@ function cleanupRunStates(): void {
   }
 }
 
+/** T07003：队列控制台读取当前 run 的流式片段；只读内存，不触发新的网关请求。 */
+export interface CodeBuddyRunSnapshot {
+  partial: string;
+  content?: string;
+  error?: string;
+}
+
+export function getCodeBuddyRunSnapshot(ticket: string): CodeBuddyRunSnapshot | null {
+  const state = runStates.get(ticket);
+  if (!state) return null;
+  return {
+    partial: state.partial,
+    content: state.content,
+    error: state.error,
+  };
+}
+
 /** 构造派发给 Agent 的提示词：任务上下文 + 结果结构 + 工作空间，均来自 MTask 任务快照 */
 function buildTaskPrompt(context: TaskContext): string {
   const lines = [

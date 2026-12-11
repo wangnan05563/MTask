@@ -49,7 +49,7 @@ export const Popover = forwardRef<HTMLButtonElement, PopoverProps>(function Popo
     if (open === undefined) setInnerOpen(next);
     onOpenChange?.(next);
     if (next) {
-      window.setTimeout(() => {
+      globalThis.setTimeout(() => {
         const first = panelRef.current?.querySelector<HTMLElement>(
           'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
         );
@@ -59,7 +59,7 @@ export const Popover = forwardRef<HTMLButtonElement, PopoverProps>(function Popo
   };
 
   const focusTrigger = () => {
-    window.setTimeout(() => {
+    globalThis.setTimeout(() => {
       rootRef.current?.querySelector<HTMLButtonElement>('.mt-popover__trigger')?.focus();
     }, 0);
   };

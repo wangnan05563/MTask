@@ -76,14 +76,14 @@ export function parseResourcePeaks(csvPath: string | null, maxRssMb: number | nu
   const points: PerfResourcePoint[] = [];
   for (const line of lines.slice(1)) {
     const cols = splitCsvLine(line);
-    const r = iRss >= 0 ? Number(cols[iRss]) : NaN;
-    const p = iPrivate >= 0 ? Number(cols[iPrivate]) : NaN;
-    const c = iCpu >= 0 ? Number(cols[iCpu]) : NaN;
+    const r = iRss >= 0 ? Number(cols[iRss]) : Number.NaN;
+    const p = iPrivate >= 0 ? Number(cols[iPrivate]) : Number.NaN;
+    const c = iCpu >= 0 ? Number(cols[iCpu]) : Number.NaN;
     if (!Number.isFinite(r) && !Number.isFinite(p) && !Number.isFinite(c)) continue;
     if (Number.isFinite(r)) rss = rss === null ? r : Math.max(rss, r);
     if (Number.isFinite(p)) priv = priv === null ? p : Math.max(priv, p);
     if (Number.isFinite(c)) cpu = cpu === null ? c : Math.max(cpu, c);
-    const rawT = iTime >= 0 ? Number(cols[iTime]) : NaN;
+    const rawT = iTime >= 0 ? Number(cols[iTime]) : Number.NaN;
     points.push({
       t: Number.isFinite(rawT) ? rawT : count,
       rssMb: Number.isFinite(r) ? r : null,

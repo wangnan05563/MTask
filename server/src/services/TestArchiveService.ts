@@ -192,6 +192,29 @@ export function restoreProject(projectId: string, actor = 'history'): BatchRow {
   return batch;
 }
 
+/** T06962（FR-ARCH-03）：批次级恢复——快照清 history_at，归档项目反向恢复任务/计划/PRD/用例并置活跃。 */
+export function restoreBatch(batchId: string, actor = 'archive'): BatchRow {
+  const db = getDb();
+  const batch = getBatch(batchId);
+  const projectId = String(batch.project_id);
+  const ts = now();
+  const tx = db.transaction(() => {
+    if (String(batch.state) === 'archived') {
+      db.prepare("UPDATE tasks SET archived=0, archived_at=NULL, updated_at=? WHERE project_id=? AND archived=1").run(ts, projectId);
+      db.prepare("UPDATE plan_tasks SET archived=0, archived_at=NULL, updated_at=? WHERE project_id=? AND archived=1").run(ts, projectId);
+      db.prepare("UPDATE prd_docs SET archived=0, archived_at=NULL WHERE project_id=? AND archived=1").run(projectId);
+      db.prepare("UPDATE prd_requirements SET archived=0, archived_at=NULL WHERE project_id=? AND archived=1").run(projectId);
+      db.prepare("UPDATE test_cases SET archived=0, archived_at=NULL WHERE project_id=? AND archived=1").run(projectId);
+      db.prepare('UPDATE projects SET archived=0, history_at=NULL, updated_at=? WHERE id=?').run(ts, projectId);
+    } else {
+      db.prepare('UPDATE projects SET history_at=NULL, updated_at=? WHERE id=?').run(ts, projectId);
+    }
+    restoreProject(projectId, actor);
+  });
+  tx();
+  return getBatch(batchId);
+}
+
 /** 历史快照归档删除（不物理删除测试数据）。 */
 export function archiveProject(projectId: string, actor = 'history'): BatchRow {
   const batch = upsertBatch(projectId, 'archived', { archived_at: now() });
@@ -346,7 +369,8 @@ export function purgeBatch(batchId: string, actor = 'archive'): {
     for (const taskId of taskIds) {
       db.prepare('DELETE FROM test_task_meta WHERE task_id = ?').run(taskId);
       db.prepare('DELETE FROM test_task_dedupe WHERE task_id = ?').run(taskId);
-      db.prepare("DELETE FROM task_tags WHERE task_id = ? AND tag IN ('测试','UI自动化','性能测试')").run(taskId);
+      // T07152：UI 任务类型标签改用「UI」；旧名「UI自动化」保留在清理清单里，兜住迁移前后可能残留的行
+      db.prepare("DELETE FROM task_tags WHERE task_id = ? AND tag IN ('测试','UI','UI自动化','性能测试')").run(taskId);
     }
     db.prepare('DELETE FROM test_map_node_tombstones WHERE scope_key = ?').run(`project:${projectId}`);
     staleProductMaps(projectId, true);

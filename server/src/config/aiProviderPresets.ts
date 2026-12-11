@@ -177,6 +177,18 @@ export const AI_PROVIDER_PRESETS: readonly AIProviderPreset[] = [
     docs_url: 'https://github.com/ollama/ollama/tree/main/docs',
     description: '本机 Ollama 服务，默认监听 127.0.0.1:11434。',
   },
+  {
+    id: 'lmstudio',
+    provider_name: 'LM Studio',
+    provider_type: '本地部署',
+    adapter_type: 'openai-compatible',
+    base_url: 'http://localhost:1234/v1',
+    console_url: 'https://lmstudio.ai/',
+    icon_url: 'https://lmstudio.ai/favicon.ico',
+    default_model: '',
+    docs_url: 'https://lmstudio.ai/docs/app/api/endpoints/openai',
+    description: '本机 LM Studio 服务，默认监听 1234 端口并提供 OpenAI 兼容端点；无需 API Key。',
+  },
   // T05780 二轮：验证反馈指出缺失的厂商——Agnes / Kimi / MiMo / MiniMax / Qwen。
   // icon_url 保留官网地址作为元信息；实际渲染由前端按 id 命中的本地打包图标优先，file:// 离线可用。
   {

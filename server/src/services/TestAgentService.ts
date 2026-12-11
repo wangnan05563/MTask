@@ -15,6 +15,7 @@ import { assertEntityTestType, emitTestChange } from './TestProtocolService';
 import { redactSensitive } from './TestPermissionService';
 import { assertRunnableScenario } from './TestPerformanceService'; // T06493：性能 claim 前二次校验场景
 import { assertCanClaim } from './TestBudgetService'; // T06503：执行成本/并发/熔断
+import { finishRun } from './TestRunService'; // 租约看门狗复用统一终态收口
 
 export class TestAgentError extends Error {
   code: string;
@@ -191,15 +192,15 @@ export function claimTestTask(input: { taskNo: string; testType: TestType; platf
     if (active) throw new TestAgentError('TEST_409_ALREADY_CLAIMED', 409, `任务已被领取，活跃 run=${active.id}`);
     db.prepare(
       `INSERT INTO test_runs (id,test_type,task_id,project_id,node_id,map_id,scenario_id,scenario_version,config_snapshot_json,environment,fingerprint,
-         platform,session_id,trigger_type,mode,status,phase,progress,heartbeat_at,lease_expire_at,started_at,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         platform,session_id,trigger_type,mode,status,phase,progress,heartbeat_at,lease_expire_at,lease_minutes,started_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       runId, input.testType, task.id, task.project_id, meta.node_id, meta.map_id, meta.scenario_id ?? null,
       scenario ? Number(scenario.version) : null, scenario ? String(scenario.config_snapshot_json ?? '{}') : '{}',
       scenario ? String(scenario.environment ?? meta.environment ?? '') : String(meta.environment ?? ''),
       scenario ? String(scenario.fingerprint ?? meta.fingerprint ?? '') : String(meta.fingerprint ?? ''),
       input.platform, input.sessionId, 'api', 'full',
-      'running', 'claimed', 0, ts, expire, ts, ts, ts,
+      'running', 'claimed', 0, ts, expire, lease, ts, ts, ts,
     );
     db.prepare("UPDATE tasks SET ai_state='running', ai_state_at=?, updated_at=? WHERE id=?").run(ts, ts, task.id);
   });
@@ -220,6 +221,9 @@ export function reportTestRun(input: {
   if (!run) throw new TestAgentError('TEST_404_RUN', 404, `运行不存在：${input.runId}`);
   assertEntityTestType(run.test_type, input.testType, '运行');
   if (!REPORT_STATUS.has(input.status)) throw new TestAgentError('TEST_422_RUN_STATUS', 422, `report_run 不支持状态 ${input.status}（收口请用 finish_run）`);
+  if (String(run.status) === 'blocked' && String(run.error_code) === 'TEST_TIMEOUT_LEASE') {
+    throw new TestAgentError('TEST_409_RUN_TERMINAL', 409, '运行已由租约看门狗收口为 blocked/timeout，不能再上报');
+  }
   const ts = new Date().toISOString();
   const c = input.counts ?? {};
   const m = input.metrics ?? {};
@@ -227,8 +231,10 @@ export function reportTestRun(input: {
     throw new TestAgentError('TEST_422_SCENARIO_CONFIG', 422, 'UI 运行不接受性能指标');
   }
   const perf = input.testType === 'performance' && input.metrics ? assertValidMetrics(input.metrics) : null;
-  const sets: string[] = ['status=?', 'phase=?', 'progress=?', 'heartbeat_at=?', 'updated_at=?'];
-  const args: unknown[] = [input.status, String(input.phase ?? run.phase ?? ''), Math.max(0, Math.min(100, Number(input.pct ?? run.progress ?? 0))), ts, ts];
+  const leaseMinutes = Math.min(Math.max(Number(run.lease_minutes ?? 90), 5), 1440);
+  const leaseExpireAt = new Date(Date.now() + leaseMinutes * 60_000).toISOString();
+  const sets: string[] = ['status=?', 'phase=?', 'progress=?', 'heartbeat_at=?', 'lease_expire_at=?', 'updated_at=?'];
+  const args: unknown[] = [input.status, String(input.phase ?? run.phase ?? ''), Math.max(0, Math.min(100, Number(input.pct ?? run.progress ?? 0))), ts, leaseExpireAt, ts];
   if (input.counts) {
     sets.push('total_cases=?', 'passed=?', 'failed=?', 'blocked=?', 'skipped=?');
     args.push(Number(c.totalCases ?? run.total_cases ?? 0), Number(c.passed ?? run.passed ?? 0), Number(c.failed ?? run.failed ?? 0), Number(c.blocked ?? run.blocked ?? 0), Number(c.skipped ?? run.skipped ?? 0));
@@ -249,5 +255,64 @@ export function reportTestRun(input: {
   args.push(input.runId);
   db.prepare(`UPDATE test_runs SET ${sets.join(',')} WHERE id=?`).run(...args);
   emitTestChange('runs', input.testType, { kind: 'run', id: input.runId }, { dimension: 'project', projectId: String(run.project_id) });
-  return db.prepare('SELECT id,status,phase,progress,heartbeat_at,lease_expire_at,updated_at FROM test_runs WHERE id=?').get(input.runId) as Record<string, unknown>;
+  return db.prepare('SELECT id,status,phase,progress,heartbeat_at,lease_expire_at,lease_minutes,updated_at FROM test_runs WHERE id=?').get(input.runId) as Record<string, unknown>;
+}
+
+/** 心跳超过该阈值即视为执行者失联（PRD L-08 / 性能卡默认 180s）。 */
+export const TEST_RUN_HEARTBEAT_TIMEOUT_MS = 180_000;
+
+const STALE_RUN_STATUSES = "status IN ('queued','running','optimizing')";
+let testRunSweepInFlight = false;
+
+/**
+ * 租约/心跳看门狗：把长期无心跳的活跃 run 收口为 blocked/timeout。
+ * - 只扫描 queued/running/optimizing，避免重复收口终态；
+ * - 以 heartbeat_at 为主，lease_expire_at 为兜底（兼容旧数据/外部直接改库）；
+ * - 统一走 finishRun，保证 test_task_meta、节点健康、ai_state 和审计同步更新；
+ * - 单进程串行，避免定时器与请求并发重复处理同一 run。
+ */
+export function expireStaleTestRuns(nowMs = Date.now(), heartbeatTimeoutMs = TEST_RUN_HEARTBEAT_TIMEOUT_MS): number {
+  if (testRunSweepInFlight) return 0;
+  testRunSweepInFlight = true;
+  try {
+    const db = getDb();
+    const nowIso = new Date(nowMs).toISOString();
+    const heartbeatCutoff = new Date(nowMs - Math.max(1, heartbeatTimeoutMs)).toISOString();
+    const rows = db.prepare(
+      `SELECT id,test_type,status,created_at,started_at,heartbeat_at,lease_expire_at
+         FROM test_runs
+        WHERE ${STALE_RUN_STATUSES}
+          AND (
+            COALESCE(heartbeat_at, started_at, created_at) < ?
+            OR (lease_expire_at IS NOT NULL AND lease_expire_at < ?)
+          )
+        ORDER BY COALESCE(heartbeat_at, started_at, created_at) ASC
+        LIMIT 200`,
+    ).all(heartbeatCutoff, nowIso) as Array<Record<string, unknown>>;
+
+    let swept = 0;
+    for (const row of rows) {
+      const runId = String(row.id);
+      const testType = String(row.test_type) as TestType;
+      const lastBeat = String(row.heartbeat_at ?? row.started_at ?? row.created_at ?? '');
+      const lastBeatMs = Date.parse(lastBeat);
+      const reason = `执行者超过 ${Math.round(heartbeatTimeoutMs / 60_000)} 分钟无心跳（last=${lastBeat || 'none'}，lease=${String(row.lease_expire_at ?? 'none')}），租约看门狗已收口为 blocked/timeout`;
+      try {
+        const result = finishRun(runId, {
+          testType,
+          status: 'blocked',
+          durationMs: Number.isFinite(lastBeatMs) ? Math.max(0, nowMs - lastBeatMs) : 0,
+          summary: reason,
+          errorCode: 'TEST_TIMEOUT_LEASE',
+          metricsIncomplete: true,
+        });
+        if (!result.alreadyFinished) swept += 1;
+      } catch (e) {
+        console.error(`[test-run-watchdog] run ${runId} 收口失败:`, e);
+      }
+    }
+    return swept;
+  } finally {
+    testRunSweepInFlight = false;
+  }
 }

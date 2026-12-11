@@ -3,7 +3,7 @@
  *
  * 被治的缺口：MTask 的 scripts/一键发布.bat 原先只是薄启动器，AirMirror 那套
  * 「.env Token 载入 + git/powershell/gh 探测 + 参数透传 + NO_PAUSE + 退出码」一项没有。
- * 本门把 bat 放进 D: 夹具目录真跑，但用假 git/python/powershell 桩拦截，
+ * 本门把 bat 放进 C: 夹具目录真跑，但用假 git/python/powershell 桩拦截，
  * 假 powershell 桩只把参数和可见环境写进 called.txt 后按配置退出——
  * 绝不调用真实 publish-oneclick.ps1，不构建、不发布、不碰网络。
  *
@@ -11,7 +11,7 @@
  * 退出码）；纯 ASCII 编码锚点配「bat 确实被 cmd 解析执行过」的行为腿，不是平行文本自比。
  *
  * 用法：node scripts/verify/verify-publish-preflight.mts
- *   夹具落 MTASK_GATE_TMP（默认 D:/tmp，本机 C: 常年 0 可用）。
+ *   夹具落 MTASK_GATE_TMP（默认 C:/pyfix_tmp）。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ import { writeGateResults } from '../lib/gate-results.mts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BAT_SRC = path.join(ROOT, 'scripts', '一键发布.bat');
-const TMP = path.join(process.env.MTASK_GATE_TMP || path.join('D:', 'tmp'), `pub-preflight-${process.pid}`);
+const TMP = path.join(process.env.MTASK_GATE_TMP || 'C:/pyfix_tmp', `pub-preflight-${process.pid}`);
 const STUB = path.join(TMP, 'stub');
 const FIX = path.join(TMP, 'repo', 'scripts');
 const BAT = path.join(FIX, 'publish.bat'); // ASCII 名：cmd 在 chcp 前按系统代码页解析命令行参数，中文名会被误读
@@ -88,7 +88,7 @@ function run(args: string[] = [], extraEnv: Record<string, string | undefined> =
   const env = { ...process.env, PATH: BASE_PATH, NO_PAUSE: '1', TEMP: TMP, TMP, ...extraEnv };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   // shell:false 下 cmd /c 的外层引号会被 Node 转义成字面 \" → 「不是内部命令」。
-  // 夹具路径（D:\tmp\...）无空格，直接给裸路径；真项目路径有空格时由调用方保证夹具根无空格。
+  // 夹具路径（C:\pyfix_tmp\...）无空格，直接给裸路径；真项目路径有空格时由调用方保证夹具根无空格。
   const cmdLine = BAT + (args.length ? ' ' + args.join(' ') : '');
   const r = spawnSync('cmd', ['/d', '/c', cmdLine], {
     cwd: TMP, env, encoding: 'utf8', timeout: 60_000, shell: false,

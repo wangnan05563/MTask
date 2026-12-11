@@ -143,7 +143,7 @@ const BEARER = /\b(Bearer\s+)?[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9
 
 /** 递归脱敏：敏感键整值替换，长 JWT/Bearer 串在普通字符串中替换（FR-PERM-04）。 */
 export function redactSensitive(value: unknown): unknown {
-  if (typeof value === 'string') return value.replace(BEARER, '[REDACTED]').replace(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]').replace(/((?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*)[^\s,;"']+/gi, '$1[REDACTED]');
+  if (typeof value === 'string') return value.replaceAll(BEARER, '[REDACTED]').replaceAll(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]').replaceAll(/((?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*)[^\s,;"']+/gi, '$1[REDACTED]');
   if (Array.isArray(value)) return value.map((v) => redactSensitive(v));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};

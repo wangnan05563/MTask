@@ -37,9 +37,21 @@ interface Kpi {
   total: number; queue: number; running: number; success: number; failure: number;
   aborted: number; todaySuccess: number; todayFailure: number; avgDurationMs: number;
 }
-interface JobDetail { job: JobDto; script: string; builds: BuildDto[]; kpi: Kpi }
+interface JobDetail { job: JobDto; script: string; scriptCustomized?: boolean; builds: BuildDto[]; kpi: Kpi }
 interface SettingsView { configured: boolean; healthy: boolean; url: string; jobPrefix: string; pollSec?: number }
 interface ArtifactDto { id: string; name: string; path: string; url: string; sizeBytes: number; kind: string }
+
+interface EditDraft {
+  job: JobDto; branch: string; installDir: string; nodeLabel: string; scriptPath: string;
+  script: string; scriptDirty: boolean; scriptCustomized: boolean;
+}
+
+function editParamsChanged(edit: EditDraft): boolean {
+  return edit.branch !== edit.job.branch
+    || edit.installDir.replaceAll('\\', '/') !== edit.job.installDir.replaceAll('\\', '/')
+    || edit.nodeLabel !== edit.job.nodeLabel
+    || edit.scriptPath !== edit.job.scriptPath;
+}
 
 const STAGE_NAMES = ['代码拉取', 'Maven 打包', 'Sonar 扫描', '备份', '上传', '配置替换', 'Redis 启动', 'Zookeeper 启动', 'bemp-served 启动'];
 const STATUS_TEXT: Record<string, string> = {
@@ -116,7 +128,7 @@ export function CicdPage() {
   const [drawerLogError, setDrawerLogError] = useState('');
   const [logRetry, setLogRetry] = useState(0);
   const [autoFollow, setAutoFollow] = useState(true);
-  const [edit, setEdit] = useState<{ job: JobDto; branch: string; installDir: string; nodeLabel: string; scriptPath: string; script: string } | null>(null);
+  const [edit, setEdit] = useState<EditDraft | null>(null);
   const [editError, setEditError] = useState('');
   const editTriggerRef = useRef<HTMLElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -309,20 +321,64 @@ export function CicdPage() {
       setEdit({
         job: detail.job, branch: detail.job.branch, installDir: detail.job.installDir,
         nodeLabel: detail.job.nodeLabel, scriptPath: detail.job.scriptPath,
-        script: detail.script,
+        script: detail.script, scriptDirty: false, scriptCustomized: Boolean(detail.scriptCustomized),
       });
     } catch (e) { setError(formatApiError(e)); }
   }
 
+  async function regenerateEditScript(): Promise<void> {
+    if (!edit) return;
+    if (edit.scriptDirty && !globalThis.confirm('重新生成会丢弃当前手工修改的 Jenkinsfile，继续？')) return;
+    setBusy('edit-preview'); setEditError('');
+    try {
+      const r = await api.post<{ script: string; validation: { ok: boolean } }>('/jenkins/preview', {
+        productName: edit.job.productName,
+        repoUrl: edit.job.repoUrl,
+        branch: edit.branch,
+        installDir: edit.installDir,
+        scriptPath: edit.scriptPath,
+        nodeLabel: edit.nodeLabel,
+        environment: edit.job.environment,
+        template: edit.job.template,
+        stageEnabled: edit.job.stages,
+      });
+      if (!r.validation.ok) {
+        setEditError('按当前参数生成的脚本未通过校验，请检查分支、安装目录与节点标签');
+        return;
+      }
+      setEdit({ ...edit, script: r.script, scriptDirty: false, scriptCustomized: false });
+      setToast('已按当前参数重新生成 Jenkinsfile');
+    } catch (e) { setEditError(formatApiError(e)); }
+    finally { setBusy(''); }
+  }
+
   async function saveEdit(): Promise<void> {
     if (!edit) return;
+    const paramsChanged = editParamsChanged(edit);
+    if (edit.scriptCustomized && paramsChanged && !edit.scriptDirty) {
+      if (!globalThis.confirm('该 Job 当前使用自定义 Jenkinsfile。继续保存会按新参数重新生成脚本，并覆盖你的自定义内容。确定继续？')) return;
+    }
+    if (edit.scriptDirty && paramsChanged) {
+      if (!globalThis.confirm('参数已修改，但 Jenkinsfile 是手工编辑的。保存后脚本中的变量不会自动同步，可能出现配置漂移。仍要保存自定义脚本？')) return;
+    }
+    // 手工改过脚本 -> custom；否则自定义脚本且参数未变 -> 原样保留；
+    // 其余情况交给服务端按当前参数重渲染，避免把旧脚本再次写回 config.xml。
+    let scriptMode: 'custom' | 'regenerate';
+    let script: string | undefined;
+    if (edit.scriptDirty) {
+      scriptMode = 'custom'; script = edit.script;
+    } else if (edit.scriptCustomized && !paramsChanged) {
+      scriptMode = 'custom'; script = edit.script;
+    } else {
+      scriptMode = 'regenerate';
+    }
     setBusy('edit'); setEditError('');
     try {
       await api.patch(`/jenkins/jobs/${edit.job.id}`, {
         branch: edit.branch, installDir: edit.installDir, nodeLabel: edit.nodeLabel,
-        scriptPath: edit.scriptPath, script: edit.script,
+        scriptPath: edit.scriptPath, scriptMode, ...(script !== undefined ? { script } : {}),
       });
-      setToast('Job 配置已更新');
+      setToast(paramsChanged && scriptMode === 'regenerate' ? 'Job 配置已更新，Jenkinsfile 已按新参数生成' : 'Job 配置已更新');
       closeEdit();
       await refresh();
     } catch (e) { setEditError(formatApiError(e)); }
@@ -558,7 +614,9 @@ export function CicdPage() {
           edit={edit}
           editError={editError}
           busy={busy === 'edit'}
+          regenerating={busy === 'edit-preview'}
           onPatch={(patch) => setEdit({ ...edit, ...patch })}
+          onRegenerate={() => void regenerateEditScript()}
           onSave={() => void saveEdit()}
           onClose={closeEdit}
           triggerRef={editTriggerRef}
@@ -567,16 +625,14 @@ export function CicdPage() {
   );
 }
 
-interface EditDraft {
-  job: JobDto; branch: string; installDir: string; nodeLabel: string; scriptPath: string; script: string;
-}
-
 /** T06695：编辑 Job 弹窗的可访问性行为（初始焦点、背景 inert、Esc/遮罩关闭、Tab 焦点环、焦点归还）。 */
-function EditJobModal({ edit, editError, busy, onPatch, onSave, onClose, triggerRef }: {
+function EditJobModal({ edit, editError, busy, regenerating, onPatch, onRegenerate, onSave, onClose, triggerRef }: {
   readonly edit: EditDraft;
   readonly editError: string;
   readonly busy: boolean;
+  readonly regenerating: boolean;
   readonly onPatch: (patch: Partial<EditDraft>) => void;
+  readonly onRegenerate: () => void;
   readonly onSave: () => void;
   readonly onClose: () => void;
   readonly triggerRef: React.MutableRefObject<HTMLElement | null>;
@@ -587,9 +643,9 @@ function EditJobModal({ edit, editError, busy, onPatch, onSave, onClose, trigger
     const main = document.querySelector('main');
     main?.setAttribute('inert', '');
     const previous = document.activeElement as HTMLElement | null;
-    const timer = window.setTimeout(() => panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus(), 0);
+    const timer = globalThis.setTimeout(() => panelRef.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus(), 0);
     return () => {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       main?.removeAttribute('inert');
       (triggerRef.current ?? previous)?.focus?.();
     };
@@ -604,28 +660,44 @@ function EditJobModal({ edit, editError, busy, onPatch, onSave, onClose, trigger
     )).filter((n) => n.getClientRects().length > 0);
     if (nodes.length === 0) return;
     const first = nodes[0];
-    const last = nodes[nodes.length - 1];
+    const last = nodes.at(-1)!;
     const active = document.activeElement;
     if (!panelRef.current.contains(active)) { e.preventDefault(); first.focus(); return; }
     if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
   };
 
+  const paramsChanged = editParamsChanged(edit);
+  const scriptNote = paramsChanged
+    ? (edit.scriptDirty
+      ? '参数与脚本都已修改：保存会保留手工脚本，但脚本中的目录/分支变量不会自动同步。'
+      : edit.scriptCustomized
+        ? '参数已修改：保存会按新参数重新生成 Jenkinsfile，并覆盖当前自定义脚本。'
+        : '参数已修改：保存时会按新参数重新生成 Jenkinsfile。')
+    : (edit.scriptCustomized
+      ? '当前为自定义 Jenkinsfile，参数未变时保存会原样保留。'
+      : '参数未变时保存会按当前参数重新生成 Jenkinsfile。');
+
   return (
     <div className="cicd-modal-mask" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={panelRef} className="cicd-modal" role="dialog" aria-modal="true" aria-label="编辑 Job" tabIndex={-1} onKeyDown={onKeyDown}>
         <h3>编辑 Job</h3>
-        <p className="cicd-muted">{edit.job.jobFullName} · Job 名固定，仅修改参数后更新 config.xml</p>
+        <p className="cicd-muted">{edit.job.jobFullName} · Job 名固定，保存后更新 config.xml</p>
         {editError && <div className="cicd-build-error" role="alert">{editError}</div>}
         <label>分支<input data-autofocus value={edit.branch} onChange={(e) => onPatch({ branch: e.target.value })} /></label>
         <label>安装目录<input value={edit.installDir} onChange={(e) => onPatch({ installDir: e.target.value })} /></label>
         <label>产物路径<input value={edit.scriptPath} onChange={(e) => onPatch({ scriptPath: e.target.value })} /></label>
         <label>节点标签<input value={edit.nodeLabel} onChange={(e) => onPatch({ nodeLabel: e.target.value })} /></label>
-        <label>Jenkinsfile<textarea rows={10} value={edit.script} onChange={(e) => onPatch({ script: e.target.value })} spellCheck={false} /></label>
-        <p className="cicd-muted">脚本会按当前内容原样保存，避免覆盖你在向导中的自定义修改；修改安装目录/分支后，请同步脚本中的变量。</p>
+        <label>Jenkinsfile<textarea rows={10} value={edit.script} onChange={(e) => onPatch({ script: e.target.value, scriptDirty: true })} spellCheck={false} /></label>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <p className="cicd-muted" style={{ flex: '1 1 260px', margin: '4px 0' }}>{scriptNote}</p>
+          <button type="button" className="cicd-btn" disabled={busy || regenerating} onClick={onRegenerate}>
+            {regenerating ? '生成中…' : '按当前参数重新生成'}
+          </button>
+        </div>
         <div className="cicd-modal-actions">
           <button type="button" className="cicd-btn" onClick={onClose}>取消</button>
-          <button type="button" className="cicd-btn primary" disabled={busy} onClick={onSave}>{busy ? '保存中…' : '保存并更新'}</button>
+          <button type="button" className="cicd-btn primary" disabled={busy || regenerating} onClick={onSave}>{busy ? '保存中…' : '保存并更新'}</button>
         </div>
       </div>
     </div>

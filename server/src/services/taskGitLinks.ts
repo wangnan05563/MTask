@@ -907,7 +907,10 @@ async function buildSummaryGroup(workspacePath: string, repoSub: string, shas: s
     return { workspacePath, repoSub, available: false, kind: 'not-a-repo', message: e instanceof Error ? e.message : String(e), commits: [], missing: shas, truncated: false };
   }
   try {
-    const page = await collectSummaryPage(cwd, shas, opts);
+    const [page, remote] = await Promise.all([
+      collectSummaryPage(cwd, shas, opts),
+      safeRemoteUrl(cwd, opts),
+    ]);
     return {
       workspacePath,
       repoSub,
@@ -916,7 +919,7 @@ async function buildSummaryGroup(workspacePath: string, repoSub: string, shas: s
       // 被截断掉的 SHA 不发起解析，直接计入 missing（前端页脚据此提示「本页部分提交摘要未解析」）
       missing: [...page.missing, ...shas.slice(page.capped.length)],
       truncated: page.capped.length < shas.length,
-      remote: remoteInfoOf(await safeRemoteUrl(cwd, opts)),
+      remote: remoteInfoOf(remote),
     };
   } catch (e) {
     const kind = e instanceof GitCollectError ? e.kind : 'failed';
@@ -933,8 +936,23 @@ export async function buildSummaryGroups(
   links: { taskId?: string; sha: string; repoSub?: unknown }[],
   opts: GitCollectOptions = {},
 ): Promise<{ groups: SummaryGroup[] }> {
-  const groups: SummaryGroup[] = [];
-  for (const g of groupShasByRepo(links).values()) groups.push(await buildSummaryGroup(g.workspacePath, g.repoSub, g.shas, opts));
+  const entries = [...groupShasByRepo(links).values()];
+  // 按「工作空间 + 仓库」受控并发：每个组要 spawn 1 次 git log + 1 次 remote。
+  // 20 个工作空间串行时首屏会排到 40s 以上；4 路并发在普通 8 核机器上不会把 git/磁盘打满，
+  // 同时保留 groups 输入顺序，前端按组匹配 workspace/repo 的逻辑不变。
+  const concurrency = Math.min(4, entries.length);
+  const groups = new Array<SummaryGroup>(entries.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (true) {
+      const index = next;
+      next += 1;
+      if (index >= entries.length) return;
+      const g = entries[index];
+      groups[index] = await buildSummaryGroup(g.workspacePath, g.repoSub, g.shas, opts);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
   return { groups };
 }
 

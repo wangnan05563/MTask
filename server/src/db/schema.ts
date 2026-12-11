@@ -349,6 +349,10 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
     );
     CREATE INDEX IF NOT EXISTS idx_task_events_proj ON task_events(project_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, created_at DESC);
+    -- 收件箱/通知轮询会按 task_id + kind + detail 取最新事件（done_at / AI 处理完成），
+    -- 复合索引避免每行都回表扫全部事件。
+    CREATE INDEX IF NOT EXISTS idx_task_events_task_kind_detail_created
+      ON task_events(task_id, kind, detail, created_at DESC);
 
     -- T01072-FR1.9：处理结果历史——handle_result 每次被覆盖前留档（diff 视图与一键回滚数据源）
     CREATE TABLE IF NOT EXISTS task_result_history (
