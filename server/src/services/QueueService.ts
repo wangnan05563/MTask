@@ -361,6 +361,27 @@ type QueueJobDetailQueryRow = Omit<QueueJobDetailRow, 'tool_timeout_ms' | 'sendi
   tool_cli_json: string | null;
 };
 
+/** 分页排序/关键词只查这些轻量字段；payload 等大列留到当前页详情再取。 */
+type QueueJobPageKeyRow = {
+  id: string;
+  order_index: number;
+  status: string;
+  sent_at: string | null;
+  submitted_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  task_id: string;
+  task_no: string | null;
+  task_title: string | null;
+  tool_name: string | null;
+  task_project_name: string | null;
+};
+
+/** LIKE 模式转义：关键词按字面量匹配，不能让 %/_ 变成用户不可控的通配符。 */
+function escapeLikePattern(value: string): string {
+  return value.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_');
+}
+
 /** 查询行 → 视图行：超时折算与发送阶段只在这里做一次，分页/全量共用。 */
 function mapJobDetailRows(rows: QueueJobDetailQueryRow[]): QueueJobDetailRow[] {
   return rows.map((row) => {
@@ -907,8 +928,10 @@ export const QueueService = {
    * 口径与前端 queueMetrics.matchesJobFilter / filterJobs 保持一致：
    * running 覆盖 sending、failed 覆盖 failed+timeout，关键词命中任务编号/标题/工具/项目/错误。
    * 耗时排序只对已收口项有值，未收口一律排最后（不能让「没有耗时」占据榜首）。
-   * 默认顺序/状态筛选直接 SQL LIMIT/OFFSET；排序与关键词因需跨表匹配或 localeCompare，
-   * 仍先取该队列的轻量明细后在内存排序（避免把分页逻辑交给 SQL 造成口径漂移）。
+   *
+   * 所有分支都先在 SQL 完成队列/状态/关键词过滤；默认顺序直接 LIMIT/OFFSET，
+   * 排序只取轻量排序键后在内存做 localeCompare/耗时比较，最后按当前页 id 回查详情。
+   * 不再为了排序或关键词把整个队列的 request/response payload 拉进内存。
    */
   listJobsPage(queueId: string, query: {
     page?: number; pageSize?: number; sort?: string; dir?: string; status?: string; keyword?: string;
@@ -926,24 +949,31 @@ export const QueueService = {
     const costMin = dir === 'min' || dir === 'asc';
     const pageSize = [20, 50, 100, 200].includes(Number(query.pageSize)) ? Number(query.pageSize) : 20;
     const status = String(query.status ?? 'all');
+    const db = getDb();
+    const where = ['j.queue_id = ?'];
+    const params: string[] = [queueId];
+    if (status === 'running') { where.push("j.status = 'sending'"); }
+    else if (status === 'queued') { where.push("j.status = 'queued'"); }
+    else if (status === 'success') { where.push("j.status = 'success'"); }
+    else if (status === 'failed') { where.push("j.status IN ('failed', 'timeout')"); }
+    if (kw) {
+      where.push(
+        `LOWER(COALESCE(t.task_no, '') || ' ' || COALESCE(t.title, '') || ' '`
+        + ` || COALESCE(a.name, '') || ' ' || COALESCE(p.name, '') || ' ' || COALESCE(j.error, ''))`
+        + ` LIKE ? ESCAPE '!'`,
+      );
+      params.push(`%${escapeLikePattern(kw)}%`);
+    }
+    const joins = `FROM queue_jobs j
+       LEFT JOIN tasks t    ON t.id = j.task_id
+       LEFT JOIN projects p ON p.id = t.project_id
+       LEFT JOIN ai_tools a ON a.id = j.tool_id`;
+    const whereSql = where.join(' AND ');
 
-    // 默认顺序、无关键词时直接 SQL 分页：不把整队列的 join 明细拉进内存。
-    if (!kw && !sort) {
-      const where = ['j.queue_id = ?'];
-      const params: string[] = [queueId];
-      if (status === 'running') { where.push("j.status = 'sending'"); }
-      else if (status === 'queued') { where.push("j.status = 'queued'"); }
-      else if (status === 'success') { where.push("j.status = 'success'"); }
-      else if (status === 'failed') { where.push("j.status IN ('failed', 'timeout')"); }
-      const db = getDb();
-      const total = Number((db.prepare(
-        `SELECT COUNT(*) AS n FROM queue_jobs j WHERE ${where.join(' AND ')}`,
-      ).get(...params) as { n?: number }).n ?? 0);
+    /** 当前页 id 回查完整详情，保证 payload 只读取一页。 */
+    const detailsPage = (ids: string[], total: number) => {
       const pageCount = Math.max(1, Math.ceil(total / pageSize));
       const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
-      const ids = (db.prepare(
-        `SELECT j.id FROM queue_jobs j WHERE ${where.join(' AND ')} ORDER BY j.order_index LIMIT ? OFFSET ?`,
-      ).all(...params, pageSize, (page - 1) * pageSize) as Array<{ id: string }>).map((row) => row.id);
       return {
         jobs: this.listJobsDetailedByIds(queueId, ids).map((j) => ({ ...j, quality_warnings: receiptWarnings(j) })),
         total,
@@ -955,32 +985,41 @@ export const QueueService = {
         dir,
         statusCounts: counts,
       };
+    };
+
+    // 默认顺序：队列/状态/关键词都能下推 SQL，直接查当前页 id。
+    if (!sort) {
+      const total = Number((db.prepare(
+        `SELECT COUNT(*) AS n ${joins} WHERE ${whereSql}`,
+      ).get(...params) as { n?: number }).n ?? 0);
+      const pageCount = Math.max(1, Math.ceil(total / pageSize));
+      const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
+      const ids = (db.prepare(
+        `SELECT j.id ${joins} WHERE ${whereSql} ORDER BY j.order_index LIMIT ? OFFSET ?`,
+      ).all(...params, pageSize, (page - 1) * pageSize) as Array<{ id: string }>).map((row) => row.id);
+      return detailsPage(ids, total);
     }
 
-    const all = this.listJobsDetailed(queueId);
-    const bucket = (value: string) => {
-      if (value === 'all' || value === '') return all;
-      if (value === 'running') return all.filter((j) => j.status === 'sending');
-      if (value === 'queued') return all.filter((j) => j.status === 'queued');
-      if (value === 'success') return all.filter((j) => j.status === 'success');
-      if (value === 'failed') return all.filter((j) => j.status === 'failed' || j.status === 'timeout');
-      return all;
-    };
-    const matched = bucket(status).filter((j) => {
-      if (!kw) return true;
-      return [j.task_no, j.task_title, j.tool_name, j.task_project_name, j.error]
-        .filter(Boolean).join(' ').toLowerCase().includes(kw);
-    });
+    // 排序分支：只取排序键，不取 request_payload / response_payload；排序后再回查当前页详情。
+    const rows = db.prepare(
+      `SELECT j.id, j.order_index, j.status, j.sent_at, j.submitted_at, j.finished_at, j.error,
+              j.task_id,
+              t.task_no     AS task_no,
+              t.title       AS task_title,
+              a.name        AS tool_name,
+              p.name        AS task_project_name
+       ${joins}
+       WHERE ${whereSql}`,
+    ).all(...params) as QueueJobPageKeyRow[];
 
-
-    const costOf = (j: QueueJobDetailRow): number | null => {
+    const costOf = (j: QueueJobPageKeyRow): number | null => {
       if (!['success', 'failed', 'timeout'].includes(j.status)) return null;
       const start = Date.parse(j.sent_at ?? j.submitted_at ?? '');
       const end = Date.parse(j.finished_at ?? '');
       if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
       return Math.max(0, end - start);
     };
-    const sorted = [...matched].sort((a, b) => {
+    const sorted = [...rows].sort((a, b) => {
       if (sort === 'task') {
         const ka = String(a.task_no ?? a.task_title ?? a.task_id);
         const kb = String(b.task_no ?? b.task_title ?? b.task_id);
@@ -1001,18 +1040,8 @@ export const QueueService = {
 
     const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
     const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
-    const slice = sorted.slice((page - 1) * pageSize, page * pageSize);
-    return {
-      jobs: slice.map((j) => ({ ...j, quality_warnings: receiptWarnings(j) })),
-      total: sorted.length,
-      totalAll: counts.all,
-      page,
-      pageSize,
-      pageCount,
-      sort,
-      dir,
-      statusCounts: counts,
-    };
+    const ids = sorted.slice((page - 1) * pageSize, page * pageSize).map((row) => row.id);
+    return detailsPage(ids, sorted.length);
   },
 
   /**
