@@ -4,21 +4,21 @@
  */
 .qj-row .qj-ops {
   opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.12s ease, visibility 0.12s ease;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
 }
 
 .qj-row:hover .qj-ops,
 .qj-row:focus-within .qj-ops,
 .qj-row.is-expanded .qj-ops {
   opacity: 1;
-  visibility: visible;
+  pointer-events: auto;
 }
 
 @media (hover: none), (pointer: coarse) {
   .qj-row .qj-ops {
     opacity: 1;
-    visibility: visible;
+    pointer-events: auto;
   }
 }
 

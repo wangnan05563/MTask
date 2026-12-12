@@ -361,6 +361,40 @@ type QueueJobDetailQueryRow = Omit<QueueJobDetailRow, 'tool_timeout_ms' | 'sendi
   tool_cli_json: string | null;
 };
 
+/** 查询行 → 视图行：超时折算与发送阶段只在这里做一次，分页/全量共用。 */
+function mapJobDetailRows(rows: QueueJobDetailQueryRow[]): QueueJobDetailRow[] {
+  return rows.map((row) => {
+    const { tool_cli_json, ...rest } = row;
+    return {
+      ...rest,
+      tool_timeout_ms: resolveToolTimeoutMs(rest.tool_type, rest.tool_timeout_ms, tool_cli_json),
+      sending_phase: sendingPhaseOf(rest),
+    };
+  });
+}
+
+/** 队列任务的状态计数：分页接口不再为了计数把全部 join 行拉进内存。 */
+function queueJobCounts(queueId: string): { all: number; queued: number; running: number; success: number; failed: number } {
+  const row = getDb().prepare(
+    `SELECT COUNT(*) AS all_count,
+            SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued_count,
+            SUM(CASE WHEN status = 'sending' THEN 1 ELSE 0 END) AS running_count,
+            SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success_count,
+            SUM(CASE WHEN status IN ('failed', 'timeout') THEN 1 ELSE 0 END) AS failed_count
+     FROM queue_jobs WHERE queue_id = ?`,
+  ).get(queueId) as {
+    all_count?: number | null; queued_count?: number | null; running_count?: number | null;
+    success_count?: number | null; failed_count?: number | null;
+  } | undefined;
+  return {
+    all: Number(row?.all_count ?? 0),
+    queued: Number(row?.queued_count ?? 0),
+    running: Number(row?.running_count ?? 0),
+    success: Number(row?.success_count ?? 0),
+    failed: Number(row?.failed_count ?? 0),
+  };
+}
+
 export interface QueueJobSummaryRow {
   /** 队列 id（与 queues.id 对齐，便于前端按 id 合并） */
   id: string;
@@ -836,14 +870,36 @@ export const QueueService = {
        WHERE j.queue_id = ?
        ORDER BY j.order_index`
     ).all(queueId) as QueueJobDetailQueryRow[];
-    return rows.map((row) => {
-      const { tool_cli_json, ...rest } = row;
-      return {
-        ...rest,
-        tool_timeout_ms: resolveToolTimeoutMs(rest.tool_type, rest.tool_timeout_ms, tool_cli_json),
-        sending_phase: sendingPhaseOf(rest),
-      };
-    });
+    return mapJobDetailRows(rows);
+  },
+
+  /** 按 id 批量取详情，保持传入 id 顺序；分页只查当前页时使用。 */
+  listJobsDetailedByIds(queueId: string, ids: readonly string[]): QueueJobDetailRow[] {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = getDb().prepare(
+      `SELECT j.*,
+              t.title       AS task_title,
+              t.task_no     AS task_no,
+              t.priority    AS task_priority,
+              t.status      AS task_status,
+              t.project_id  AS task_project_id,
+              p.name        AS task_project_name,
+              a.name        AS tool_name,
+              a.type        AS tool_type,
+              a.timeout_ms  AS tool_timeout_ms,
+              a.cli_json    AS tool_cli_json
+       FROM queue_jobs j
+       LEFT JOIN tasks t    ON t.id = j.task_id
+       LEFT JOIN projects p ON p.id = t.project_id
+       LEFT JOIN ai_tools a ON a.id = j.tool_id
+       WHERE j.queue_id = ? AND j.id IN (${placeholders})`
+    ).all(queueId, ...ids) as QueueJobDetailQueryRow[];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const ordered = ids
+      .map((id) => byId.get(id))
+      .filter((row): row is QueueJobDetailQueryRow => Boolean(row));
+    return mapJobDetailRows(ordered);
   },
 
   /**
@@ -851,6 +907,8 @@ export const QueueService = {
    * 口径与前端 queueMetrics.matchesJobFilter / filterJobs 保持一致：
    * running 覆盖 sending、failed 覆盖 failed+timeout，关键词命中任务编号/标题/工具/项目/错误。
    * 耗时排序只对已收口项有值，未收口一律排最后（不能让「没有耗时」占据榜首）。
+   * 默认顺序/状态筛选直接 SQL LIMIT/OFFSET；排序与关键词因需跨表匹配或 localeCompare，
+   * 仍先取该队列的轻量明细后在内存排序（避免把分页逻辑交给 SQL 造成口径漂移）。
    */
   listJobsPage(queueId: string, query: {
     page?: number; pageSize?: number; sort?: string; dir?: string; status?: string; keyword?: string;
@@ -859,24 +917,62 @@ export const QueueService = {
     total: number; totalAll: number; page: number; pageSize: number; pageCount: number;
     sort: string; dir: string; statusCounts: Record<string, number>;
   } {
+    const counts = queueJobCounts(queueId);
+    const kw = String(query.keyword ?? '').trim().toLowerCase();
+    const sort = ['task', 'cost'].includes(String(query.sort)) ? String(query.sort) : '';
+    const dir = ['asc', 'desc', 'max', 'min'].includes(String(query.dir)) ? String(query.dir) : '';
+    // 统一 asc/desc 与 max/min 的语义：task 的 max/min 等价 desc/asc，cost 的 asc/desc 等价 min/max。
+    const taskDesc = dir === 'desc' || dir === 'max';
+    const costMin = dir === 'min' || dir === 'asc';
+    const pageSize = [20, 50, 100, 200].includes(Number(query.pageSize)) ? Number(query.pageSize) : 20;
+    const status = String(query.status ?? 'all');
+
+    // 默认顺序、无关键词时直接 SQL 分页：不把整队列的 join 明细拉进内存。
+    if (!kw && !sort) {
+      const where = ['j.queue_id = ?'];
+      const params: string[] = [queueId];
+      if (status === 'running') { where.push("j.status = 'sending'"); }
+      else if (status === 'queued') { where.push("j.status = 'queued'"); }
+      else if (status === 'success') { where.push("j.status = 'success'"); }
+      else if (status === 'failed') { where.push("j.status IN ('failed', 'timeout')"); }
+      const db = getDb();
+      const total = Number((db.prepare(
+        `SELECT COUNT(*) AS n FROM queue_jobs j WHERE ${where.join(' AND ')}`,
+      ).get(...params) as { n?: number }).n ?? 0);
+      const pageCount = Math.max(1, Math.ceil(total / pageSize));
+      const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
+      const ids = (db.prepare(
+        `SELECT j.id FROM queue_jobs j WHERE ${where.join(' AND ')} ORDER BY j.order_index LIMIT ? OFFSET ?`,
+      ).all(...params, pageSize, (page - 1) * pageSize) as Array<{ id: string }>).map((row) => row.id);
+      return {
+        jobs: this.listJobsDetailedByIds(queueId, ids).map((j) => ({ ...j, quality_warnings: receiptWarnings(j) })),
+        total,
+        totalAll: counts.all,
+        page,
+        pageSize,
+        pageCount,
+        sort,
+        dir,
+        statusCounts: counts,
+      };
+    }
+
     const all = this.listJobsDetailed(queueId);
-    const bucket = (status: string) => {
-      if (status === 'all' || status === '') return all;
-      if (status === 'running') return all.filter((j) => j.status === 'sending');
-      if (status === 'queued') return all.filter((j) => j.status === 'queued');
-      if (status === 'success') return all.filter((j) => j.status === 'success');
-      if (status === 'failed') return all.filter((j) => j.status === 'failed' || j.status === 'timeout');
+    const bucket = (value: string) => {
+      if (value === 'all' || value === '') return all;
+      if (value === 'running') return all.filter((j) => j.status === 'sending');
+      if (value === 'queued') return all.filter((j) => j.status === 'queued');
+      if (value === 'success') return all.filter((j) => j.status === 'success');
+      if (value === 'failed') return all.filter((j) => j.status === 'failed' || j.status === 'timeout');
       return all;
     };
-    const kw = String(query.keyword ?? '').trim().toLowerCase();
-    const matched = bucket(String(query.status ?? 'all')).filter((j) => {
+    const matched = bucket(status).filter((j) => {
       if (!kw) return true;
       return [j.task_no, j.task_title, j.tool_name, j.task_project_name, j.error]
         .filter(Boolean).join(' ').toLowerCase().includes(kw);
     });
 
-    const sort = ['task', 'cost'].includes(String(query.sort)) ? String(query.sort) : '';
-    const dir = ['asc', 'desc', 'max', 'min'].includes(String(query.dir)) ? String(query.dir) : '';
+
     const costOf = (j: QueueJobDetailRow): number | null => {
       if (!['success', 'failed', 'timeout'].includes(j.status)) return null;
       const start = Date.parse(j.sent_at ?? j.submitted_at ?? '');
@@ -889,7 +985,7 @@ export const QueueService = {
         const ka = String(a.task_no ?? a.task_title ?? a.task_id);
         const kb = String(b.task_no ?? b.task_title ?? b.task_id);
         const cmp = ka.localeCompare(kb, 'zh-CN', { numeric: true });
-        return dir === 'desc' ? -cmp : cmp;
+        return taskDesc ? -cmp : cmp;
       }
       if (sort === 'cost') {
         const ca = costOf(a);
@@ -897,32 +993,25 @@ export const QueueService = {
         if (ca == null && cb == null) return a.order_index - b.order_index;
         if (ca == null) return 1;
         if (cb == null) return -1;
-        const cmp = dir === 'min' ? ca - cb : cb - ca;
+        const cmp = costMin ? ca - cb : cb - ca;
         return cmp === 0 ? a.order_index - b.order_index : cmp;
       }
       return a.order_index - b.order_index;
     });
 
-    const pageSize = [20, 50, 100, 200].includes(Number(query.pageSize)) ? Number(query.pageSize) : 20;
     const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
     const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
     const slice = sorted.slice((page - 1) * pageSize, page * pageSize);
     return {
       jobs: slice.map((j) => ({ ...j, quality_warnings: receiptWarnings(j) })),
       total: sorted.length,
-      totalAll: all.length,
+      totalAll: counts.all,
       page,
       pageSize,
       pageCount,
       sort,
       dir,
-      statusCounts: {
-        all: all.length,
-        queued: all.filter((j) => j.status === 'queued').length,
-        running: all.filter((j) => j.status === 'sending').length,
-        success: all.filter((j) => j.status === 'success').length,
-        failed: all.filter((j) => j.status === 'failed' || j.status === 'timeout').length,
-      },
+      statusCounts: counts,
     };
   },
 
@@ -1026,7 +1115,8 @@ export const QueueService = {
   /** T01298：移除队列中的单个任务项——sending（在途）不可移除，避免后台 poller 更新已删行 */
   removeJob(queueId: string, jobId: string): void {
     const job = this.getJob(jobId);
-    if (job?.queue_id !== queueId) return;
+    if (!job) throw new Error('任务项不存在');
+    if (job.queue_id !== queueId) throw new Error('任务项不属于该队列');
     if (job.status === 'sending') throw new Error('任务正在发送中，不可移除');
     getDb().prepare('DELETE FROM queue_jobs WHERE id = ? AND queue_id = ?').run(jobId, queueId);
   },

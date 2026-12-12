@@ -4,7 +4,8 @@
  * 背景：预制卡的 icon_url 指向厂商官网 favicon/CDN，但打包版以 file:// 加载 web/dist，
  * 且部分站点 favicon 返回 404 / 非图片（如 agnes、智谱、火山、百炼），导致「图标缺失」。
  * 这里把可用图标随前端一起打包，import 后由 Vite 产出相对 URL（base './'），离线可渲染。
- * 未收录的厂商仍回落 preset.icon_url，再失败才用首字母兜底。
+ * 未收录的厂商仍可回落 preset.icon_url；模型选择器/控制台没有本地图标时用通用 AI 徽标，
+ * 不再用 OpenAI 图标冒充其他厂商。
  */
 import agnes from '../assets/providers/agnes.png';
 import anthropic from '../assets/providers/anthropic.svg';
@@ -13,6 +14,8 @@ import gemini from '../assets/providers/gemini.svg';
 import groq from '../assets/providers/groq.ico';
 import kimi from '../assets/providers/kimi.svg';
 import dashscope from '../assets/providers/dashscope.png';
+import genericProvider from '../assets/providers/generic.svg';
+import lmstudio from '../assets/providers/lmstudio.svg';
 import mimo from '../assets/providers/mimo.svg';
 import minimax from '../assets/providers/minimax.svg';
 import mistral from '../assets/providers/mistral.svg';
@@ -24,6 +27,9 @@ import siliconflow from '../assets/providers/siliconflow.png';
 import volcengine from '../assets/providers/volcengine.png';
 import zhipu from '../assets/providers/zhipu.png';
 
+/** 未识别厂商的中性兜底图标；不要再用 OpenAI 图标冒充其他厂商。 */
+export const GENERIC_PROVIDER_LOGO = genericProvider;
+
 /** 预制 id → 本地打包图标 URL；优先于远端 icon_url。 */
 export const LOCAL_PROVIDER_LOGOS: Readonly<Record<string, string>> = {
   agnes,
@@ -32,6 +38,7 @@ export const LOCAL_PROVIDER_LOGOS: Readonly<Record<string, string>> = {
   gemini,
   groq,
   kimi,
+  lmstudio,
   moonshot: kimi,
   mimo,
   minimax,
@@ -80,7 +87,7 @@ const PROVIDER_HINTS: readonly ProviderHint[] = [
   { id: 'volcengine', names: ['火山方舟', '火山引擎', 'volcengine', '豆包', 'doubao', '方舟'], urls: ['ark.cn-beijing.volces.com', 'volces.com'] },
   { id: 'siliconflow', names: ['硅基流动', 'siliconflow'], urls: ['siliconflow.cn'] },
   { id: 'ollama', names: ['ollama'], urls: ['127.0.0.1:11434', 'localhost:11434'] },
-  // T08719：LM Studio 与 Ollama 同为本地推理，默认端口 1234；未打包图标，回落 preset.icon_url
+  // T08719：LM Studio 与 Ollama 同为本地推理，默认端口 1234；本地 SVG 图标随前端打包。
   { id: 'lmstudio', names: ['lm studio', 'lmstudio'], urls: ['localhost:1234', '127.0.0.1:1234'] },
 ];
 

@@ -366,9 +366,15 @@ testApi.post('/maps/:id/reanalyze', (req, res) => {
     if (testType === 'ui') {
       const source = (() => { try { return JSON.parse(String(map.source_json ?? '{}')) as { prd?: { mode?: string; prdId?: string } }; } catch { return {}; } })();
       const prd = source.prd;
-      if (prd?.mode === 'prd' && prd.prdId) scope = { mode: 'prd', prdId: String(prd.prdId) };
-      else if (prd?.mode === 'workspace') scope = { mode: 'workspace' };
-      else {
+      if (prd?.mode === 'prd') {
+        const prdId = String(prd.prdId ?? '').trim();
+        if (!prdId) {
+          return fail(res, 422, 'TEST_422_PRD_REQUIRED', '该版本记录的 PRD 拆分口径不完整：请点「AI 分析 UI 地图」重新选择 PRD 文档');
+        }
+        scope = { mode: 'prd', prdId };
+      } else if (prd?.mode === 'workspace') {
+        scope = { mode: 'workspace' };
+      } else {
         const project = getDb().prepare('SELECT product_key FROM projects WHERE id = ?').get(String(map.project_id)) as { product_key?: string | null } | undefined;
         if (!String(project?.product_key ?? '').trim()) {
           return fail(res, 422, 'TEST_422_PRD_REQUIRED', '该版本没有记录拆分口径，且项目未绑定产品标签：请点「AI 分析 UI 地图」重新选择 PRD 文档');

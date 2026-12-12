@@ -51,7 +51,7 @@ export interface AnalyzeMapOptions {
   createdBy?: string;
   /** 重分析时传入上一版 mapId，用于 node_code 继承（M1.4） */
   baseMapId?: string;
-  /** T08714：拆分范围（UI 地图必填；性能地图忽略） */
+  /** T08714：拆分范围（UI 地图必填并会在 startAnalyze 内校验；性能地图忽略） */
   scope?: UiMapScope;
 }
 
@@ -718,32 +718,46 @@ const PRD_TERM_STOP = new Set([
   '验收', '标准', '问题', '原因', '方案', '模块', '前端', '后端', '接口', '字段', '状态',
   '操作', '时间', '内容', '名称', '编号', '类型', '以及', '相关', '当前', '可以', '需要',
   '优化', '改造', '增加', '移除', '保证', '确保', '提供', '实现', '完成', '执行',
+  '管理', '中心', '平台', '服务', '记录', '查询', '新增', '编辑', '删除',
 ]);
+// 4 字片段只作为长句的补充证据；泛化后缀/前缀不单独作为页面命中依据，避免「管理页面」拉全站。
+const PRD_FRAGMENT_STOP = /(?:页面|管理|功能|模块|列表|详情|配置|设置|中心|平台|系统|服务|数据|信息|记录|查询|操作|流程|规则|说明|内容|状态|名称|类型)$/;
+const PRD_FRAGMENT_STOP_PREFIX = /^(?:页面|管理|功能|模块|列表|详情|配置|设置|中心|平台|系统|服务|数据|信息|记录|查询|操作|流程|规则|说明|内容|状态|名称|类型)/;
 const PRD_CJK_RUN = /[\u4e00-\u9fa5]{2,}/g;
 const PRD_WORD = /[A-Za-z][A-Za-z0-9_-]{2,}/g;
 const PRD_PATH = /\/[A-Za-z0-9_-]{2,}(?:\/[A-Za-z0-9_.-]+)*/g;
 
 export function prdScopeTerms(text: string): string[] {
   const terms = new Set<string>();
-  const add = (raw: string) => {
+  const add = (raw: string, allowLong = false) => {
     const t = raw.trim().toLowerCase();
-    if (t.length < 2 || t.length > 12) return;
+    if (t.length < 2 || (!allowLong && t.length > 12)) return;
     if (PRD_TERM_STOP.has(t)) return;
     terms.add(t);
   };
+  const addFragment = (fragment: string) => {
+    if (PRD_FRAGMENT_STOP.test(fragment) || PRD_FRAGMENT_STOP_PREFIX.test(fragment)) return;
+    add(fragment);
+  };
+  const lines = text.split(/\r?\n/);
+  // 路径证据单独先扫全文：代码块里的路由也是显式范围，不能因为跳过 fenced block 而丢失。
+  for (const line of lines) {
+    for (const p of line.match(PRD_PATH) ?? []) add(p, true);
+  }
   let inFence = false;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of lines) {
     if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
     if (inFence) continue;
     const structural = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>)/.test(line) || line.trim().length <= 30;
     if (!structural) continue;
     for (const run of line.match(PRD_CJK_RUN) ?? []) {
       if (run.length <= 12) add(run);
-      // 长短语再切 4 字片段：页面名常被写进整句标题里（如「客户账户管理页面」）
-      if (run.length > 6) for (let i = 0; i + 4 <= run.length; i += 2) add(run.slice(i, i + 4));
+      // 只有超长句才切 4 字片段；8~12 字的页面名整体保留，避免「账户管理」这类片段误伤。
+      if (run.length > 12) {
+        for (let i = 0; i + 4 <= run.length; i += 2) addFragment(run.slice(i, i + 4));
+      }
     }
     for (const word of line.match(PRD_WORD) ?? []) add(word);
-    for (const p of line.match(PRD_PATH) ?? []) add(p);
   }
   return [...terms];
 }
@@ -784,17 +798,28 @@ export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: 
     return pathTerms.some((t) => v === t || v.startsWith(`${t}/`) || t.startsWith(`${v}/`));
   };
   let keepPages = pages.filter((p) => {
-    const base = prdScopeScore(`${p.title} ${(p.headings ?? []).join(' ')}`, terms);
+    const pageText = `${p.title} ${(p.headings ?? []).join(' ')}`.toLowerCase();
+    const base = prdScopeScore(pageText, terms);
     const title = p.title.trim().toLowerCase();
     // 页面名被 PRD 原样写到才算强证据：2~3 字标题（任务/计划/设置）在全站 PRD 里到处都有，不计分
-    const titleInPrd = title.length >= 4 && prdLower.includes(title) ? Math.min(title.length * 2, 12) : 0;
-    if (base + titleInPrd >= 4) return true;
-    return pathHit(p.route) || pathHit(p.entry);
+    const titleInPrd = title.length >= 4 && !PRD_TERM_STOP.has(title) && prdLower.includes(title)
+      ? Math.min(title.length * 2, 12)
+      : 0;
+    // 至少一个 >=4 字的定向词命中；页面名被 PRD 原样包含也视为强证据。
+    const hasStrongTerm = titleInPrd > 0 || terms.some((t) => t.length >= 4 && pageText.includes(t));
+    if ((base + titleInPrd >= 4 && hasStrongTerm) || pathHit(p.route) || pathHit(p.entry)) return true;
+    return false;
   });
   let fallback: '' | 'module' = '';
   if (keepPages.length === 0) {
-    const hitMenus = nodes.filter((n) => n.level === 'menu'
-      && (prdScopeScore(n.title, terms) > 0 || (n.title.trim().length >= 2 && prdLower.includes(n.title.trim().toLowerCase()))));
+    const hitMenus = nodes.filter((n) => {
+      if (n.level !== 'menu') return false;
+      const title = n.title.trim().toLowerCase();
+      if (title.length < 2) return false;
+      const exactTitle = !PRD_TERM_STOP.has(title) && prdLower.includes(title);
+      const strongTerm = terms.some((t) => t.length >= 4 && title.includes(t));
+      return exactTitle || strongTerm || prdScopeScore(title, terms) >= 6;
+    });
     if (hitMenus.length > 0) {
       const codes = new Set(hitMenus.map((m) => m.code));
       keepPages = pages.filter((p) => Boolean(p.parentCode && codes.has(p.parentCode)));
@@ -823,7 +848,11 @@ export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: 
   };
 }
 
-/** 读取 PRD 原文（服务端内部用；只取文件名与正文，不暴露给前端）。 */
+/**
+ * 读取 PRD 原文（服务端内部用；只取文件名与正文，不暴露给前端）。
+ * 注意：这里不按 archived 过滤——重分析需要复用历史 PRD 口径；新分析入口已在
+ * requireUiScope 中拒绝归档文档，重分析则允许。
+ */
 function loadPrdDocForScope(prdId: string, projectId: string): { filename: string; content: string } {
   const row = getDb().prepare('SELECT filename, content_md FROM prd_docs WHERE id = ? AND project_id = ?')
     .get(prdId, projectId) as { filename: string; content_md: string } | undefined;
@@ -831,7 +860,8 @@ function loadPrdDocForScope(prdId: string, projectId: string): { filename: strin
   return { filename: row.filename || prdId, content: String(row.content_md ?? '') };
 }
 
-/** 加载旧版 Vue 中文语言包（BEMP 静态 locale），供 h-ui 组件的 $t(key) 还原标题。 */async function loadLegacyZhDictionary(webRoot: string): Promise<Map<string, string>> {
+/** 加载旧版 Vue 中文语言包（BEMP 静态 locale），供 h-ui 组件的 $t(key) 还原标题。 */
+async function loadLegacyZhDictionary(webRoot: string): Promise<Map<string, string>> {
   const file = await firstFile([
     path.join(webRoot, 'static', 'locale', 'lang', 'zh-CN.js'),
     path.join(webRoot, 'src', 'locale', 'lang', 'zh-CN.js'),
@@ -2663,15 +2693,18 @@ async function parsePythonTkGroups(app: RepoWebApp, workspacePath: string): Prom
 }
 
 /** 解析工作空间并生成节点（纯函数式：不写库，便于单测）。 */
-export async function parseWorkspaceMap(projectId: string, scope?: UiMapScope): Promise<ParsedMap> {
+export async function parseWorkspaceMap(projectId: string, scope: UiMapScope): Promise<ParsedMap> {
   const project = loadProject(projectId);
+  if (!scope || (scope.mode !== 'prd' && scope.mode !== 'workspace')) {
+    throw new TestMapError('TEST_422_SCOPE_REQUIRED', 'UI 地图分析必须指定拆分范围（按 PRD 或工作空间整体）');
+  }
   const workspacePath = path.resolve(project.workspace_path as string);
   const stat = await fs.stat(workspacePath).catch(() => null);
   if (!stat || !stat.isDirectory()) throw new Error(`工作空间不存在或不可访问：${workspacePath}`);
 
-  // T08714：PRD 模式先取词表——后续按模块/页面裁剪，读取量只覆盖 PRD 涉及的范围
+  // T08714：PRD 模式先取词表——后续按模块/页面裁剪；实际扫描范围仍由各解析器决定。
   let prdScope: { id: string; label: string; terms: string[]; text: string } | undefined;
-  if (scope?.mode === 'prd') {
+  if (scope.mode === 'prd') {
     const prdId = String(scope.prdId ?? '').trim();
     if (!prdId) throw new Error('按 PRD 拆分必须指定 prdId');
     const doc = scope.prdText
@@ -2736,10 +2769,18 @@ export async function parseWorkspaceMap(projectId: string, scope?: UiMapScope): 
             routeMapSource: mapSource,
           });
           groups = built.groups;
-          // T08714：PRD 模式先按模块收敛——命中模块只保留这些模块，后续只读这些模块的页面
+          // T08714：PRD 模式先按模块收敛——命中模块只保留这些模块，后续只读这些模块的页面。
+          // 至少一个 >=4 字定向词/模块名原样命中；不再接受单个 2~3 字泛词。
           if (prdScope) {
             const terms = prdScope.terms;
-            const hit = built.groups.filter((g) => prdScopeScore(g.label, terms) > 0);
+            const prdLower = prdScope.text.toLowerCase();
+            const hit = built.groups.filter((g) => {
+              const label = g.label.trim().toLowerCase();
+              if (label.length < 2) return false;
+              return terms.some((t) => t.length >= 4 && label.includes(t))
+                || (!PRD_TERM_STOP.has(label) && prdLower.includes(label))
+                || prdScopeScore(label, terms) >= 6;
+            });
             if (hit.length > 0 && hit.length < built.groups.length) groups = hit;
           }
           mode = 'route-map';
@@ -3118,7 +3159,7 @@ export async function parseWorkspaceMap(projectId: string, scope?: UiMapScope): 
         fallback: scopedRes.fallback || '',
       },
     };
-  } else if (scope?.mode === 'workspace') {
+  } else if (scope.mode === 'workspace') {
     mapDiagnostics = { ...(mapDiagnostics ?? {}), prd: { mode: 'workspace' } };
   }
 
@@ -3506,6 +3547,61 @@ async function runPerformanceAnalyze(job: JobInternal, opts: AnalyzeMapOptions, 
   emitJob(job);
 }
 
+/** UI 地图的服务层范围闸门：HTTP/MCP/重分析都必须经过这里，不能只依赖路由层校验。 */
+function requireUiScope(opts: AnalyzeMapOptions, project: ProjectRow): UiMapScope {
+  const scope = opts.scope;
+  if (!scope) {
+    throw new TestMapError('TEST_422_SCOPE_REQUIRED', 'UI 地图分析必须指定拆分范围（按 PRD 或工作空间整体）');
+  }
+  if (scope.mode === 'workspace') {
+    if (!String(project.product_key ?? '').trim()) {
+      throw new TestMapError(
+        'TEST_422_WORKSPACE_MODE_PRODUCT_ONLY',
+        '非产品类项目必须选择 PRD 文档做精准拆分；整工作空间拆分仅对已绑定产品标签的项目开放',
+      );
+    }
+    return scope;
+  }
+  if (scope.mode !== 'prd') {
+    throw new TestMapError('TEST_422_SCOPE_INVALID', `不支持的拆分范围：${String((scope as { mode?: unknown }).mode)}`);
+  }
+  const prdId = String(scope.prdId ?? '').trim();
+  if (!prdId) throw new TestMapError('TEST_422_PRD_REQUIRED', '按 PRD 拆分必须指定 prdId');
+  // prdText 是服务内部测试/调用方显式注入的正文；正常入口只传 prdId，需要在服务边界复核归属与归档态。
+  if (!scope.prdText) {
+    const row = getDb()
+      .prepare('SELECT archived FROM prd_docs WHERE id = ? AND project_id = ?')
+      .get(prdId, project.id) as { archived?: number | null } | undefined;
+    if (!row) {
+      throw new TestMapError('TEST_422_PRD_NOT_FOUND', 'PRD 文档不存在或不属于当前项目');
+    }
+    // 新分析必须使用未归档 PRD；重分析允许复用归档 PRD，保证历史版本口径可复现。
+    if (Number(row.archived ?? 0) !== 0 && !opts.baseMapId) {
+      throw new TestMapError('TEST_422_PRD_ARCHIVED', 'PRD 文档已归档，不能用于新的 UI 地图分析');
+    }
+  }
+  return scope;
+}
+
+/** 显式基线只能继承同项目、同测试类型、项目级地图，避免 MCP 传入其他项目/产品地图。 */
+function assertBaseMapScope(opts: AnalyzeMapOptions, project: ProjectRow): void {
+  if (!opts.baseMapId) return;
+  const base = getDb()
+    .prepare('SELECT id, project_id, test_type, map_scope, scope_key FROM test_maps WHERE id = ?')
+    .get(opts.baseMapId) as {
+      id: string;
+      project_id: string | null;
+      test_type: string;
+      map_scope: string | null;
+      scope_key: string | null;
+    } | undefined;
+  if (!base) throw new TestMapError('TEST_404_MAP', `基线地图不存在：${opts.baseMapId}`);
+  if (base.test_type !== 'ui' || base.map_scope !== 'project'
+    || base.project_id !== project.id || base.scope_key !== `project:${project.id}`) {
+    throw new TestMapError('TEST_422_BASE_MAP_SCOPE', '基线地图必须属于当前项目，且为项目级 UI 地图');
+  }
+}
+
 export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
   const db = getDb();
   const testType: TestType = (TEST_TYPES as readonly string[]).includes(opts.testType ?? 'ui')
@@ -3513,6 +3609,8 @@ export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
     : 'ui';
   const project = loadProject(opts.projectId);
   if (testType === 'performance') return startPerformanceAnalyze(opts, project);
+  assertBaseMapScope(opts, project);
+  const scope = requireUiScope(opts, project);
   const jobId = uuidv4();
   const mapId = uuidv4();
   // 先落 building 行：分析失败时仍能在列表里看到 failed 版本与错误原因（PRD 状态机）
@@ -3547,7 +3645,7 @@ export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
     listeners: new Set(),
   };
   jobs.set(jobId, job);
-  void runAnalyze(job, opts, project).catch((e) => {
+  void runAnalyze(job, { ...opts, scope }, project).catch((e) => {
     job.status = 'failed';
     job.error = e instanceof Error ? e.message : String(e);
     job.endedAt = now();
@@ -3563,8 +3661,10 @@ export function startAnalyze(opts: AnalyzeMapOptions): AnalysisJobView {
 
 async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: ProjectRow): Promise<void> {
   const db = getDb();
+  const scope = opts.scope;
+  if (!scope) throw new TestMapError('TEST_422_SCOPE_REQUIRED', 'UI 地图分析缺少拆分范围');
   progress(job, JOB_PHASES.discover, 10);
-  const parsed = await withAnalysisDeadline(parseWorkspaceMap(project.id, opts.scope), project.id, opts.createdBy ?? 'agent');
+  const parsed = await withAnalysisDeadline(parseWorkspaceMap(project.id, scope), project.id, opts.createdBy ?? 'agent');
   // T06503：静态解析后先做节点/估算 token 预算闸门，再进入 AI 补全（超限即中止并保留 failed 原因）
   assertAnalysisBudget(project.id, parsed.nodes.length, parsed.nodes.length * 400, opts.createdBy ?? 'agent');
 

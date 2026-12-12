@@ -61,14 +61,16 @@ export const TEST_LEVEL_LABEL: Record<string, string> = {
   capability: '能力',
 };
 
-/** 地图/场景版本状态（draft 草稿、published 已发布、failed 分析失败） */
+/** 地图/场景版本状态（building 生成中、draft 草稿、published 已发布、failed 分析失败、stale 已过期） */
 export const TEST_ARTIFACT_STATUS_LABEL: Record<string, string> = {
   draft: '草稿',
+  building: '生成中',
   published: '已发布',
   active: '启用',
   archived: '已归档',
   failed: '失败',
   analyzing: '分析中',
+  stale: '已过期',
 };
 
 /** 测试运行状态（监控页、运行列表、看板共用） */
@@ -128,11 +130,13 @@ export const TEST_PRIORITY_TONE: Record<string, TestBadgeTone> = {
 /** 场景/地图版本状态 → 色档 */
 export const TEST_ARTIFACT_STATUS_TONE: Record<string, TestBadgeTone> = {
   draft: 'neutral',
+  building: 'info',
   published: 'success',
   active: 'success',
   archived: 'muted',
   failed: 'danger',
   analyzing: 'info',
+  stale: 'warning',
 };
 
 /** 草稿条目状态 → 色档 */
@@ -210,7 +214,12 @@ export const testDraftItemStatusLabel = (value?: string | null, fallback = '—'
 export function stripTestTitleProject(title: string, projectName?: string | null): string {
   const raw = String(title ?? '');
   const name = String(projectName ?? '').trim();
-  if (!raw || !name) return raw;
-  const cleaned = raw.split(`｜${name}｜`).join('｜').trim();
-  return cleaned || raw;
+  if (!raw) return raw;
+  if (name) {
+    const cleaned = raw.split(`｜${name}｜`).join('｜').trim();
+    if (cleaned && cleaned !== raw) return cleaned;
+  }
+  // 项目改名后当前名称匹配不到旧标题：按旧生成格式「·粒度｜项目名｜版本」兜底去掉中间段。
+  if (!raw.startsWith('【测试】')) return raw;
+  return raw.replace(/(·(?:菜单级|页面级|功能点级)｜)[^｜]{1,40}｜([^｜]+)$/, '$1$2');
 }

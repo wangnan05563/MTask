@@ -152,6 +152,7 @@ export function QueuePage() {
   const [jobPageSize, setJobPageSize] = useState(20);
   const [jobSort, setJobSort] = useState<{ sort: '' | 'task' | 'cost'; dir: '' | 'asc' | 'desc' | 'max' | 'min' }>({ sort: '', dir: '' });
   const [jobsPage, setJobsPage] = useState<JobsPageResponse | null>(null);
+  const [jobsPageForId, setJobsPageForId] = useState('');
   const [jobsPageError, setJobsPageError] = useState('');
   const [selectedJobs, setSelectedJobs] = useState<string[]>([]);
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
@@ -253,11 +254,20 @@ export function QueuePage() {
     }
   }, []);
 
+  // T08716：切换队列时立即丢弃上一队列的分页数据，避免 180ms 防抖 + 网络期间展示旧行，
+  // 也避免用户对旧行执行「移除」时看到 204 假成功。
+  useEffect(() => {
+    setJobsPage(null);
+    setJobsPageForId('');
+    setJobsPageError('');
+    setJobPage(1);
+  }, [active?.id]);
+
   // T08716：任务项分页/排序走后端切片。筛选、关键词、每页条数、排序任一变化都重取，
   // activeUpdatedAt 变化（发送/采纳/移除后的 refreshActive）也重取，保证当前页内容不过期。
   useEffect(() => {
     const id = active?.id;
-    if (!id) { setJobsPage(null); setJobsPageError(''); return; }
+    if (!id) { setJobsPage(null); setJobsPageForId(''); setJobsPageError(''); return; }
     let alive = true;
     const timer = setTimeout(() => {
       const qs = new URLSearchParams({ page: String(jobPage), pageSize: String(jobPageSize) });
@@ -265,11 +275,20 @@ export function QueuePage() {
       if (jobFilter !== 'all') qs.set('status', jobFilter);
       if (jobKeyword.trim()) qs.set('keyword', jobKeyword.trim());
       api.get<JobsPageResponse>(`/queues/${id}/jobs?${qs.toString()}&t=${Date.now()}`)
-        .then((r) => { if (alive) { setJobsPage(r); setJobsPageError(''); } })
+        .then((r) => {
+          if (!alive) return;
+          setJobsPage(r);
+          setJobsPageForId(id);
+          setJobsPageError('');
+          // 服务端会按 pageCount 夹紧页码；回写后避免下一次请求继续用越界页。
+          if (r.page !== jobPage) setJobPage(r.page);
+        })
         .catch((e) => { if (alive) setJobsPageError(errText(e)); });
     }, 180);
     return () => { alive = false; clearTimeout(timer); };
   }, [active?.id, activeUpdatedAt, jobPage, jobPageSize, jobSort, jobFilter, jobKeyword]);
+
+  const visibleJobsPage = jobsPageForId === active?.id ? jobsPage : null;
 
   const loadTasks = useCallback(async (pid: string) => {
     setTasksLoading(true);
@@ -881,12 +900,12 @@ export function QueuePage() {
             </div>
           ) : null}
           <JobTable
-            rows={jobsPage?.jobs ?? []}
-            totalAll={jobsPage?.totalAll ?? activeJobs.length}
-            totalMatched={jobsPage?.total ?? 0}
-            statusCounts={jobsPage?.statusCounts ?? {}}
-            page={jobsPage?.page ?? 1}
-            pageCount={jobsPage?.pageCount ?? 1}
+            rows={visibleJobsPage?.jobs ?? []}
+            totalAll={visibleJobsPage?.totalAll ?? activeJobs.length}
+            totalMatched={visibleJobsPage?.total ?? 0}
+            statusCounts={visibleJobsPage?.statusCounts ?? {}}
+            page={visibleJobsPage?.page ?? 1}
+            pageCount={visibleJobsPage?.pageCount ?? 1}
             pageSize={jobPageSize}
             sort={jobSort.sort}
             dir={jobSort.dir}

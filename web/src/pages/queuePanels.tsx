@@ -19,7 +19,7 @@ import { Markdown } from '../ui/Markdown';
 import { BTN_DISABLED, BTN_ICON, BTN_PRIMARY, BTN_SECONDARY, BTN_SECONDARY_MD, FIELD_QUIET, FIELD_SM, PILL, PRIORITY_TOKEN } from '../ui/primitives';
 import { fmtElapsed } from '../ui/runStatus';
 import {
-  computeQueueMetrics, filterJobs, fmtClock, fmtCost, isJobStale, jobCostMs, jobElapsedMs, jobPhaseElapsedMs, jobStaleAfterMs, matchesJobFilter,
+  computeQueueMetrics, fmtClock, fmtCost, isJobStale, jobCostMs, jobElapsedMs, jobPhaseElapsedMs, jobStaleAfterMs,
   type JobFilter, type QueueMetrics,
 } from './queueMetrics';
 import { QueueModelPicker } from './QueueModelPicker';

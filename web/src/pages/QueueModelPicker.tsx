@@ -3,17 +3,17 @@
  *
  * 原生 <select> 无法在 option 内渲染图片，这里改成自定义 listbox：
  * 收起态与展开项都只展示「厂商 logo + 模型名称」，不再展示厂商全称；
- * 推断不出厂商时统一用 OpenAI 图标兜底。
+ * 推断不出厂商时统一用中性 AI 徽标兜底，避免误标成 OpenAI。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { AITool } from '../api/client';
-import { LOCAL_PROVIDER_LOGOS, inferProviderId } from '../ui/providerLogos';
+import { GENERIC_PROVIDER_LOGO, LOCAL_PROVIDER_LOGOS, inferProviderId } from '../ui/providerLogos';
 import { FIELD_SM } from '../ui/primitives';
 import { ContextCapacitySelect } from '../ui/ContextCapacitySelect';
 import { contextBadgeFor, contextProfileFor, selectedContextCapacity } from '../utils/modelContext';
 
-const FALLBACK_LOGO = LOCAL_PROVIDER_LOGOS.openai;
+const FALLBACK_LOGO = GENERIC_PROVIDER_LOGO;
 
 function modelLabel(tool: AITool): string {
   return tool.model?.trim() || '未配模型';

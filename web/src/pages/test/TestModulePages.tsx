@@ -23,7 +23,7 @@ import { askInput } from '../../ui/dialogs'; // Electron 不支持 window.prompt
 import { TaskTagBadge } from '../../ui/TaskTagBadge'; // T07152：任务标签带颜色与图标（测试/UI/性能测试/缺陷）
 // T08715：状态/粒度/健康度/优先级与任务标题去项目名——展示层统一中文口径
 import {
-  testGranularityLabel, testHealthLabel, testLevelLabel, stripTestTitleProject,
+  testArtifactStatusLabel, testGranularityLabel, testHealthLabel, testLevelLabel, stripTestTitleProject,
 } from './testLabels';
 // T08739：状态/优先级统一渲染为色彩标签（颜色 + 圆点/方向图标，深浅主题自动跟随）
 import {
@@ -754,7 +754,7 @@ function ProductMapPanel({ productKey }: { readonly productKey: string }) {
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <strong>{`产品地图 · ${productKey}`}</strong>
         <select aria-label="产品地图版本" value={activeId} onChange={(e) => setActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-          {maps.length === 0 ? <option value="">暂无产品地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
+          {maps.length === 0 ? <option value="">暂无产品地图</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${testArtifactStatusLabel(m.status)}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
         </select>
         <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{active ? `来源项目 ${sourceCount} 个` : ''}</span>
         <TestIconButton icon={RefreshCw} label="重建地图" hint="重建产品地图并生成新版本" disabled={busy} loading={busy} onClick={() => void rollup()} data-t06854="rollup" variant="warning" />
@@ -837,6 +837,23 @@ export function TestMapPage() {
   const [uiPrdId, setUiPrdId] = useState('');
   const [uiProductKey, setUiProductKey] = useState('');
   const [uiScopeLabel, setUiScopeLabel] = useState('');
+  const uiScopeProjectRef = useRef(scope.lastProjectId);
+  const uiScopeRequestRef = useRef(0);
+  // 切换项目时清空上一项目的拆分口径/PRD/产品标签，避免弹窗显示 A 的 PRD 或让 B 误选 workspace。
+  useEffect(() => {
+    uiScopeProjectRef.current = scope.lastProjectId;
+    uiScopeRequestRef.current += 1;
+    setUiScopeOpen(false);
+    setUiScopeMode('prd');
+    setUiScopeLoading(false);
+    setUiScopeError('');
+    setUiPrdDocs([]);
+    setUiPrdId('');
+    setUiProductKey('');
+    setUiScopeLabel('');
+    setUiBusy(false);
+    setUiMsg('');
+  }, [scope.lastProjectId]);
   const [maps, setMaps] = useState<PerfMapRow[]>([]);
   const [mapsLoading, setMapsLoading] = useState(true);
   const [mapsError, setMapsError] = useState('');
@@ -1033,15 +1050,18 @@ export function TestMapPage() {
   /** T08714：点「AI 分析 UI 地图」先弹范围选择——默认按 PRD 精准拆分；产品类项目可选整工作空间。 */
   const openUiScopeDialog = async () => {
     if (!canBuild) { setUiMsg('失败：请先在顶栏选择具体项目，再分析 UI 地图'); return; }
+    const projectId = scope.lastProjectId;
+    const requestId = ++uiScopeRequestRef.current;
     setUiScopeOpen(true);
     setUiScopeLoading(true);
     setUiScopeError('');
     try {
       const [projects, docs] = await Promise.all([
         api.get<Array<{ id: string; product_key?: string }>>('/projects'),
-        api.get<Array<{ id: string; filename: string; status: string; content_chars: number }>>(`/plans/prd-docs?projectId=${encodeURIComponent(scope.lastProjectId)}`),
+        api.get<Array<{ id: string; filename: string; status: string; content_chars: number }>>(`/plans/prd-docs?projectId=${encodeURIComponent(projectId)}`),
       ]);
-      const current = Array.isArray(projects) ? projects.find((p) => p.id === scope.lastProjectId) : undefined;
+      if (uiScopeProjectRef.current !== projectId || uiScopeRequestRef.current !== requestId) return;
+      const current = Array.isArray(projects) ? projects.find((p) => p.id === projectId) : undefined;
       const pk = String(current?.product_key ?? '').trim();
       const list = Array.isArray(docs) ? docs : [];
       setUiProductKey(pk);
@@ -1049,15 +1069,23 @@ export function TestMapPage() {
       setUiPrdId((cur) => (cur && list.some((d) => d.id === cur) ? cur : (list[0]?.id ?? '')));
       setUiScopeMode(list.length === 0 && pk ? 'workspace' : 'prd');
     } catch (e) {
+      if (uiScopeProjectRef.current !== projectId || uiScopeRequestRef.current !== requestId) return;
       setUiScopeError(`PRD 文档加载失败：${e instanceof Error ? e.message : String(e)}`);
       setUiPrdDocs([]);
-    } finally { setUiScopeLoading(false); }
+      setUiPrdId('');
+      setUiProductKey('');
+    } finally {
+      if (uiScopeProjectRef.current === projectId && uiScopeRequestRef.current === requestId) {
+        setUiScopeLoading(false);
+      }
+    }
   };
 
   /** UI 地图 AI 分析：与性能地图共用异步 job 协议，但固定 testType=ui（M1.1 主流程入口）。 */
   const analyzeUiMap = async () => {
     if (!canBuild) { setUiMsg('失败：请先在顶栏选择具体项目，再分析 UI 地图'); return; }
     if (uiScopeMode === 'prd' && !uiPrdId) { setUiScopeError('请选择一份 PRD 文档；该项目没有 PRD 时，请先在「项目计划 → PRD」导入'); return; }
+    const projectId = scope.lastProjectId;
     const prdLabel = uiPrdDocs.find((d) => d.id === uiPrdId)?.filename ?? '';
     const modeLabel = uiScopeMode === 'prd' ? `基于 PRD《${prdLabel}》精准拆分` : `工作空间整体拆分（产品 ${uiProductKey || '—'}）`;
     setUiScopeOpen(false);
@@ -1065,7 +1093,7 @@ export function TestMapPage() {
     setUiBusy(true); setUiMsg(`${modeLabel}：正在发现菜单、页面与功能点…`);
     try {
       const r = await api.post<{ data: { jobId: string; mapId: string; status: string; phase: string; progress: number; nodeCount: number; error: string } }>('/test/maps/analyze', {
-        projectId: scope.lastProjectId,
+        projectId,
         testType: 'ui',
         scopeMode: uiScopeMode,
         ...(uiScopeMode === 'prd' ? { prdId: uiPrdId } : {}),
@@ -1073,15 +1101,19 @@ export function TestMapPage() {
       let job = r.data;
       while (job.status === 'running') {
         await new Promise((resolve) => setTimeout(resolve, 800));
+        if (uiScopeProjectRef.current !== projectId) return;
         const s = await api.get<{ data: typeof job }>(`/test/maps/analyze/${job.jobId}?testType=ui`);
         job = s.data;
         setUiMsg(`${modeLabel} · ${job.phase} · ${job.progress}%`);
       }
+      if (uiScopeProjectRef.current !== projectId) return;
       if (job.status === 'failed') { setUiMsg(`分析失败：${job.error || '未发现可分析的节点'}`); return; }
       setUiActiveId(job.mapId);
       setUiMsg(`UI 地图分析完成（${modeLabel}）：${job.nodeCount} 个节点（draft；可在「测试任务」选择该版本生成草稿）`);
       setTick((n) => n + 1);
-    } catch (e) { setUiMsg(failText(e)); } finally { setUiBusy(false); }
+    } catch (e) { if (uiScopeProjectRef.current === projectId) setUiMsg(failText(e)); } finally {
+      if (uiScopeProjectRef.current === projectId) setUiBusy(false);
+    }
   };
 
   const publishUiMap = async () => {
@@ -1320,7 +1352,7 @@ export function TestMapPage() {
           <span style={{ color: 'var(--text-secondary)' }}>{uiError ? '地图加载失败' : '暂无 UI 地图'}</span>
         ) : (
           <select aria-label="UI 地图版本" value={uiActiveId} onChange={(e) => setUiActiveId(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-            {uiMaps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
+            {uiMaps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${testArtifactStatusLabel(m.status)}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
           </select>
         )}
         {!uiLoading && uiMaps.length > 0 ? <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`共 ${uiMaps.length} 个版本`}</span> : null}
@@ -1379,7 +1411,7 @@ export function TestMapPage() {
         <div style={card} data-t06493="ui-map-detail">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
             <strong>{`UI 地图 ${uiActive?.version ?? ''}`}</strong>
-            <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`${uiActive?.status ?? '—'} · ${uiNodes.length} 节点`}</span>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`${testArtifactStatusLabel(uiActive?.status)} · ${uiNodes.length} 节点`}</span>
             {uiActive?.status === 'draft' ? <TestIconButton icon={Upload} label="发布地图" hint="发布当前 UI 地图草稿" disabled={uiBusy} loading={uiBusy} onClick={() => void publishUiMap()} data-t06493="ui-map-publish" variant="success" /> : null}
             <TestIconButton icon={RefreshCw} label="刷新节点" hint="重新加载 UI 地图节点" disabled={uiNodesLoading} onClick={() => setTick((n) => n + 1)} className="mt-test-icon-btn--push-right" />
           </div>
@@ -1517,7 +1549,7 @@ export function TestMapPage() {
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <select aria-label="版本差异基线" value={uiDiffBase} onChange={(e) => setUiDiffBase(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
               <option value="">选择基线版本…</option>
-              {uiMaps.filter((m) => m.id !== uiActiveId).map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}`}</option>)}
+              {uiMaps.filter((m) => m.id !== uiActiveId).map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${testArtifactStatusLabel(m.status)}`}</option>)}
             </select>
             <TestIconButton icon={GitCompare} label="版本差异" hint="对比选中基线版本" data-t06961="diff" disabled={uiBusy || !uiDiffBase} onClick={() => void runUiDiff()} variant="primary" />
             <TestIconButton icon={Sparkles} label="重分析" hint="重新分析 UI 地图节点" data-t06961="reanalyze" disabled={uiBusy} loading={uiBusy} onClick={() => void reanalyzeUiMap()} variant="warning" />
@@ -1536,7 +1568,7 @@ export function TestMapPage() {
         <strong>性能地图</strong>
         <MapViewSwitch value={mapView} onChange={setMapView} />
         <select aria-label="性能地图版本" value={activeId} onChange={(e) => chooseMap(e.target.value)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-          {mapsLoading && maps.length === 0 ? <option value="">加载中…</option> : maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无性能地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
+          {mapsLoading && maps.length === 0 ? <option value="">加载中…</option> : maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无性能地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${testArtifactStatusLabel(m.status)}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
         </select>
         <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{mapsLoading ? '加载中…' : `共 ${maps.length} 个版本`}</span>
         <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载性能地图列表" disabled={busy} onClick={() => setTick((n) => n + 1)} data-t06493="map-refresh" />
@@ -2207,7 +2239,7 @@ export function TestTasksPage() {
           <strong>新建拆分</strong>
           <input type="search" aria-label="搜索草稿条目" value={draftSearch} onChange={(e) => setDraftSearch(e.target.value)} placeholder="搜索标题/节点路径" data-t06495="draft-search" style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', width: 180 }} />
           <select aria-label="拆分地图版本" value={mapId} onChange={(e) => { setMapId(e.target.value); setAnalysis(null); }} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-            {maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无已发布地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${m.status}${Number(m.is_active) === 1 ? ' · active' : ''}`}</option>)}
+            {maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无已发布地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${testArtifactStatusLabel(m.status)}${Number(m.is_active) === 1 ? ' · active' : ''}`}</option>)}
           </select>
           <select aria-label="拆分粒度" value={granularity} onChange={(e) => setGranularity(e.target.value as 'menu' | 'page' | 'function')} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
             <option value="menu">菜单级</option><option value="page">页面级</option><option value="function">功能点级</option>

@@ -16,7 +16,7 @@ import { codeReviewLectureStore } from '../stores/codeReviewLectureStore'; // T0
 import { reportStream, useReportStream } from '../reportStream'; // T00838：停止按钮需订阅周报流状态
 import { resetWorkbenchArtifacts, RESET_CONFIRM_CONSOLE, CONSOLE_RESET_EVENT } from '../ui/consoleReset'; // T01042：控制台/卡片共用重置核心
 import { askConfirm } from '../ui/dialogs'; // T01042 建议：重置二次确认统一走对话框（Electron 下原生 confirm 不可靠）
-import { LOCAL_PROVIDER_LOGOS, inferProviderId } from '../ui/providerLogos';
+import { GENERIC_PROVIDER_LOGO, LOCAL_PROVIDER_LOGOS, inferProviderId } from '../ui/providerLogos';
 import { ContextCapacitySelect } from '../ui/ContextCapacitySelect';
 import { contextBadgeFor, contextProfileFor, selectedContextCapacity } from '../utils/modelContext';
 import { AI_CATEGORY_OPTIONS, resolveCapabilityClick, type AiCapabilityKey, type AiCapabilityTrigger, type AiConsoleSnapshot } from './aiCapabilities'; // T06576/T06581：能力元数据与卡区快照
@@ -152,11 +152,11 @@ const REVIEW_LECTURE_TAB = '__reviewlecture__';
 
 /**
  * AI 控制台模型选择器：收拢态与展开项都只显示「厂商 logo + 模型名」，
- * 不展示厂商全称与工具类型；无匹配厂商时统一用 OpenAI 图标兜底。
+ * 不展示厂商全称与工具类型；无匹配厂商时统一用中性 AI 徽标兜底。
  */
 function ConsoleModelLogo({ tool, size = 14 }: { readonly tool: AITool; readonly size?: number }) {
   const provider = inferProviderId({ name: tool.name, endpoint: tool.endpoint, model: tool.model ?? '' });
-  const src = (provider ? LOCAL_PROVIDER_LOGOS[provider] : undefined) ?? LOCAL_PROVIDER_LOGOS.openai;
+  const src = (provider ? LOCAL_PROVIDER_LOGOS[provider] : undefined) ?? GENERIC_PROVIDER_LOGO;
   return (
     <img
       data-ai-console="model-vendor-logo"
@@ -230,7 +230,7 @@ function ToolSelect({
           background: 'var(--card-bg)', color: 'var(--text)',
         }}
       >
-        {selected ? <ConsoleModelLogo tool={selected} /> : <img src={LOCAL_PROVIDER_LOGOS.openai} alt="" width={14} height={14} style={{ width: 14, height: 14, flex: '0 0 14px', objectFit: 'contain', opacity: 0.6 }} />}
+        {selected ? <ConsoleModelLogo tool={selected} /> : <img src={GENERIC_PROVIDER_LOGO} alt="" width={14} height={14} style={{ width: 14, height: 14, flex: '0 0 14px', objectFit: 'contain', opacity: 0.6 }} />}
         <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>
           {selected ? label : (tools.length === 0 ? label : '选择工具')}
         </span>

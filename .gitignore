@@ -128,6 +128,7 @@ tmp/
 # 调试脚本与运行截图（临时验证用，不入库）
 tmp-*.mjs
 tmp-*.js
+tmp-*.mts
 .tasks-*.png
 
 # 其它命名的过程散件（与 .t* 同批发现，一并归纳至 tmp/ai-scratch/）
