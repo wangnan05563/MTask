@@ -5,7 +5,8 @@ packages:
 
 # pnpm 11 把 workspace 级设置统一收在这一处（.npmrc 里的同名键读不到，实测 config get 为 undefined）。
 # store 必须与仓库同盘（都在 D:），否则 pnpm 的硬链接退化为复制，省空间效果归零。
-storeDir: D:/code/Data_npm/pnpm-store
+# 2026-12-13 修正：统一指向数据目录 D:/UserData/Data_npm，避免在代码树 D:/code 下重新生成空 store。
+storeDir: D:/UserData/Data_npm/pnpm-store
 
 # 注意：这里**不能**设 nodeLinker: hoisted。
 # 工作区成员目录名 electron/ 与 npm 包 electron 同名，hoisted 布局下 pnpm 会跳过安装该包
