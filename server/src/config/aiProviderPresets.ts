@@ -194,14 +194,14 @@ export const AI_PROVIDER_PRESETS: readonly AIProviderPreset[] = [
   {
     id: 'agnes',
     provider_name: 'Agnes AI',
-    provider_type: '国际直连',
+    provider_type: '国内直连',
     adapter_type: 'openai-compatible',
-    base_url: 'https://apihub.agnes-ai.com/v1',
+    base_url: 'https://apihub.agnes-ai.cn/v1',
     console_url: 'https://www.agnes-ai.com/',
     icon_url: 'https://www.agnes-ai.com/images/biglogo.png',
     default_model: 'agnes-2.5-flash',
     docs_url: 'https://agnes-ai.com/en/docs/agnes-25-pro-beta',
-    description: 'Agnes AI 官方 API，兼容 OpenAI / Anthropic 协议，Base URL 使用国际站 apihub。',
+    description: 'Agnes AI 官方 API，兼容 OpenAI / Anthropic 协议，Base URL 使用国内站 apihub.agnes-ai.cn。',
   },
   {
     id: 'kimi',
