@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, FolderPlus, ListTodo, Loader2, Move, Palette, Paperclip, Pencil, Plus, RotateCcw, Rocket, Save, SquarePen, Trash2, UnfoldVertical, FoldVertical, Wand2, X, Archive, Layers } from 'lucide-react';
+import { ChevronDown, ChevronUp, FolderPlus, LayoutGrid, List as ListIcon, ListTodo, Loader2, Move, Palette, Paperclip, Pencil, Plus, RotateCcw, Rocket, Save, SquarePen, Trash2, UnfoldVertical, FoldVertical, Wand2, X, Archive, Layers } from 'lucide-react';
 import { CopyButton } from '../ui/CopyButton';
 import { FontColorButton } from '../ui/FontColorButton';
 import { api, type AITool, type Project, type Prompt, type PromptCategory, type ReqCategory } from '../api/client';
@@ -20,6 +20,7 @@ import { missingPromptVars, parsePromptVars } from '../ui/promptTemplate'; // T0
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06288：核心页统一页面壳、页头与吸顶筛选条
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：提示词多选 AI 合并
 import { PendingImageStrip, RecordImageGallery, newPastedImageId, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
+import { PromptCard } from '../ui/PromptCard'; // T08765：提示词卡片模式
 
 /** T00636：剥离大模型常见 ``` 代码围栏（仅整段包裹时），供提示词优化结果回写前清洗 */
 function stripFence(text: string): string {
@@ -392,6 +393,8 @@ export function PromptsPage() {
   // T03683：显示范围（'all' 全部显示 | 'fav' 只看收藏）。与 reqFilter 同属「列表视图轴」，
   // 但走会话持久化——切菜单再回来不该被重置成全部（T03684 通查里同类失守点之一）
   const [viewScope, setViewScope] = useSessionState<'all' | 'fav'>('prompts.viewScope', 'all');
+  // T08765：展示模式（列表/卡片）。与筛选、排序同属视图轴，切页后保持用户选择。
+  const [viewMode, setViewMode] = useSessionState<'list' | 'card'>('prompts.viewMode', 'list');
   // T00837：撤销快照——最近一次分组/通用需求分类调整前的归属，用于一键还原
   const [lastMove, setLastMove] = useState<{ id: string; prevCategoryId: string; prevReqCategoryId: string } | null>(null);
   // 当前分类：跨切换会话记忆用户选择，便于切回后继续操作
@@ -928,6 +931,18 @@ export function PromptsPage() {
     setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? draft), [field]: v } }));
   const cancelEdit = (id: string) => setDrafts((prev) => { const next = { ...prev }; delete next[id]; return next; });
   const startEdit = (p: Prompt) => setDrafts((prev) => ({ ...prev, [p.id]: { title: p.title, content: p.content, categoryId: p.category_id } }));
+  /** T08765：卡片里点编辑时回到列表模式并定位到该行，复用既有行内编辑表单，避免两套编辑逻辑漂移 */
+  const editFromCard = (p: Prompt) => {
+    setViewMode('list');
+    setExpandedIds((prev) => ({ ...prev, [p.id]: true }));
+    startEdit(p);
+    globalThis.setTimeout(() => document.getElementById(`prompt-row-${p.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
+  };
+  const viewModeBtnStyle = (active: boolean): React.CSSProperties => ({
+    display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 9px', border: 'none',
+    background: active ? 'var(--accent)' : 'transparent', color: active ? 'var(--accent-text)' : 'var(--text)',
+    cursor: 'pointer', fontSize: 'var(--fs-s)',
+  });
   const startPressFor = (id: string) => (e: React.PointerEvent) => startPress(id, e.target);
   const endPressFor = (id: string) => () => endPress(id);
   const endPressRowFor = (id: string) => () => endPressRow(id);
@@ -996,6 +1011,19 @@ export function PromptsPage() {
         .item-dragging { opacity: .5; box-shadow: 0 8px 20px rgba(0,0,0,.25); border-color: var(--accent) !important; }
         .item-over { box-shadow: inset 0 3px 0 var(--accent); border-color: var(--accent) !important; }
         .move-btn:hover { color: var(--accent); }
+        /* T08765：卡片模式——网格自适应列数，窄屏自动回落单列；图片区固定比例避免加载抖动 */
+        .prompt-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 236px), 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0; align-items: start; }
+        .prompt-card { transition: border-color .15s ease, box-shadow .15s ease, transform .12s ease; }
+        .prompt-card:hover { border-color: var(--accent) !important; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+        .prompt-card-media { position: relative; aspect-ratio: 16 / 9; background: linear-gradient(135deg, var(--surface-2), var(--surface)); overflow: hidden; cursor: pointer; }
+        .prompt-card-media img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s ease; }
+        .prompt-card:hover .prompt-card-media img { transform: scale(1.03); }
+        .prompt-card-placeholder { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--text-muted); font-size: var(--fs-xs); }
+        .prompt-card-image-count { position: absolute; right: 8px; bottom: 8px; padding: 1px 7px; border-radius: 10px; background: rgba(0,0,0,.62); color: var(--on-dark); font-size: var(--fs-xs); }
+        .prompt-card-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .prompt-card-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        /* 卡片没有列表行的 hover 容器，操作按钮必须常显，不能沿用 .abtn 的悬浮显形 */
+        .prompt-card .abtn { opacity: 1 !important; visibility: visible !important; }
       `}</style>
       <PageHeader
         title="提示词"
@@ -1005,6 +1033,20 @@ export function PromptsPage() {
       <FilterBar ariaLabel="提示词筛选">
       {/* 工具栏：分类切换与管理 */}
       <div className="op-host" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        {/* T08765：显示模式切换——放在工具栏首项，列表/卡片对同一批筛选结果生效 */}
+        <div data-t08765="view-mode-switch" role="group" aria-label="提示词展示模式"
+          style={{ display: 'inline-flex', alignItems: 'center', border: '1px solid var(--border-strong)', borderRadius: 6, overflow: 'hidden' }}>
+          <button type="button" data-t08765="mode-list" aria-pressed={viewMode === 'list'}
+            onClick={() => setViewMode('list')} title="列表模式 — 纵向列表，支持拖拽排序" aria-label="切换到列表模式"
+            style={viewModeBtnStyle(viewMode === 'list')}>
+            <ListIcon size={13} />列表
+          </button>
+          <button type="button" data-t08765="mode-card" aria-pressed={viewMode === 'card'}
+            onClick={() => { setViewMode('card'); setDragId(''); setOverId(''); }} title="卡片模式 — 网格预览附件图片与摘要" aria-label="切换到卡片模式"
+            style={viewModeBtnStyle(viewMode === 'card')}>
+            <LayoutGrid size={13} />卡片
+          </button>
+        </div>
         <select value={activeCat} onChange={(e) => setActiveCat(e.target.value)}
           aria-label="提示词分类：切换要查看的分类" title="分类切换 — 切换要查看的提示词分类"
           style={{ padding: 6, fontSize: 'var(--fs-s)', minWidth: 180, border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)' }}>
@@ -1165,6 +1207,30 @@ export function PromptsPage() {
           {emptyListHint}
         </p>
       )}
+      {viewMode === 'card' ? (
+        <ul data-t08765="card-grid" className="prompt-card-grid" aria-label="提示词卡片列表">
+          {sortedPrompts.map((p) => (
+            <PromptCard key={p.id} prompt={p}
+              expanded={Boolean(expandedIds[p.id])}
+              selected={merge.selectedIds.has(p.id)}
+              sourceLabel={isAllFav(activeCat) ? (categories.find((c) => c.id === p.category_id)?.name ?? '未分类') : undefined}
+              onToggleSelected={() => merge.toggle(p.id)}
+              onToggleExpanded={() => setExpandedIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
+              onToggleFavorite={() => void toggleFavorite(p)}
+              onTogglePin={() => void togglePin(p)}
+              onCopyToTask={() => void copyToTask(p)}
+              onEdit={() => editFromCard(p)}
+              onArchive={() => void archivePrompt(p)}
+              onDelete={() => void deletePrompt(p)}
+              onLaunch={() => openLaunch(p)}
+              onMove={() => openMove(p)}
+              onApplyColor={(c) => applyColor(p.id, c)}
+              onResetUsage={() => void resetUsage(p)}
+              onRemoveImage={(imageId) => void removeSavedImage(p.id, imageId)}
+            />
+          ))}
+        </ul>
+      ) : (
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {sortedPrompts.map((p) => {
           const draft = drafts[p.id];
@@ -1344,6 +1410,7 @@ export function PromptsPage() {
           );
         })}
       </ul>
+      )}
 
       {/* T00629：复制到待办任务——目标项目选择弹窗（不选则落默认记事项目/收集箱） */}
       {taskCopyPrompt && (
