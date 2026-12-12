@@ -8,7 +8,7 @@
  * 4. 截图尺寸/非空校验与 matrix.html 汇总页。
  *
  * 用法：node scripts/tests/verify-t06291-visual.mjs
- * 产出默认：D:/tmp/t06291-visual
+ * 产出默认：C:/pyfix_tmp/t06291-visual
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
@@ -17,12 +17,12 @@ import { createServer, request as httpRequest } from 'node:http';
 import { createHash } from 'node:crypto';
 
 const ROOT = process.cwd();
-const OUT = process.env.T06291_OUT || 'D:/tmp/t06291-visual';
+const OUT = process.env.T06291_OUT || 'C:/pyfix_tmp/t06291-visual';
 const DIST = join(ROOT, 'web', 'dist');
 const PORT = Number(process.env.T06291_PORT || 39912);
 const API_PORT = Number(process.env.MTASK_API_PORT || 39877);
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const AXE = process.env.AXE_PATH || 'D:/tmp/t06309-axe/node_modules/axe-core/axe.min.js';
+const AXE = process.env.AXE_PATH || 'C:/pyfix_tmp/t06309-axe/node_modules/axe-core/axe.min.js';
 const TOKEN_FILE = join(process.env.APPDATA || '', 'mtask', 'data', 'tunnel', 'tunnel-config.json');
 const THEMES = ['light', 'dark', 'high-contrast'];
 const TABS = [

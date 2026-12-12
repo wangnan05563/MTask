@@ -6,7 +6,7 @@
  * - 测试运行：列表/筛选/详情、步骤/证据/缺陷、性能指标/报告
  * - 同时按 PRD §7 记录 UI 缺口（gap 不计入 fail）
  *
- * 用法：node scripts/tests/verify-t06393-four-pages-ui.mjs [--port 39891] [--out D:/tmp/mtask-t06393-four-ui]
+ * 用法：node scripts/tests/verify-t06393-four-pages-ui.mjs [--port 39891] [--out C:/pyfix_tmp/mtask-t06393-four-ui]
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(arg('--port', '39891'));
 const BASE = `http://127.0.0.1:${PORT}`;
-const OUT = arg('--out', 'D:/tmp/mtask-t06393-four-ui');
+const OUT = arg('--out', 'C:/pyfix_tmp/mtask-t06393-four-ui');
 const DATA = join(OUT, 'data');
 const CHROME = arg('--chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 const TSX = join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');

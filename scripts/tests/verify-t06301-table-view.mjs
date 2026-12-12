@@ -3,7 +3,7 @@
  *
  * 用法：node scripts/tests/verify-t06301-table-view.mjs
  * 前置：npm run build:web；本地后端可访问（默认 39877，可用 MTASK_API_PORT 覆盖）。
- * 产出默认：D:/tmp/t06301-table
+ * 产出默认：C:/pyfix_tmp/t06301-table
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -12,13 +12,13 @@ import { createServer, request as httpRequest } from 'node:http';
 import { createHash } from 'node:crypto';
 
 const ROOT = process.cwd();
-const OUT = process.env.T06301_OUT || 'D:/tmp/t06301-table';
+const OUT = process.env.T06301_OUT || 'C:/pyfix_tmp/t06301-table';
 const DIST = join(ROOT, 'web', 'dist');
 const PORT = Number(process.env.T06301_PORT || 39921);
 const CDP_PORT = Number(process.env.T06301_CDP_PORT || 9335);
 const API_PORT = Number(process.env.MTASK_API_PORT || 39877);
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const AXE = process.env.AXE_PATH || 'D:/tmp/t06309-axe/node_modules/axe-core/axe.min.js';
+const AXE = process.env.AXE_PATH || 'C:/pyfix_tmp/t06309-axe/node_modules/axe-core/axe.min.js';
 const TOKEN_FILE = join(process.env.APPDATA || '', 'mtask', 'data', 'tunnel', 'tunnel-config.json');
 const PROJECT_ID = process.env.T06301_PROJECT || '586ae8c6-2e08-4180-86ba-732f1fab5006';
 const RUN_ID = Date.now().toString(36);

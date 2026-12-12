@@ -7,7 +7,7 @@
  * - 队列 → 派发记录：入口说明不再出现 B0/A；
  * - 执行会话页：说明使用 CodeBuddy 网关，不再出现 B0 派发。
  *
- * 用法：node scripts/tests/verify-t06325-ui.mjs [--port 39886] [--out D:/tmp/mtask-t06325/ui]
+ * 用法：node scripts/tests/verify-t06325-ui.mjs [--port 39886] [--out C:/pyfix_tmp/mtask-t06325/ui]
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(arg('--port', '39886'));
 const BASE = `http://127.0.0.1:${PORT}`;
-const OUT = arg('--out', 'D:/tmp/mtask-t06325/ui');
+const OUT = arg('--out', 'C:/pyfix_tmp/mtask-t06325/ui');
 const DATA = join(OUT, 'data');
 const CHROME = arg('--chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 const TSX = join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');

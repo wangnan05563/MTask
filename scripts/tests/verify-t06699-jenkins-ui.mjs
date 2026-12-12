@@ -6,7 +6,7 @@
  * 假 Jenkins + 隔离 MTask 实例 + 真实 SPA，覆盖：列表/KPI 渲染 → 触发构建 →
  * 状态轮询到 running/success → 详情抽屉阶段条与日志（脱敏）→ 中止到 aborted。
  *
- * 用法：node scripts/tests/verify-t06699-jenkins-ui.mjs [--port 39932] [--out D:/tmp/t06699-ui]
+ * 用法：node scripts/tests/verify-t06699-jenkins-ui.mjs [--port 39932] [--out C:/pyfix_tmp/t06699-ui]
  * 依赖：node >= 22（全局 WebSocket）、Chrome、server/dist 已构建、web/dist 已构建。
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -19,7 +19,7 @@ const ROOT = process.cwd();
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(arg('--port', '39932'));
-const OUT = arg('--out', 'D:/tmp/t06699-ui');
+const OUT = arg('--out', 'C:/pyfix_tmp/t06699-ui');
 const CHROME = arg('--chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const ROOT = join(import.meta.dirname, '..', '..');
 const PORT = 39888;
 const BASE = `http://127.0.0.1:${PORT}`;
-const OUT = 'D:/tmp/mtask-t06968';
+const OUT = 'C:/pyfix_tmp/mtask-t06968';
 const DATA = join(OUT, 'data');
 const PROD_DB = 'C:/Users/hspcadmin/AppData/Roaming/MTask/data/mtask.db';
 const PRD = join(ROOT, 'docs', 'PRD-测试菜单模块-T06393.md');

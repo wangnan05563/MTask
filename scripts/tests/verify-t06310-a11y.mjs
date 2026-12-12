@@ -6,7 +6,7 @@
  * 另测键盘 Tab 焦点环（outline 宽度/样式与相对背景对比度）。
  *
  * 用法：node scripts/tests/verify-t06310-a11y.mjs
- * 产出默认在 D:/tmp/t06310-a11y。
+ * 产出默认在 C:/pyfix_tmp/t06310-a11y。
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -14,13 +14,13 @@ import { join, extname } from 'node:path';
 import { createServer, request as httpRequest } from 'node:http';
 
 const ROOT = process.cwd();
-const OUT = process.env.T06310_OUT || 'D:/tmp/t06310-a11y';
+const OUT = process.env.T06310_OUT || 'C:/pyfix_tmp/t06310-a11y';
 const DIST = join(ROOT, 'web', 'dist');
 const PORT = Number(process.env.T06310_PORT || 39910);
 const API_PORT = Number(process.env.MTASK_API_PORT || 39877);
 const THEME = process.env.T06310_THEME || 'light';
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const AXE = process.env.AXE_PATH || 'D:/tmp/t06309-axe/node_modules/axe-core/axe.min.js';
+const AXE = process.env.AXE_PATH || 'C:/pyfix_tmp/t06309-axe/node_modules/axe-core/axe.min.js';
 const TOKEN_FILE = join(process.env.APPDATA || '', 'mtask', 'data', 'tunnel', 'tunnel-config.json');
 
 const TABS = [

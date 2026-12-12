@@ -9,7 +9,7 @@
  * 5. 逐页 light 主题截图 + 指标 JSON/CSV。
  *
  * 用法：node scripts/tests/audit-t06292-noise.mjs
- * 产出默认：D:/tmp/t06292-audit
+ * 产出默认：C:/pyfix_tmp/t06292-audit
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { createHash } from 'node:crypto';
 
 const ROOT = process.cwd();
-const OUT = process.env.T06292_OUT || 'D:/tmp/t06292-audit';
+const OUT = process.env.T06292_OUT || 'C:/pyfix_tmp/t06292-audit';
 const DIST = join(ROOT, 'web', 'dist');
 const PORT = Number(process.env.T06292_PORT || 39913);
 const CDP_PORT = Number(process.env.T06292_CDP_PORT || 9333);

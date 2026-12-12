@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = fileURLToPath(import.meta.url);
 const ROOT = resolve(HERE, '..', '..', '..');
-const OUT = process.env.T06312_OUT || 'D:/tmp/t06312-budget-control';
+const OUT = process.env.T06312_OUT || 'C:/pyfix_tmp/t06312-budget-control';
 const DATA = process.env.T06312_DATA || join(OUT, 'db');
 
 const results = [];

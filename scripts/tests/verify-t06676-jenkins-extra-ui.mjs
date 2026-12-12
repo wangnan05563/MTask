@@ -5,7 +5,7 @@
  * 本脚本补齐设置页表单、四项探针、Token 查看/清除、能力中心向导、Job 编辑/删除与 390 窄屏。
  * 全部使用隔离 MTask 实例 + 假 Jenkins + 真实 Chrome，不触碰生产库。
  *
- * 用法：node scripts/tests/verify-t06676-jenkins-extra-ui.mjs [--port 39934] [--out D:/tmp/mtask-t11/t06676-ui-extra]
+ * 用法：node scripts/tests/verify-t06676-jenkins-extra-ui.mjs [--port 39934] [--out C:/pyfix_tmp/mtask-t11/t06676-ui-extra]
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ const ROOT = process.cwd();
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(arg('--port', '39934'));
-const OUT = arg('--out', 'D:/tmp/mtask-t11/t06676-ui-extra');
+const OUT = arg('--out', 'C:/pyfix_tmp/mtask-t11/t06676-ui-extra');
 const CHROME = arg('--chrome', process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/local/bin/chromium');
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
 

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const API = process.env.T06314_API || 'http://127.0.0.1:5217';
 const PROJECT = 'p-t06314-perf';
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const OUT = process.env.T06314_OUT || 'D:/tmp/t06314-ui';
+const OUT = process.env.T06314_OUT || 'C:/pyfix_tmp/t06314-ui';
 if (!existsSync(CHROME)) throw new Error(`Chrome 不存在：${CHROME}`);
 mkdirSync(OUT, { recursive: true });
 try { rmSync(join(OUT, 'profile'), { recursive: true, force: true }); } catch { /* ignore */ }

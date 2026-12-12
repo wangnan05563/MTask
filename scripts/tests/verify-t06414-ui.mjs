@@ -7,7 +7,7 @@
  * - 设置 → 派发策略有豆包 CLI 状态卡/工具选择/测试按钮；
  * - 截图落 .workbuddy/t06414-ui-*.png。
  *
- * 用法：node scripts/tests/verify-t06414-ui.mjs [--port 39887] [--out D:/tmp/mtask-t06414/ui]
+ * 用法：node scripts/tests/verify-t06414-ui.mjs [--port 39887] [--out C:/pyfix_tmp/mtask-t06414/ui]
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(arg('--port', '39887'));
 const BASE = `http://127.0.0.1:${PORT}`;
-const OUT = arg('--out', 'D:/tmp/mtask-t06414/ui');
+const OUT = arg('--out', 'C:/pyfix_tmp/mtask-t06414/ui');
 const DATA = join(OUT, 'data');
 const SHOTS = join(ROOT, '.workbuddy');
 const CHROME = arg('--chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe');

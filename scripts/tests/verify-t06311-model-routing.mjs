@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = fileURLToPath(import.meta.url);
 const ROOT = resolve(HERE, '..', '..', '..');
-const OUT = process.env.T06311_OUT || 'D:/tmp/t06311-model-routing';
+const OUT = process.env.T06311_OUT || 'C:/pyfix_tmp/t06311-model-routing';
 const DATA = process.env.T06311_DATA || join(OUT, 'db');
 
 const results = [];

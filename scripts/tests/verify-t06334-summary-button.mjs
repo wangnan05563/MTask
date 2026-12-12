@@ -4,7 +4,7 @@
  * 隔离运行：临时后端（默认 39933）+ 临时数据目录 + 全新项目/任务；生产 :39877 全程不触碰。
  * 用法：node scripts/tests/verify-t06334-summary-button.mjs
  * 前置：npm run build:web（默认读取 web/dist）。
- * 产出默认：D:/tmp/t06334-summary
+ * 产出默认：C:/pyfix_tmp/t06334-summary
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -12,13 +12,13 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
 const ROOT = join(import.meta.dirname, '..', '..');
-const OUT = process.env.T06334_OUT || 'D:/tmp/t06334-summary';
+const OUT = process.env.T06334_OUT || 'C:/pyfix_tmp/t06334-summary';
 const DIST = process.env.T06334_DIST || join(ROOT, 'web', 'dist');
 const PORT = Number(process.env.T06334_PORT || 39933);
 const BASE = `http://127.0.0.1:${PORT}`;
 const CDP_PORT = Number(process.env.T06334_CDP_PORT || 9337);
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const AXE = process.env.AXE_PATH || 'D:/tmp/t06309-axe/node_modules/axe-core/axe.min.js';
+const AXE = process.env.AXE_PATH || 'C:/pyfix_tmp/t06309-axe/node_modules/axe-core/axe.min.js';
 const RUN_ID = Date.now().toString(36);
 
 if (!existsSync(join(DIST, 'index.html'))) { console.error(`dist 不存在，请先构建：${DIST}`); process.exit(2); }

@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..', '..');
-const OUT = 'D:/tmp/mtask-t06967/gates';
+const OUT = 'C:/pyfix_tmp/mtask-t06967/gates';
 const ELECTRON = join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const TSX = join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 mkdirSync(OUT, { recursive: true });

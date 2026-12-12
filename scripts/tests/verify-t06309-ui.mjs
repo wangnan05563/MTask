@@ -7,7 +7,7 @@
  * 3) 异步 throw / Promise rejection → 全局提示条出现并可关闭；
  * 4) Failed to fetch 网络异常 → 不接管、不出提示条。
  *
- * 用法：node scripts/tests/verify-t06309-ui.mjs [--port 39891] [--out D:/tmp/t06309-ui]
+ * 用法：node scripts/tests/verify-t06309-ui.mjs [--port 39891] [--out C:/pyfix_tmp/t06309-ui]
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync, rmSync, appendFileSync, readFileSync } from 'node:fs';
@@ -18,9 +18,9 @@ const ROOT = process.cwd();
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(arg('--port', '39891'));
-const OUT = arg('--out', 'D:/tmp/t06309-ui');
+const OUT = arg('--out', 'C:/pyfix_tmp/t06309-ui');
 const CHROME = arg('--chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe');
-const AXE = arg('--axe', 'D:/tmp/t06309-axe/node_modules/axe-core/axe.min.js');
+const AXE = arg('--axe', 'C:/pyfix_tmp/t06309-axe/node_modules/axe-core/axe.min.js');
 const EB = join(ROOT, 'node_modules', '@esbuild', 'win32-x64', 'esbuild.exe');
 
 if (!existsSync(EB)) { console.error(`esbuild 不存在：${EB}`); process.exit(2); }

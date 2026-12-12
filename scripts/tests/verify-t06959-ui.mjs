@@ -7,7 +7,7 @@
  * - T06963 运行详情/报告 REST：timeline/steps/metrics/report 路由存在且 UI 可进运行列表；
  * - T06966 运行列表 productKey 过滤：接口带 productKey 不报错。
  *
- * 用法：node scripts/tests/verify-t06959-ui.mjs [--port 39887] [--out D:/tmp/mtask-t06959/ui]
+ * 用法：node scripts/tests/verify-t06959-ui.mjs [--port 39887] [--out C:/pyfix_tmp/mtask-t06959/ui]
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(arg('--port', '39887'));
 const BASE = `http://127.0.0.1:${PORT}`;
-const OUT = arg('--out', 'D:/tmp/mtask-t06959/ui');
+const OUT = arg('--out', 'C:/pyfix_tmp/mtask-t06959/ui');
 const DATA = join(OUT, 'data');
 const CHROME = arg('--chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe');
 const TSX = join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
