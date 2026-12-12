@@ -600,8 +600,38 @@ interface VueRouteMapBuildResult {
  */
 export async function buildVueRouteMapGroups(
   entries: Array<{ route: string; componentFile: string }>,
-  opts: { routeMapFile: string; srcRoot: string; pageCap: number; routeMapSource?: string; fast?: boolean },
+  opts: {
+    routeMapFile: string; srcRoot: string; pageCap: number; routeMapSource?: string; fast?: boolean;
+    /** PRD 范围词：先按模块收敛，避免为明确不相关的模块做 stat/读正文。 */
+    prdTerms?: string[];
+    prdText?: string;
+  },
 ): Promise<VueRouteMapBuildResult> {
+  const candidateTotal = entries.length;
+  // PRD 模式先按模块名收敛；与调用方后续的模块过滤同一口径。
+  // 没有任何模块命中时保留全量，避免 PRD 只写了页面名、没写模块名时漏页。
+  if (opts.prdTerms?.length) {
+    const segmentLabels = new Map<string, string>();
+    for (const entry of entries) {
+      const segment = entry.route.split('/').filter(Boolean)[0] || 'root';
+      if (!segmentLabels.has(segment)) {
+        segmentLabels.set(segment, vueRouteMapModuleLabel(segment, opts.routeMapSource ?? ''));
+      }
+    }
+    const prdLower = (opts.prdText ?? '').toLowerCase();
+    const hitSegments = new Set<string>();
+    for (const [segment, rawLabel] of segmentLabels) {
+      const label = rawLabel.trim().toLowerCase();
+      if (label.length < 2) continue;
+      const hit = opts.prdTerms.some((t) => t.length >= 4 && label.includes(t))
+        || (!PRD_TERM_STOP.has(label) && prdLower.includes(label))
+        || prdScopeScore(label, opts.prdTerms) >= 6;
+      if (hit) hitSegments.add(segment);
+    }
+    if (hitSegments.size > 0 && hitSegments.size < segmentLabels.size) {
+      entries = entries.filter((entry) => hitSegments.has(entry.route.split('/').filter(Boolean)[0] || 'root'));
+    }
+  }
   const groups = new Map<string, { key: string; label: string; pages: VuePageDef[] }>();
   const order: string[] = [];
   let resolved = 0;
@@ -694,7 +724,7 @@ export async function buildVueRouteMapGroups(
     .map((segment, i) => ({ ...groups.get(segment)!, pages: selected[i] }))
     .filter((g) => g.pages.length > 0);
   const sampled = resultGroups.reduce((n, g) => n + g.pages.length, 0);
-  return { groups: resultGroups, candidates: entries.length, resolved, sampled };
+  return { groups: resultGroups, candidates: candidateTotal, resolved, sampled };
 }
 
 /** 分析节点预算：与 assertAnalysisBudget 同口径（节点数 / 每节点 400 token 估算取更严者）。 */
@@ -2767,6 +2797,8 @@ export async function parseWorkspaceMap(projectId: string, scope: UiMapScope): P
             srcRoot,
             pageCap,
             routeMapSource: mapSource,
+            prdTerms: prdScope?.terms,
+            prdText: prdScope?.text,
           });
           groups = built.groups;
           // T08714：PRD 模式先按模块收敛——命中模块只保留这些模块，后续只读这些模块的页面。
