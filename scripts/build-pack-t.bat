@@ -268,6 +268,19 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM T06846: electron-builder silently skips signing when CSC_LINK is absent. Verify the
+REM installer (and win-unpacked\MTask.exe when present) explicitly. Set
+REM MTASK_REQUIRE_SIGNED_BUILD=1 on release machines to turn this into a hard gate.
+node "scripts\lib\signature-check-cli.mjs" --out-dir "%OUTDIR%" --version "%APPVER%"
+if errorlevel 1 (
+    echo [ERROR] code signature verification failed - release build rejected.
+    echo   Set CSC_LINK / CSC_KEY_PASSWORD and MTASK_REQUIRE_SIGNED_BUILD=1, then rebuild.
+    node "scripts\lib\abi-cli.mjs" restore
+    node "scripts\bump-version.js" --restore
+    pause
+    exit /b 1
+)
+
 REM After packaging, restore the dev-state binary so the workspace stays dev-ready.
 REM abi-cli restore replays the snapshot byte for byte and verifies the sha256; a failed build
 REM therefore cannot leave the workspace on the Electron ABI (which breaks node server\dist).

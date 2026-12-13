@@ -38,6 +38,7 @@ import {
   cachePath, describeHolders, ensureCache, restoreWorkspaceAbi, snapshotWorkspaceAbi, switchAbi,
   waitForWritable, workspaceNodePath,
 } from './lib/abi-switch.mjs';
+import { verifyBuildSignatures } from './lib/signature-check.mjs';
 import versionBackup from './lib/version-backup.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -189,6 +190,14 @@ const outDir = resolveOutputDir(ROOT, { fail, log: (m) => console.log(m) });
 const childEnv = buildChildEnv();
 run(NODE, [path.join(ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js'),
   '--win', `-c.buildVersion=${appVer}`, `--config.directories.output=${outDir}`, '--publish=never'], { env: childEnv });
+
+// T06846：打包成功后立即核实签名，避免“electron-builder 没报错”被误当成“已经签名”。
+// 未设置 MTASK_REQUIRE_SIGNED_BUILD 时只告警；正式发布必须显式打开门禁。
+const signature = verifyBuildSignatures({ outDir, version: appVer });
+if (!signature.ok && signature.required) {
+  fail('构建产物签名校验未通过：正式发布要求 MTASK_REQUIRE_SIGNED_BUILD=1 且所有目标为 Valid；'
+    + '请检查 CSC_LINK / CSC_KEY_PASSWORD 与证书时间戳配置。');
+}
 
 // 恢复打包前的 ABI：build/native/dev 是针对旧 Node 运行时缓存的，本地 Node 升级后直接覆盖会让
 // server/dist 直跑报 ERR_DLOPEN_FAILED（实测 Node24/ABI137 环境 require 失败），故按字节原样还原。

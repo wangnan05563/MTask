@@ -30,6 +30,7 @@ const ROOT = path.resolve(__dirname, '..');
 (async () => {
   const { switchAbi, snapshotWorkspaceAbi, restoreWorkspaceAbi, ensureCache } = await import('./lib/abi-switch.mjs');
   const { archiveBuildOutputs } = await import('./archive-build-outputs.mjs');
+  const { verifyBuildSignatures } = await import('./lib/signature-check.mjs');
   const fail = (msg) => {
     console.error(`[ERROR] ${msg}`);
     process.exit(1);
@@ -89,6 +90,11 @@ const ROOT = path.resolve(__dirname, '..');
   child.on('exit', (code) => {
     restoreWorkspaceAbi(ROOT, prevAbi, { ...abiOpts, sidecar: abiSidecar });
     if (code === 0) {
+      const signature = verifyBuildSignatures({ outDir, version });
+      if (!signature.ok && signature.required) {
+        fail('构建产物签名校验未通过：正式发布要求 MTASK_REQUIRE_SIGNED_BUILD=1 且所有目标为 Valid；'
+          + '请检查 CSC_LINK / CSC_KEY_PASSWORD 与证书时间戳配置。');
+      }
       try {
         archiveBuildOutputs(ROOT);
       } catch (err) {
