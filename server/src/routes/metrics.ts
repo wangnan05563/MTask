@@ -8,6 +8,7 @@ import { OverdueRateService } from '../services/OverdueRateService';
 import { AiJobStats } from '../services/AiJobStats';
 import { MetricSnapshotService } from '../services/MetricSnapshotService';
 import { scalarText } from '../util/scalarText';
+import { queryMetricsSnapshot, resetQueryMetrics } from '../util/db-query-metrics'; // T06874：查询级耗时指标
 
 export const metricsApi = Router();
 
@@ -76,4 +77,28 @@ metricsApi.post('/day-snapshots/capture', (req, res) => {
     const at = (req.body ?? {}) as { at?: unknown };
     return MetricSnapshotService.capture(at.at == null || at.at === '' ? undefined : scalarText(at.at));
   });
+});
+
+/**
+ * T06874（P2 性能）：查询级耗时出数。
+ * - `windowMs` 默认 15 分钟，允许 1 分钟~24 小时；
+ * - `limit` 默认 20，最大 100；
+ * - 返回总量/慢查询/错误数、全局与逐 SQL 的 P50/P95/P99、最近慢查询。
+ */
+metricsApi.get('/db-queries', (req, res) => {
+  const windowMs = Number(req.query.windowMs ?? 15 * 60_000);
+  const limit = Number(req.query.limit ?? 20);
+  if (!Number.isFinite(windowMs) || windowMs < 60_000 || windowMs > 24 * 60 * 60_000) {
+    return res.status(400).json({ error: 'windowMs 须在 60000~86400000 之间' });
+  }
+  if (!Number.isFinite(limit) || limit < 1 || limit > 100) {
+    return res.status(400).json({ error: 'limit 须在 1~100 之间' });
+  }
+  res.json(queryMetricsSnapshot({ windowMs, limit: Math.floor(limit) }));
+});
+
+/** T06874：清空采样缓冲，便于 soak 前建立干净基线（只清指标，不动业务数据）。 */
+metricsApi.post('/db-queries/reset', (_req, res) => {
+  resetQueryMetrics();
+  res.json({ ok: true });
 });
