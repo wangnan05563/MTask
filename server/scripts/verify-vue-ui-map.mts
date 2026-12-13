@@ -317,6 +317,27 @@ const builtAll = await buildVueRouteMapGroups(
 const weak = builtAll.groups.flatMap((g) => g.pages).find((p) => p.route === '/be/payConfirmResponseMain');
 assert.equal(weak?.quality, 'weak', '<template> 内的 <!--查询表单--> 不得当页面标题，应回退为文件名并标记弱证据');
 assert.equal(weak?.label, 'pay Confirm Response Main', '无页面级标题时用文件名兜底');
+
+// PRD 只写页面路径时应按路由证据保留模块，不能因为模块中文名未出现就把整个模块裁掉
+const builtScoped = await buildVueRouteMapGroups(
+  [
+    { route: '/be/a', componentFile: '@views/be/a.vue' },
+    { route: '/be/b', componentFile: '@views/be/b.vue' },
+    { route: '/ce/c', componentFile: '@views/ce/c.vue' },
+    { route: '/ce/d', componentFile: '@views/ce/d.vue' },
+  ],
+  {
+    routeMapFile: path.join(routeDir, 'src/api/index.js'),
+    srcRoot: path.join(routeDir, 'src'),
+    pageCap: 10,
+    routeMapSource: '// /******************************be模块***********************************/',
+    prdTerms: ['/ce/c'],
+    prdText: '本次范围：/ce/c 页面改造',
+  },
+);
+assert.deepEqual(builtScoped.groups.map((g) => g.label), ['ce 模块'], '路径命中只应保留 ce 模块');
+assert.equal(builtScoped.candidates, 4, 'candidates 仍应保留过滤前总数');
+assert.deepEqual(builtScoped.pruned, { totalModules: 2, keptModules: 1, droppedEntries: 2 }, '预收敛应返回丢弃统计');
 await fsp.rm(routeDir, { recursive: true, force: true });
 
 console.log('[OK] Vue 动态路由映射表与 h-ui 功能点断言通过');

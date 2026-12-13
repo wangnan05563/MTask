@@ -1,6 +1,9 @@
 import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { newPastedImageId, readClipboardImages, readImageFiles, type PastedImage } from '../ui/imageAttachments'; // T08751：图片粘贴/压缩与记录附件共用
+
+/** 任务截图放宽到 4096px，保留 4K 截图细节；超过 8MB 仍走服务端上限校验 */
+const TASK_IMAGE_MAX_EDGE = 4096;
 import { createPortal } from 'react-dom';
 import { api, imageUrl, fetchImage, imageDataURL, type AITool, type CustomField, type CustomFieldType, type Project, type PromptCategory, type ReqCategory, type SavedView, type Task, type TaskCategory, type TaskImage, type TemplateInstanceResult } from '../api/client';
 import { ResultDiffPanel } from '../ui/ResultDiff'; // T01072-FR1.9：结果历史 diff 与回滚
@@ -4407,7 +4410,7 @@ export function TasksPage() {
         <textarea
           value={descDraft}
           onChange={(e) => setDescDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))}
-          onPaste={(e) => readClipboardImages(e, (url) => addPastedImage(t.id, url))}
+          onPaste={(e) => readClipboardImages(e, (url) => addPastedImage(t.id, url), (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE })}
           rows={3}
           placeholder="任务描述（支持 Markdown 风格纯文本，可在框内 Ctrl+V 粘贴截图）"
           aria-label={descEditLabel}
@@ -5398,7 +5401,7 @@ export function TasksPage() {
             onKeyDown={(e) => { if (e.key === 'Enter' && !creating) void createTask(); }}
             // T05704：标题输入框直接粘贴图片——自动展开描述/截图区并落草稿，无需先点「描述/截图」按钮
             onPaste={(e) => {
-              if (!readClipboardImages(e, addNewImage)) return;
+              if (!readClipboardImages(e, addNewImage, (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE })) return;
               setNewDescOpen(true);
               flash('已粘贴截图，创建任务时会自动上传（可继续在描述框补充文字）');
             }}
@@ -5496,7 +5499,7 @@ export function TasksPage() {
             <textarea
               value={newDesc}
               onChange={(e) => { setNewDesc(e.target.value); dismissNewSuggestion(); }}
-              onPaste={(e) => readClipboardImages(e, addNewImage)}
+              onPaste={(e) => readClipboardImages(e, addNewImage, (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE })}
               rows={2}
               placeholder="任务描述（可在框内 Ctrl+V 粘贴截图）"
               aria-label="新建任务描述"
@@ -6073,7 +6076,7 @@ export function TasksPage() {
               autoFocus
               value={failDialog.text}
               onChange={(e) => setFailDialog((d) => (d ? { ...d, text: e.target.value } : d))}
-              onPaste={(e) => readClipboardImages(e, appendFailImage)}
+              onPaste={(e) => readClipboardImages(e, appendFailImage, (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE })}
               placeholder="请描述验证失败的原因…（可直接 Ctrl+V 粘贴截图）"
               aria-label="验证失败反馈内容"
               rows={5}
@@ -6085,7 +6088,7 @@ export function TasksPage() {
                 <ImagePlus size={13} /> 选择截图{' '}
                 <input type="file" accept="image/*" multiple style={FILE_INPUT_SR_ONLY}
                   onChange={(e) => {
-                    readImageFiles(Array.from(e.target.files ?? []), appendFailImage);
+                    readImageFiles(Array.from(e.target.files ?? []), appendFailImage, (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE });
                     e.target.value = '';
                   }} />
               </label>

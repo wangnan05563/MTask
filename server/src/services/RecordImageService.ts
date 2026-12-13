@@ -11,6 +11,13 @@ import { MAX_IMAGE_BYTES } from './TaskImageService';
 
 export type RecordImageOwner = 'prompt' | 'req';
 
+/** 单条记录的附件硬上限：与前端提示保持一致，避免 JSON 请求体撞 30MB 上限。 */
+export const MAX_IMAGES_PER_RECORD = 12;
+/** 单条记录附件总字节上限（不含缩略图）。 */
+export const MAX_TOTAL_IMAGE_BYTES = 24 * 1024 * 1024;
+/** 前端生成的缩略图上限；超过视为无效缩略图，降级回原图。 */
+const MAX_THUMB_BYTES = 512 * 1024;
+
 /** 按文件魔数识别真实格式，避免把任意 base64 当图片入库 */
 function sniffImageMime(buf: Buffer): string | null {
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
@@ -34,6 +41,8 @@ export interface RecordImageMeta {
   mime_type: string;
   size: number;
   created_at: string;
+  /** 是否带客户端生成的缩略图（无缩略图时前端回退原图） */
+  has_thumb: boolean;
 }
 
 interface ImageRow {
@@ -49,7 +58,7 @@ function now(): string {
   return new Date().toISOString();
 }
 
-function toMeta(r: Omit<ImageRow, 'data'> & { size?: number }): RecordImageMeta {
+function toMeta(r: Omit<ImageRow, 'data'> & { size?: number; has_thumb?: number | boolean }): RecordImageMeta {
   return {
     id: r.id,
     owner_type: r.owner_type,
@@ -57,7 +66,17 @@ function toMeta(r: Omit<ImageRow, 'data'> & { size?: number }): RecordImageMeta 
     mime_type: r.mime_type,
     size: r.size ?? 0,
     created_at: r.created_at,
+    has_thumb: Boolean(r.has_thumb),
   };
+}
+
+/** 缩略图只接受浏览器 canvas 生成的 JPEG/PNG；魔法数不符时返回 null（降级原图）。 */
+function normalizeThumb(base64?: string): { buf: Buffer; mime: string } | null {
+  if (!base64) return null;
+  const buf = Buffer.from(base64, 'base64');
+  if (buf.length === 0 || buf.length > MAX_THUMB_BYTES) return null;
+  const mime = sniffImageMime(buf);
+  return mime ? { buf, mime } : null;
 }
 
 function assertOwner(ownerType: RecordImageOwner, ownerId: string): void {
@@ -69,37 +88,54 @@ function assertOwner(ownerType: RecordImageOwner, ownerId: string): void {
 }
 
 export const RecordImageService = {
-  /** 保存一张图片（base64 数据），返回元信息 */
-  add(ownerType: RecordImageOwner, ownerId: string, base64: string): RecordImageMeta {
-    assertOwner(ownerType, ownerId);
-    const buf = Buffer.from(base64, 'base64');
-    if (buf.length === 0) throw new Error('图片数据为空');
-    if (buf.length > MAX_IMAGE_BYTES) throw new Error(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`);
-    const mime = sniffImageMime(buf);
-    if (!mime) throw new Error('不是有效的图片数据（支持 PNG/JPEG/WebP/GIF/BMP）');
-    const id = uuid();
-    getDb().prepare(
-      'INSERT INTO record_images (id, owner_type, owner_id, mime_type, data, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(id, ownerType, ownerId, mime, buf, now());
-    // 附件变更属于记录内容变更：同步 updated_at，列表按更新时间排序时能反映有新附件
-    const table = OWNER_TABLE[ownerType];
-    getDb().prepare(`UPDATE ${table} SET updated_at = ? WHERE id = ?`).run(now(), ownerId);
-    return this.getMeta(id)!;
+  /**
+   * 保存一张图片（base64 数据）及可选缩略图，返回元信息。
+   * 归属校验、数量/总字节上限、INSERT 与 updated_at 更新在同一事务内完成，
+   * 独立上传接口与“建记录时批量带图”都不会留下半成品。
+   */
+  add(ownerType: RecordImageOwner, ownerId: string, base64: string, thumbBase64?: string): RecordImageMeta {
+    const db = getDb();
+    const tx = db.transaction((): RecordImageMeta => {
+      assertOwner(ownerType, ownerId);
+      const buf = Buffer.from(base64, 'base64');
+      if (buf.length === 0) throw new Error('图片数据为空');
+      if (buf.length > MAX_IMAGE_BYTES) throw new Error(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`);
+      const mime = sniffImageMime(buf);
+      if (!mime) throw new Error('不是有效的图片数据（支持 PNG/JPEG/WebP/GIF/BMP）');
+
+      const stats = db.prepare(
+        'SELECT COUNT(*) AS count, COALESCE(SUM(length(data)), 0) AS total FROM record_images WHERE owner_type = ? AND owner_id = ?',
+      ).get(ownerType, ownerId) as { count: number; total: number };
+      if (stats.count >= MAX_IMAGES_PER_RECORD) throw new Error(`单条记录最多 ${MAX_IMAGES_PER_RECORD} 张图片`);
+      if (stats.total + buf.length > MAX_TOTAL_IMAGE_BYTES) {
+        throw new Error(`单条记录图片总大小超过 ${MAX_TOTAL_IMAGE_BYTES / 1024 / 1024}MB 上限`);
+      }
+
+      const thumb = normalizeThumb(thumbBase64);
+      const id = uuid();
+      db.prepare(
+        'INSERT INTO record_images (id, owner_type, owner_id, mime_type, data, thumb, thumb_mime, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(id, ownerType, ownerId, mime, buf, thumb?.buf ?? null, thumb?.mime ?? null, now());
+      // 附件变更属于记录内容变更：同步 updated_at，列表按更新时间排序时能反映有新附件
+      db.prepare(`UPDATE ${OWNER_TABLE[ownerType]} SET updated_at = ? WHERE id = ?`).run(now(), ownerId);
+      return this.getMeta(id)!;
+    });
+    return tx();
   },
 
   /** 单张图片元信息 */
   getMeta(id: string): RecordImageMeta | null {
     const row = getDb().prepare(
-      'SELECT id, owner_type, owner_id, mime_type, length(data) AS size, created_at FROM record_images WHERE id = ?',
-    ).get(id) as (Omit<ImageRow, 'data'> & { size: number }) | undefined;
+      'SELECT id, owner_type, owner_id, mime_type, length(data) AS size, created_at, thumb IS NOT NULL AS has_thumb FROM record_images WHERE id = ?',
+    ).get(id) as (Omit<ImageRow, 'data'> & { size: number; has_thumb: number }) | undefined;
     return row ? toMeta(row) : null;
   },
 
   /** 单条记录的图片列表（按上传顺序，不含 BLOB） */
   listByOwner(ownerType: RecordImageOwner, ownerId: string): RecordImageMeta[] {
     const rows = getDb().prepare(
-      'SELECT id, owner_type, owner_id, mime_type, length(data) AS size, created_at FROM record_images WHERE owner_type = ? AND owner_id = ? ORDER BY created_at',
-    ).all(ownerType, ownerId) as (Omit<ImageRow, 'data'> & { size: number })[];
+      'SELECT id, owner_type, owner_id, mime_type, length(data) AS size, created_at, thumb IS NOT NULL AS has_thumb FROM record_images WHERE owner_type = ? AND owner_id = ? ORDER BY created_at',
+    ).all(ownerType, ownerId) as (Omit<ImageRow, 'data'> & { size: number; has_thumb: number })[];
     return rows.map(toMeta);
   },
 
@@ -113,11 +149,11 @@ export const RecordImageService = {
       const chunk = ownerIds.slice(i, i + BATCH);
       const placeholders = chunk.map(() => '?').join(', ');
       const rows = db.prepare(
-        `SELECT id, owner_type, owner_id, mime_type, length(data) AS size, created_at
+        `SELECT id, owner_type, owner_id, mime_type, length(data) AS size, created_at, thumb IS NOT NULL AS has_thumb
          FROM record_images
          WHERE owner_type = ? AND owner_id IN (${placeholders})
          ORDER BY created_at`,
-      ).all(ownerType, ...chunk) as (Omit<ImageRow, 'data'> & { size: number })[];
+      ).all(ownerType, ...chunk) as (Omit<ImageRow, 'data'> & { size: number; has_thumb: number })[];
       for (const r of rows) {
         const list = map.get(r.owner_id) ?? [];
         list.push(toMeta(r));
@@ -133,16 +169,35 @@ export const RecordImageService = {
     return rows.map((r) => ({ ...r, images: map.get(r.id) ?? [] }));
   },
 
-  /** 读取图片二进制（供 GET /api/images/:id 输出） */
-  getData(id: string): { mime_type: string; data: Buffer } | null {
-    const row = getDb().prepare('SELECT mime_type, data FROM record_images WHERE id = ?').get(id) as
+  /** 读取图片二进制（供 GET /api/images/:id 输出）；thumb=true 时优先缩略图，无缩略图返回 null */
+  getData(id: string, opts: { thumb?: boolean } = {}): { mime_type: string; data: Buffer } | null {
+    const db = getDb();
+    if (opts.thumb) {
+      const row = db.prepare('SELECT thumb_mime, thumb FROM record_images WHERE id = ?').get(id) as
+        | { thumb_mime: string | null; thumb: Buffer | null }
+        | undefined;
+      return row?.thumb && row.thumb_mime ? { mime_type: row.thumb_mime, data: row.thumb } : null;
+    }
+    const row = db.prepare('SELECT mime_type, data FROM record_images WHERE id = ?').get(id) as
       | { mime_type: string; data: Buffer }
       | undefined;
     return row ?? null;
   },
 
-  /** 删除单张图片 */
+  /** 删除单张图片，并同步记录 updated_at */
   remove(id: string): boolean {
-    return getDb().prepare('DELETE FROM record_images WHERE id = ?').run(id).changes > 0;
+    const db = getDb();
+    const tx = db.transaction((): boolean => {
+      const row = db.prepare('SELECT owner_type, owner_id FROM record_images WHERE id = ?').get(id) as
+        | { owner_type: RecordImageOwner; owner_id: string }
+        | undefined;
+      if (!row) return false;
+      const deleted = db.prepare('DELETE FROM record_images WHERE id = ?').run(id).changes > 0;
+      if (deleted) {
+        db.prepare(`UPDATE ${OWNER_TABLE[row.owner_type]} SET updated_at = ? WHERE id = ?`).run(now(), row.owner_id);
+      }
+      return Boolean(deleted);
+    });
+    return tx();
   },
 };

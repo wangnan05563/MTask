@@ -581,8 +581,14 @@ export interface PerfSettingsView {
 /** 图片直链（<img src> 直接用；Electron 壳内由 api:// 协议转发到本地服务） */
 // T00580：<img src> 无法自定义请求头，携带 ?token= 通过服务端图片路径的 query 授权
 // （accessToken 为空即纯本地模式，服务端 guard 整体放行，拼空串不影响）
-const tokenQuery = (token: string) => (token ? `?token=${encodeURIComponent(token)}` : '');
-export const imageUrl = (id: string) => `${apiBase}/images/${id}${tokenQuery(accessToken)}`;
+// T08751：thumb=1 请求记录附件缩略图；无缩略图（旧数据/任务截图）由服务端回退原图
+export const imageUrl = (id: string, opts: { thumb?: boolean } = {}) => {
+  const params = new URLSearchParams();
+  if (opts.thumb) params.set('thumb', '1');
+  if (accessToken) params.set('token', accessToken);
+  const qs = params.toString();
+  return `${apiBase}/images/${id}${qs ? `?${qs}` : ''}`;
+};
 
 /** 取图片 blob（复制到剪贴板用）。经 api:// 代理返回，代理已加 CORS 头，渲染进程可跨源读取 */
 export async function fetchImage(id: string): Promise<Blob> {

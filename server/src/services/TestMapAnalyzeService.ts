@@ -591,6 +591,12 @@ interface VueRouteMapBuildResult {
   candidates: number;
   resolved: number;
   sampled: number;
+  /** PRD 预收敛结果；未触发收敛时为 undefined */
+  pruned?: {
+    totalModules: number;
+    keptModules: number;
+    droppedEntries: number;
+  };
 }
 
 /**
@@ -610,26 +616,49 @@ export async function buildVueRouteMapGroups(
   const candidateTotal = entries.length;
   // PRD 模式先按模块名收敛；与调用方后续的模块过滤同一口径。
   // 没有任何模块命中时保留全量，避免 PRD 只写了页面名、没写模块名时漏页。
+  // T087xx：模块判据同时接受「模块标签」「模块英文段」「该模块下任一静态路由路径」，
+  // 防止 PRD 只写页面路径时把整模块静默丢掉；收敛结果带 pruned 统计供诊断。
+  let pruned: VueRouteMapBuildResult['pruned'];
   if (opts.prdTerms?.length) {
     const segmentLabels = new Map<string, string>();
+    const routesBySegment = new Map<string, string[]>();
     for (const entry of entries) {
       const segment = entry.route.split('/').filter(Boolean)[0] || 'root';
       if (!segmentLabels.has(segment)) {
         segmentLabels.set(segment, vueRouteMapModuleLabel(segment, opts.routeMapSource ?? ''));
       }
+      const list = routesBySegment.get(segment) ?? [];
+      const route = entry.route.toLowerCase();
+      list.push(route);
+      // 动态路由（/queue/:id）取静态前缀，PRD 里通常只写 /queue
+      const staticPrefix = route.split('/:')[0];
+      if (staticPrefix.length >= 4 && staticPrefix !== route) list.push(staticPrefix);
+      routesBySegment.set(segment, list);
     }
     const prdLower = (opts.prdText ?? '').toLowerCase();
+    // 至少两级路径（/ce/c、/test/map）才算定向证据；单级 /test 会命中整个站点的路由前缀。
+    const pathTerms = opts.prdTerms.filter((t) => t.startsWith('/') && t.length >= 4 && t.split('/').filter(Boolean).length >= 2);
     const hitSegments = new Set<string>();
     for (const [segment, rawLabel] of segmentLabels) {
       const label = rawLabel.trim().toLowerCase();
-      if (label.length < 2) continue;
-      const hit = opts.prdTerms.some((t) => t.length >= 4 && label.includes(t))
-        || (!PRD_TERM_STOP.has(label) && prdLower.includes(label))
-        || prdScopeScore(label, opts.prdTerms) >= 6;
+      const labelUsable = label.length >= 2;
+      const routes = routesBySegment.get(segment) ?? [];
+      const segmentKey = segment.toLowerCase();
+      const hit = (labelUsable && opts.prdTerms.some((t) => t.length >= 4 && label.includes(t)))
+        || (labelUsable && !PRD_TERM_STOP.has(label) && prdLower.includes(label))
+        || (labelUsable && prdScopeScore(label, opts.prdTerms) >= 6)
+        || (segmentKey.length >= 4 && prdLower.includes(segmentKey))
+        || pathTerms.some((t) => routes.some((r) => r.startsWith(t) || (r.length >= 5 && t.startsWith(r))));
       if (hit) hitSegments.add(segment);
     }
     if (hitSegments.size > 0 && hitSegments.size < segmentLabels.size) {
+      const before = entries.length;
       entries = entries.filter((entry) => hitSegments.has(entry.route.split('/').filter(Boolean)[0] || 'root'));
+      pruned = {
+        totalModules: segmentLabels.size,
+        keptModules: hitSegments.size,
+        droppedEntries: before - entries.length,
+      };
     }
   }
   const groups = new Map<string, { key: string; label: string; pages: VuePageDef[] }>();
@@ -724,7 +753,7 @@ export async function buildVueRouteMapGroups(
     .map((segment, i) => ({ ...groups.get(segment)!, pages: selected[i] }))
     .filter((g) => g.pages.length > 0);
   const sampled = resultGroups.reduce((n, g) => n + g.pages.length, 0);
-  return { groups: resultGroups, candidates: candidateTotal, resolved, sampled };
+  return { groups: resultGroups, candidates: candidateTotal, resolved, sampled, pruned };
 }
 
 /** 分析节点预算：与 assertAnalysisBudget 同口径（节点数 / 每节点 400 token 估算取更严者）。 */
@@ -2771,7 +2800,7 @@ export async function parseWorkspaceMap(projectId: string, scope: UiMapScope): P
       let configAnchor = 'routes';
       let configLength = 0;
       let mode: 'router' | 'menu' | 'route-map' = routerFile ? 'router' : 'menu';
-      let routeMapStats: { candidates: number; resolved: number; sampled: number; cap: number } | undefined;
+      let routeMapStats: { candidates: number; resolved: number; sampled: number; cap: number; pruned?: { totalModules: number; keptModules: number; droppedEntries: number } } | undefined;
       let resolvePageFile: (page: VuePageDef) => string;
       const srcRoot = app.srcRoot ?? path.join(app.webRoot, 'src');
 
@@ -2801,26 +2830,20 @@ export async function parseWorkspaceMap(projectId: string, scope: UiMapScope): P
             prdText: prdScope?.text,
           });
           groups = built.groups;
-          // T08714：PRD 模式先按模块收敛——命中模块只保留这些模块，后续只读这些模块的页面。
-          // 至少一个 >=4 字定向词/模块名原样命中；不再接受单个 2~3 字泛词。
-          if (prdScope) {
-            const terms = prdScope.terms;
-            const prdLower = prdScope.text.toLowerCase();
-            const hit = built.groups.filter((g) => {
-              const label = g.label.trim().toLowerCase();
-              if (label.length < 2) return false;
-              return terms.some((t) => t.length >= 4 && label.includes(t))
-                || (!PRD_TERM_STOP.has(label) && prdLower.includes(label))
-                || prdScopeScore(label, terms) >= 6;
-            });
-            if (hit.length > 0 && hit.length < built.groups.length) groups = hit;
-          }
+          // PRD 预收敛已在 buildVueRouteMapGroups 内完成（含模块标签/英文段/静态路由证据），
+          // 这里不再用旧判据二次过滤，避免“标签命中但路径未命中”的模块被重复裁剪。
           mode = 'route-map';
           configFile = app.routeMapFile;
           configAnchor = 'routerMap';
           configLength = mapSource.length;
           fileHashes.push(sha1(mapSource));
-          routeMapStats = { candidates: built.candidates, resolved: built.resolved, sampled: built.sampled, cap: pageCap };
+          routeMapStats = {
+            candidates: built.candidates,
+            resolved: built.resolved,
+            sampled: built.sampled,
+            cap: pageCap,
+            pruned: built.pruned,
+          };
           const mapFile = app.routeMapFile;
           resolvePageFile = (page) => resolveVueComponent(mapFile, srcRoot, page.componentFile);
         }
@@ -3020,6 +3043,7 @@ export async function parseWorkspaceMap(projectId: string, scope: UiMapScope): P
             resolved: routeMapStats.resolved,
             sampled: routeMapStats.sampled,
             pageCap: routeMapStats.cap,
+            pruned: routeMapStats.pruned,
             nodeCap,
             functions: nodes.filter((n) => n.level === 'function').length,
           },

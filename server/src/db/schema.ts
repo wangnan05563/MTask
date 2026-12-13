@@ -182,6 +182,9 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
       owner_id   TEXT NOT NULL,
       mime_type  TEXT NOT NULL DEFAULT 'image/png',
       data       BLOB NOT NULL,
+      -- T08751：列表缩略图（浏览器 canvas 生成）；旧数据为空时 GET ?thumb=1 回退原图
+      thumb      BLOB,
+      thumb_mime TEXT,
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_record_images_owner ON record_images(owner_type, owner_id);
@@ -1250,6 +1253,9 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
   ensureColumn('queue_jobs', 'adopted_at', "adopted_at TEXT DEFAULT ''");
   // 采纳前快照（status/handle_result/ai_state 的 JSON）——撤回采纳时原样恢复，避免误采纳不可逆
   ensureColumn('queue_jobs', 'adopt_snapshot', "adopt_snapshot TEXT DEFAULT ''");
+  // T08751：记录附件缩略图列（老库幂等补齐；BLOB 不参与列表查询，仅缩略图请求读取）
+  ensureColumn('record_images', 'thumb', 'thumb BLOB');
+  ensureColumn('record_images', 'thumb_mime', 'thumb_mime TEXT');
   // T06076 历史兼容：旧入口曾经只把回执写进 handle_result（或写错到 ai_summary），没有 adopted_at。
   // 只在「任务处理结果与回执正文逐字一致」时回填，避免把误写到 ai_summary 的旧记录当成已采纳。
   db.exec(`

@@ -2,8 +2,8 @@
  * T08751：记录录入的图片粘贴与附件展示。
  *
  * 任务菜单已有「Ctrl+V 粘贴截图」能力；提示词/通用需求复用同一交互，
- * 同时把大图先按最长边 2400px 缩放，仍超 8MB 时再逐级降采样/转码，
- * 避免服务端 8MB 上限在用户粘贴后才发现。
+ * 录入时按最长边 2400px 缩放（任务截图可传更大的 maxEdge，保留 4K 细节），
+ * 仍超 8MB 时再逐级降采样/转码；同时生成 480px 缩略图供列表快速渲染。
  */
 import { useRef, useState, type ClipboardEvent } from 'react';
 import { ImagePlus, X } from 'lucide-react';
@@ -13,10 +13,17 @@ import { FILE_INPUT_SR_ONLY } from './fileInput';
 export interface PastedImage {
   id: string;
   url: string;
+  /** 提交时随原图上传的缩略图 dataURL；生成失败时为空，服务端回退原图 */
+  thumb?: string;
 }
 
 const MAX_IMAGE_EDGE = 2400;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const THUMB_EDGE = 480;
+const THUMB_QUALITY = 0.72;
+/** 单条记录附件上限，与服务端 RecordImageService 保持一致 */
+export const MAX_PENDING_IMAGES = 12;
+export const MAX_PENDING_TOTAL_BYTES = 24 * 1024 * 1024;
 
 export function newPastedImageId(): string {
   return `paste-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -50,8 +57,8 @@ function approxDataURLBytes(dataUrl: string): number {
   return Math.floor((base64.length * 3) / 4);
 }
 
-/** 读取图片并按需缩放/转码；返回可直接上传的 dataURL */
-async function normalizeImage(file: File): Promise<string> {
+/** 读取图片并按需缩放/转码；返回可直接上传的 dataURL。maxEdge 默认 2400，任务截图可放宽。 */
+async function normalizeImage(file: File, maxEdgeLimit = MAX_IMAGE_EDGE): Promise<string> {
   const original = await fileToDataURL(file);
   // GIF 保动画，不做 canvas 转码；超大 GIF 直接交给服务端上限拦截并提示
   if (file.type === 'image/gif') {
@@ -62,10 +69,10 @@ async function normalizeImage(file: File): Promise<string> {
   const maxEdge = Math.max(img.width, img.height);
   // 服务端只接受 PNG/JPEG/WebP/BMP（GIF 上面已放行）；其他格式即使体积小也转码
   const serverFormat = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp'].includes(file.type);
-  const needsResize = !serverFormat || maxEdge > MAX_IMAGE_EDGE || approxDataURLBytes(original) > MAX_IMAGE_BYTES;
+  const needsResize = !serverFormat || maxEdge > maxEdgeLimit || approxDataURLBytes(original) > MAX_IMAGE_BYTES;
   if (!needsResize) return original;
 
-  let scale = Math.min(1, MAX_IMAGE_EDGE / maxEdge);
+  let scale = Math.min(1, maxEdgeLimit / maxEdge);
   let quality = 0.9;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const canvas = document.createElement('canvas');
@@ -84,14 +91,54 @@ async function normalizeImage(file: File): Promise<string> {
   throw new Error('图片过大，压缩后仍超过 8MB');
 }
 
-/** 逐个读取图片文件并回调 dataURL（异步压缩不阻塞文本粘贴） */
+/** 生成列表用缩略图（最长边 480px JPEG）；失败返回空串，由服务端回退原图 */
+export async function buildImageThumb(dataUrl: string): Promise<string> {
+  try {
+    const img = await loadImage(dataUrl);
+    const maxEdge = Math.max(img.width, img.height);
+    if (maxEdge <= THUMB_EDGE && approxDataURLBytes(dataUrl) <= 256 * 1024) {
+      return dataUrl;
+    }
+    const scale = Math.min(1, THUMB_EDGE / maxEdge);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', THUMB_QUALITY);
+  } catch {
+    return '';
+  }
+}
+
+/** 追加待上传图片并做数量/总字节上限校验；超限时不改变列表。 */
+export function appendPastedImage(
+  images: PastedImage[],
+  url: string,
+  onError?: (message: string) => void,
+): PastedImage[] {
+  if (images.length >= MAX_PENDING_IMAGES) {
+    onError?.(`单条记录最多 ${MAX_PENDING_IMAGES} 张图片`);
+    return images;
+  }
+  const total = images.reduce((sum, img) => sum + approxDataURLBytes(img.url), 0);
+  if (total + approxDataURLBytes(url) > MAX_PENDING_TOTAL_BYTES) {
+    onError?.(`图片总大小超过 ${MAX_PENDING_TOTAL_BYTES / 1024 / 1024}MB 上限`);
+    return images;
+  }
+  return [...images, { id: newPastedImageId(), url }];
+}
+
+/** 逐个读取图片文件并回调 dataURL（异步压缩不阻塞文本粘贴）；maxEdge 可放宽任务截图尺寸 */
 export function readImageFiles(
   files: Iterable<File>,
   onImages: (url: string) => void,
   onError?: (message: string) => void,
+  opts: { maxEdge?: number } = {},
 ): void {
   for (const file of files) {
-    void normalizeImage(file)
+    void normalizeImage(file, opts.maxEdge ?? MAX_IMAGE_EDGE)
       .then(onImages)
       .catch((e: unknown) => onError?.(e instanceof Error ? e.message : String(e)));
   }
@@ -102,6 +149,7 @@ export function readClipboardImages(
   e: ClipboardEvent<HTMLElement>,
   onImages: (url: string) => void,
   onError?: (message: string) => void,
+  opts: { maxEdge?: number } = {},
 ): boolean {
   const files = Array.from(e.clipboardData.items)
     .filter((item) => item.type.startsWith('image/'))
@@ -109,7 +157,7 @@ export function readClipboardImages(
     .filter((file): file is File => file !== null);
   if (files.length === 0) return false;
   e.preventDefault();
-  readImageFiles(files, onImages, onError);
+  readImageFiles(files, onImages, onError, opts);
   return true;
 }
 
@@ -183,7 +231,8 @@ export function RecordImageGallery({ images, onRemove }: {
               title={previewId === img.id ? '收起大图' : '放大预览该附件'}
               aria-label={previewId === img.id ? '收起附件预览' : '放大预览附件'}
               style={{ padding: 0, background: 'none', border: previewId === img.id ? '2px solid var(--accent)' : '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', lineHeight: 0 }}>
-              <img src={imageUrl(img.id)} alt="记录附件" style={{ height: 64, borderRadius: 3, display: 'block' }} />
+              <img src={imageUrl(img.id, { thumb: true })} alt="记录附件" loading="lazy" decoding="async"
+                style={{ height: 64, borderRadius: 3, display: 'block' }} />
             </button>
             {onRemove && (
               <button type="button" onClick={() => onRemove(img.id)}

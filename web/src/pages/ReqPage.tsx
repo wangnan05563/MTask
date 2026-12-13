@@ -20,7 +20,7 @@ import { relTime } from '../ui/format';
 import { useActiveProject } from '../ui/activeProject'; // T06329：转计划默认项目跟随顶栏全局上下文
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统一页面壳、页头与吸顶筛选条
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：通用需求多选 AI 合并
-import { PendingImageStrip, RecordImageGallery, newPastedImageId, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
+import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThumb, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
 
 type ReqSortKey = 'updated_at' | 'created_at' | 'title' | 'manual';
 
@@ -130,7 +130,7 @@ export function ReqPage() {
   const [creating, setCreating] = useSessionState('req.new.creating', false);
   const [newTitle, setNewTitle] = useSessionState('req.new.title', '');
   const [newContent, setNewContent] = useSessionState('req.new.content', '');
-  const [newImages, setNewImages] = useSessionState<PastedImage[]>('req.new.images', []);
+  const [newImages, setNewImages] = useState<PastedImage[]>([]);
   // 编辑草稿：entryId -> 草稿
   // T03684：草稿与展开态升为会话级——切到别的菜单再回来，编辑到一半的正文和展开的行都还在
   // （此前是组件级 useState，页面卸载即丢；这是用户报「状态保持失效」的主症状）
@@ -258,9 +258,9 @@ export function ReqPage() {
   }
 
   // ---------- 条目增删改查 ----------
-  /** 新建表单：把粘贴图片加入待上传列表 */
+  /** 新建表单：把粘贴图片加入待上传列表（数量/总字节上限与服务端一致） */
   function addNewImage(url: string) {
-    setNewImages((prev) => [...prev, { id: newPastedImageId(), url }]);
+    setNewImages((prev) => appendPastedImage(prev, url, (message) => flash(message)));
   }
 
   /** 新建表单：移除尚未上传的粘贴图片 */
@@ -284,11 +284,15 @@ export function ReqPage() {
     if (!newTitle.trim() || !activeCat || isAllFav(activeCat)) return;
     try {
       // T08751：图片随记录同事务落库
+      // T08751：原图 + 缩略图一起提交；缩略图失败由服务端回退原图
+      const images = await Promise.all(
+        newImages.map(async (img) => ({ data: img.url, thumb: await buildImageThumb(img.url) })),
+      );
       await api.post('/req-entries', {
         categoryId: activeCat,
         title: newTitle.trim(),
         content: newContent,
-        images: newImages.map((img) => img.url),
+        images,
       });
       setNewTitle('');
       setNewContent('');

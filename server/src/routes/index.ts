@@ -2380,16 +2380,18 @@ api.get('/tasks/:id/ruling-options', (req, res) => {
 });
 
 // ---------- 任务截图/图片附件（FR1.3 图文混合描述） ----------
-/** 图片上传入参归一：支持 { data: base64 | dataURL, mimeType? } 或直接传 dataURL 字符串 */
-function parseImageUpload(value: unknown): { data: string; mimeType?: string } | null {
+/** 图片上传入参归一：支持 { data: base64 | dataURL, mimeType?, thumb? } 或直接传 dataURL 字符串 */
+function parseImageUpload(value: unknown): { data: string; mimeType?: string; thumb?: string } | null {
   let data: unknown;
   let mimeType: unknown;
+  let thumb: unknown;
   if (typeof value === 'string') {
     data = value;
   } else if (value && typeof value === 'object') {
-    const body = value as { data?: unknown; mimeType?: unknown };
+    const body = value as { data?: unknown; mimeType?: unknown; thumb?: unknown };
     data = body.data;
     mimeType = body.mimeType;
+    thumb = body.thumb;
   }
   if (typeof data !== 'string' || !data) return null;
   let base64 = data;
@@ -2399,9 +2401,15 @@ function parseImageUpload(value: unknown): { data: string; mimeType?: string } |
     detectedMime = m[1];
     base64 = m[2];
   }
+  let thumbBase64: string | undefined;
+  if (typeof thumb === 'string' && thumb) {
+    const tm = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/is.exec(thumb);
+    thumbBase64 = tm ? tm[2] : thumb;
+  }
   return {
     data: base64,
     mimeType: typeof mimeType === 'string' ? mimeType : detectedMime,
+    thumb: thumbBase64,
   };
 }
 
@@ -2427,7 +2435,7 @@ function recordImageUploader(ownerType: RecordImageOwner) {
     const image = parseImageUpload(req.body);
     if (!image) return res.status(400).json({ error: 'data(base64) 必填' });
     try {
-      res.status(201).json(RecordImageService.add(ownerType, req.params.id, image.data));
+      res.status(201).json(RecordImageService.add(ownerType, req.params.id, image.data, image.thumb));
     } catch (e) {
       res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
     }
@@ -2446,9 +2454,12 @@ api.get('/req-entries/:id/images', (req, res) => {
   res.json(RecordImageService.listByOwner('req', req.params.id));
 });
 
-// 读取图片二进制（<img src> 直接使用）：先查任务附件，再查记录附件
+// 读取图片二进制（<img src> 直接使用）：thumb=1 时优先记录附件缩略图，无缩略图回退原图
 api.get('/images/:id', (req, res) => {
-  const img = TaskImageService.getData(req.params.id) ?? RecordImageService.getData(req.params.id);
+  const wantThumb = req.query.thumb === '1' || req.query.thumb === 'true';
+  const img = (wantThumb ? RecordImageService.getData(req.params.id, { thumb: true }) : null)
+    ?? TaskImageService.getData(req.params.id)
+    ?? RecordImageService.getData(req.params.id);
   if (!img) return res.status(404).json({ error: '图片不存在' });
   res.setHeader('Content-Type', img.mime_type);
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
@@ -4068,7 +4079,7 @@ api.post('/prompts', (req, res) => {
       for (const raw of Array.isArray(images) ? images : []) {
         const image = parseImageUpload(raw);
         if (!image) throw new Error('图片数据无效');
-        RecordImageService.add('prompt', id, image.data);
+        RecordImageService.add('prompt', id, image.data, image.thumb);
       }
       return db.prepare('SELECT * FROM prompts WHERE id = ?').get(id) as { id: string };
     })();
@@ -4259,7 +4270,7 @@ api.post('/req-entries', (req, res) => {
       for (const raw of Array.isArray(images) ? images : []) {
         const image = parseImageUpload(raw);
         if (!image) throw new Error('图片数据无效');
-        RecordImageService.add('req', created.id, image.data);
+        RecordImageService.add('req', created.id, image.data, image.thumb);
       }
       return created;
     })();

@@ -82,8 +82,10 @@ metricsApi.post('/day-snapshots/capture', (req, res) => {
 /**
  * T06874（P2 性能）：查询级耗时出数。
  * - `windowMs` 默认 15 分钟，允许 1 分钟~24 小时；
- * - `limit` 默认 20，最大 100；
- * - 返回总量/慢查询/错误数、全局与逐 SQL 的 P50/P95/P99、最近慢查询。
+ * - `limit` 默认 20，最大 100（按 SQL 分组的条数）；
+ * - `slowLimit` 默认跟随 limit，最大 100（最近慢查询明细条数）；
+ * - 返回真实覆盖时长 `coverageMs`/`truncated`/`capacity`/`dropped`，
+ *   高 QPS 下缓冲可能只覆盖窗口末段，调用方不能再把 `windowMs` 当真实统计跨度。
  */
 metricsApi.get('/db-queries', (req, res) => {
   const windowMs = Number(req.query.windowMs ?? 15 * 60_000);
@@ -94,7 +96,11 @@ metricsApi.get('/db-queries', (req, res) => {
   if (!Number.isFinite(limit) || limit < 1 || limit > 100) {
     return res.status(400).json({ error: 'limit 须在 1~100 之间' });
   }
-  res.json(queryMetricsSnapshot({ windowMs, limit: Math.floor(limit) }));
+  const slowLimit = req.query.slowLimit == null ? undefined : Number(req.query.slowLimit);
+  if (slowLimit !== undefined && (!Number.isFinite(slowLimit) || slowLimit < 1 || slowLimit > 100)) {
+    return res.status(400).json({ error: 'slowLimit 须在 1~100 之间' });
+  }
+  res.json(queryMetricsSnapshot({ windowMs, limit: Math.floor(limit), slowLimit: slowLimit === undefined ? undefined : Math.floor(slowLimit) }));
 });
 
 /** T06874：清空采样缓冲，便于 soak 前建立干净基线（只清指标，不动业务数据）。 */

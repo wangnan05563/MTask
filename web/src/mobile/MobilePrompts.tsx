@@ -12,6 +12,7 @@ import { relTime } from '../ui/format';
 
 interface Props { readonly notify: (msg: string) => void; }
 type ViewMode = 'list' | 'card';
+const VIEW_MODE_KEY = 'mtask.mobile.prompts.viewMode';
 
 /** 卡片图片区：优先附件首图；加载失败或无附件时统一回落灰色占位，避免布局抖动。 */
 function PromptThumb({ prompt }: { readonly prompt: Prompt }) {
@@ -19,7 +20,7 @@ function PromptThumb({ prompt }: { readonly prompt: Prompt }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [firstImage?.id]);
   if (firstImage && !failed) {
-    return <img src={imageUrl(firstImage.id)} alt={`${prompt.title} 的附件预览`} loading="lazy" decoding="async" style={thumbImg} onError={() => setFailed(true)} />;
+    return <img src={imageUrl(firstImage.id, { thumb: true })} alt={`${prompt.title} 的附件预览`} loading="lazy" decoding="async" style={thumbImg} onError={() => setFailed(true)} />;
   }
   return (
     <div style={thumbEmpty} role="img" aria-label={failed ? '附件图片加载失败' : '暂无附件图片'}>
@@ -36,8 +37,14 @@ export function MobilePrompts({ notify }: Props) {
   const [expanded, setExpanded] = useState<string | null>(null);
   // T03683：移动端同步提供「全部 / 收藏」两态筛选（票面要求移动端也生效）
   const [favOnly, setFavOnly] = useState(false);
-  // T08765：展示模式——列表保持原有轻量查阅，卡片便于按附件图浏览
-  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  // T08765：展示模式——列表保持原有轻量查阅，卡片便于按附件图浏览；跨会话记住用户选择
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    try { return localStorage.getItem(VIEW_MODE_KEY) === 'card' ? 'card' : 'list'; } catch { return 'list'; }
+  });
+  const setViewMode = (mode: ViewMode) => {
+    setViewModeState(mode);
+    try { localStorage.setItem(VIEW_MODE_KEY, mode); } catch { /* 隐私模式禁用存储时仅本会话生效 */ }
+  };
 
   useEffect(() => {
     void (async () => {

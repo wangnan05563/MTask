@@ -38,7 +38,12 @@ function readSignature(file) {
     env,
     encoding: 'utf8',
     windowsHide: true,
+    // 证书链/吊销列表查询偶尔会卡住；超时后按校验失败处理，不能让构建永久挂起
+    timeout: 60_000,
   });
+  if (r.error) {
+    return { ok: false, status: 'CheckFailed', statusMessage: String(r.error.message ?? r.error), subject: '', thumbprint: '' };
+  }
   if (r.status !== 0) {
     return { ok: false, status: 'CheckFailed', statusMessage: (r.stderr || r.stdout || '').trim(), subject: '', thumbprint: '' };
   }
@@ -56,13 +61,18 @@ function readSignature(file) {
   }
 }
 
+/** 常见布尔环境变量写法统一识别；除 1 外也接受 true/yes/on（大小写不敏感）。 */
+function requiredFlag(value = process.env.MTASK_REQUIRE_SIGNED_BUILD) {
+  return ['1', 'true', 'yes', 'on'].includes(String(value ?? '').trim().toLowerCase());
+}
+
 /**
  * 校验一个文件；required=true 时返回 ok=false 由调用方终止构建。
  * @param {string} file
  * @param {{ required?: boolean, log?: (msg: string) => void }} [options]
  */
 export function verifyWindowsSignature(file, options = {}) {
-  const required = options.required ?? (process.env.MTASK_REQUIRE_SIGNED_BUILD === '1');
+  const required = options.required ?? requiredFlag();
   const log = options.log ?? console.log;
   if (!fs.existsSync(file)) {
     const result = { ok: false, required, file, status: 'Missing', statusMessage: '文件不存在', subject: '', thumbprint: '' };
@@ -88,16 +98,18 @@ export function verifyWindowsSignature(file, options = {}) {
  * @param {{ outDir: string, version: string, required?: boolean, log?: (msg: string) => void }} input
  */
 export function verifyBuildSignatures(input) {
-  const required = input.required ?? (process.env.MTASK_REQUIRE_SIGNED_BUILD === '1');
+  const required = input.required ?? requiredFlag();
   const log = input.log ?? console.log;
   const installer = findInstaller(input.outDir, input.version);
   const targets = [];
   if (installer) targets.push(installer);
+  else if (required) console.error(`[sign][ERROR] 未在 ${input.outDir} 找到 MTask Setup ${input.version}.exe`);
   else console.warn(`[sign][WARN] 未在 ${input.outDir} 找到 MTask Setup ${input.version}.exe`);
   const appExe = path.join(input.outDir, 'win-unpacked', 'MTask.exe');
   const hasAppExe = fs.existsSync(appExe);
   if (hasAppExe) targets.push(appExe);
-  else if (required) console.warn(`[sign][WARN] 未找到 ${appExe}，只校验安装包`);
+  else if (required) console.error(`[sign][ERROR] 未找到 ${appExe}，签名门禁要求安装包与主程序同时存在`);
+  else console.warn(`[sign][WARN] 未找到 ${appExe}，只校验安装包`);
   const results = targets.map((file) => verifyWindowsSignature(file, { required, log }));
   // 门禁模式必须同时拿到本次安装包和主程序，否则缺一个也可能误放行。
   const ok = Boolean(installer) && hasAppExe && results.length > 0 && results.every((r) => r.ok);

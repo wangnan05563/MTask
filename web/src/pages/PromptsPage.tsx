@@ -19,7 +19,7 @@ import { comparePrompts, type PromptSortKey } from '../ui/promptSort'; // T03248
 import { missingPromptVars, parsePromptVars } from '../ui/promptTemplate'; // T03247（AI-104①②）：{{变量}} 解析（与服务端同口径）
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06288：核心页统一页面壳、页头与吸顶筛选条
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：提示词多选 AI 合并
-import { PendingImageStrip, RecordImageGallery, newPastedImageId, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
+import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThumb, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
 import { PromptCard } from '../ui/PromptCard'; // T08765：提示词卡片模式
 
 /** T00636：剥离大模型常见 ``` 代码围栏（仅整段包裹时），供提示词优化结果回写前清洗 */
@@ -409,7 +409,7 @@ export function PromptsPage() {
   const [creating, setCreating] = useSessionState('prompts.new.creating', false);
   const [newTitle, setNewTitle] = useSessionState('prompts.new.title', '');
   const [newContent, setNewContent] = useSessionState('prompts.new.content', '');
-  const [newImages, setNewImages] = useSessionState<PastedImage[]>('prompts.new.images', []);
+  const [newImages, setNewImages] = useState<PastedImage[]>([]);
   // 编辑草稿：promptId -> 草稿
   // T03684：草稿是用户正在敲的内容 → 会话级持久化（此前是裸 useState，切一级菜单即整页卸载清空；
   // 且「提示词优化」的结果回填也依赖它存在，否则回切后无处可落）
@@ -694,9 +694,9 @@ export function PromptsPage() {
   }
 
   // ---------- 提示词增删改查 ----------
-  /** 新建表单：把粘贴图片加入待上传列表 */
+  /** 新建表单：把粘贴图片加入待上传列表（数量/总字节上限与服务端一致） */
   function addNewImage(url: string) {
-    setNewImages((prev) => [...prev, { id: newPastedImageId(), url }]);
+    setNewImages((prev) => appendPastedImage(prev, url, (message) => flash(message)));
   }
 
   /** 新建表单：移除尚未上传的粘贴图片 */
@@ -719,12 +719,15 @@ export function PromptsPage() {
   async function createPrompt() {
     if (!newTitle.trim() || !activeCat || isAllFav(activeCat)) return;
     try {
-      // T08751：图片随记录同事务落库；服务端失败会整条回滚，不会留下半成品
+      // T08751：原图 + 缩略图一起提交；缩略图失败由服务端回退原图
+      const images = await Promise.all(
+        newImages.map(async (img) => ({ data: img.url, thumb: await buildImageThumb(img.url) })),
+      );
       await api.post('/prompts', {
         categoryId: activeCat,
         title: newTitle.trim(),
         content: newContent,
-        images: newImages.map((img) => img.url),
+        images,
       });
       setNewTitle('');
       setNewContent('');
@@ -936,7 +939,16 @@ export function PromptsPage() {
     setViewMode('list');
     setExpandedIds((prev) => ({ ...prev, [p.id]: true }));
     startEdit(p);
-    globalThis.setTimeout(() => document.getElementById(`prompt-row-${p.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
+    // 切回列表后行才挂载；最多重试 2s，避免列表取数慢时定位一次落空
+    const scrollToRow = (tries = 0) => {
+      const el = document.getElementById(`prompt-row-${p.id}`);
+      if (el) {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
+      if (tries < 20) globalThis.setTimeout(() => scrollToRow(tries + 1), 100);
+    };
+    globalThis.setTimeout(() => scrollToRow(), 80);
   };
   const viewModeBtnStyle = (active: boolean): React.CSSProperties => ({
     display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 9px', border: 'none',

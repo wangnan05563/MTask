@@ -42,16 +42,25 @@ interface Props {
   readonly onRemoveImage: (imageId: string) => void;
 }
 
-/** 卡片图片区：优先展示第一张附件，加载失败/无附件统一回落占位。 */
-function CardMedia({ prompt, onToggle }: { readonly prompt: Prompt; readonly onToggle: () => void }) {
+/** 卡片图片区：优先展示第一张附件，加载失败/无附件统一回落占位；整块可键盘展开。 */
+function CardMedia({ prompt, expanded, onToggle }: { readonly prompt: Prompt; readonly expanded: boolean; readonly onToggle: () => void }) {
   const firstImage = prompt.images?.[0];
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [firstImage?.id]);
   return (
-    <div className="prompt-card-media" onClick={onToggle} title="点击展开或收起提示词内容">
+    <button
+      type="button"
+      className="prompt-card-media"
+      onClick={onToggle}
+      aria-expanded={expanded}
+      aria-controls={`prompt-card-body-${prompt.id}`}
+      aria-label={expanded ? '收起提示词内容' : '展开提示词内容'}
+      title="点击展开或收起提示词内容"
+      style={{ border: 0, padding: 0, width: '100%', background: 'transparent', cursor: 'pointer', display: 'block' }}
+    >
       {firstImage && !failed ? (
         <img
-          src={imageUrl(firstImage.id)}
+          src={imageUrl(firstImage.id, { thumb: true })}
           alt={`${prompt.title} 的附件预览`}
           loading="lazy"
           decoding="async"
@@ -66,7 +75,7 @@ function CardMedia({ prompt, onToggle }: { readonly prompt: Prompt; readonly onT
       {(prompt.images?.length ?? 0) > 1 && (
         <span className="prompt-card-image-count">{(prompt.images?.length ?? 0)} 张</span>
       )}
-    </div>
+    </button>
   );
 }
 
@@ -112,7 +121,7 @@ export function PromptCard(props: Readonly<Props>) {
       className="prompt-card"
       style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg)', overflow: 'hidden', minWidth: 0, display: 'flex', flexDirection: 'column' }}
     >
-      <CardMedia prompt={prompt} onToggle={props.onToggleExpanded} />
+      <CardMedia prompt={prompt} expanded={props.expanded} onToggle={props.onToggleExpanded} />
       <div
         style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}
         onClick={(e) => {

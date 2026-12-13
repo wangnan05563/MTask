@@ -970,10 +970,8 @@ export const QueueService = {
        LEFT JOIN ai_tools a ON a.id = j.tool_id`;
     const whereSql = where.join(' AND ');
 
-    /** 当前页 id 回查完整详情，保证 payload 只读取一页。 */
-    const detailsPage = (ids: string[], total: number) => {
-      const pageCount = Math.max(1, Math.ceil(total / pageSize));
-      const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
+    /** 当前页 id 回查完整详情，保证 payload 只读取一页。page/pageCount 由调用方一次算好，避免三处重复推导。 */
+    const detailsPage = (ids: string[], total: number, page: number, pageCount: number) => {
       return {
         jobs: this.listJobsDetailedByIds(queueId, ids).map((j) => ({ ...j, quality_warnings: receiptWarnings(j) })),
         total,
@@ -997,7 +995,7 @@ export const QueueService = {
       const ids = (db.prepare(
         `SELECT j.id ${joins} WHERE ${whereSql} ORDER BY j.order_index LIMIT ? OFFSET ?`,
       ).all(...params, pageSize, (page - 1) * pageSize) as Array<{ id: string }>).map((row) => row.id);
-      return detailsPage(ids, total);
+      return detailsPage(ids, total, page, pageCount);
     }
 
     // 排序分支：只取排序键，不取 request_payload / response_payload；排序后再回查当前页详情。
@@ -1041,7 +1039,7 @@ export const QueueService = {
     const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
     const page = Math.min(pageCount, Math.max(1, Number(query.page) || 1));
     const ids = sorted.slice((page - 1) * pageSize, page * pageSize).map((row) => row.id);
-    return detailsPage(ids, sorted.length);
+    return detailsPage(ids, sorted.length, page, pageCount);
   },
 
   /**

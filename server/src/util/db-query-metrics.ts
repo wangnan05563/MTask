@@ -9,6 +9,9 @@
  *   `getDb()` 建连后，覆盖所有直接 `db.prepare()` 与 `cachedPrepare()` 路径。
  * - 使用固定容量环形缓冲，内存上限恒定；按 SQL 文本分组出 P50/P95/P99，
  *   参数值不在 SQL 文本里，另对单引号字面量做掩码，避免把内联值带进诊断。
+ * - 容量默认 5 万条（可 `MTASK_QUERY_SAMPLES` 覆盖），出数时返回真实覆盖时长
+ *   `coverageMs` 与 `truncated`：高 QPS 下 2000 条只能覆盖几秒，不能继续把
+ *   它当成 15 分钟/60 分钟窗口的统计口径。
  * - 采样本身是同步的 `performance.now()` 两次，开销远小于一次 SQLite 查询；
  *   默认开启，便于环境就绪后直接压测取数。
  */
@@ -40,6 +43,16 @@ export interface QueryGroupStat {
 
 export interface QueryMetricsSnapshot {
   windowMs: number;
+  /** 采样缓冲真实覆盖的时长（受容量与 windowMs 双重限制），0 表示窗口内无样本 */
+  coverageMs: number;
+  /** 缓冲已发生过覆盖（当前结果不代表完整窗口） */
+  truncated: boolean;
+  /** 缓冲容量 */
+  capacity: number;
+  /** 自上次 reset 以来被环形缓冲覆盖掉的样本数 */
+  dropped: number;
+  /** 当前窗口内最早样本时间（ISO）；无样本为 null */
+  oldestAt: string | null;
   slowThresholdMs: number;
   total: number;
   slow: number;
@@ -58,19 +71,55 @@ export interface QueryMetricsSnapshot {
   }>;
 }
 
-const MAX_SAMPLES = 2_000;
+/** 环形缓冲默认容量：5 万条约覆盖 100 QPS 下 8 分钟，内存增量约 5~8MB。 */
+const DEFAULT_MAX_SAMPLES = 50_000;
+const MAX_SAMPLES_LIMIT = 200_000;
 const DEFAULT_WINDOW_MS = 15 * 60_000;
 const MIN_WINDOW_MS = 60_000;
 const MAX_WINDOW_MS = 24 * 60 * 60_000;
 const SQL_MAX_CHARS = 400;
+/** 慢 SQL 告警最小间隔：soak 下按条打印会洪泛日志并反向干扰测量 */
+const SLOW_LOG_INTERVAL_MS = 10_000;
+/** 阈值缓存时长：避免每条查询都读 env 并做 Number 转换 */
+const THRESHOLD_CACHE_MS = 60_000;
 
+function resolveCapacity(): number {
+  const raw = Number(process.env.MTASK_QUERY_SAMPLES ?? DEFAULT_MAX_SAMPLES);
+  if (!Number.isFinite(raw) || raw < 2_000) return DEFAULT_MAX_SAMPLES;
+  return Math.min(MAX_SAMPLES_LIMIT, Math.floor(raw));
+}
+
+const MAX_SAMPLES = resolveCapacity();
 const samples: Array<QuerySample | undefined> = new Array(MAX_SAMPLES);
 let cursor = 0;
 let filled = 0;
+/** 自上次 reset 以来被覆盖的样本数（用于 truncated 判定） */
+let dropped = 0;
+/** 慢 SQL 日志节流状态 */
+let lastSlowLogAt = 0;
+let suppressedSlowLogs = 0;
+let thresholdCache: { value: number; at: number } | null = null;
 
 function slowThresholdMs(): number {
+  const now = Date.now();
+  if (thresholdCache && now - thresholdCache.at < THRESHOLD_CACHE_MS) return thresholdCache.value;
   const raw = Number(process.env.MTASK_SLOW_SQL_MS ?? 50);
-  return Number.isFinite(raw) && raw >= 0 ? raw : 50;
+  const value = Number.isFinite(raw) && raw >= 0 ? raw : 50;
+  thresholdCache = { value, at: now };
+  return value;
+}
+
+/** 慢 SQL 日志按时间节流：保留首条与每 10s 一条，其余只计数。 */
+function logSlowQuery(method: QueryMethod, durationMs: number, sql: string): void {
+  const now = Date.now();
+  if (now - lastSlowLogAt < SLOW_LOG_INTERVAL_MS) {
+    suppressedSlowLogs += 1;
+    return;
+  }
+  const suppressed = suppressedSlowLogs;
+  suppressedSlowLogs = 0;
+  lastSlowLogAt = now;
+  console.warn(`[mtask][slow-sql] ${method} ${durationMs.toFixed(1)}ms ${sql}${suppressed ? ` (+${suppressed} 条同类慢查询已折叠)` : ''}`);
 }
 
 /** 应急开关：`MTASK_QUERY_METRICS=0|false|off` 时完全不包装 prepare，零采样开销。 */
@@ -94,10 +143,9 @@ function recordQuery(sql: string, method: QueryMethod, durationMs: number, faile
   const sample: QuerySample = { sql, method, durationMs, at: Date.now(), failed };
   samples[cursor] = sample;
   cursor = (cursor + 1) % MAX_SAMPLES;
-  filled = Math.min(filled + 1, MAX_SAMPLES);
-  if (durationMs >= slowThresholdMs()) {
-    console.warn(`[mtask][slow-sql] ${method} ${durationMs.toFixed(1)}ms ${sql}`);
-  }
+  if (filled === MAX_SAMPLES) dropped += 1;
+  else filled += 1;
+  if (durationMs >= slowThresholdMs()) logSlowQuery(method, durationMs, sql);
 }
 
 function quantile(sorted: number[], q: number): number {
@@ -124,16 +172,26 @@ export function resetQueryMetrics(): void {
   samples.fill(undefined);
   cursor = 0;
   filled = 0;
+  dropped = 0;
+  lastSlowLogAt = 0;
+  suppressedSlowLogs = 0;
+  thresholdCache = null;
 }
 
 /** 出数：按 SQL 文本聚合，返回窗口内分位值与最近慢查询。 */
-export function queryMetricsSnapshot(options: { windowMs?: number; limit?: number } = {}): QueryMetricsSnapshot {
+export function queryMetricsSnapshot(options: { windowMs?: number; limit?: number; slowLimit?: number } = {}): QueryMetricsSnapshot {
   const rawWindow = options.windowMs ?? DEFAULT_WINDOW_MS;
   const windowMs = Math.min(MAX_WINDOW_MS, Math.max(MIN_WINDOW_MS, Number.isFinite(rawWindow) ? rawWindow : DEFAULT_WINDOW_MS));
   const rawLimit = options.limit ?? 20;
   const limit = Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 20));
+  // 分组与慢查询明细各自有上限：此前共用一个 limit，调用方要 100 条慢查询就得把分页也放大。
+  const rawSlowLimit = options.slowLimit ?? limit;
+  const slowLimit = Math.min(100, Math.max(1, Number.isFinite(rawSlowLimit) ? Math.floor(rawSlowLimit) : limit));
   const current = windowSamples(windowMs);
   const threshold = slowThresholdMs();
+  let oldestAt = 0;
+  for (const s of current) if (!oldestAt || s.at < oldestAt) oldestAt = s.at;
+  const now = Date.now();
 
   const allDurations = current.map((s) => s.durationMs).sort((a, b) => a - b);
   const groups = new Map<string, QuerySample[]>();
@@ -165,7 +223,7 @@ export function queryMetricsSnapshot(options: { windowMs?: number; limit?: numbe
   const recentSlow = current
     .filter((s) => s.durationMs >= threshold)
     .sort((a, b) => b.at - a.at)
-    .slice(0, limit)
+    .slice(0, slowLimit)
     .map((s) => ({
       sql: s.sql,
       method: s.method,
@@ -176,6 +234,11 @@ export function queryMetricsSnapshot(options: { windowMs?: number; limit?: numbe
 
   return {
     windowMs,
+    coverageMs: oldestAt ? Math.max(0, now - oldestAt) : 0,
+    truncated: dropped > 0,
+    capacity: MAX_SAMPLES,
+    dropped,
+    oldestAt: oldestAt ? new Date(oldestAt).toISOString() : null,
     slowThresholdMs: threshold,
     total: current.length,
     slow: current.filter((s) => s.durationMs >= threshold).length,

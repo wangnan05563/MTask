@@ -221,5 +221,5 @@ export function stripTestTitleProject(title: string, projectName?: string | null
   }
   // 项目改名后当前名称匹配不到旧标题：按旧生成格式「·粒度｜项目名｜版本」兜底去掉中间段。
   if (!raw.startsWith('【测试】')) return raw;
-  return raw.replace(/(·(?:菜单级|页面级|功能点级)｜)[^｜]{1,40}｜([^｜]+)$/, '$1$2');
+  return raw.replace(/(·(?:菜单级|页面级|功能点级|场景级)｜)[^｜]{1,40}｜([^｜]+)$/, '$1$2');
 }

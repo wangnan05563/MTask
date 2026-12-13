@@ -44,8 +44,9 @@ app.disable('x-powered-by'); // S5689：funnel/cloudflared 隧道开启时不把
 // 尽早拦截 console，使 server ready / 请求日志等后续输出都能进入日志缓冲
 logService.init();
 app.use('/api/settings/import', express.json({ limit: MIGRATION_IMPORT_LIMIT }));
-// 上限覆盖截图粘贴：单图解码后 ≤ 8MB（TaskImageService 内校验），base64 膨胀约 4/3
-app.use(express.json({ limit: '30mb' }));
+// 上限覆盖截图粘贴：单图解码后 ≤ 8MB，记录附件单条总解码后 ≤ 24MB；base64 膨胀约 4/3
+// （24MB→约 32MB），再给 JSON 字段/缩略图留余量，故取 48MB，避免合法请求先被 413 拦掉。
+app.use(express.json({ limit: '48mb' }));
 
 // CORS：Electron 壳中 file:// 页面 fetch http://127.0.0.1:PORT 需要跨源许可（本地服务，放行即可）
 app.use((req, res, next) => {
