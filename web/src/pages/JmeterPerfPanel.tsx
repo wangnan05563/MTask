@@ -333,7 +333,7 @@ export function JmeterPerfPanel({
         <Gauge size={16} style={{ color: 'var(--accent)' }} aria-hidden="true" />
         <strong style={{ fontSize: 'var(--fs-l)' }}>{JMETER_TITLE}</strong>
         <span style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>分阶段压测，不消耗 AI 额度；运行级参数不写回 jmeter-config.yml</span>
-        <span data-t06642="env-summary" style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: envReady ? 'var(--text-muted)' : 'var(--warning, #b45309)' }}>
+        <span data-t06642="env-summary" style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: envReady ? 'var(--text-muted)' : 'var(--warning)' }}>
           {envBusy ? '环境探测中…' : env ? envSummary(env) : '环境未知'}
         </span>
         <button type="button" onClick={() => void refreshEnv()} disabled={envBusy} title="重新探测 JMeter/Java/Python 环境"
@@ -398,7 +398,7 @@ export function JmeterPerfPanel({
               {files.map((f) => <option key={f.path} value={f.path}>{jmxOptionLabel(f)}</option>)}
             </select>
           </label>
-          <span style={{ ...PILL, color: selectedFile ? 'var(--text-muted)' : 'var(--warning, #b45309)' }}>
+          <span style={{ ...PILL, color: selectedFile ? 'var(--text-muted)' : 'var(--warning)' }}>
             {selectedFile ? '选择即计算 sha256 / mtime' : '需先在项目 perf/ 下落 JMX 脚本'}
           </span>
         </div>
@@ -597,7 +597,7 @@ export function JmeterPerfPanel({
         <div data-t06645="sandbox-off-confirm" role="presentation"
           style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}>
           <div role="dialog" aria-modal="true" aria-labelledby="perf-sandbox-off-title"
-            style={{ width: 'min(440px, 92vw)', background: 'var(--card-bg, #fff)', borderRadius: 10, border: '1px solid #fca5a5', padding: 14, boxShadow: '0 12px 32px rgba(15,23,42,0.28)' }}>
+            style={{ width: 'min(440px, 92vw)', background: 'var(--card-bg)', borderRadius: 10, border: '1px solid #fca5a5', padding: 14, boxShadow: '0 12px 32px rgba(15,23,42,0.28)' }}>
             <strong id="perf-sandbox-off-title" style={{ display: 'block', color: '#991b1b', fontSize: 'var(--fs-l)' }}>将在目标实例真实写数据</strong>
             <div style={{ marginTop: 6, fontSize: 'var(--fs-xs)', color: 'var(--text)', lineHeight: 1.6 }}>
               沙箱已关闭，脚本 <code>{selectedFile?.path ?? '—'}</code> 属于写场景。确认后会先写审计日志，再进入阶段②自检；取消则不发起、不写审计。

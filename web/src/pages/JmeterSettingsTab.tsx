@@ -261,7 +261,7 @@ export function JmeterSettingsTab({
               <button type="button" onClick={() => { if (!initialSettings) void loadSettings(projectId); void probe(projectId); }} disabled={busy !== ''} style={BTN}>
                 <RefreshCw size={13} aria-hidden="true" />{busy === 'load' || busy === 'probe' ? '刷新中…' : '刷新探测'}
               </button>
-              {notice && <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--success, #15803d)' }}>{notice}</span>}
+              {notice && <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--success)' }}>{notice}</span>}
             </div>
           </Card>
 

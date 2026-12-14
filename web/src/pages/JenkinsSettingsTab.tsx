@@ -59,10 +59,10 @@ const PRIMARY_BTN: React.CSSProperties = {
 
 function statusOf(view: JenkinsConfigView): { label: string; color: string; bg: string } {
   if (view.configured && view.healthy) {
-    return { label: 'Jenkins 已连接', color: 'var(--success, #15803d)', bg: 'rgba(21,128,61,.10)' };
+    return { label: 'Jenkins 已连接', color: 'var(--success)', bg: 'rgba(21,128,61,.10)' };
   }
   if (view.configured) {
-    return { label: '已保存 · 待检测', color: 'var(--warn, #b45309)', bg: 'rgba(180,83,9,.10)' };
+    return { label: '已保存 · 待检测', color: 'var(--warn)', bg: 'rgba(180,83,9,.10)' };
   }
   return { label: '未配置', color: 'var(--text-muted)', bg: 'var(--surface-2, rgba(100,116,139,.08))' };
 }
@@ -120,7 +120,7 @@ function auditDetail(row: AuditRow): string {
 function ProbeLine({ probe }: { readonly probe: ProbeRow }) {
   return (
     <div style={{ display: 'flex', gap: 7, alignItems: 'flex-start', fontSize: 'var(--fs-xs)', lineHeight: 1.55 }}>
-      <span aria-hidden="true" style={{ color: probe.ok ? 'var(--success, #15803d)' : 'var(--danger, #b91c1c)', flex: '0 0 auto' }}>
+      <span aria-hidden="true" style={{ color: probe.ok ? 'var(--success)' : 'var(--danger)', flex: '0 0 auto' }}>
         {probe.ok ? '●' : '×'}
       </span>
       <div style={{ minWidth: 0 }}>
@@ -338,14 +338,14 @@ export function JenkinsSettingsTab() {
               {status.label}
             </span>
             {formDirty && (
-              <span data-t06678="dirty" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warn, #b45309)' }}>
+              <span data-t06678="dirty" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warn)' }}>
                 字段已修改，健康状态已失效；保存后需重新探测
               </span>
             )}
           </div>
 
           {loadError && (
-            <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 10px', border: '1px solid var(--danger, #b91c1c)', borderRadius: 8, background: 'rgba(185,28,28,.08)', color: 'var(--danger, #b91c1c)', fontSize: 'var(--fs-xs)' }}>
+            <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 10px', border: '1px solid var(--danger)', borderRadius: 8, background: 'rgba(185,28,28,.08)', color: 'var(--danger)', fontSize: 'var(--fs-xs)' }}>
               <span>{loadError}</span>
               <button type="button" style={BTN} onClick={() => void load()}>重试读取配置</button>
             </div>
@@ -447,8 +447,8 @@ export function JenkinsSettingsTab() {
               <RefreshCw size={14} aria-hidden="true" style={{ animation: testing ? 'spin 1s linear infinite' : undefined }} />
               {testing ? '检测中…' : probes.length ? '重新探测' : '连接测试（四项）'}
             </button>
-            {notice && <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--success, #15803d)' }}>{notice}</span>}
-            {error && <span role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger, #b91c1c)' }}>{error}</span>}
+            {notice && <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--success)' }}>{notice}</span>}
+            {error && <span role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</span>}
           </div>
         </section>
 
@@ -457,7 +457,7 @@ export function JenkinsSettingsTab() {
             style={{ border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg)', padding: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <span style={{ fontSize: 'var(--fs-s)', fontWeight: 600 }}>自动检测</span>
-              <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: probeNote.startsWith('4/4') ? 'var(--success, #15803d)' : 'var(--text-muted)' }}>
+              <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: probeNote.startsWith('4/4') ? 'var(--success)' : 'var(--text-muted)' }}>
                 {probeNote}
               </span>
             </div>

@@ -1700,7 +1700,7 @@ export function ReportConsole({
                             <div key={i} style={{
                               whiteSpace: 'pre-wrap', padding: '1px 4px',
                               background: row.t === 'add' ? 'rgba(22,163,74,.10)' : row.t === 'del' ? 'rgba(220,38,38,.08)' : 'transparent',
-                              color: row.t === 'add' ? 'var(--success, #16a34a)' : row.t === 'del' ? 'var(--danger)' : 'var(--text-secondary)',
+                              color: row.t === 'add' ? 'var(--success)' : row.t === 'del' ? 'var(--danger)' : 'var(--text-secondary)',
                             }}>
                               {row.t === 'add' ? '+ ' : row.t === 'del' ? '- ' : '  '}{row.s}
                             </div>

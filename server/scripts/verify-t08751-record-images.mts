@@ -23,8 +23,25 @@ const { RecordImageService } = await import('../src/services/RecordImageService.
 const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
 
 try {
+  // 模拟旧库：record_images 只有上线时的 6 列，没有 thumb/thumb_mime。
+  // initSchema 里的 ensureColumn 必须能原地补列，否则老用户升级后缩略图读取会 500。
+  const legacy = getDb();
+  legacy.exec(`
+    CREATE TABLE record_images (
+      id TEXT PRIMARY KEY,
+      owner_type TEXT NOT NULL CHECK (owner_type IN ('prompt', 'req')),
+      owner_id TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'image/png',
+      data BLOB NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+  closeDb();
   initSchema();
   const db = getDb();
+  const cols = db.pragma('table_info(record_images)') as Array<{ name: string }>;
+  assert.ok(cols.some((c) => c.name === 'thumb'), '旧库升级应补出 thumb 列');
+  assert.ok(cols.some((c) => c.name === 'thumb_mime'), '旧库升级应补出 thumb_mime 列');
   db.prepare("INSERT INTO prompt_categories (id, name, created_at, updated_at) VALUES ('c1', '测试', '2000-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z')").run();
   db.prepare("INSERT INTO prompts (id, category_id, title, content, created_at, updated_at) VALUES ('p1', 'c1', 't', '', '2000-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z')").run();
 
@@ -51,7 +68,7 @@ try {
   assert.notEqual(removedOwner.updated_at, '2000-01-01T00:00:00.000Z', 'remove 后应回写 owner.updated_at');
 
   closeDb();
-  console.log('[verify:t08751] PASS 缩略图 / 12 张上限 / 失败回滚 / 删除回写');
+  console.log('[verify:t08751] PASS 旧库补列 / 缩略图 / 12 张上限 / 失败回滚 / 删除回写');
 } finally {
   closeDb();
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 });

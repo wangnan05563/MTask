@@ -104,7 +104,7 @@ function Sparkline({
   const height = 72;
   const geometry = chartGeometry(frames, metric, width, height);
   return (
-    <div data-t06646={`chart-${metric}`} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 7px', background: 'var(--card-bg, #fff)' }}>
+    <div data-t06646={`chart-${metric}`} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 7px', background: 'var(--card-bg)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
         <span>{title}</span>
         <span>{frames.length ? label(frames.at(-1)![metric]) : '—'}</span>
@@ -126,7 +126,7 @@ function Sparkline({
 
 function Kpi({ name, value, unit, attr }: { readonly name: string; readonly value: string; readonly unit?: string; readonly attr: string }) {
   return (
-    <div data-t06646={attr} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 8px', background: 'var(--card-bg, #fff)' }}>
+    <div data-t06646={attr} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 8px', background: 'var(--card-bg)' }}>
       <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{name}</div>
       <div style={{ fontSize: 'var(--fs-l, 15px)', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
         {value}{unit ? <span style={{ marginLeft: 2, fontSize: 'var(--fs-xs)', fontWeight: 400, color: 'var(--text-muted)' }}>{unit}</span> : null}

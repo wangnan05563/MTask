@@ -124,7 +124,7 @@ function OverviewGrid({ view }: { readonly view: PerfRunResultView }) {
   return (
     <div data-t06647="overview" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 5, marginTop: 6 }}>
       {items.map(([label, value, key]) => (
-        <div key={key} data-t06647={`overview-${key}`} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '4px 6px', background: 'var(--card-bg, #fff)' }}>
+        <div key={key} data-t06647={`overview-${key}`} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '4px 6px', background: 'var(--card-bg)' }}>
           <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{label}</div>
           <div style={{ fontSize: 'var(--fs-s)', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
         </div>
@@ -281,7 +281,7 @@ export function PerfResultPanel({ runId, initialView = null }: { readonly runId:
 
       <div data-t06647="groups" style={{ marginTop: 8 }}>
         {view.groups.map((g) => (
-          <details key={g.name} data-t06647={`group-${g.name}`} open={g.defaultOpen} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '4px 7px', marginTop: 4, background: 'var(--card-bg, #fff)' }}>
+          <details key={g.name} data-t06647={`group-${g.name}`} open={g.defaultOpen} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '4px 7px', marginTop: 4, background: 'var(--card-bg)' }}>
             <summary style={{ cursor: 'pointer', fontSize: 'var(--fs-xs)', display: 'flex', alignItems: 'center', gap: 4 }}>
               <ChevronDown size={12} /> {g.name}（{g.endpoints.length} 端点）
             </summary>

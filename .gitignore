@@ -119,7 +119,7 @@ scripts/.t*.py
 scripts/.t*.ps1
 scripts/.t*.mts
 scripts/.t*.mjs
-# 测试套件归纳目录（临时调试脚本，不入库）；需长期保留的门禁脚本放 server/scripts/
+# 测试套件归纳目录（临时调试脚本，不入库）；需长期保留门禁脚本放 server/scripts/verify-*.mts 并随源码入库
 scripts/tests/
 
 # 统一归纳的过程文件暂存区（本任务搬迁目标）

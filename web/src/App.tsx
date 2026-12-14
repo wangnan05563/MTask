@@ -843,7 +843,7 @@ function DesktopTokenGate({ children }: { children: ReactNode }) {
           type="button"
           onClick={() => void submitToken()}
           disabled={submitting}
-          style={{ width: '100%', marginTop: 14, padding: '11px 14px', border: 'none', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 'var(--fs-l)', fontWeight: 600, cursor: submitting ? 'wait' : 'pointer', opacity: submitting ? 0.7 : 1 }}
+          style={{ width: '100%', marginTop: 14, padding: '11px 14px', border: 'none', borderRadius: 8, background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-l)', fontWeight: 600, cursor: submitting ? 'wait' : 'pointer', opacity: submitting ? 0.7 : 1 }}
         >
           {submitting ? '验证中…' : '进入'}
         </button>

@@ -58,7 +58,7 @@ export function PerfHistoryList({
   useEffect(() => { void load(); }, [projectId]);
 
   return (
-    <div data-t06648="history" style={{ marginTop: 10, borderTop: '1px dashed var(--border, #e2e8f0)', paddingTop: 10 }}>
+    <div data-t06648="history" style={{ marginTop: 10, borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <History size={14} aria-hidden="true" style={{ color: 'var(--text-muted)' }} />
         <strong style={{ fontSize: 'var(--fs-s)' }}>历史运行</strong>
