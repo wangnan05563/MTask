@@ -244,9 +244,89 @@ function stringifyCause(cause: unknown): string {
  */
 export function describeError(e: unknown): string {
   if (!(e instanceof Error)) return String(e);
+  // T08720（复验）：连接阶段失败单独归因，避免把「连不上 Endpoint」读成「模型响应超时没生效」
+  const connectFailure = describeConnectFailure(e);
+  if (connectFailure) return connectFailure;
   const cause: unknown = (e as { cause?: unknown }).cause;
   let causeMsg = '';
   if (cause instanceof Error) causeMsg = cause.message;
   else if (cause) causeMsg = stringifyCause(cause);
   return causeMsg && !e.message.includes(causeMsg) ? `${e.message}（原因：${causeMsg}）` : e.message;
+}
+
+/**
+ * T08720（复验）：连接阶段（TCP / TLS 握手）失败的归因文案。
+ *
+ * 背景：undici 的 `connect.timeout` 缺省 10s（现已由 modelDispatcher 显式化，可用
+ * MTASK_AI_CONNECT_TIMEOUT_MS 覆盖），与工具的「模型响应超时」是两套口径。原样透出
+ * `Connect Timeout Error (... timeout: 10000ms)` 会让用户以为超时配置只有 10s 或翻倍没生效。
+ * 这里按 cause.code 给出可执行的中文归因，并显式区分「连接阶段」与「模型响应超时」。
+ *
+ * 只处理连接阶段可确定的错误；其余（socket hang up、TLS 证书错误等）仍走原有原文透出，
+ * 避免把未知异常硬翻译成错误结论。
+ */
+const CONNECT_STAGE_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'ETIMEDOUT',
+  'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+]);
+
+/** 从 undici / Node 的 cause 里抽 code 与 message（cause 可能是 Error，也可能是普通对象） */
+function causeInfo(e: unknown): { code: string; message: string } | null {
+  const cause = (e as { cause?: unknown } | null)?.cause;
+  if (!cause) return null;
+  if (cause instanceof Error) {
+    const c = cause as Error & { code?: unknown };
+    return { code: String(c.code ?? ''), message: cause.message };
+  }
+  if (typeof cause === 'object') {
+    const o = cause as Record<string, unknown>;
+    return {
+      code: String(o.code ?? ''),
+      message: typeof o.message === 'string' ? o.message : stringifyCause(o),
+    };
+  }
+  return { code: '', message: stringifyCause(cause) };
+}
+
+/** 从 cause 文案里抽尝试地址：`attempted address: host:port` 或 `connect ECONNREFUSED host:port` */
+function attemptedAddress(msg: string): string {
+  const m = /attempted address:\s*([^,)\s]+)/i.exec(msg)
+    || /\b(?:ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|ETIMEDOUT)\s+([^\s,)]+)/i.exec(msg);
+  return m?.[1] ?? '';
+}
+
+export function describeConnectFailure(e: unknown): string | null {
+  const info = causeInfo(e);
+  if (!info) return null;
+  // SOCKS5 代理库（undici socks5-proxy-agent）内部固定 5s，且不给 code——只能按文案识别，
+  // 否则用户会看到裸的「SOCKS5 connection timeout」，仍归不到「连接阶段」。
+  if (/SOCKS5\s+(connection|authentication)\s+timeout/i.test(info.message)) {
+    return `连接失败：SOCKS5 代理隧道建立超时（代理库固定 5s 上限，与「模型响应超时」无关）；请确认代理进程可达、目标地址可经该代理访问`;
+  }
+  if (!CONNECT_STAGE_CODES.has(info.code)) return null;
+  const target = attemptedAddress(info.message) || '目标地址';
+  const secMatch = /timeout:\s*(\d+)\s*ms/i.exec(info.message);
+  const sec = secMatch ? Math.round(Number(secMatch[1]) / 100) / 10 : 0;
+  const phase = '（连接阶段失败，与「模型响应超时」无关，模型尚未开始响应）';
+  switch (info.code) {
+    case 'UND_ERR_CONNECT_TIMEOUT':
+      return `连接失败：${sec > 0 ? `${sec} 秒内` : ''}未能与 ${target} 建立连接${phase}；请确认 Endpoint 服务已启动、地址与端口可达`;
+    case 'ETIMEDOUT':
+      return `连接超时：${target} 无响应${phase}；请确认 Endpoint 服务已启动、地址与端口可达`;
+    case 'ECONNREFUSED':
+      return `连接被拒绝：${target}（端口无人监听，通常是服务未启动或端口填错）`;
+    case 'ENOTFOUND':
+    case 'EAI_AGAIN':
+      return `域名解析失败：${target}（检查地址拼写或本机 DNS）`;
+    case 'EHOSTUNREACH':
+    case 'ENETUNREACH':
+      return `网络不可达：${target}（检查本机网络、代理或 VPN/内网地址是否在线）`;
+    default:
+      return null;
+  }
 }

@@ -20,6 +20,24 @@ import { getSetting } from '../services/AppSettings';
  */
 const UNDICI_MARGIN_MS = 5_000;
 /**
+ * T08720（复验反馈）：连接阶段（TCP + TLS 握手）超时。
+ *
+ * undici 把 `connect.timeout` 硬编码成 10s，跟工具配置的 timeoutMs 毫无关系：Endpoint 不可达时
+ * （LM Studio 的 Tailscale 地址离线、代理进程没起）请求会在 10s 被上游掐断，错误原文里带着
+ * `timeout: 10000ms`——用户读成「超时配置还是 10s / 翻倍没生效 / 没到点就超时」。
+ *
+ * 这里把它显式化：默认 10s，可用 `MTASK_AI_CONNECT_TIMEOUT_MS` 覆盖（1s~60s）。上限刻意与
+ * 「模型响应超时」解耦——连接阶段只回答「链路通不通」，不该陪 10 分钟级的响应超时一起等；
+ * 归因文案由 types.ts 的 describeConnectFailure 单独给出，明确「连接阶段」与「模型响应」是两回事。
+ */
+export const DEFAULT_AI_CONNECT_TIMEOUT_MS = 10_000;
+export const MAX_AI_CONNECT_TIMEOUT_MS = 60_000;
+export function aiConnectTimeoutMs(): number {
+  const raw = Number((process.env.MTASK_AI_CONNECT_TIMEOUT_MS ?? '').trim());
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_AI_CONNECT_TIMEOUT_MS;
+  return Math.min(Math.max(Math.round(raw), 1_000), MAX_AI_CONNECT_TIMEOUT_MS);
+}
+/**
  * T08621：AI 调用没有代理出口，直连国际厂商被 TLS 重置（实测 `fetch failed（原因：read ECONNRESET）`）。
  * 系统代理（v2rayN/Clash）只被浏览器与 curl 读取，Node 侧 undici 不读注册表/系统代理，
  * 所以这里补一条显式出口：`app_settings['network.proxy']` > `MTASK_AI_PROXY` > 标准代理环境变量。
@@ -81,12 +99,19 @@ export function undiciCeilingMs(timeoutMs: number): number {
 /** 按 timeoutMs + 当前代理复用 undici 调度器（直连与代理、不同超时各自一桶） */
 export function modelDispatcher(timeoutMs: number): Dispatcher {
   const ceiling = undiciCeilingMs(timeoutMs);
+  const connectTimeout = aiConnectTimeoutMs();
   const proxy = aiProxyInfo().url;
-  const key = `${ceiling}|${proxy}`;
+  const key = `${ceiling}|${connectTimeout}|${proxy}`;
   let dispatcher = dispatcherByKey.get(key);
   if (!dispatcher) {
-    const opts = { headersTimeout: ceiling, bodyTimeout: ceiling };
-    dispatcher = proxy ? new ProxyAgent({ uri: proxy, ...opts }) : new Agent(opts);
+    // T08720：connect 单独收紧到显式值（undici 缺省 10s 是隐式的，改配置也看不见）。
+    // ProxyAgent 不吃顶层 connect：代理连接取 proxyTls、隧道目标连接取 requestTls（undici 7 源码
+    // 分别 buildConnector({...proxyTls}) / buildConnector({...requestTls})），三处必须一起给。
+    const connect = { timeout: connectTimeout };
+    const opts = { headersTimeout: ceiling, bodyTimeout: ceiling, connect };
+    dispatcher = proxy
+      ? new ProxyAgent({ uri: proxy, ...opts, proxyTls: connect, requestTls: connect })
+      : new Agent(opts);
     dispatcherByKey.set(key, dispatcher);
   }
   return dispatcher;
@@ -103,7 +128,7 @@ export async function probeProxy(
   timeoutMs = 15_000,
 ): Promise<{ ok: boolean; status?: number; latencyMs: number; error?: string }> {
   const started = Date.now();
-  const opts = { headersTimeout: timeoutMs, bodyTimeout: timeoutMs };
+  const opts = { headersTimeout: timeoutMs, bodyTimeout: timeoutMs, connect: { timeout: timeoutMs } };
   const dispatcher = proxyUrl ? new ProxyAgent({ uri: proxyUrl, ...opts }) : new Agent(opts);
   try {
     const res = await fetch(target, { dispatcher, signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
