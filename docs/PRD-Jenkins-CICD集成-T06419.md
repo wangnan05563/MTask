@@ -6,7 +6,7 @@
 | 所属项目 | MTask（`586ae8c6-2e08-4180-86ba-732f1fab5006`） |
 | 文档版本 | v1.1（评审修订） |
 | 日期 | 2026-11-28 |
-| 技术依据 | `D:\code\QJ\BEMP5.0DEV\.trae\skills\bemp-jenkins-deploy`（v6.0.0） |
+| 技术依据 | `D:\Code\QJ\BEMP5.0DEV\.trae\skills\bemp-jenkins-deploy`（v6.0.0） |
 | UI 参照 | `web/src/pages/SonarSettingsTab.tsx`（设置 · SonarQube 页签） |
 | 配套 DEMO | `docs/Jenkins-CICD集成-DEMO-T06419.html` |
 

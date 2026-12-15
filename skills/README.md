@@ -21,7 +21,7 @@
 技能目录通过软链挂到平台技能根（当前机器为 `D:\UserData\skills`，`~/.workbuddy-ai/skills` 与 `~/.qoder-cn/skills` 均软链到该目录）：
 
 ```powershell
-New-Item -ItemType SymbolicLink -Path 'D:\UserData\skills\<技能名>' -Target 'D:\code\MTask\skills\<技能名>'
+New-Item -ItemType SymbolicLink -Path 'D:\UserData\skills\<技能名>' -Target 'D:\Code\MTask\skills\<技能名>'
 ```
 
 五个技能均已挂载。**新增技能目录后必须补软链**，否则宿主 Agent 加载不到（仓库里有目录 ≠ 平台可见）。

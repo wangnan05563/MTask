@@ -36,7 +36,7 @@
 > v1.5 变更（T02034 = §11-E1 实施回写）：§3.1 的 `plan_id` 由「FK→plan_tasks」校正为**不建物理外键 + 服务层归属校验 + 视图层过滤**，依据是 `PlanService.purge()` 的物理 DELETE 与 §7「估算行原样保留」在外键下不能共存（实测取证与断言见 `scripts/verify-t02034-estimate-e1.mts`）。§4.5 点名的 `addWorkdays(anchor,n)` 正向工作日工具同日落地（服务端 `server/src/util/workdays.ts` 唯一实现 + 前端 `web/src/utils/workday.ts` 同语义镜像，720 格网格逐格全等断言）。
 > v1.4 变更（T01843 复杂度补录取证收口）：§1.1/§4.6 的复杂度基线按生产库实测改写（mtask四期 37/37 非空），§11-E15 判据按实测行数重述并记四期闭环，§12-R3 更新状态，§1.4 补「复杂度评级」术语并明确里程碑不重复计。全程只读取证，无数据写入。
 > 评审报告：`.workbuddy/docs-archive-20261127/根文档/PRD评审报告-估算视图与工作量评估导出.md`（T01842，二次独立取证，v1.0→v1.1 修订项 C1~C9 全部落点见该报告 §7）
-> 影响项目：mtask四期（工作空间 `D:\code\otherProjects\26_MTask`）
+> 影响项目：mtask四期（工作空间 `D:\Code\otherProjects\26_MTask`）
 > 关联既有 PRD：`docs/PRD-项目计划.md`（T00431，已实现）、`docs/需求规格说明书.md`、`docs/PRD-测试用例管理.md`
 
 ---
@@ -781,7 +781,7 @@ MCP 工具（`server/src/mcp/server.ts`，注意 T01490 的响应体量截断教
 - [taskjuggler/TaskJuggler](https://github.com/taskjuggler/TaskJuggler) — 报表模板语言（导出列与数据解耦）。
 - [linuxswords/pert-estimation](https://github.com/linuxswords/pert-estimation)、[dlmueller/PERT-Beta-Python](https://github.com/dlmueller/PERT-Beta-Python) — `E=(O+4M+P)/6`、`σ=(P−O)/6` 与 Beta 分布置信区间的算法对照基准。
 - 内部依赖：`exceljs`（MIT，已在 `server/package.json`）、`docx`、`pdfkit`（`server/src/services/prdExport.ts` 现有用法与中文限制注释）。
-- **同机兄弟项目先例**（v1.3 新增，实测存在，非虚构）：`D:\code\otherProjects\27_Evaluation` 已有一条独立的工作量评估生成链，可作 E6/E0 数值轨的工程参照——
+- **同机兄弟项目先例**（v1.3 新增，实测存在，非虚构）：`D:\Code\otherProjects\27_Evaluation` 已有一条独立的工作量评估生成链，可作 E6/E0 数值轨的工程参照——
   - `scripts/pert.py:72` 以 `days_per_man_month: 20.83` 为默认值并注明「每人月工天标准（名称管理器宏变量）」→ **D1 取 20.83 的第二处内部先例**（与客户模板命名区域一致）；
   - `scripts/generate_xlsx.py` 用 `win32com.client.DispatchEx("Excel.Application")` 驱动 Excel 重算后 `SaveAs` 临时副本再原子替换，并配套超时、按 PID 定向回收隐藏实例、熔断降级（T00960/T01481 条目）→ E6 若需要「落缓存值」，照此防护，别裸调 COM；
   - 该链用 openpyxl 填客户模板（`ws.unmerge_cells` / `merge_cells` 插行扩列）——**注意其通道是 Python，常量命名区域可保**；本 PRD 的实现通道是 Node/exceljs，往返会丢该名称（§11.1 判据②），不可直接照搬其结论。

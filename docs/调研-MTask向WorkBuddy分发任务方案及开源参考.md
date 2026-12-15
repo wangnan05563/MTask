@@ -1063,15 +1063,15 @@ async function dispatch(task: TaskContext): Promise<DispatchResult> {
 
 ### P0（2~3 天，B0 主链路 + 路由骨架）
 
-1. **MTask：新增 PushDispatcher（含路由/降级）** — `D:\code\otherProjects\MTask\server\src\services\PushDispatcher.ts`（新），实现 `B0 → A → D` 路由、`channel/attempt/fallback_reason` 审计与 `escalate` 兜底。
-2. **MTask：新增 CodeBuddyGatewayAdapter** — `D:\code\otherProjects\MTask\server\src\adapters\codebuddyGateway.ts`（新），实现 `submit`（`POST /api/v1/runs` → `runId`）与 `poll`（`GET /api/v1/runs/:runId` 或 SSE）；复用 `QueueService` ticket 与 `ExecSessionService`。
+1. **MTask：新增 PushDispatcher（含路由/降级）** — `D:\Code\otherProjects\MTask\server\src\services\PushDispatcher.ts`（新），实现 `B0 → A → D` 路由、`channel/attempt/fallback_reason` 审计与 `escalate` 兜底。
+2. **MTask：新增 CodeBuddyGatewayAdapter** — `D:\Code\otherProjects\MTask\server\src\adapters\codebuddyGateway.ts`（新），实现 `submit`（`POST /api/v1/runs` → `runId`）与 `poll`（`GET /api/v1/runs/:runId` 或 SSE）；复用 `QueueService` ticket 与 `ExecSessionService`。
 3. **MTask：网关配置与发现** — `ConfigService` 新增 `workbuddyGateway.baseUrl/password/callbackUrl`；优先从 WorkBuddy 远程控制入口读取或手动配置；加密存储、可轮换；**禁止硬编码端口**。
 4. **MTask：A 手动兜底最先接** — 指定 taskNo → `claim_task` → 执行 → 回传，零代码；先把 B0 故障时的人工兜底路径走通。
 5. **端到端验收** — B0 正常 1 条；B0 网关关闭后转 A 手动 1 条；记录 `fallback_reason`。
 
 ### P1（3~5 天，A 自动兜底 + D 应急 + 质量）
 
-1. **方案 A 自动兜底** — 就绪排水解耦（`D:\code\otherProjects\MTask\server\src\services\SupervisorService.ts:666`）+ WorkBuddy 派发技能 + Automation；仅在 B0 不可用时启用。手动指定 Txxxx 可零改动，自动排水需此改动。
+1. **方案 A 自动兜底** — 就绪排水解耦（`D:\Code\otherProjects\MTask\server\src\services\SupervisorService.ts:666`）+ WorkBuddy 派发技能 + Automation；仅在 B0 不可用时启用。手动指定 Txxxx 可零改动，自动排水需此改动。
 2. **方案 D 应急** — Playwright MCP（无障碍树优先）+ 人工确认闸门 + 截图/日志审计 + 最大步数/超时/急停；仅人工触发，不无人值守。
 3. **结果模板强约束 + 附件回传**（`mtask_get_task_images` / artifacts）。
 4. 按平台具名 token + 角色（`X-MTask-Role`）。
@@ -1080,7 +1080,7 @@ async function dispatch(task: TaskContext): Promise<DispatchResult> {
 
 ### P2（1~2 周，企业版/协议储备）
 
-1. `D:\code\otherProjects\MTask\server\src\adapters\workbuddyManaged.ts`（方案 B）+ `ConfigService` 新配置项 + ACP 事件映射；本轮暂缓（T05742）。
+1. `D:\Code\otherProjects\MTask\server\src\adapters\workbuddyManaged.ts`（方案 B）+ `ConfigService` 新配置项 + ACP 事件映射；本轮暂缓（T05742）。
 2. A2A Server/Client（方案 E），仅在明确跨厂商需求时启动。
 3. 多平台 CLI/AppServer Adapter（Qoder/Trae/Codex），按需扩展。
 

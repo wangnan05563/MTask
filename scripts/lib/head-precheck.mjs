@@ -29,7 +29,7 @@ const TSX = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const GATE = path.join(ROOT, 'scripts', 'verify-head-selfconsistency.mts');
 
 /** 预检子门自己的 worktree 副本根：放在仓库内已被 .gitignore 忽略的 tmp/pack——
- *  与仓库同盘，避免 C: 空间不足导致的假失败；同时不在 D:\code 等共享目录留下散落文件。 */
+ *  与仓库同盘，避免 C: 空间不足导致的假失败；同时不在 D:\Code 等共享目录留下散落文件。 */
 const TMP_ROOT_DEFAULT = () => path.join(ROOT, 'tmp', 'pack');
 
 export function shortHead(root = ROOT) {

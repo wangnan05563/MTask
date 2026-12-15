@@ -133,7 +133,7 @@
 ```powershell
 # 扫描（不要传 -D 参数，靠 sonar-project.properties + 环境变量）
 $env:SONAR_TOKEN="<token>"
-cd D:\code\otherProjects\MTask
+cd D:\Code\otherProjects\MTask
 D:\tools\sonar\sonar-scanner-8.0.1.6346-windows-x64\bin\sonar-scanner.bat
 
 # 取问题清单（分析级 token 可用）

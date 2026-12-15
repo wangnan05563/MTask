@@ -69,7 +69,7 @@ export function WorkspaceSelect({ project, onBind, flash, variant = 'trigger' }:
   }
 
   async function createWorkspace() {
-    const p = await askInput({ title: '新建工作空间', placeholder: String.raw`输入新文件夹的完整路径，如 D:\code\MyWorkspace` });
+    const p = await askInput({ title: '新建工作空间', placeholder: String.raw`输入新文件夹的完整路径，如 D:\Code\MyWorkspace` });
     if (!p) return;
     setBusy(true);
     try {

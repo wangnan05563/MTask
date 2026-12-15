@@ -392,7 +392,7 @@ async function enrichReposWithMeta(repos: NestedRepo[]): Promise<NestedRepo[]> {
  * T04525：把工作空间目录展开成「里面有哪些仓库」。
  *
  * 判定顺序与 git-log 一致（未配工作空间 / 没装 git 各给一句话），差别在最后一关：
- * 工作空间**根**不是仓库时不再直接判死——`D:\code\xx` 这种「只是装仓库的目录」正是本需求要支持的形状，
+ * 工作空间**根**不是仓库时不再直接判死——`D:\Code\xx` 这种「只是装仓库的目录」正是本需求要支持的形状，
  * 里面发现不了仓库才回 `not-a-repo`。
  */
 export async function queryGitRepos(req: GitReposRequest): Promise<GitReposResult> {

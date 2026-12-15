@@ -1,9 +1,9 @@
 # PRD：AI 控制台「项目启动会 PPT 生成」（MTask）
 
 > 来源任务：T01844 ｜ 版本：**v1.1（已批准）** ｜ 日期：2026-10-12 ｜ 状态：**已实现**（kickoffService / kickoffBuilder / kickoff-layout / KickoffPptPanel 已落地；本文件保留需求与设计基线）
-> 影响项目：mtask四期（工作空间 `D:\code\otherProjects\26_MTask`）
+> 影响项目：mtask四期（工作空间 `D:\Code\otherProjects\26_MTask`）
 > 关联既有 PRD：`docs/PRD-估算视图与工作量评估导出.md`（T01839/T01842，v2.5，**已实现**）、`docs/PRD-项目计划.md`（T00431，已实现）、`docs/PRD-测试用例管理.md`（已实现）
-> 质量参照技能：`D:\code\Data_Trae\.trae-cn\skills\pptx-skill-for-trae`（本机已存在，见 §6.4 的可用性实测）
+> 质量参照技能：`D:\Code\Data_Trae\.trae-cn\skills\pptx-skill-for-trae`（本机已存在，见 §6.4 的可用性实测）
 > 取证方式：全文每条技术断言均锚到本仓 `路径:行号`；「不存在」的结论标注 grep 关键字与范围（§1.3）
 
 ---
@@ -270,7 +270,7 @@ N1 的搁置根因是「读模板母版需要 Python 运行时」。T02156 用�
 
 ### 6.4 对指定技能路径的可用性实测（2026-10-11，取证方式：只读列目录 + 命令层验证）
 
-- 路径存在：`D:\code\Data_Trae\.trae-cn\skills\pptx-skill-for-trae\{SKILL.md, editing.md, pptxgenjs.md, package.json, README.md, scripts/}`；`scripts/` 为 `add_slide.py / clean.py / fix_pptx.py / pack.py / unpack.py / validate_layout.py`。
+- 路径存在：`D:\Code\Data_Trae\.trae-cn\skills\pptx-skill-for-trae\{SKILL.md, editing.md, pptxgenjs.md, package.json, README.md, scripts/}`；`scripts/` 为 `add_slide.py / clean.py / fix_pptx.py / pack.py / unpack.py / validate_layout.py`。
 - **可采纳的是方法论**：`pptxgenjs.md` 的 Layout Safety 全章（`:139-233`）、版式尺寸表（`:139-145`）、原生形状作图（`:397+`）、表格（`:605+`）、对比度（`:308`）→ 已在 §6.3 落为需求。
 - **不可采纳的是运行时**：技能 QA 链路写死 `python3 -m markitdown` 与 `python3 scripts/*.py`，而 ① 本仓运行形态是 Electron 安装包（不含 Python 运行时，child_process 用法仅 §1.3 四处，无 python 先例）；② 本机实测 `python3 -c "print(1)"` → **exit 49 不可用**（`python` 可用，但技能脚本以 `python3` 调用）。故 **N1**：不在产品里调 Python；`validate_layout.py`/`markitdown` 只能作为**开发期外部工具**（人工在有 python3 的机器上抽查产物），运行时 QA 用 §6.3 的 Node 断言替代。
 
@@ -376,4 +376,4 @@ N1 的搁置根因是「读模板母版需要 Python 运行时」。T02156 用�
 - PPTAgent https://github.com/icip-cas/PPTAgent ｜ ppt-master https://github.com/hugohe3/ppt-master ｜ PPTist https://github.com/pipipi-pikachu/PPTist
 - marp-cli https://github.com/marp-team/marp-cli ｜ marpit https://github.com/marp-team/marpit ｜ Slidev 导出说明 https://sli.dev/guide/exporting ｜ reveal.js https://github.com/hakimel/reveal.js
 - python-pptx https://github.com/scanny/python-pptx ｜ PyPI https://pypi.org/project/python-pptx/ ｜ pptx-automizer https://www.npmjs.com/package/pptx-automizer ｜ docx https://github.com/dolanmiu/docx
-- 本仓既有实现参照（非外部）：`server/src/services/report-builder.ts:220`、`server/src/services/report-worker.ts:21`、`server/src/routes/index.ts:1446/1491/1669`、`server/src/util/export-gate.ts`、`server/src/util/exportStyle.ts`、`server/src/util/prdContext.ts:25`、`web/src/pages/ReportPage.tsx:85/404/691`、`web/src/stores/aiBatchStore.ts:85/131/150`、`web/src/ui/AiBatchToast.tsx:9`、`D:\code\Data_Trae\.trae-cn\skills\pptx-skill-for-trae\pptxgenjs.md:139-233`
+- 本仓既有实现参照（非外部）：`server/src/services/report-builder.ts:220`、`server/src/services/report-worker.ts:21`、`server/src/routes/index.ts:1446/1491/1669`、`server/src/util/export-gate.ts`、`server/src/util/exportStyle.ts`、`server/src/util/prdContext.ts:25`、`web/src/pages/ReportPage.tsx:85/404/691`、`web/src/stores/aiBatchStore.ts:85/131/150`、`web/src/ui/AiBatchToast.tsx:9`、`D:\Code\Data_Trae\.trae-cn\skills\pptx-skill-for-trae\pptxgenjs.md:139-233`
