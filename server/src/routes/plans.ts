@@ -26,6 +26,7 @@ import { MilestoneForecastService } from '../services/MilestoneForecastService';
 import { buildShareSnapshotPdf } from '../services/ShareSnapshotService'; // T03197（PM-404）：脱敏分享快照（pdfkit 由服务内部按需加载）
 import { backfillComplexity, listInvalid as listInvalidComplexity, listMissing as listMissingComplexity } from '../services/PlanComplexity'; // T01058 后续 / T02122：计划行复杂度批量补算 + 值域断言
 import { resolvePrdContext, formatPrdContext } from '../util/prdContext'; // T00763：计划关联 PRD → 评估上下文；T04896：formatPrdContext 统一拼装（多文档 + 文档目录）
+import { attachSddDoc, batchLinkRequirementsToDoc, listSddIndex, unlinkSddDoc } from '../util/prdSdd'; // T08884：PRD 加 SDD / 矩阵批量关联 PRD·SDD
 import { parseLimit, parseOffset, wantsTotal } from '../util/list-page'; // T02284：列表分页参数统一口径（limit/offset/total=1）
 import { exportGate, REPORT_GATE, EXPORT_QUEUE_WAIT_EXPORTED } from '../util/export-gate'; // T00789：导出类并发闸；T02105：启动会稿与周报共用 REPORT_GATE；M2-b：纯导出端点开有界排队
 import { startSseKeepalive } from './sseKeepalive'; // T03959：SSE 静默期保活帧（防长耗时模型调用期间链路被掐）
@@ -934,6 +935,32 @@ planApi.get('/prd-docs/:id/demo/meta', (req, res) => wrap(res, () => {
 }));
 planApi.delete('/prd-docs/:id/demo', (req, res) => wrap(res, () => ({ removed: removePrdDemo(req.params.id) })));
 
+/**
+ * T08884：PRD 管理视图「加 SDD」。
+ * - POST 接收文件二进制（raw body）+ `?filename=`，复用 PRD 的文本提取链路（docx/pdf/md/xlsx/html），
+ *   落一份 doc_kind='design' 的 prd_docs，并把 related_prd_id 指向当前主 PRD；同名重复上传按覆盖处理。
+ * - GET /prd-sdd-index 返回「主 PRD → 已关联 SDD 列表」，供列表角标与矩阵批量选择共用（一次取全量，避免 N+1）。
+ * - POST /prd-docs/:id/sdd/unlink 解除某份 SDD 的关联（只清边，不删正文）。
+ */
+planApi.post('/prd-docs/:id/sdd', raw({ type: () => true, limit: '30mb' }), (req, res) => {
+  const filename = typeof req.query.filename === 'string' && req.query.filename ? req.query.filename : 'sdd.md';
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: '请求体应为文件二进制' });
+  PlanService.extractPrdTextDetailed(req.body, filename)
+    .then(({ text, warnings }) => {
+      const r = attachSddDoc(req.params.id, filename, text);
+      res.json({ ...r, warnings });
+    })
+    .catch((e: unknown) => {
+      res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    });
+});
+planApi.get('/prd-sdd-index', (req, res) => {
+  const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+  if (!projectId) return res.status(400).json({ error: 'projectId 必填' });
+  wrap(res, () => listSddIndex(projectId));
+});
+planApi.post('/prd-docs/:id/sdd/unlink', (req, res) => wrap(res, () => ({ unlinked: unlinkSddDoc(req.params.id) })));
+
 /** 反向更新 PRD 原文（全量覆盖）：AI 修订或用户编辑后的完整 Markdown 回写 */
 planApi.put('/prd-docs/:id', (req, res) => {
   const b = (req.body ?? {}) as Record<string, unknown>;
@@ -1166,6 +1193,24 @@ planApi.patch('/prd-requirements/:id', (req, res) => {
 
 /** T01867：项目内重复需求编号分组（存量数据体检；新导入已按顺延器不会再产生重复） */
 planApi.get('/prd-requirements/duplicates', (req, res) => wrap(res, () => ({ groups: PlanService.duplicateReqNos(pid(req)) })));
+
+/**
+ * T08884：需求跟踪矩阵多选后批量关联 PRD / SDD。
+ * 有效行单事务更新；无效行（不存在/跨项目）不改动并逐条回传原因，前端据此提示部分失败。
+ */
+planApi.post('/prd-requirements/batch-link-doc', (req, res) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  if (typeof b.projectId !== 'string' || !b.projectId) return res.status(400).json({ error: 'projectId 必填' });
+  if (!Array.isArray(b.reqIds) || b.reqIds.length === 0) return res.status(400).json({ error: 'reqIds 必填（需求 id 数组）' });
+  if (b.kind !== 'prd' && b.kind !== 'sdd') return res.status(400).json({ error: "kind 仅支持 'prd' | 'sdd'" });
+  if (typeof b.docId !== 'string' || !b.docId) return res.status(400).json({ error: 'docId 必填' });
+  wrap(res, () => batchLinkRequirementsToDoc({
+    projectId: b.projectId as string,
+    reqIds: b.reqIds as string[],
+    kind: b.kind as 'prd' | 'sdd',
+    docId: b.docId as string,
+  }));
+});
 
 planApi.delete('/prd-requirements/:id', (req, res) => wrap(res, () => PlanService.deleteRequirement(req.params.id)));
 planApi.post('/prd-requirements/:id/restore', (req, res) => wrap(res, () => PlanService.restoreRequirement(req.params.id)));

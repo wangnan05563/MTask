@@ -19,6 +19,16 @@ interface PrdDoc {
   demo_filename?: string;
   demo_size?: number;
   demo_updated_at?: string;
+  /** T08884：'prd'=主 PRD | 'design'=SDD 方案设计文档 | 'test'=测试文档 */
+  doc_kind?: string;
+}
+
+/** T08884：SDD 摘要（/plans/prd-sdd-index 返回，按主 PRD 分组） */
+interface SddMeta {
+  id: string;
+  filename: string;
+  chars: number;
+  updated_at: string;
 }
 
 /** T06417：Demo 元信息（详情接口返回；无 Demo 为 null） */
@@ -167,6 +177,9 @@ export function PrdPanel({ projectId, onClose }: {
   // T06417：Demo 预览（srcDoc + sandbox iframe）与上传中的文档 id
   const [demoPreview, setDemoPreview] = useState<{ filename: string; html: string; url: string } | null>(null);
   const [demoBusyId, setDemoBusyId] = useState('');
+  // T08884：主 PRD → 已关联 SDD 列表（PRD 管理视图角标/详情条与矩阵批量下拉共用同一接口）
+  const [sddIndex, setSddIndex] = useState<Record<string, SddMeta[]>>({});
+  const [sddBusyId, setSddBusyId] = useState('');
   // T06508：Demo 读取/iframe 首帧渲染的过渡态——点「Demo/预览」立即开预览层并显示骨架，
   // 避免等待后端返回的数秒里只有一颗按钮转圈、甚至误以为白屏卡死
   const [demoLoadingId, setDemoLoadingId] = useState('');
@@ -277,12 +290,15 @@ export function PrdPanel({ projectId, onClose }: {
   }
 
   const load = useCallback(async () => {
-    const [ds, is] = await Promise.all([
+    const [ds, is, idx] = await Promise.all([
       api.get<PrdDoc[]>(`/plans/prd-docs?projectId=${projectId}`),
       api.get<PrdIssue[]>(`/plans/prd-issues?projectId=${projectId}`).catch(() => []),
+      // T08884：SDD 索引取不到不能拖垮 PRD 列表——降级为空索引（角标显示未关联）
+      api.get<Record<string, SddMeta[]>>(`/plans/prd-sdd-index?projectId=${projectId}`).catch((): Record<string, SddMeta[]> => ({})),
     ]);
     setDocs(ds);
     setIssues(is);
+    setSddIndex(idx ?? {});
     return ds;
   }, [projectId]);
 
@@ -498,6 +514,39 @@ export function PrdPanel({ projectId, onClose }: {
     finally { setDemoBusyId(''); }
   }
 
+  /** T08884：上传 SDD（方案设计文档）并关联当前主 PRD——服务端复用 PRD 文本提取链路，正文落 prd_docs */
+  async function attachSdd(d: PrdDoc, file: File) {
+    if (!/\.(md|markdown|txt|docx|pdf|xlsx|csv|html?)$/i.test(file.name)) {
+      return flash('SDD 支持 .md / .markdown / .txt / .docx / .pdf / .xlsx / .csv / .html');
+    }
+    if (file.size > 30 * 1024 * 1024) return flash('SDD 超过 30MB 上限，请压缩后再上传');
+    setSddBusyId(d.id);
+    try {
+      const buf = await file.arrayBuffer();
+      const r = await api.postBinary<{ doc: SddMeta; replaced: boolean; warnings: string[] }>(
+        `/plans/prd-docs/${d.id}/sdd?filename=${encodeURIComponent(file.name)}`, buf,
+      );
+      await load();
+      const extra = r.warnings?.length ? `（${r.warnings.length} 条提取提示，见服务端日志）` : '';
+      flash(`${r.replaced ? '已更新' : '已关联'} SDD：${r.doc.filename}${extra}`);
+      globalThis.dispatchEvent(new CustomEvent('mtask:prdDocsChanged'));
+    } catch (e) { flash(`上传 SDD 失败：${e instanceof Error ? e.message : String(e)}`); }
+    finally { setSddBusyId(''); }
+  }
+
+  /** T08884：解除某份 SDD 与主 PRD 的关联（只清边，正文保留在列表中，可重新挂接） */
+  async function unlinkSdd(prd: PrdDoc, sdd: SddMeta) {
+    if (!(await askConfirm(`解除「${sdd.filename}」与「${prd.filename || '未命名 PRD'}」的 SDD 关联？\n\n只解除关联，文档正文仍保留在 PRD 管理列表，可再挂到其它主 PRD。`))) return;
+    setSddBusyId(sdd.id);
+    try {
+      await api.post(`/plans/prd-docs/${sdd.id}/sdd/unlink`, {});
+      await load();
+      flash(`已解除 SDD 关联：${sdd.filename}`);
+      globalThis.dispatchEvent(new CustomEvent('mtask:prdDocsChanged'));
+    } catch (e) { flash(`解除 SDD 失败：${e instanceof Error ? e.message : String(e)}`); }
+    finally { setSddBusyId(''); }
+  }
+
   /** T06417：新窗口打开同一份 HTML——走服务端 GET /demo，由 CSP sandbox 强制独立源，避免 blob 继承 MTask 来源 */
   function openDemoWindow() {
     const target = demoPreview?.url ?? (demoPending ? `/api/plans/prd-docs/${demoPending.id}/demo` : '');
@@ -670,6 +719,18 @@ export function PrdPanel({ projectId, onClose }: {
                 color: d.has_demo ? 'var(--success)' : 'var(--text-muted)' }}>
               <FileCode2 size={10} aria-hidden /> {d.has_demo ? 'Demo 已导入' : '未导入 Demo'}
             </span>
+            {/* T08884：SDD 关联状态——主 PRD 显示已挂份数，SDD 行自身标注类型 */}
+            <span data-t08884="sdd-state" data-state={(sddIndex[d.id] ?? []).length > 0 ? 'linked' : 'unlinked'}
+              title={d.doc_kind === 'design'
+                ? '本行是 SDD（方案设计文档）'
+                : (sddIndex[d.id] ?? []).length > 0
+                  ? `已关联 SDD：${(sddIndex[d.id] ?? []).map((s) => s.filename).join('、')}`
+                  : '未关联 SDD，可通过右侧「加 SDD」上传方案设计文档'}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-2xs)', padding: '1px 6px', borderRadius: 8, flex: 'none',
+                border: `1px solid ${(sddIndex[d.id] ?? []).length > 0 || d.doc_kind === 'design' ? 'var(--accent)' : 'var(--border-strong)'}`,
+                color: (sddIndex[d.id] ?? []).length > 0 || d.doc_kind === 'design' ? 'var(--accent)' : 'var(--text-muted)' }}>
+              <FileType size={10} aria-hidden /> {d.doc_kind === 'design' ? 'SDD' : `SDD ${(sddIndex[d.id] ?? []).length}`}
+            </span>
           </button>
           <span style={{ display: 'inline-flex', gap: 5 }}>
             {/* T06417：已导入 → 一键沙箱预览；未导入 → 直接上传（无需先展开详情） */}
@@ -683,6 +744,21 @@ export function PrdPanel({ projectId, onClose }: {
                 {demoBusyId === d.id ? <Loader2 size={11} className="task-breathe" /> : <FileCode2 size={11} />} 加 Demo
                 <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === d.id}
                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachDemo(d, f); }} />
+              </label>
+            )}
+            {/* T08884：「加 SDD」与「加 Demo」同排同款——上传方案设计文档并挂到本行主 PRD；已有 SDD 时先给查看入口 */}
+            {d.doc_kind !== 'design' && (sddIndex[d.id] ?? []).length > 0 && (
+              <button onClick={() => { const first = (sddIndex[d.id] ?? [])[0]; if (first) void openDoc(first.id); }} className="tbtn-anim"
+                title={`查看已关联的 SDD：${(sddIndex[d.id] ?? []).map((s) => s.filename).join('、')}`} aria-label="查看已关联的 SDD" style={{ ...opBtn, color: 'var(--accent)', borderColor: 'var(--accent)' }}>
+                <FileType size={11} /> SDD {(sddIndex[d.id] ?? []).length}
+              </button>
+            )}
+            {d.doc_kind !== 'design' && (
+              <label className="tbtn-anim" title="加 SDD — 上传方案设计文档（.md/.docx/.pdf/.xlsx/.html），解析正文后关联到本 PRD" aria-label="加 SDD"
+                style={{ ...opBtn, cursor: sddBusyId === d.id ? 'wait' : 'pointer', opacity: sddBusyId === d.id ? 0.6 : 1 }}>
+                {sddBusyId === d.id ? <Loader2 size={11} className="task-breathe" /> : <FileType size={11} />} 加 SDD
+                <input type="file" accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.csv,.html,.htm" style={FILE_INPUT_SR_ONLY} disabled={sddBusyId === d.id}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachSdd(d, f); }} />
               </label>
             )}
             {/* T00824：跳转 AI 工作台导入入口——位于文档标题后、状态流转按钮前；T00907：带入该行文档，跳转后自动填充确认栏 */}
@@ -753,6 +829,31 @@ export function PrdPanel({ projectId, onClose }: {
                   </label>
                 </>
               )}
+            </div>
+          )}
+          {/* T08884：SDD 详情条——已关联的方案设计文档可逐个查看/解除；主 PRD 自身不显示本行 */}
+          {selected && selected.doc_kind !== 'design' && (
+            <div data-t08884="sdd-detail" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8, padding: '6px 8px', borderRadius: 6, border: `1px dashed ${(sddIndex[selected.id] ?? []).length > 0 ? 'var(--accent)' : 'var(--border-strong)'}`, background: 'var(--accent-weak, rgba(0,0,0,.02))' }}>
+              <FileType size={12} style={{ color: (sddIndex[selected.id] ?? []).length > 0 ? 'var(--accent)' : 'var(--text-muted)' }} />
+              <span style={{ fontSize: 'var(--fs-xs)', color: (sddIndex[selected.id] ?? []).length > 0 ? 'var(--accent)' : 'var(--text-muted)', fontWeight: 600 }}>
+                {(sddIndex[selected.id] ?? []).length > 0 ? `SDD 已关联 ${(sddIndex[selected.id] ?? []).length} 份` : '未关联 SDD'}
+              </span>
+              {(sddIndex[selected.id] ?? []).map((s) => (
+                <span key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--fs-2xs)', border: '1px solid var(--border)', borderRadius: 6, padding: '1px 6px' }}>
+                  <button type="button" onClick={() => { void openDoc(s.id); }} title={`查看 SDD 原文：${s.filename}`} style={{ border: 0, background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 'var(--fs-2xs)', padding: 0, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {s.filename}
+                  </button>
+                  <button type="button" onClick={() => { void unlinkSdd(selected, s); }} disabled={sddBusyId === s.id} title="解除该 SDD 与主 PRD 的关联" aria-label="解除 SDD 关联" style={{ border: 0, background: 'transparent', color: 'var(--danger)', cursor: 'pointer', padding: 0 }}>
+                    {sddBusyId === s.id ? <Loader2 size={10} className="task-breathe" /> : <X size={10} />}
+                  </button>
+                </span>
+              ))}
+              <span style={{ flex: 1 }} />
+              <label className="tbtn-anim" title="加 SDD — 上传方案设计文档并关联到本 PRD" style={{ ...opBtn, cursor: sddBusyId === selected.id ? 'wait' : 'pointer', opacity: sddBusyId === selected.id ? 0.6 : 1 }}>
+                {sddBusyId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <FileType size={11} />} 加 SDD
+                <input type="file" accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.csv,.html,.htm" style={FILE_INPUT_SR_ONLY} disabled={sddBusyId === selected.id}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachSdd(selected, f); }} />
+              </label>
             </div>
           )}
           {mode === 'view' && (

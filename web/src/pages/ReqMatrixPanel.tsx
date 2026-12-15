@@ -64,7 +64,9 @@ export function ReqMatrixPanel({ projectId, onClose, onDrillCases, locateReqId, 
   // T00763：undefined=关闭，null=加载中，对象=展示中；T00825：locate 字段承载定位关键词（需求标题/编号）
   const [prdModal, setPrdModal] = useState<{ filename: string; content: string; locateTitle?: string; locateNo?: string } | null | undefined>(undefined);
   // T00825：项目内 PRD 文档列表——「关联调整·PRD」选项卡可选对象
-  const [prdDocs, setPrdDocs] = useState<Array<{ id: string; filename: string }>>([]);
+  const [prdDocs, setPrdDocs] = useState<Array<{ id: string; filename: string; doc_kind?: string }>>([]);
+  // T08884：项目内已关联主 PRD 的 SDD 列表（批量关联 SDD 用；prdName 供下拉展示归属）
+  const [sddDocs, setSddDocs] = useState<Array<{ id: string; filename: string; prdId: string; prdName: string }>>([]);
   const [newTitle, setNewTitle] = useState('');
   // T01486：需求 id → 关联用例条数。走 `GET /test-cases/coverage` 的 `byReq`（服务端一次 GROUP BY），
   // 「用例」列计数、删除需求的连带条数、下钻入口三处共用同一个口径，不在前端另数一遍
@@ -129,19 +131,27 @@ export function ReqMatrixPanel({ projectId, onClose, onDrillCases, locateReqId, 
 
   const load = useCallback(async () => {
     if (!projectId) return;
-    const [r, p, t, d, cv, dup] = await Promise.all([
+    const [r, p, t, d, cv, dup, sddIdx] = await Promise.all([
       api.get<MatrixReq[]>(`/plans/prd-requirements?projectId=${projectId}`),
       api.get<PlanLite[]>(`/plans?projectId=${projectId}`).catch(() => []),
       api.get<Array<{ id: string; task_no: string | null; title: string }>>(`/tasks?projectId=${projectId}&archived=false`).catch(() => []),
-      api.get<Array<{ id: string; filename: string }>>(`/plans/prd-docs?projectId=${projectId}`).catch(() => []),
+      api.get<Array<{ id: string; filename: string; doc_kind?: string }>>(`/plans/prd-docs?projectId=${projectId}`).catch(() => []),
       // 用例覆盖度取不到不能拖累矩阵主体：退化成「全部未覆盖」，矩阵照常渲染
       api.get<CaseCoverage>(`/plans/test-cases/coverage?projectId=${projectId}`).catch(() => null),
       api.get<{ groups: Array<{ reqNo: string; count: number; variants: string[]; ids: string[] }> }>(`/plans/prd-requirements/duplicates?projectId=${projectId}`).catch(() => ({ groups: [] })),
+      // T08884：SDD 索引取不到时批量关联 SDD 下拉为空，不影响矩阵其它操作
+      api.get<Record<string, Array<{ id: string; filename: string }>>>(`/plans/prd-sdd-index?projectId=${projectId}`).catch(() => ({})),
     ]);
     setRows(r);
     setPlans(p);
     setTasks(t.map((x) => ({ id: x.id, taskNo: x.task_no, title: x.title })));
     setPrdDocs(d);
+    const nameById = new Map(d.map((x) => [x.id, x.filename]));
+    const sddList: Array<{ id: string; filename: string; prdId: string; prdName: string }> = [];
+    for (const [prdId, list] of Object.entries(sddIdx ?? {})) {
+      for (const s of list) sddList.push({ id: s.id, filename: s.filename, prdId, prdName: nameById.get(prdId) ?? '未命名 PRD' });
+    }
+    setSddDocs(sddList);
     setCaseCounts(Object.fromEntries((cv?.byReq ?? []).map((x) => [x.reqId, x.caseCount])));
     setDupGroups(dup.groups);
     setLoaded(true);
@@ -354,6 +364,27 @@ export function ReqMatrixPanel({ projectId, onClose, onDrillCases, locateReqId, 
     } catch (e) { flash(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
 
+  /** T08884：批量把选中需求关联到同一份 PRD 或 SDD 所属主 PRD——单事务执行，失败项逐条回报 */
+  async function batchLinkDoc(kind: 'prd' | 'sdd', docId: string) {
+    const ids = [...selIds];
+    if (ids.length === 0 || !docId) return;
+    const prd = prdDocs.find((x) => x.id === docId);
+    const sdd = sddDocs.find((x) => x.id === docId);
+    const label = kind === 'prd' ? (prd?.filename || '未命名 PRD') : `${sdd?.filename || '未命名 SDD'}（主 PRD：${sdd?.prdName || '—'}）`;
+    if (!(await askConfirm(`把选中的 ${ids.length} 条需求关联到${kind === 'prd' ? ' PRD ' : ' SDD '}「${label}」？\n\n${kind === 'sdd' ? 'SDD 关联最终落到其主 PRD；' : ''}批量操作单事务执行，无效行会逐条列出原因。`))) return;
+    setBusy(true);
+    try {
+      const r = await api.post<{ updated: number; unchanged: number; failed: Array<{ id: string; reason: string }>; docFilename: string }>(
+        '/plans/prd-requirements/batch-link-doc', { projectId, reqIds: ids, kind, docId },
+      );
+      const failHint = r.failed.length ? `，失败 ${r.failed.length} 条（${r.failed[0].reason}${r.failed.length > 1 ? ' 等' : ''}）` : '';
+      const skipHint = r.unchanged > 0 ? `，${r.unchanged} 条原本已关联` : '';
+      flash(`已关联 ${r.updated} 条需求到「${r.docFilename}」${skipHint}${failHint}`);
+      setSelIds([]);
+      await load();
+    } catch (e) { flash(`批量关联失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBusy(false); }
+  }
+
   /** T00773：批量删除选中需求（逐条清理关联，与单条删除同语义） */
   async function batchDeleteReqs() {
     const ids = [...selIds];
@@ -434,6 +465,22 @@ export function ReqMatrixPanel({ projectId, onClose, onDrillCases, locateReqId, 
             style={{ padding: 2, fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 4, background: 'var(--card-bg)', color: 'var(--text)' }}>
             <option value="">批量状态…</option>
             {STATUS_OPTIONS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+          </select>
+          {/* T08884：批量关联 PRD / SDD——SDD 选项展示其归属主 PRD，避免同名文档挂错 */}
+          <select value="" disabled={busy || prdDocs.filter((d) => d.doc_kind !== 'design').length === 0}
+            onChange={(e) => { const v = e.target.value; if (v) void batchLinkDoc('prd', v); }}
+            title="批量关联 PRD — 把选中需求挂到同一份主 PRD" aria-label="批量关联 PRD"
+            style={{ padding: 2, fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 4, background: 'var(--card-bg)', color: 'var(--text)', maxWidth: 150 }}>
+            <option value="">批量关联 PRD…</option>
+            {prdDocs.filter((d) => d.doc_kind !== 'design').map((d) => <option key={d.id} value={d.id}>{d.filename || '未命名 PRD'}</option>)}
+          </select>
+          <select value="" disabled={busy || sddDocs.length === 0}
+            onChange={(e) => { const v = e.target.value; if (v) void batchLinkDoc('sdd', v); }}
+            title={sddDocs.length === 0 ? '当前项目还没有已关联主 PRD 的 SDD' : '批量关联 SDD — 选中需求落到该 SDD 的主 PRD'}
+            aria-label="批量关联 SDD"
+            style={{ padding: 2, fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 4, background: 'var(--card-bg)', color: 'var(--text)', maxWidth: 200 }}>
+            <option value="">{sddDocs.length === 0 ? '暂无已关联 SDD' : '批量关联 SDD…'}</option>
+            {sddDocs.map((s) => <option key={s.id} value={s.id}>{`${s.filename} → ${s.prdName}`}</option>)}
           </select>
           <button onClick={() => void batchDeleteReqs()} disabled={busy} className="task-op"
             title="归档选中需求 — 一并清理其与计划/待办的关联" aria-label="批量归档选中需求"
