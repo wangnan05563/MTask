@@ -580,6 +580,7 @@ function MapViewSwitch({ value, onChange }: { readonly value: MapViewMode; reado
           icon={v === 'menu' ? ListTree : v === 'capability' ? Network : Boxes}
           label={MAP_VIEW_LABEL[v]}
           hint={`切换为${MAP_VIEW_LABEL[v]}视图`}
+          text={MAP_VIEW_LABEL[v]}
           role="tab"
           aria-selected={value === v}
           data-t06493={`map-view-${v}`}
@@ -1356,8 +1357,8 @@ export function TestMapPage() {
           </select>
         )}
         {!uiLoading && uiMaps.length > 0 ? <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`共 ${uiMaps.length} 个版本`}</span> : null}
-        <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载 UI 地图列表" disabled={uiLoading} onClick={() => setTick((n) => n + 1)} data-t06493="ui-map-refresh" />
-        <TestIconButton icon={Sparkles} label="AI 分析" hint={buildHint || '按 PRD 范围分析并生成 UI 地图草稿'} disabled={busy || uiBusy || !canBuild} loading={uiBusy} onClick={() => void openUiScopeDialog()} data-t06493="ui-map-analyze" variant="primary" />
+        <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载 UI 地图列表" text="刷新" disabled={uiLoading} onClick={() => setTick((n) => n + 1)} data-t06493="ui-map-refresh" />
+        <TestIconButton icon={Sparkles} label="AI 分析" hint={buildHint || '按 PRD 范围分析并生成 UI 地图草稿'} text="AI 分析" disabled={busy || uiBusy || !canBuild} loading={uiBusy} onClick={() => void openUiScopeDialog()} data-t06493="ui-map-analyze" variant="primary" />
         {uiScopeLabel && !uiBusy ? <span style={{ fontSize: 12, color: 'var(--text-secondary)' }} data-t08714="scope-label">{`拆分模式：${uiScopeLabel}`}</span> : null}
         {!canBuild ? <span style={{ color: 'var(--warning)', fontSize: 12 }}>{buildHint}</span> : null}
       </div>
@@ -1571,14 +1572,14 @@ export function TestMapPage() {
           {mapsLoading && maps.length === 0 ? <option value="">加载中…</option> : maps.length === 0 ? <option value="">{mapsError ? '地图加载失败' : '暂无性能地图'}</option> : maps.map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${testArtifactStatusLabel(m.status)}${Number(m.is_active) === 1 ? ' · active' : ''} · ${m.node_count ?? 0} 节点`}</option>)}
         </select>
         <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{mapsLoading ? '加载中…' : `共 ${maps.length} 个版本`}</span>
-        <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载性能地图列表" disabled={busy} onClick={() => setTick((n) => n + 1)} data-t06493="map-refresh" />
-        <TestIconButton icon={Sparkles} label="AI 分析" hint={buildHint || '扫描 OpenAPI 与后端路由生成地图'} disabled={busy || !canBuild} loading={busy} onClick={() => void analyzeMap()} data-t06493="perf-ai-analyze" variant="primary" />
-        <TestIconButton icon={Wrench} label={showBuild ? '收起生成' : '生成地图'} hint={showBuild ? '收起手动生成面板' : '展开手动生成地图面板'} aria-expanded={showBuild} disabled={busy || !canBuild} onClick={() => setShowBuild((v) => !v)} />
+        <TestIconButton icon={RefreshCw} label="刷新" hint="重新加载性能地图列表" text="刷新" disabled={busy} onClick={() => setTick((n) => n + 1)} data-t06493="map-refresh" />
+        <TestIconButton icon={Sparkles} label="AI 分析" hint={buildHint || '扫描 OpenAPI 与后端路由生成地图'} text="AI 分析" disabled={busy || !canBuild} loading={busy} onClick={() => void analyzeMap()} data-t06493="perf-ai-analyze" variant="primary" />
+        <TestIconButton icon={Wrench} label={showBuild ? '收起生成' : '生成地图'} hint={showBuild ? '收起手动生成面板' : '展开手动生成地图面板'} text={showBuild ? '收起' : '生成'} aria-expanded={showBuild} disabled={busy || !canBuild} onClick={() => setShowBuild((v) => !v)} />
         {buildHint ? <span style={{ color: 'var(--warning)', fontSize: 12 }} data-t06493="build-hint">{buildHint}</span> : null}
-        <TestIconButton icon={BadgeCheck} label="校验" hint="校验当前性能地图" disabled={busy || !active} onClick={() => void validateMap()} variant="primary" />
-        <TestIconButton icon={Upload} label="发布" hint="发布当前性能地图草稿" disabled={busy || !active || active.status !== 'draft'} onClick={() => void publishMapNow()} variant="success" />
+        <TestIconButton icon={BadgeCheck} label="校验" hint="校验当前性能地图" text="校验" disabled={busy || !active} onClick={() => void validateMap()} variant="primary" />
+        <TestIconButton icon={Upload} label="发布" hint="发布当前性能地图草稿" text="发布" disabled={busy || !active || active.status !== 'draft'} onClick={() => void publishMapNow()} variant="success" />
         {(['md', 'json', 'csv'] as const).map((fmt) => (
-          <TestIconButton key={fmt} icon={Download} label={`导出 ${fmt.toUpperCase()}`} hint={`下载 ${fmt.toUpperCase()} 格式性能地图`} disabled={busy || !activeId} onClick={() => void exportMapNow(fmt)} data-t06497="map-export" />
+          <TestIconButton key={fmt} icon={Download} label={`导出 ${fmt.toUpperCase()}`} hint={`下载 ${fmt.toUpperCase()} 格式性能地图`} text={fmt.toUpperCase()} disabled={busy || !activeId} onClick={() => void exportMapNow(fmt)} data-t06497="map-export" />
         ))}
       </div>
 

@@ -12,6 +12,12 @@ interface TestIconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElemen
   readonly label: string;
   /** 功能说明，hover/focus 时与名称一起显示 */
   readonly hint: string;
+  /**
+   * T08886：图标右侧的功能简称（2~4 字）。
+   * 地图工具条里同款纯图标按钮过多（尤其三个 Download 导出按钮），仅靠 Tooltip 无法在点击前分辨；
+   * 传了 text 的按钮改为「图标 + 简称」自适应宽度，未传则维持纯图标尺寸。
+   */
+  readonly text?: string;
   readonly loading?: boolean;
   readonly variant?: TestIconButtonVariant;
 }
@@ -24,6 +30,7 @@ export function TestIconButton({
   icon: Icon,
   label,
   hint,
+  text,
   loading = false,
   variant = 'secondary',
   className,
@@ -31,24 +38,26 @@ export function TestIconButton({
   type = 'button',
   ...rest
 }: TestIconButtonProps) {
-  const text = `${label}：${hint}`;
+  const tip = `${label}：${hint}`;
   return (
-    <Tooltip content={text} delay={180} portal className={className}>
+    <Tooltip content={tip} delay={180} portal className={className}>
       <button
         {...rest}
         type={type}
         className="mt-test-icon-btn"
         data-t08744="icon-button"
         data-icon-label={label}
+        data-with-text={text ? 'true' : undefined}
         data-variant={variant}
-        aria-label={text}
-        title={text}
+        aria-label={tip}
+        title={tip}
         disabled={disabled || loading}
         aria-busy={loading || undefined}
       >
         {loading
           ? <Loader2 size={16} className="aispin" aria-hidden="true" />
           : <Icon size={16} strokeWidth={1.9} aria-hidden="true" />}
+        {text ? <span className="mt-test-icon-btn__text" aria-hidden="true">{text}</span> : null}
       </button>
     </Tooltip>
   );

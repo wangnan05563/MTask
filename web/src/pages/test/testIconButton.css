@@ -93,6 +93,21 @@
   background: var(--surface-2);
 }
 
+/* T08886：带功能简称的按钮——图标 + 2~4 字，宽度自适应，避免同款图标无法分辨 */
+.mt-test-icon-btn[data-with-text='true'] {
+  width: auto;
+  min-width: 30px;
+  padding: 0 8px;
+  gap: 5px;
+}
+
+.mt-test-icon-btn__text {
+  font-size: var(--fs-2xs, 11px);
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: 0.2px;
+}
+
 /* 工具条右侧起排 */
 .mt-test-icon-btn--push-right {
   margin-left: auto;
