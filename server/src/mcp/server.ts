@@ -2428,11 +2428,11 @@ ${a.result}`;
 
   server.registerTool('mtask_test_analyze_ui_map', {
     title: '分析 UI 地图',
-    description: '按 PRD 精准拆分或整工作空间扫描生成 UI 地图 draft（异步 job）；非产品项目只能传 prdId；可传 baseMapId 基于当前版本重分析并继承人工校正；需 test:write。',
+    description: '按 PRD 精准拆分、按 PRD 功能点拆分或整工作空间扫描生成 UI 地图 draft（异步 job）；非产品项目只能传 prdId；可传 baseMapId 基于当前版本重分析并继承人工校正；需 test:write。',
     inputSchema: {
       projectId: z.string().describe('项目 id（必须为活跃项目）'),
-      scopeMode: z.enum(['prd', 'workspace']).optional().describe('拆分范围：prd=按 PRD 精准拆分（默认），workspace=整工作空间（仅产品项目）'),
-      prdId: z.string().optional().describe('scopeMode=prd 时必填；必须是当前项目未归档的 PRD 文档 id'),
+      scopeMode: z.enum(['prd', 'prd-points', 'workspace']).optional().describe('拆分范围：prd=按 PRD 精准拆分页面（默认）；prd-points=按 PRD 功能点拆分测试点（不新增页面的后端需求用）；workspace=整工作空间（仅产品项目）'),
+      prdId: z.string().optional().describe('scopeMode=prd/prd-points 时必填；必须是当前项目未归档的 PRD 文档 id'),
       baseMapId: z.string().optional().describe('基线 UI 地图 id；必须属于当前项目，重分析时继承 node_code/人工字段'),
     },
   }, async (a) => {
@@ -2444,7 +2444,7 @@ ${a.result}`;
       }
       const scope = a.scopeMode === 'workspace'
         ? { mode: 'workspace' as const }
-        : { mode: 'prd' as const, prdId: String(a.prdId).trim() };
+        : { mode: (a.scopeMode === 'prd-points' ? 'prd-points' : 'prd') as 'prd' | 'prd-points', prdId: String(a.prdId).trim() };
       const job = startAnalyze({ projectId: a.projectId, testType: 'ui', createdBy: 'mcp', baseMapId: a.baseMapId, scope });
       const data = { ...job, streamUrl: `/api/test/maps/analyze/${job.jobId}/stream` };
       return ok(json(data), data as unknown as Record<string, unknown>);

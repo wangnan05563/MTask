@@ -25,6 +25,8 @@ import {
   writeTestAudit,
   TestMapError,
 } from './TestMapService';
+// T08887：PRD 功能点拆分（只读 PRD 生成测试点，与页面级拆分并列的第二条通道）
+import { buildPrdPointMap } from './TestPrdPointsService';
 
 export { TestMapError } from './TestMapService';
 
@@ -140,7 +142,12 @@ export interface ParsedMap {
  * - workspace：整工作空间全量拆分（仅绑定了产品标签的项目可用）
  */
 export interface UiMapScope {
-  mode: 'prd' | 'workspace';
+  /**
+   * prd        ：页面级拆分（扫工作空间路由/页面，再用 PRD 词表裁剪）——只适用于 PRD 覆盖到具体页面的前端需求；
+   * prd-points ：功能点级拆分（T08887，只读 PRD，按章节/异常/检查项/AC 生成测试点）——适用于「不新增页面」的后端业务 PRD；
+   * workspace  ：整工作空间全量拆分（仅已绑定产品标签的项目）。
+   */
+  mode: 'prd' | 'prd-points' | 'workspace';
   prdId?: string;
   prdFilename?: string;
   prdText?: string;
@@ -770,6 +777,11 @@ function analysisNodeBudget(): number {
  * T08714：PRD 精准拆分——把 PRD 原文转成「匹配词表」。
  * 只取标题行 / 列表项 / 表格行 / 短行里的短语与显式路径，正文长句不参与：
  * 否则「用户/支持/管理」这类高频词会让任意页面都算命中，范围退化成全量。
+ *
+ * T08887：删掉「长句切 4 字片段」这一层——实测 BEMP12 迭代 PRD 切出 3627 个词，
+ * 其中大量是「客户信息 / 合并记录 / 业务处理」这类跨场景泛词，323 个页面里有 100 个被
+ * 判成命中（实际业务是客户号合并，命中页里全是以物抵债、贴现批次等无关页面）。
+ * 现在只保留「整段短语」证据：结构化行里长度 2~12 的完整中文短语 + 表格单元 + 显式路径 + 英文标识。
  */
 const PRD_TERM_STOP = new Set([
   '功能', '需求', '页面', '系统', '用户', '支持', '配置', '数据', '信息', '列表', '详情',
@@ -778,13 +790,30 @@ const PRD_TERM_STOP = new Set([
   '操作', '时间', '内容', '名称', '编号', '类型', '以及', '相关', '当前', '可以', '需要',
   '优化', '改造', '增加', '移除', '保证', '确保', '提供', '实现', '完成', '执行',
   '管理', '中心', '平台', '服务', '记录', '查询', '新增', '编辑', '删除',
+  // T08887：域内高频词——任何页面/模块都带，不能作为「与本文档相关」的证据
+  '客户', '账户', '账号', '票据', '业务', '机构', '交易', '银行', '企业', '客户信息',
+  '业务处理', '业务记录', '客户资料', '票据业务', '客户管理', '账户管理', '业务管理',
+  '合并记录', '合并处理', '处理结果', '数据来源', '提示信息', '异常场景', '触发条件',
+  '处理方式', '验收标准', '功能说明', '业务流程', '业务规则', '界面要素', '其他说明',
+  '用户原文', '补充', '来源', '依据', '说明', '备注', '示例', '样例',
 ]);
-// 4 字片段只作为长句的补充证据；泛化后缀/前缀不单独作为页面命中依据，避免「管理页面」拉全站。
-const PRD_FRAGMENT_STOP = /(?:页面|管理|功能|模块|列表|详情|配置|设置|中心|平台|系统|服务|数据|信息|记录|查询|操作|流程|规则|说明|内容|状态|名称|类型)$/;
-const PRD_FRAGMENT_STOP_PREFIX = /^(?:页面|管理|功能|模块|列表|详情|配置|设置|中心|平台|系统|服务|数据|信息|记录|查询|操作|流程|规则|说明|内容|状态|名称|类型)/;
-const PRD_CJK_RUN = /[\u4e00-\u9fa5]{2,}/g;
-const PRD_WORD = /[A-Za-z][A-Za-z0-9_-]{2,}/g;
 const PRD_PATH = /\/[A-Za-z0-9_-]{2,}(?:\/[A-Za-z0-9_.-]+)*/g;
+const PRD_WORD = /[A-Za-z][A-Za-z0-9_-]{2,}/g;
+const PRD_CJK_RUN = /[\u4e00-\u9fa5]{2,}/g;
+/** T08887：只有「上下文明确在讲路由/接口地址」的行才把 /x/y 当路径证据，否则
+ *  PRD 里的 ACTIVE_FLAG=0/MERGE_CUST_NO、1/2、Q20/R5 这类斜杠串会被当成路由，污染词表。 */
+const PRD_PATH_CONTEXT = /(路由|路径|url|URL|接口地址|接口路径|菜单地址|页面地址|api)/;
+const LOCALE_PATH_SEGMENT = /^[a-z][a-z0-9-]*$/;
+
+/** 路径合法性：≥2 段、小写字母开头、不接受 Q20/R5/N11 这类问题编号段。 */
+function isRouteLikePath(candidate: string): boolean {
+  const segments = candidate.split('/').filter(Boolean);
+  if (segments.length < 2) return false;
+  return segments.every((seg) => (
+    (LOCALE_PATH_SEGMENT.test(seg) && seg.length >= 2 && !/^[qrcn]\d{1,2}$/.test(seg))
+    || /^\d{4,}$/.test(seg)
+  ));
+}
 
 export function prdScopeTerms(text: string): string[] {
   const terms = new Set<string>();
@@ -792,31 +821,36 @@ export function prdScopeTerms(text: string): string[] {
     const t = raw.trim().toLowerCase();
     if (t.length < 2 || (!allowLong && t.length > 12)) return;
     if (PRD_TERM_STOP.has(t)) return;
+    // 纯数字/纯标点不构成证据
+    if (!/[\u4e00-\u9fa5a-z]/.test(t)) return;
     terms.add(t);
-  };
-  const addFragment = (fragment: string) => {
-    if (PRD_FRAGMENT_STOP.test(fragment) || PRD_FRAGMENT_STOP_PREFIX.test(fragment)) return;
-    add(fragment);
   };
   const lines = text.split(/\r?\n/);
   // 路径证据单独先扫全文：代码块里的路由也是显式范围，不能因为跳过 fenced block 而丢失。
+  let inFencePath = false;
   for (const line of lines) {
-    for (const p of line.match(PRD_PATH) ?? []) add(p, true);
+    if (/^\s*```/.test(line)) { inFencePath = !inFencePath; continue; }
+    const contextOk = inFencePath || PRD_PATH_CONTEXT.test(line);
+    if (!contextOk) continue;
+    for (const p of line.match(PRD_PATH) ?? []) {
+      if (isRouteLikePath(p)) add(p, true);
+    }
   }
   let inFence = false;
   for (const line of lines) {
     if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
     if (inFence) continue;
-    const structural = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>)/.test(line) || line.trim().length <= 30;
+    // 结构化行：标题 / 列表 / 表格 / 编号 / 引用 / 短行
+    const structural = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|（\d+）|\(\d+\))/.test(line) || line.trim().length <= 30;
     if (!structural) continue;
-    for (const run of line.match(PRD_CJK_RUN) ?? []) {
-      if (run.length <= 12) add(run);
-      // 只有超长句才切 4 字片段；8~12 字的页面名整体保留，避免「账户管理」这类片段误伤。
-      if (run.length > 12) {
-        for (let i = 0; i + 4 <= run.length; i += 2) addFragment(run.slice(i, i + 4));
+    const cells = line.includes('|') ? line.split('|') : [line];
+    for (const cellText of cells) {
+      for (const run of cellText.match(PRD_CJK_RUN) ?? []) {
+        // 只收完整短语；不再切 4 字片段（T08887 根因）
+        if (run.length <= 12) add(run);
       }
+      for (const word of cellText.match(PRD_WORD) ?? []) add(word);
     }
-    for (const word of line.match(PRD_WORD) ?? []) add(word);
   }
   return [...terms];
 }
@@ -838,55 +872,92 @@ interface PrdScopeResult {
   matchedMenus: number;
   /** 'module' 表示页面名与 PRD 对不上、退到模块级命中 */
   fallback: '' | 'module';
+  /** T08887：命中证据（页面 → 命中的定向词），供诊断面板复核「为什么这些页面被纳入」 */
+  evidence: Array<{ title: string; via: 'route' | 'path' | 'title' | 'term'; terms: string[] }>;
+  /** T08887：命中率过高触发收敛（说明词表仍偏泛，已只保留强证据） */
+  tightened: boolean;
 }
 
 /**
  * 按 PRD 词表裁剪节点树：命中页面 + 其祖先菜单 + 其下功能点。
  * 页面级全部落空时退到模块级（模块标题命中则保留该模块全部页面）——BEMP 这类
  * 中文 PRD 对英文文件名/路由的工程，页面级召回天然偏低。
+ *
+ * T08887 收紧判据（原判据「1 个 ≥4 字词命中 + 分数≥4」过于宽松）：
+ *  - 路径命中（PRD 写了完整路由）；
+ *  - 页面标题被 PRD 原样写出（≥4 字，非泛词）；
+ *  - 或 ≥2 个不同的 ≥4 字定向词命中（单个词可能是「客户信息」这类泛词巧合）；
+ *  - 命中页面超过候选的 25%（且 >12 页）时判定词表泛化，收敛为「标题/路径」两级强证据。
  */
 export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: string, label: string): PrdScopeResult {
   const prdLower = prdText.toLowerCase();
   const pages = nodes.filter((n) => n.level === 'page');
-  // 路径类证据只认 PRD 里写出的完整路径前缀：否则 PRD 提一句 `/cicd/list`，
-  // 词表里的 `cicd` 会把同模块所有页面（详情/编辑/历史）全部拉进来，范围又变全量。
+  const strongTerms = terms.filter((t) => t.length >= 4 && !t.includes('/'));
   const pathTerms = terms.filter((t) => t.includes('/'));
-  const pathHit = (value: string) => {
+  const pathHit = (value: string): boolean => {
     const v = value.toLowerCase();
     if (!v) return false;
     return pathTerms.some((t) => v === t || v.startsWith(`${t}/`) || t.startsWith(`${v}/`));
   };
+
+  const pageEvidence = (page: ParsedNode): { keep: boolean; via: PrdScopeResult['evidence'][number]['via']; terms: string[] } => {
+    const routeText = `${page.route ?? ''} ${page.entry ?? ''}`.toLowerCase();
+    const pageText = `${page.title} ${(page.headings ?? []).join(' ')} ${page.description ?? ''} ${routeText}`.toLowerCase();
+    const title = page.title.trim().toLowerCase();
+    if (pathHit(page.route) || pathHit(page.entry)) return { keep: true, via: 'route', terms: [page.route || page.entry] };
+    if (title.length >= 4 && !PRD_TERM_STOP.has(title) && prdLower.includes(title)) {
+      return { keep: true, via: 'title', terms: [title] };
+    }
+    const hits = strongTerms.filter((t) => pageText.includes(t));
+    if (hits.length >= 2) return { keep: true, via: 'term', terms: hits.slice(0, 3) };
+    if (hits.length === 1) {
+      // 单词命中只在「词指向性强（≥6 字/标识）」且命中位置是页面名或路由时才算
+      // （custCorp 这类英文标识在标题里可能写作「客户归并」，但路由一定是 custCorp）
+      const only = hits[0];
+      if (only.length >= 6 && (title.includes(only) || routeText.includes(only))) {
+        return { keep: true, via: 'term', terms: [only] };
+      }
+    }
+    return { keep: false, via: 'term', terms: hits.slice(0, 3) };
+  };
+
+  const evidence: PrdScopeResult['evidence'] = [];
   let keepPages = pages.filter((p) => {
-    const pageText = `${p.title} ${(p.headings ?? []).join(' ')}`.toLowerCase();
-    const base = prdScopeScore(pageText, terms);
-    const title = p.title.trim().toLowerCase();
-    // 页面名被 PRD 原样写到才算强证据：2~3 字标题（任务/计划/设置）在全站 PRD 里到处都有，不计分
-    const titleInPrd = title.length >= 4 && !PRD_TERM_STOP.has(title) && prdLower.includes(title)
-      ? Math.min(title.length * 2, 12)
-      : 0;
-    // 至少一个 >=4 字的定向词命中；页面名被 PRD 原样包含也视为强证据。
-    const hasStrongTerm = titleInPrd > 0 || terms.some((t) => t.length >= 4 && pageText.includes(t));
-    if ((base + titleInPrd >= 4 && hasStrongTerm) || pathHit(p.route) || pathHit(p.entry)) return true;
-    return false;
+    const res = pageEvidence(p);
+    if (res.keep) evidence.push({ title: p.title, via: res.via, terms: res.terms.map((t) => t.slice(0, 24)) });
+    return res.keep;
   });
+
+  // 命中率闸门：词表仍偏泛时只留标题/路径证据（宁可少召回，不要假范围）
+  let tightened = false;
+  const tooMany = keepPages.length > 12 && keepPages.length > Math.ceil(pages.length * 0.25);
+  if (tooMany) {
+    tightened = true;
+    keepPages = keepPages.filter((p) => {
+      const via = evidence.find((e) => e.title === p.title)?.via;
+      return via === 'route' || via === 'title';
+    });
+  }
+
   let fallback: '' | 'module' = '';
   if (keepPages.length === 0) {
     const hitMenus = nodes.filter((n) => {
       if (n.level !== 'menu') return false;
       const title = n.title.trim().toLowerCase();
       if (title.length < 2) return false;
-      const exactTitle = !PRD_TERM_STOP.has(title) && prdLower.includes(title);
-      const strongTerm = terms.some((t) => t.length >= 4 && title.includes(t));
-      return exactTitle || strongTerm || prdScopeScore(title, terms) >= 6;
+      const exactTitle = !PRD_TERM_STOP.has(title) && title.length >= 3 && prdLower.includes(title);
+      const strongTerm = strongTerms.some((t) => t.length >= 4 && title.includes(t));
+      return exactTitle || strongTerm;
     });
     if (hitMenus.length > 0) {
       const codes = new Set(hitMenus.map((m) => m.code));
       keepPages = pages.filter((p) => Boolean(p.parentCode && codes.has(p.parentCode)));
       fallback = 'module';
+      evidence.push(...hitMenus.map((m) => ({ title: `模块：${m.title}`, via: 'term' as const, terms: [] })));
     }
   }
   if (keepPages.length === 0) {
-    throw new Error(`PRD《${label}》未匹配到任何页面：请更换 PRD 文档，或改用「工作空间整体拆分」`);
+    throw new Error(`PRD《${label}》未匹配到任何页面：请更换 PRD 文档，或改用「按 PRD 功能点拆分」（本需求不新增页面时请用功能点拆分）`);
   }
 
   const keep = new Set<string>();
@@ -904,6 +975,8 @@ export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: 
     matchedPages: keepPages.length,
     matchedMenus: nodes.filter((n) => n.level === 'menu' && keep.has(n.code)).length,
     fallback,
+    evidence: evidence.slice(0, 30),
+    tightened,
   };
 }
 
@@ -3213,6 +3286,9 @@ export async function parseWorkspaceMap(projectId: string, scope: UiMapScope): P
         matchedPages: scopedRes.matchedPages,
         matchedMenus: scopedRes.matchedMenus,
         fallback: scopedRes.fallback || '',
+        // T08887：把「为什么纳入这些页面」写进诊断，避免范围不可解释
+        tightened: scopedRes.tightened,
+        evidence: scopedRes.evidence,
       },
     };
   } else if (scope.mode === 'workspace') {
@@ -3618,7 +3694,7 @@ function requireUiScope(opts: AnalyzeMapOptions, project: ProjectRow): UiMapScop
     }
     return scope;
   }
-  if (scope.mode !== 'prd') {
+  if (scope.mode !== 'prd' && scope.mode !== 'prd-points') {
     throw new TestMapError('TEST_422_SCOPE_INVALID', `不支持的拆分范围：${String((scope as { mode?: unknown }).mode)}`);
   }
   const prdId = String(scope.prdId ?? '').trim();
@@ -3719,6 +3795,11 @@ async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: Pr
   const db = getDb();
   const scope = opts.scope;
   if (!scope) throw new TestMapError('TEST_422_SCOPE_REQUIRED', 'UI 地图分析缺少拆分范围');
+  // T08887：功能点级拆分（只读 PRD）与页面级拆分是两条通道，前者不扫工作空间、不调 AI
+  if (scope.mode === 'prd-points') {
+    await runPrdPointAnalyze(job, opts, project, scope);
+    return;
+  }
   progress(job, JOB_PHASES.discover, 10);
   const parsed = await withAnalysisDeadline(parseWorkspaceMap(project.id, scope), project.id, opts.createdBy ?? 'agent');
   // T06503：静态解析后先做节点/估算 token 预算闸门，再进入 AI 补全（超限即中止并保留 failed 原因）
@@ -3759,6 +3840,61 @@ async function runAnalyze(job: JobInternal, opts: AnalyzeMapOptions, project: Pr
   const mapId = job.mapId;
 
   const count = (db.prepare('SELECT COUNT(*) AS c FROM test_map_nodes WHERE map_id = ?').get(mapId) as { c: number }).c;
+  job.nodeCount = count;
+  job.status = 'done';
+  job.phase = JOB_PHASES.done;
+  job.progress = 100;
+  job.endedAt = now();
+  emitJob(job);
+  notifyJobDone(job);
+}
+
+/**
+ * T08887：按 PRD 功能点拆分（只读 PRD）。
+ * 与页面级拆分的差别：不扫工作空间、不调 AI、不做证据校验——节点全部来自 PRD 原文结构，
+ * 因此同一份 PRD 反复拆分结果完全一致（可用于版本继承与质量复核）。
+ */
+async function runPrdPointAnalyze(
+  job: JobInternal,
+  opts: AnalyzeMapOptions,
+  project: ProjectRow,
+  scope: UiMapScope,
+): Promise<void> {
+  const db = getDb();
+  const prdId = String(scope.prdId ?? '').trim();
+  if (!prdId) throw new TestMapError('TEST_422_PRD_REQUIRED', '按 PRD 功能点拆分必须指定 prdId');
+  progress(job, JOB_PHASES.discover, 10);
+  const doc = scope.prdText
+    ? { filename: scope.prdFilename ?? prdId, content: scope.prdText }
+    : loadPrdDocForScope(prdId, project.id);
+  progress(job, JOB_PHASES.parse, 40);
+  const built = buildPrdPointMap({
+    prdId,
+    projectId: project.id,
+    filename: doc.filename,
+    contentMd: doc.content,
+  });
+  const parsed = built.parsed;
+  assertAnalysisBudget(project.id, parsed.nodes.length, parsed.nodes.length * 400, opts.createdBy ?? 'agent');
+  progress(job, JOB_PHASES.evidence, 75);
+  progress(job, JOB_PHASES.persist, 90);
+  persistMap(
+    {
+      mapId: job.mapId,
+      projectId: project.id,
+      productKey: project.product_key ?? '',
+      testType: job.testType,
+      baseMapId: opts.baseMapId,
+      diagnostics: {
+        ai: { used: false, patched: 0, reason: 'prd-points 通道不依赖 AI 语义补全' },
+        evidence: { dropped: 0, weak: 0 },
+        ...(parsed.diagnostics ?? {}),
+        ...built.diagnostics,
+      },
+    },
+    parsed,
+  );
+  const count = (db.prepare('SELECT COUNT(*) AS c FROM test_map_nodes WHERE map_id = ?').get(job.mapId) as { c: number }).c;
   job.nodeCount = count;
   job.status = 'done';
   job.phase = JOB_PHASES.done;

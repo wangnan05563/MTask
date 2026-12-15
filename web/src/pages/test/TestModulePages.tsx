@@ -830,8 +830,9 @@ export function TestMapPage() {
   const [uiSplitTitles, setUiSplitTitles] = useState('');
   const [uiSplitOpen, setUiSplitOpen] = useState(false);
   // T08714：AI 分析 UI 地图前先定拆分范围——按 PRD 精准拆分（默认）或整工作空间拆分（仅产品类项目）
+  // T08887：新增「按 PRD 功能点拆分」——PRD 属后端业务逻辑（不新增页面）时，页面级拆分必然跑偏
   const [uiScopeOpen, setUiScopeOpen] = useState(false);
-  const [uiScopeMode, setUiScopeMode] = useState<'prd' | 'workspace'>('prd');
+  const [uiScopeMode, setUiScopeMode] = useState<'prd' | 'prd-points' | 'workspace'>('prd');
   const [uiScopeLoading, setUiScopeLoading] = useState(false);
   const [uiScopeError, setUiScopeError] = useState('');
   const [uiPrdDocs, setUiPrdDocs] = useState<Array<{ id: string; filename: string; status: string; content_chars: number }>>([]);
@@ -1085,10 +1086,14 @@ export function TestMapPage() {
   /** UI 地图 AI 分析：与性能地图共用异步 job 协议，但固定 testType=ui（M1.1 主流程入口）。 */
   const analyzeUiMap = async () => {
     if (!canBuild) { setUiMsg('失败：请先在顶栏选择具体项目，再分析 UI 地图'); return; }
-    if (uiScopeMode === 'prd' && !uiPrdId) { setUiScopeError('请选择一份 PRD 文档；该项目没有 PRD 时，请先在「项目计划 → PRD」导入'); return; }
+    if (uiScopeMode !== 'workspace' && !uiPrdId) { setUiScopeError('请选择一份 PRD 文档；该项目没有 PRD 时，请先在「项目计划 → PRD」导入'); return; }
     const projectId = scope.lastProjectId;
     const prdLabel = uiPrdDocs.find((d) => d.id === uiPrdId)?.filename ?? '';
-    const modeLabel = uiScopeMode === 'prd' ? `基于 PRD《${prdLabel}》精准拆分` : `工作空间整体拆分（产品 ${uiProductKey || '—'}）`;
+    const modeLabel = uiScopeMode === 'prd'
+      ? `基于 PRD《${prdLabel}》精准拆分`
+      : uiScopeMode === 'prd-points'
+        ? `基于 PRD《${prdLabel}》功能点拆分`
+        : `工作空间整体拆分（产品 ${uiProductKey || '—'}）`;
     setUiScopeOpen(false);
     setUiScopeLabel(modeLabel);
     setUiBusy(true); setUiMsg(`${modeLabel}：正在发现菜单、页面与功能点…`);
@@ -1097,7 +1102,7 @@ export function TestMapPage() {
         projectId,
         testType: 'ui',
         scopeMode: uiScopeMode,
-        ...(uiScopeMode === 'prd' ? { prdId: uiPrdId } : {}),
+        ...(uiScopeMode !== 'workspace' ? { prdId: uiPrdId } : {}),
       });
       let job = r.data;
       while (job.status === 'running') {
@@ -1375,15 +1380,22 @@ export function TestMapPage() {
                 <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: 8, border: '1px solid var(--border)', borderRadius: 8 }}>
                   <input type="radio" name="ui-scope-mode" checked={uiScopeMode === 'prd'} onChange={() => setUiScopeMode('prd')} disabled={uiPrdDocs.length === 0} />
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <strong style={{ fontSize: 13 }}>按 PRD 精准拆分</strong>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{uiPrdDocs.length === 0 ? '当前项目还没有 PRD 文档：请先在「项目计划 → PRD」导入' : '只解析 PRD 覆盖的页面/模块，不做全站扫描'}</div>
-                    {uiScopeMode === 'prd' && uiPrdDocs.length > 0 ? (
-                      <select aria-label="选择 PRD 文档" value={uiPrdId} onChange={(e) => setUiPrdId(e.target.value)} style={{ marginTop: 6, width: '100%', padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
-                        {uiPrdDocs.map((d) => <option key={d.id} value={d.id}>{`${d.filename} · ${d.status} · ${d.content_chars ?? 0} 字`}</option>)}
-                      </select>
-                    ) : null}
+                    <strong style={{ fontSize: 13 }}>按 PRD 精准拆分（页面级）</strong>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{uiPrdDocs.length === 0 ? '当前项目还没有 PRD 文档：请先在「项目计划 → PRD」导入' : '解析 PRD 覆盖的页面/模块，适合需求会落到具体页面的前端改造'}</div>
                   </span>
                 </label>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: 8, border: '1px solid var(--border)', borderRadius: 8 }} data-t08887="scope-prd-points">
+                  <input type="radio" name="ui-scope-mode" checked={uiScopeMode === 'prd-points'} onChange={() => setUiScopeMode('prd-points')} disabled={uiPrdDocs.length === 0} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <strong style={{ fontSize: 13 }}>按 PRD 功能点拆分（测试点）</strong>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>只读 PRD，按功能点/检查项/异常场景/验收标准拆出测试点；适合「不新增页面」的后端业务需求（如客户号合并）</div>
+                  </span>
+                </label>
+                {uiScopeMode !== 'workspace' && uiPrdDocs.length > 0 ? (
+                  <select aria-label="选择 PRD 文档" value={uiPrdId} onChange={(e) => setUiPrdId(e.target.value)} style={{ width: '100%', padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--card-bg)', color: 'inherit' }}>
+                    {uiPrdDocs.map((d) => <option key={d.id} value={d.id}>{`${d.filename} · ${d.status} · ${d.content_chars ?? 0} 字`}</option>)}
+                  </select>
+                ) : null}
                 <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: 8, border: '1px solid var(--border)', borderRadius: 8, opacity: uiProductKey ? 1 : 0.55 }}>
                   <input type="radio" name="ui-scope-mode" checked={uiScopeMode === 'workspace'} onChange={() => setUiScopeMode('workspace')} disabled={!uiProductKey} />
                   <span>

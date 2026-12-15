@@ -86,7 +86,8 @@ check('功能点提取', fns.length >= 3, String(fns.length));
 check('功能点带语义 key', fns.every((f) => Boolean(f.semanticKey)), JSON.stringify(fns.map((f) => f.semanticKey)));
 
 // ---- 地图生成：真实工作空间静态解析 ----
-const parsed = await parseWorkspaceMap(projectId);
+// T08714 起 parseWorkspaceMap 必须显式给拆分范围（本门禁验证的是工作空间全量解析这条通道）
+const parsed = await parseWorkspaceMap(projectId, { mode: 'workspace' });
 check('发现节点', parsed.nodes.length > 20, `nodes=${parsed.nodes.length}`);
 check('页面节点', parsed.stats.pages >= 5, `pages=${parsed.stats.pages}`);
 check('功能点节点', parsed.stats.functions >= 20, `functions=${parsed.stats.functions}`);
@@ -107,11 +108,11 @@ check('function 父节点是 page', functions.every((n) => n.parentCode?.startsW
 const menus = parsed.nodes.filter((n) => n.level === 'menu');
 check('一级菜单存在', menus.some((n) => n.code === 'menu:project'), menus.map((m) => m.code).join(','));
 check('页面指纹 sha1', pages.every((n) => /^[0-9a-f]{40}$/.test(n.fingerprint)), '');
-const stable = await parseWorkspaceMap(projectId);
+const stable = await parseWorkspaceMap(projectId, { mode: 'workspace' });
 check('同源码两次解析指纹一致', stable.nodes.every((n) => parsed.nodes.some((p) => p.code === n.code && p.fingerprint === n.fingerprint)), '');
 
 // ---- 落库：draft 版本 + 节点树 ----
-const job = startAnalyze({ projectId, testType: 'ui', createdBy: 'gate' });
+const job = startAnalyze({ projectId, testType: 'ui', createdBy: 'gate', scope: { mode: 'workspace' } });
 let view = getJob(job.jobId);
 for (let i = 0; i < 200 && view && view.status === 'running'; i += 1) {
   await new Promise((r) => setTimeout(r, 100));
@@ -127,7 +128,7 @@ const root = rows.find((r) => r.code === 'menu:project');
 check('树父节点落库', Boolean(root) && rows.some((r) => r.parent_id === root?.id), '');
 
 // 第二版本：重分析继承 code（改名不改 code 的基础）
-const job2 = startAnalyze({ projectId, testType: 'ui', createdBy: 'gate', baseMapId: job.mapId });
+const job2 = startAnalyze({ projectId, testType: 'ui', createdBy: 'gate', baseMapId: job.mapId, scope: { mode: 'workspace' } });
 let view2 = getJob(job2.jobId);
 for (let i = 0; i < 200 && view2 && view2.status === 'running'; i += 1) {
   await new Promise((r) => setTimeout(r, 100));

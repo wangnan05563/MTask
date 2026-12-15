@@ -219,7 +219,7 @@ testApi.post('/maps/analyze', (req, res) => {
     // T08714：UI 地图必须先定拆分范围——默认按 PRD 精准拆分；整工作空间全量拆分仅对绑定了产品标签的项目开放
     const scopeMode = String(body.scopeMode ?? '').trim();
     const prdId = String(body.prdId ?? '').trim();
-    let scope: { mode: 'prd' | 'workspace'; prdId?: string } | undefined;
+    let scope: { mode: 'prd' | 'prd-points' | 'workspace'; prdId?: string } | undefined;
     if (testType === 'ui') {
       if (scopeMode === 'workspace') {
         const project = getDb().prepare('SELECT product_key FROM projects WHERE id = ?').get(projectId) as { product_key?: string | null } | undefined;
@@ -229,10 +229,11 @@ testApi.post('/maps/analyze', (req, res) => {
         }
         scope = { mode: 'workspace' };
       } else {
-        if (!prdId) return fail(res, 422, 'TEST_422_PRD_REQUIRED', '请选择该项目的 PRD 文档，系统按「PRD + 工作空间」划定拆分范围');
+        if (!prdId) return fail(res, 422, 'TEST_422_PRD_REQUIRED', '请选择该项目的 PRD 文档：按页面拆分走「PRD + 工作空间」，按功能点拆分只读 PRD');
         const doc = getDb().prepare('SELECT id FROM prd_docs WHERE id = ? AND project_id = ? AND archived = 0').get(prdId, projectId);
         if (!doc) return fail(res, 422, 'TEST_422_PRD_NOT_FOUND', 'PRD 文档不存在、已归档或不属于当前项目');
-        scope = { mode: 'prd', prdId };
+        // T08887：scopeMode=prd-points 走功能点级拆分（不新增页面的后端需求）
+        scope = { mode: scopeMode === 'prd-points' ? 'prd-points' : 'prd', prdId };
       }
     }
     // T06493 已完成性能地图发现与 buildPerformanceMap；这里不再按 M1.1 的旧边界拦截 performance。
