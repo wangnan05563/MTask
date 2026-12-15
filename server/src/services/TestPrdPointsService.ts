@@ -170,6 +170,7 @@ type TableKind =
   | 'normalize'
   | 'field'
   | 'contract'
+  | 'baseline'
   | '';
 
 function classifyTable(header: string[]): TableKind {
@@ -179,6 +180,7 @@ function classifyTable(header: string[]): TableKind {
   if (has('功能点名称')) return 'feature';
   if (has('当前状态') && has('目标状态')) return 'state';
   if (has('归一规则')) return 'normalize';
+  if (has('基准值')) return 'baseline';
   if (has('v3 契约') || has('v5 契约')) return 'contract';
   if (has('要素') && (has('报文位置') || has('必填'))) return 'field';
   if (has('提示语') || has('提示内容')) return 'prompt';
@@ -202,6 +204,7 @@ const TABLE_LABELS: Record<string, string> = {
   normalize: '归一规则',
   field: '接口要素',
   contract: '契约差异',
+  baseline: '接口契约基准',
 };
 
 /** 单元格取列：按表头包含关系取第一个命中列（兼容同义列名）。 */
@@ -299,6 +302,11 @@ function rowToPoint(kind: TableKind, header: string[], row: string[], line: numb
       push('v3 契约', cell(header, row, 'v3 契约'));
       push('v5 契约', cell(header, row, 'v5 契约'));
       push('依据', cell(header, row, '依据'));
+      break;
+    case 'baseline':
+      title = cell(header, row, '项');
+      push('基准值', cell(header, row, '基准值'));
+      push('确认结论', cell(header, row, '确认结论', '结论'));
       break;
     default:
       return null;
