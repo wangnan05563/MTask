@@ -1350,6 +1350,8 @@ export function ReportPage() {
   const [prdRemountKey, setPrdRemountKey] = useState(0);
   const [aiTools, setAiTools] = useState<AITool[]>([]);
   const [aiToolId, setAiToolId] = useSessionState('report.aiTool', '');
+  // T08885：控制台内手动换过模型 → 本次会话不再被「模型菜单默认项」覆盖；刷新/新会话重置为菜单默认
+  const [aiToolManual, setAiToolManual] = useSessionState('report.aiToolManual', false);
   // T00558 / PRD AI-5：周报摘要写入收集箱开关（服务端 report.aiSummaryToInbox）——开关状态持久于服务端
   // T02213：取值改走可见失败态层。此前 GET 失败被 `.catch(() => undefined)` 吞掉，界面按初始 false
   // 渲染成「后端是关的」——而真实值可能是开的，回显与后端不一致会直接误导一次生成结果的去向。
@@ -1689,18 +1691,24 @@ export function ReportPage() {
     }
   }, []);
 
-  // 加载已配置模型的 AI 工具，默认选中第一个，供 AI 周报生成使用。
-  // 提取为组件级函数：避免 then 回调内再嵌套 setState 回调导致函数嵌套过深
+  // 加载已配置模型的 AI 工具，供 AI 周报生成使用。
+  // T00534：统一以模型菜单配置为准——默认取「默认整理」工具（isDefaultOrganize），而非列表首项；
+  // T08885：已有合法选择（会话内切换过模型）时保留，避免每次进页/刷新被重置回同一个模型。
   const loadAiTools = useCallback(async () => {
     try {
       const list = await api.get<AITool[]>('/aitools');
       // T03176：排除停用工具——此前只筛 model，停用但仍带 model 的工具会被选成默认，运行时直接报「未配置」
       const valid = list.filter((t) => t.model && t.enabled !== false);
       setAiTools(valid);
-      // T00534：统一以模型菜单配置为准——固定默认整理工具，不再由本页选择
-      if (valid.length) setAiToolId(valid[0].id);
+      const preferred = valid.find((t) => t.isDefaultOrganize) ?? valid[0];
+      if (!preferred) return;
+      setAiToolId((prev) => {
+        // 当前选择已失效（被停用/删除）→ 必回落到菜单默认；未手动选择 → 始终跟随菜单默认
+        if (!prev || !valid.some((t) => t.id === prev)) return preferred.id;
+        return aiToolManual ? prev : preferred.id;
+      });
     } catch { /* 工具列表加载失败静默：aiToolId 为空时由 UI 提示先配置模型 */ }
-  }, [setAiToolId]);
+  }, [setAiToolId, aiToolManual]);
 
   useEffect(() => {
     void loadTemplates();
@@ -2093,7 +2101,7 @@ export function ReportPage() {
       <input ref={fileRef} type="file" accept=".xlsx,.docx" aria-label="上传 Word 模板文件（.xlsx / .docx）" style={FILE_INPUT_SR_ONLY} onChange={(e) => void onUpload(e)} />
         </div>
         <aside className="report-workbench-console" style={consoleAsideStyle(consoleCollapsed, splitCollapsed)}>
-          <ReportConsole tools={aiTools} toolId={aiToolId} onToolIdChange={setAiToolId} onToolContextChange={(id, capacity) => void changeAiToolContext(id, capacity)} period={period} projectIds={projectIds} scopeLabel={scopeLabel} streaming={aiStreaming} logs={aiLogs} streamText={aiStreamText}
+          <ReportConsole tools={aiTools} toolId={activeToolId} onToolIdChange={(id) => { setAiToolManual(true); setAiToolId(id); }} onToolContextChange={(id, capacity) => void changeAiToolContext(id, capacity)} period={period} projectIds={projectIds} scopeLabel={scopeLabel} streaming={aiStreaming} logs={aiLogs} streamText={aiStreamText}
             trigger={capabilityTrigger}
             onSnapshot={setConsoleSnapshot}
             unavailableReason={aiUnavailableReason}

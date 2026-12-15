@@ -75,7 +75,8 @@ export function checkAiReadiness(): AiReadiness {
     };
   }
 
-  const chosen = clean[0];
+  // T08885：兜底派发与「模型菜单」保持一致——优先默认整理工具，其次才按排序取首个可用工具
+  const chosen = clean.find((c) => c.tool.isDefaultOrganize) ?? clean[0];
   const warnings = checked.filter((c) => c.issues.length > 0).flatMap((c) => c.issues);
   return {
     ready: true,
