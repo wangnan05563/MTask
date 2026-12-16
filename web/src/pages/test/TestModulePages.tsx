@@ -88,6 +88,7 @@ function PageShell({ title, subtitle, icon, children }: { title: string; subtitl
               icon={t === 'ui' ? Bot : Gauge}
               label={t === 'ui' ? 'UI 自动化' : '性能测试'}
               hint={t === 'ui' ? '切换 UI 自动化测试视图' : '切换性能测试视图'}
+              text={t === 'ui' ? 'UI 自动化' : '性能测试'}
               aria-pressed={testType === t}
               data-test-type={t}
               onClick={() => setTestType(t)}
@@ -1425,8 +1426,8 @@ export function TestMapPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
             <strong>{`UI 地图 ${uiActive?.version ?? ''}`}</strong>
             <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{`${testArtifactStatusLabel(uiActive?.status)} · ${uiNodes.length} 节点`}</span>
-            {uiActive?.status === 'draft' ? <TestIconButton icon={Upload} label="发布地图" hint="发布当前 UI 地图草稿" disabled={uiBusy} loading={uiBusy} onClick={() => void publishUiMap()} data-t06493="ui-map-publish" variant="success" /> : null}
-            <TestIconButton icon={RefreshCw} label="刷新节点" hint="重新加载 UI 地图节点" disabled={uiNodesLoading} onClick={() => setTick((n) => n + 1)} className="mt-test-icon-btn--push-right" />
+            {uiActive?.status === 'draft' ? <TestIconButton icon={Upload} label="发布地图" hint="发布当前 UI 地图草稿" text="发布" disabled={uiBusy} loading={uiBusy} onClick={() => void publishUiMap()} data-t06493="ui-map-publish" variant="success" /> : null}
+            <TestIconButton icon={RefreshCw} label="刷新节点" hint="重新加载 UI 地图节点" text="刷新节点" disabled={uiNodesLoading} onClick={() => setTick((n) => n + 1)} className="mt-test-icon-btn--push-right" />
           </div>
           {uiNodesLoading ? <Empty text="UI 地图节点加载中…" /> : uiNodesError ? (
             <InlineLoadError text={`UI 地图节点加载失败：${uiNodesError}`} retryLabel="重试加载节点" onRetry={() => setTick((n) => n + 1)} attr="ui-map-nodes-error" />
@@ -1498,7 +1499,7 @@ export function TestMapPage() {
                       <div><span style={{ color: 'var(--text-secondary)' }}>置信度 / 来源：</span>{`${uiDetailNode.confidence ?? '—'} / ${uiDetailNode.origin || 'analyze'}`}</div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>指纹：</span><code style={{ wordBreak: 'break-all' }}>{uiDetailNode.fingerprint || '—'}</code></div>
                       <div><span style={{ color: 'var(--text-secondary)' }}>证据：</span>{uiDetailNode.source_refs && uiDetailNode.source_refs !== '[]' ? uiDetailNode.source_refs : (Number(uiDetailNode.confidence ?? 0) >= 0.6 ? '已有来源证据' : '缺失/待审')}</div>
-                      <TestIconButton icon={Pencil} label="编辑节点" hint="定位到人工校正区编辑该节点" onClick={() => { const el = document.querySelector('[data-t06961="ui-map-correction"]'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} variant="primary" />
+                      <TestIconButton icon={Pencil} label="编辑节点" hint="定位到人工校正区编辑该节点" text="编辑" onClick={() => { const el = document.querySelector('[data-t06961="ui-map-correction"]'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} variant="primary" />
                     </div>
                   ) : <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>点击左侧节点，查看路由、指纹、证据、健康度与编辑入口。</div>}
                 </aside>
@@ -1527,12 +1528,12 @@ export function TestMapPage() {
               {uiNodes.map((n) => <option key={n.id} value={n.id}>{`${n.level} · ${n.code} · ${n.title}`}</option>)}
             </select>
             <input aria-label="节点新标题" value={uiEditTitle} onChange={(e) => setUiEditTitle(e.target.value)} placeholder="新标题（改名）" style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', width: 200 }} />
-            <TestIconButton icon={Pencil} label="改名" hint="重命名选中的 UI 地图节点" data-t06961="node-rename" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('rename')} variant="primary" />
-            <TestIconButton icon={Combine} label="合并" hint="把选中节点合并到目标节点" data-t06961="node-merge" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('merge')} variant="warning" />
-            <TestIconButton icon={Archive} label="废弃" hint="把选中节点标记为废弃" data-t06961="node-deprecate" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('deprecate')} variant="danger" />
-            <TestIconButton icon={Plus} label={uiAddOpen ? '收起新增' : '新增节点'} hint={uiAddOpen ? '收起新增节点表单' : '展开新增节点表单'} aria-expanded={uiAddOpen} data-t06961="node-add" disabled={uiBusy || uiActive?.status !== 'draft'} onClick={() => setUiAddOpen((v) => !v)} variant="success" />
-            <TestIconButton icon={Split} label={uiSplitOpen ? '收起拆分' : '拆分节点'} hint={uiSplitOpen ? '收起拆分节点表单' : '展开拆分节点表单'} aria-expanded={uiSplitOpen} data-t06961="node-split" disabled={uiBusy || !uiSelectedNode || uiActive?.status !== 'draft'} onClick={() => setUiSplitOpen((v) => !v)} variant="secondary" />
-            <TestIconButton icon={FileArchive} label="墓碑" hint="加载已废弃节点记录" data-t06961="tombstones" disabled={uiBusy} onClick={() => void loadUiTombstones()} />
+            <TestIconButton icon={Pencil} label="改名" hint="重命名选中的 UI 地图节点" text="改名" data-t06961="node-rename" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('rename')} variant="primary" />
+            <TestIconButton icon={Combine} label="合并" hint="把选中节点合并到目标节点" text="合并" data-t06961="node-merge" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('merge')} variant="warning" />
+            <TestIconButton icon={Archive} label="废弃" hint="把选中节点标记为废弃" text="废弃" data-t06961="node-deprecate" disabled={uiBusy || !uiSelectedNode} onClick={() => void runUiNodeAction('deprecate')} variant="danger" />
+            <TestIconButton icon={Plus} label={uiAddOpen ? '收起新增' : '新增节点'} hint={uiAddOpen ? '收起新增节点表单' : '展开新增节点表单'} text={uiAddOpen ? '收起' : '新增'} aria-expanded={uiAddOpen} data-t06961="node-add" disabled={uiBusy || uiActive?.status !== 'draft'} onClick={() => setUiAddOpen((v) => !v)} variant="success" />
+            <TestIconButton icon={Split} label={uiSplitOpen ? '收起拆分' : '拆分节点'} hint={uiSplitOpen ? '收起拆分节点表单' : '展开拆分节点表单'} text={uiSplitOpen ? '收起' : '拆分'} aria-expanded={uiSplitOpen} data-t06961="node-split" disabled={uiBusy || !uiSelectedNode || uiActive?.status !== 'draft'} onClick={() => setUiSplitOpen((v) => !v)} variant="secondary" />
+            <TestIconButton icon={FileArchive} label="墓碑" hint="加载已废弃节点记录" text="墓碑" data-t06961="tombstones" disabled={uiBusy} onClick={() => void loadUiTombstones()} />
           </div>
           {uiAddOpen ? (
             <div data-t06961="node-add-form" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
@@ -1544,14 +1545,14 @@ export function TestMapPage() {
                 <option value="">无父节点</option>
                 {uiNodes.map((n) => <option key={n.id} value={n.id}>{`${n.level} · ${n.title}`}</option>)}
               </select>
-              <TestIconButton icon={CheckCircle2} label="确认新增" hint="提交新增节点" data-t06961="node-add-submit" disabled={uiBusy || !uiAddTitle.trim()} loading={uiBusy} onClick={() => void addUiNode()} variant="success" />
+              <TestIconButton icon={CheckCircle2} label="确认新增" hint="提交新增节点" text="确认新增" data-t06961="node-add-submit" disabled={uiBusy || !uiAddTitle.trim()} loading={uiBusy} onClick={() => void addUiNode()} variant="success" />
             </div>
           ) : null}
           {uiSplitOpen ? (
             <div data-t06961="node-split-form" style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>第 1 行为主节点新标题，其后每行生成一个同层级新节点（1~8 个）。当前节点：{uiNodes.find((n) => n.id === uiSelectedNode)?.title || '未选择'}</div>
               <textarea aria-label="拆分后节点标题" value={uiSplitTitles} onChange={(e) => setUiSplitTitles(e.target.value)} rows={4} placeholder={'例如：\n测试运行（主）\n运行状态筛选\n运行详情'} style={{ width: '100%', fontSize: 12 }} />
-              <TestIconButton icon={CheckCircle2} label="确认拆分" hint="按标题列表创建拆分节点" data-t06961="node-split-submit" disabled={uiBusy || !uiSelectedNode} loading={uiBusy} onClick={() => void splitUiNode()} variant="primary" />
+              <TestIconButton icon={CheckCircle2} label="确认拆分" hint="按标题列表创建拆分节点" text="确认拆分" data-t06961="node-split-submit" disabled={uiBusy || !uiSelectedNode} loading={uiBusy} onClick={() => void splitUiNode()} variant="primary" />
             </div>
           ) : null}
           {uiTombstones.length > 0 ? (
@@ -1564,10 +1565,10 @@ export function TestMapPage() {
               <option value="">选择基线版本…</option>
               {uiMaps.filter((m) => m.id !== uiActiveId).map((m) => <option key={m.id} value={m.id}>{`${m.version} · ${testArtifactStatusLabel(m.status)}`}</option>)}
             </select>
-            <TestIconButton icon={GitCompare} label="版本差异" hint="对比选中基线版本" data-t06961="diff" disabled={uiBusy || !uiDiffBase} onClick={() => void runUiDiff()} variant="primary" />
-            <TestIconButton icon={Sparkles} label="重分析" hint="重新分析 UI 地图节点" data-t06961="reanalyze" disabled={uiBusy} loading={uiBusy} onClick={() => void reanalyzeUiMap()} variant="warning" />
+            <TestIconButton icon={GitCompare} label="版本差异" hint="对比选中基线版本" text="版本差异" data-t06961="diff" disabled={uiBusy || !uiDiffBase} onClick={() => void runUiDiff()} variant="primary" />
+            <TestIconButton icon={Sparkles} label="重分析" hint="重新分析 UI 地图节点" text="重分析" data-t06961="reanalyze" disabled={uiBusy} loading={uiBusy} onClick={() => void reanalyzeUiMap()} variant="warning" />
             {(['md', 'json', 'csv'] as const).map((fmt) => (
-              <TestIconButton key={fmt} icon={Download} label={`导出 ${fmt.toUpperCase()}`} hint={`下载 ${fmt.toUpperCase()} 格式地图`} data-t06961="ui-map-export" disabled={uiBusy} onClick={() => void exportUiMap(fmt)} />
+              <TestIconButton key={fmt} icon={Download} label={`导出 ${fmt.toUpperCase()}`} hint={`下载 ${fmt.toUpperCase()} 格式地图`} text={fmt.toUpperCase()} data-t06961="ui-map-export" disabled={uiBusy} onClick={() => void exportUiMap(fmt)} />
             ))}
           </div>
           {uiDiff ? <pre data-t06961="diff-result" style={{ maxHeight: 180, overflow: 'auto', fontSize: 12, background: 'var(--surface-2)', padding: 8, borderRadius: 6 }}>{uiDiff}</pre> : null}
@@ -1605,7 +1606,7 @@ export function TestMapPage() {
         <div style={{ ...card, display: 'grid', gap: 8 }} data-t06493="perf-map-build">
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>节点 JSON：service 为根；api 需 serviceCode + method/path；transaction 需 serviceCode + transactionName；sourceRefs 缺失不可发布。</div>
           <textarea aria-label="性能地图节点 JSON" value={nodesText} onChange={(e) => setNodesText(e.target.value)} rows={8} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
-          <TestIconButton icon={FilePlus2} label="生成草稿" hint="按节点 JSON 生成性能地图草稿" disabled={busy || !canBuild} loading={busy} onClick={() => void buildMap()} variant="primary" />
+          <TestIconButton icon={FilePlus2} label="生成草稿" hint="按节点 JSON 生成性能地图草稿" text="生成草稿" disabled={busy || !canBuild} loading={busy} onClick={() => void buildMap()} variant="primary" />
         </div>
       ) : null}
 
@@ -1688,8 +1689,8 @@ export function TestMapPage() {
                 <tr key={s.id} style={{ borderTop: '1px solid var(--border)' }}>
                   <td>{s.name}</td><td>{s.environment}</td><td>{`${s.load_model} / ${s.concurrency} 并发 / ${s.duration_sec}s`}</td><td data-t08715="scenario-status"><TestArtifactStatusBadge value={s.status} /></td><td>v{s.version}</td>
                   <td style={{ display: 'flex', gap: 6 }}>
-                    {s.status === 'draft' ? <TestIconButton icon={Upload} label="发布" hint="发布当前性能场景" disabled={busy} onClick={() => void scenarioAction(s, 'publish')} variant="success" /> : null}
-                    {s.status === 'published' ? <TestIconButton icon={ListPlus} label="生成任务" hint="按该场景生成性能测试任务" disabled={busy} onClick={() => void scenarioAction(s, 'task')} variant="primary" /> : null}
+                    {s.status === 'draft' ? <TestIconButton icon={Upload} label="发布" hint="发布当前性能场景" text="发布" disabled={busy} onClick={() => void scenarioAction(s, 'publish')} variant="success" /> : null}
+                    {s.status === 'published' ? <TestIconButton icon={ListPlus} label="生成任务" hint="按该场景生成性能测试任务" text="生成任务" disabled={busy} onClick={() => void scenarioAction(s, 'task')} variant="primary" /> : null}
                   </td>
                 </tr>
               ))}</tbody>
@@ -1700,7 +1701,7 @@ export function TestMapPage() {
           <div style={{ display: 'grid', gap: 6 }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>场景 JSON（mapId/节点 ID 已按当前地图预填；创建前逐字段校验，非法配置会返回 field/code/message）。</div>
             <textarea aria-label="性能场景 JSON" value={scenarioText} onChange={(e) => { scenarioDirtyRef.current = true; setScenarioText(e.target.value); }} rows={12} style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }} />
-            <TestIconButton icon={Plus} label="创建场景" hint="校验配置并创建性能场景" disabled={busy} loading={busy} onClick={() => void createScenario()} variant="primary" />
+            <TestIconButton icon={Plus} label="创建场景" hint="校验配置并创建性能场景" text="创建场景" disabled={busy} loading={busy} onClick={() => void createScenario()} variant="primary" />
           </div>
         ) : null}
       </div>
@@ -1718,7 +1719,7 @@ export function TestMapPage() {
                   <td>{b.scenarioName ?? b.scenarioId}</td><td>{b.environment || '—'}</td><td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.fingerprint.slice(0, 12)}…</td>
                   <td>{`${String(b.metrics.p95 ?? '—')}ms / ${String(b.metrics.throughput ?? '—')}rps / ${String(b.metrics.errorRate ?? '—')}`}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.runId.slice(0, 8)}</td><td>{b.updatedAt ? new Date(b.updatedAt).toLocaleString() : '—'}</td>
-                  <td><TestIconButton icon={Trash2} label="删除基线" hint="删除该场景基线" disabled={busy} onClick={() => void deleteBaseline(b)} variant="danger" /></td>
+                  <td><TestIconButton icon={Trash2} label="删除基线" hint="删除该场景基线" text="删除基线" disabled={busy} onClick={() => void deleteBaseline(b)} variant="danger" /></td>
                 </tr>
               ))}</tbody>
             </table>
