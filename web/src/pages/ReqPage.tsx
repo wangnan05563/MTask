@@ -19,6 +19,7 @@ import { OPTIMIZE_SCOPE_REQ, useOptimizeStore } from '../stores/optimizeStore'; 
 import { relTime } from '../ui/format';
 import { useActiveProject } from '../ui/activeProject'; // T06329：转计划默认项目跟随顶栏全局上下文
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统一页面壳、页头与吸顶筛选条
+import { Tooltip } from '../ui/components'; // T09078：截断标题悬浮显示全量文本
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：通用需求多选 AI 合并
 import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThumb, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
 
@@ -882,14 +883,16 @@ export function ReqPage() {
                     <PinToggle pinned={Boolean(p.pinned)} onToggle={() => void togglePin(p)} />
                     <button
                       onClick={() => setExpandedIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
-                      title={expandedIds[p.id] ? '点击收起通用需求内容' : '点击展开通用需求内容'}
                       aria-label={expandedIds[p.id] ? '收起：收起通用需求内容' : '展开：展开通用需求内容'}
                       className="row-title-btn"
                       style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', minWidth: 0 }}
                     >
-                      <span style={{ fontWeight: 600, fontSize: 'var(--fs-l)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' , color: p.color || undefined }}>{p.title}</span>
-                      {/* 展开/收起箭头：与任务页统一使用 lucide 图标，蓝色 13px */}
-                      <span style={{ color: 'var(--accent)', flexShrink: 0, display: 'inline-flex', alignItems: 'center' }}>{expandedIds[p.id] ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</span>
+                      {/* T09078：标题被 ellipsis 截断时，悬浮用 Design System Tooltip 展示全量文本（portal 挂 body 防裁剪并自动避让视口） */}
+                      <Tooltip content={<span data-t09078="title-tooltip" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.title}</span>} portal placement="bottom">
+                        <span data-t09078="req-title" style={{ fontWeight: 600, fontSize: 'var(--fs-l)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: p.color || undefined }}>{p.title}</span>
+                      </Tooltip>
+                      {/* 展开/收起箭头：与任务页统一使用 lucide 图标，蓝色 13px；操作提示 title 移到此箭头，避免原生 title 与标题 Tooltip 重叠 */}
+                      <span title={expandedIds[p.id] ? '点击收起通用需求内容' : '点击展开通用需求内容'} style={{ color: 'var(--accent)', flexShrink: 0, display: 'inline-flex', alignItems: 'center' }}>{expandedIds[p.id] ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</span>
                     </button>
                     {/* T05687 二轮（验证失败回填）：来源不再独占一行，改为标题同行末尾、时间字段之前，
                         长分组名截断并保留悬浮全文，保证记录始终单行列示 */}

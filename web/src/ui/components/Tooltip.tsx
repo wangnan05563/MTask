@@ -35,6 +35,7 @@ export function Tooltip({
   const autoId = useId();
   const tooltipId = `mt-tooltip-${autoId}`;
   const triggerRef = useRef<HTMLSpanElement>(null);
+  const bubbleRef = useRef<HTMLSpanElement>(null);
   const [coords, setCoords] = useState<{ left: number; top: number; transform: string } | null>(null);
   const showTimer = useRef<number | null>(null);
   const hideTimer = useRef<number | null>(null);
@@ -99,6 +100,57 @@ export function Tooltip({
     };
   }, [portal, isOpen, placement, maxWidth]);
 
+  // T09078：已知气泡 maxWidth 只能按单行高度估算；标题全量文本是多行气泡，触发元素位于视口下半部时
+  // 仅靠上面的 52px 阈值会在底部溢出。这里在气泡真正挂载后按实测宽高二次校正：
+  // 水平按实际宽度夹在视口内（含 padding，content-box 下比 maxWidth 宽 16px）；
+  // 垂直溢出时优先翻到触发元素另一侧，另一侧也放不下则整体夹回视口内，保证全量文本不被视口截掉。
+  useLayoutEffect(() => {
+    if (!portal || !isOpen || !coords) return;
+    const trigger = triggerRef.current;
+    const bubble = bubbleRef.current;
+    if (!trigger || !bubble) return;
+    const tr = trigger.getBoundingClientRect();
+    const br = bubble.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gap = 8;
+    const edge = 12;
+    let { left, top, transform } = coords;
+    let changed = false;
+    if (transform === 'translate(-50%, 0)' || transform === 'translate(-50%, -100%)') {
+      const half = br.width / 2;
+      const minCenter = edge + half;
+      const maxCenter = vw - edge - half;
+      const clampedCenter = Math.min(Math.max(left, minCenter), Math.max(minCenter, maxCenter));
+      if (Math.abs(clampedCenter - left) > 0.5) {
+        left = clampedCenter;
+        changed = true;
+      }
+      if (transform === 'translate(-50%, 0)' && br.bottom > vh - edge) {
+        const prevTop = top;
+        const flippedTop = tr.top - gap - br.height;
+        if (flippedTop >= edge) {
+          top = tr.top - gap;
+          transform = 'translate(-50%, -100%)';
+        } else {
+          top = Math.max(edge, vh - edge - br.height);
+        }
+        if (Math.abs(top - prevTop) > 0.5) changed = true;
+      } else if (transform === 'translate(-50%, -100%)' && br.top < edge) {
+        const prevTop = top;
+        const flippedBottom = tr.bottom + gap + br.height;
+        if (flippedBottom <= vh - edge) {
+          top = tr.bottom + gap;
+          transform = 'translate(-50%, 0)';
+        } else {
+          top = Math.min(vh - edge - br.height, Math.max(edge, tr.bottom + gap));
+        }
+        if (Math.abs(top - prevTop) > 0.5) changed = true;
+      }
+    }
+    if (changed) setCoords({ left, top, transform });
+  }, [coords, isOpen, portal, placement, maxWidth]);
+
   // aria-describedby 必须落到真正可聚焦的子元素上；wrapper span 通常不可聚焦，挂在这里读屏无效。
   const describedBy = isOpen ? tooltipId : undefined;
   let triggerNode = children;
@@ -112,6 +164,7 @@ export function Tooltip({
 
   const bubble = isOpen && (!portal || coords) ? (
     <span
+      ref={bubbleRef}
       className="mt-tooltip__bubble"
       id={tooltipId}
       role="tooltip"

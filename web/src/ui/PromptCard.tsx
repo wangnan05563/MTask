@@ -21,6 +21,7 @@ import { TaskMoreMenu, type TaskMoreMenuItem } from './TaskMoreMenu';
 import { MergeRowCheckbox } from './aiMerge';
 import { relTime } from './format';
 import { promptExcerpt } from './promptText';
+import { Tooltip } from './components/Tooltip'; // T09078：截断标题悬浮显示全量文本
 
 interface Props {
   readonly prompt: Prompt;
@@ -138,12 +139,14 @@ export function PromptCard(props: Readonly<Props>) {
             onClick={props.onToggleExpanded}
             aria-expanded={props.expanded}
             aria-controls={`prompt-card-body-${prompt.id}`}
-            title={props.expanded ? '点击收起提示词内容' : '点击展开提示词内容'}
             aria-label={props.expanded ? '收起：收起提示词内容' : '展开：展开提示词内容'}
             style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }}
           >
-            <span className="prompt-card-title" style={{ fontWeight: 600, fontSize: 'var(--fs-l)', color: prompt.color || undefined }}>{prompt.title}</span>
-            <span style={{ color: 'var(--accent)', flexShrink: 0, display: 'inline-flex' }} aria-hidden="true">
+            {/* T09078：卡片两行截断时悬浮显示全量标题（portal 挂 body，避免被卡片 overflow 裁剪） */}
+            <Tooltip content={<span data-t09078="title-tooltip" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{prompt.title}</span>} portal placement="bottom">
+              <span className="prompt-card-title" data-t09078="prompt-card-title" style={{ fontWeight: 600, fontSize: 'var(--fs-l)', color: prompt.color || undefined }}>{prompt.title}</span>
+            </Tooltip>
+            <span title={props.expanded ? '点击收起提示词内容' : '点击展开提示词内容'} style={{ color: 'var(--accent)', flexShrink: 0, display: 'inline-flex' }} aria-hidden="true">
               {props.expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </span>
           </button>
