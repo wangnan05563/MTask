@@ -1,7 +1,7 @@
 # mtask 技能复盘要点全库（pitfalls）
 
 > 用法：主文件只留硬规则红线；本文件按需检索。用关键词 Ctrl+F（如 running / 派生 / 回写 / 归档 / dist / SQL / 拖拽 / 悬浮）。
-> 编号已按文档顺序重排（原 33~38 双编号已修复）。主题快速索引：状态机与回传（搜 running/接口/sqlite）、派生单闭环（搜 归并/归档/derivedFrom）、回写（搜 回写/收尾/收件箱）、清单与范围（搜 list/跨项目/搁置）、前端与 CSS（搜 悬浮/类名/主题/dist）、补丁与写盘（搜 锚点/断言/写盘）、数据链与 SQL（搜 参数/列序/导出导入）、构建与环境（搜 磁盘/新鲜度/WIP）、AI 解析（搜 aiParse/PRD/JSON）、计划工具（搜 create_plans/SSE/幂等）、**性能验证（搜 A/B/漂移/时间窗/微基准）**、**条件触发型任务（搜 触发条件/阈值/不立项）**、**mock 上游（搜 api_key_enc/mock-slow/对照锚点）**、**AI 无输出类反馈（搜 max_tokens/截断/补问/复现）**、**提交树验证（搜 checkout-index/导出树/Junction）**、**隔离库路径（搜 MTask_DATA_DIR/空库）**、**UI 真验证（搜 web/dist 伺服/DevTools 点击/backup API）**、**开关不生效（搜 判定集合漏项/草稿态）**、**「找不到按钮」（搜 没接/看不见/opacity 禁用态）**、**打包态看不到改动（搜 39877/ExecutablePath/重打包）**、**Electron 当无头浏览器（搜 executeJavaScript/全角括号）**、**docx 域码噪声（搜 wordFields/HYPERLINK/_Toc/styleId）**、**输出触顶（搜 partial/finish_reason/思考型模型上限）**、**围栏包裹（搜 unwrapTopFence/cleanPrdStreamText）**、**探针注释炸（搜 `**/` 块注释）**、**看不到变化（搜 可见性缺口/（当前）/徽标）**、**漏提交（搜 git log -- <file>/暂存区导出树）**、**toast 读不到（搜 offsetParent/fixed）**、**服务端导出 docx/pdf/xlsx（搜 prdExport/exportGate/simhei）**、**下载验证（搜 will-download/PK/%PDF）**、**精确提交锚点（搜 git show HEAD/锚点断言）**、**打包 EBUSY（搜 better-sqlite3/.node 锁）**。
+> 编号已按文档顺序重排（原 33~38 双编号已修复）。主题快速索引：状态机与回传（搜 running/接口/sqlite）、派生单闭环（搜 归并/归档/derivedFrom）、回写（搜 回写/收尾/收件箱）、清单与范围（搜 list/跨项目/搁置）、前端与 CSS（搜 悬浮/类名/主题/dist）、补丁与写盘（搜 锚点/断言/写盘）、数据链与 SQL（搜 参数/列序/导出导入）、构建与环境（搜 磁盘/新鲜度/WIP）、AI 解析（搜 aiParse/PRD/JSON）、计划工具（搜 create_plans/SSE/幂等）、**性能验证（搜 A/B/漂移/时间窗/微基准）**、**条件触发型任务（搜 触发条件/阈值/不立项）**、**mock 上游（搜 api_key_enc/mock-slow/对照锚点）**、**AI 无输出类反馈（搜 max_tokens/截断/补问/复现）**、**提交树验证（搜 checkout-index/导出树/Junction）**、**隔离库路径（搜 MTask_DATA_DIR/空库）**、**UI 真验证（搜 web/dist 伺服/DevTools 点击/backup API）**、**开关不生效（搜 判定集合漏项/草稿态）**、**「找不到按钮」（搜 没接/看不见/opacity 禁用态）**、**打包态看不到改动（搜 39877/ExecutablePath/重打包）**、**Electron 当无头浏览器（搜 executeJavaScript/全角括号）**、**docx 域码噪声（搜 wordFields/HYPERLINK/_Toc/styleId）**、**输出触顶（搜 partial/finish_reason/思考型模型上限）**、**围栏包裹（搜 unwrapTopFence/cleanPrdStreamText）**、**探针注释炸（搜 `**/` 块注释）**、**看不到变化（搜 可见性缺口/（当前）/徽标）**、**漏提交（搜 git log -- <file>/暂存区导出树）**、**toast 读不到（搜 offsetParent/fixed）**、**服务端导出 docx/pdf/xlsx（搜 prdExport/exportGate/simhei）**、**下载验证（搜 will-download/PK/%PDF）**、**精确提交锚点（搜 git show HEAD/锚点断言）**、**打包 EBUSY（搜 better-sqlite3/.node 锁）**、**实现闭环≠验证（搜 实现完成门/IMPLEMENTATION_GAP/半成品）**。
 
 1. **双层嵌套 JSON**：MCP 返回文本是 `The MCP server responded with: [{"type":"text","text":"<inner-json>"}]`，内层才是任务数组；直接用文本提取按需二次 `ConvertFrom-Json`。
 
@@ -462,3 +462,13 @@
     用 `workspace_path` 匹配到目标项目后取它的 `name`；**更稳的是直接用 `projectId`**（从任务详情的
     `project_id` 拿，脚本 `create <title> <desc.md> <projectName|projectId>` 会自动按是否含 `-` 判定）。
     另：`raw` 分支输出被截到 4000 字符，取编号用正则从文本里抠 `T\d{5}`，不要指望 JSON 解析。
+
+98. **实现未闭环 ≠ 待验证：禁止用 `done+verified=false` 积压半成品（2026-12-18 复盘）**：
+    未验证清单出现几十条 `done + verified=false`、逐条抽查发现「发送端入口没接 / token 过期没实现 / 文档没重写」——
+    根因是把「代码改了一部分 + 编译绿」直接标成 done 未验证，把**实现缺口伪装成验证缺口**，导致清单越清越多、进度看起来极慢。
+    口径固定：
+    - `done` = 本单验收项均有实现/交付且无已知实现缺口；`verified` = 验收已闭环；
+    - 实现有缺口（功能/入口/数据链/文档缺失，已知缺陷未修）→ **不得标 done**：能修先修；被外部阻塞保持 `todo` 并标阻塞；另单承接按 ⑦c 建派生单；
+    - 只有实现已闭环、仅受 `ENV | MANUAL | DECISION | E2E_PENDING` 阻塞时，才可 `done+verified=false`，且 result 的「验证」节必须写 `完成判定：实现已闭环；验证阻塞：<枚举>` + 已到达等级 + 补验步骤；
+    - 巡检未验证清单时先四分流（`EVIDENCE_OK` / `VERIFY_BLOCKED` / `IMPLEMENTATION_GAP` / `EVIDENCE_MISSING`，详见 2-handling-workflow ⑦g），IMPLEMENTATION_GAP 必须先修复或退回待办，不得继续挂着凑数；
+    - 多单共享同一整链验收时，可一次准备环境、一轮实测统一取证，再逐单映射「本单验收项 ↔ 证据」回填；不得跨单借用无关证据或降低验证标准。

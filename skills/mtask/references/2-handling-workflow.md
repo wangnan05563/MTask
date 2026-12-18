@@ -72,6 +72,12 @@
 ### ⑤c UI 交互实测（interaction 类任务）
 按 config.yaml `validation.min-verify-level.ui-probe-channels` 降级链执行：优先浏览器自动化技能（webapp-testing / Playwright 类）实测关键路径（悬浮/拖拽/展开）；不可用时降级为构建产物特征 grep + result 明确标注「需人工抽查」。
 
+### ⑤d 实现完成门（完成前必过，2026-12-18 强化）
+标注 done 前先回答：**本单验收项是否全部有实现/交付，且无已知实现缺口？**
+- **有缺口（验收项未实现、功能入口未接、已知缺陷未修、文档/产物未交付）**：不得标 done，也不得用 `done+verified=false` 把半成品留在未验证清单。能补齐就补齐后再走验证；被外部条件阻断则保持 `todo` 并按规则 3 标注；需另单承接的实现按 ⑦c 建派生单。
+- **实现已闭环，仅缺验证**：才允许 `done+未验证`，并在 result 的「完成判定」行写明阻塞枚举 `ENV | MANUAL | DECISION | E2E_PENDING`、已到达验证等级和补验步骤。
+- 判据口诀：**实现缺口不是验证缺口；验证缺口可以 `done+未验证`，实现缺口只能未完成。**
+
 ### ⑥ 回传结论文档
 `mtask_update_task_result({ taskNo, result })`，`result` 用 Markdown，遵循 `references/3-output-standard.md` 结构。
 
@@ -119,12 +125,21 @@
 - 自查：`mtask_list_tasks` 每项带 `gitLinks` / `gitLinkCount`，`done` 且 `gitLinkCount=0` 即漏回写。
 - 降级通道（MCP 掉线）：`scripts/mcp-direct-call.py raw mtask_link_git_commit '{"taskNo":"Txxxx","commits":["<sha>"]}'`。
 
+### ⑦g 未验证清单巡检与批量复验（2026-12-18 复盘新增）
+当未验证清单（`done + verified=false`）积压时，不得直接批量补标 verified，先按 handle_result/代码现状四分流：
+1. **EVIDENCE_OK**：证据已完整（命令结果 + 可复核运行证据），仅漏标 → 复核后 `verified:true`；
+2. **VERIFY_BLOCKED**：实现已闭环，阻塞仅 `ENV | MANUAL | DECISION | E2E_PENDING` → 保留 `done+未验证`，result 补齐「完成判定」行与复验步骤；
+3. **IMPLEMENTATION_GAP**：存在未实现验收项/已知缺陷 → 不留在未验证池充当“待验证”：能修则修复并重验；不能立即修则回退/保持 `todo`，按 ⑦c 建实现派生单（可批量复用的整链验收证据见下）；
+4. **EVIDENCE_MISSING**：旧结论缺命令/截图/日志证据 → 进入复验队列补证，不得凭旧文字描述补标 verified。
+
+**批量复验提速（不降验证标准）**：多个任务共享同一端到端链路/验收场景（同一次真机、同一次 30 分钟 soak、同一次冷启动）时，可一次准备环境、一轮执行统一采集证据包，再逐单把「本单验收项 ↔ 证据文件名/命令输出」映射回填；禁止跨单借用无关证据，禁止因批量就把未覆盖的验收项标 verified。环境/物理硬件阻塞项归入现场验收批次，不与本机可复验项混计。
+
 ### ⑧ 闭环门（loop gate，进入下一条任务的强制前置，2026-09-13 二轮复盘）
 批量处理时每条任务在回传/标注之后、读取下一条详情之前，逐项核对 config.yaml `execution.loop-mode.closure-checklist`：
-1. 修改完成（无半截编辑）；
-2. 验证等级达标（未达标已在 result 写明缺口与补验步骤）；
+1. 修改完成（无半截编辑；实现完成门已过：验收项无未实现/已知实现缺口——缺口不是验证缺口，不得用 `done+verified=false` 留存）；
+2. 验证等级达标（未达标已在 result 写明阻塞枚举 `ENV|MANUAL|DECISION|E2E_PENDING`、缺口与补验步骤）；
 3. 结论文档已回传 handle_result（与本次改动一一对应）；
-4. 状态已标注（done/verified 按诚实规则）；
+4. 状态已标注（done/verified 按诚实规则：实现未闭环保持 todo/阻塞，实现闭环仅缺验证才 done+未验证）；
 5. **回写判断已做**（步骤 ⑦c：剩余工作已全部梳理建单、带来源项目、已回写 unread；「下一步建议」节每个动作条目已建派生单并标编号、纯观察条目已标「仅观察不建单」（T01547）；本条若是派生单，已按 ⑦d 归并回原单 + 归档）；
 6. 独立 commit 已提交，**且已按 ⑦f 回写该 commit（`linked+skipped ≥ 1`；派生单在归档前完成）**；
 7. 工作日志/记忆已更新（本条关键教训）。
@@ -140,7 +155,8 @@
 | 条件 | 是否可置完成 |
 |---|---|
 | 已实际修改/评估 + 已回传结论文档 + 已自检通过 + 验证等级达标（min-verify-level） | ✅ 可置 `done, verified=true` |
-| 已实际修改且编译/构建全绿，但任务形态最低验证等级未达（如交互类未实测、数据类未冒烟） | ⚠️ 可置 `done, verified=false`，result 写明已到达等级 + 缺口 + 补验步骤 |
+| **验收项存在未实现/已知缺陷/关键入口未接线/文档未交付（实现未闭环）** | ⛔ **不得标 done**；先补齐实现，或保持 `todo`/阻塞，另单承接按 ⑦c 建派生单。禁止用 `done+verified=false` 藏进未验证清单 |
+| 实现已闭环（验收项均已有实现/交付且无已知缺陷），仅因环境/人工/决策阻塞未达最低验证等级（如交互类未实测、数据类未冒烟） | ⚠️ 可置 `done, verified=false`，result 必须写 `完成判定：实现已闭环；验证阻塞：ENV|MANUAL|DECISION|E2E_PENDING` + 已到达等级 + 补验步骤 |
 | 已回传结论，但用户要求先验证而未验证 | ⏳ 先给用户看验证结论，待确认后再置 done |
 | 已回传 + 验证等级达标，但**未做剩余工作梳理回写**（步骤 ⑦c） | ⛔ 未闭环，先补 ⑦c 再标注 |
 | 已回传 + 验证达标，但有独立 commit **未回写 git ID**（步骤 ⑦f，`require-git-link`） | ⛔ 未闭环，先补 ⑦f 再标注 |

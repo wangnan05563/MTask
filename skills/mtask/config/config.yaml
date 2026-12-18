@@ -39,6 +39,17 @@ completion:
   require-git-link: true                     # T03350：本任务独立 commit 必须经 mtask_link_git_commit 回写（归档前；无提交的任务留空说明）
   require-runtime-verify: false              # 是否必须运行实测（可配置是否强制）
   force-wait-user-on-verify: true            # 用户要求「先验证」时，先给用户看验证再标注完成
+  # 2026-12-18 复盘：实现未闭环 ≠ 待验证。done 只表示实现/交付闭环，verified 才表示验收闭环。
+  require-implementation-complete: true      # 标注 done 前必须过实现完成门（验收项均有实现/交付、无已知实现缺口）
+  implementation-gap-does-not-count-as-unverified: true  # 实现缺口不得用 done+verified=false 留在未验证清单；必须修复/保持 todo/建实现派生单
+  # 仅以下阻塞类型允许「实现已闭环但未验证」，result 必须显式写「验证阻塞：<枚举>」+补验步骤
+  unverified-allowed-blockers: ["ENV", "MANUAL", "DECISION", "E2E_PENDING"]
+  # 未验证清单巡检分流（详见 references/2-handling-workflow.md ⑦g）
+  unverified-triage:
+    - "EVIDENCE_OK"         # 证据已完整仅漏标 → 复核后 verified:true
+    - "VERIFY_BLOCKED"      # 实现闭环仅环境/人工/决策阻塞 → 保留 done+未验证并补齐完成判定
+    - "IMPLEMENTATION_GAP"  # 存在未实现/已知缺陷 → 修复或回退 todo+建实现派生单，不得继续挂未验证
+    - "EVIDENCE_MISSING"    # 旧结论缺可复核证据 → 进复验队列补证
 
 # MCP 连接
 mcp:
@@ -365,10 +376,10 @@ execution:
     enabled: true
     # 闭环判定清单：全部满足才算本任务闭环，才允许读取下一条任务详情
     closure-checklist:
-      - "修改完成（代码/文档落盘，无半截编辑）"
-      - "验证等级达标（min-verify-level；未达标已在 result 写明缺口与补验步骤）"
-      - "结论文档已回传 handle_result（含根因/修复/验证，与本次改动一一对应）"
-      - "状态已标注（done/verified 按诚实规则；受阻挡在标注后的下一条不开始）"
+      - "修改完成（代码/文档落盘，无半截编辑；实现完成门已过：验收项无未实现/已知缺口）"
+      - "验证等级达标（min-verify-level；未达标已在 result 写明阻塞枚举 ENV|MANUAL|DECISION|E2E_PENDING、缺口与补验步骤）"
+      - "结论文档已回传 handle_result（含根因/修复/验证/完成判定，与本次改动一一对应）"
+      - "状态已标注（done/verified 按诚实规则；实现未闭环保持 todo/阻塞，受阻挡在标注后的下一条不开始）"
       - "回写判断已做（见 writeback 节：逐项梳理剩余工作 → **全部**建【AI回写待审核】待办并带来源项目 + 回写 unread；「下一步建议」节的动作条目也已建派生单并标编号、纯观察条目显式标「仅观察不建单」（T01547）；派生单已按 derived-merge 归并回原单）"
       - "独立 commit 已提交（commit-per-task=true 时），且已用 mtask_link_git_commit 回写该 SHA（linked+skipped ≥ 1；errors 非空必须处置；归档单写不进，派生单归并前回写）"
       - "工作日志/记忆已更新（本条任务的关键教训）"

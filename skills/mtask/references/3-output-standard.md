@@ -19,6 +19,8 @@
 说明改动的「为什么」（设计取舍、安全性考量）而非仅「改了什么」。
 
 ## 验证
+- 完成判定：实现已闭环 / 实现未闭环（未闭环不得标 done，也不得用 done+verified=false 留存）
+- 验证阻塞：无 / ENV / MANUAL / DECISION / E2E_PENDING（仅实现已闭环但缺验收时必填）
 - 自检：按 config.yaml 的 validation.static-check-commands 运行，0 错误、退出码、单测结果。
 - 运行实测（如有）：把可观测证据写进来——UI 弹出的确切文案、HTTP 状态码、
   返回体原文、控制台日志等。
@@ -35,10 +37,12 @@
 
 ## 三、完成标注标准
 
-只有「已回传结构化解结论 + 至少完成静态自检（+ 尽可能的运行验证）」才标注完成。
+**`done` = 实现/交付已闭环，`verified` = 验收已闭环，二者分开判定。**
 
-- `mtask_update_task({ taskNo, status: 'done', verified: true })`
-- 未达上述标准 → 保持 `status='todo'`、`verified=false`，并在汇报中说明卡点。
+- **实现已闭环 + 验证达标**：`mtask_update_task({ taskNo, status: 'done', verified: true })`
+- **实现已闭环 + 验证被阻塞**（仅 `ENV | MANUAL | DECISION | E2E_PENDING`）：可置 `done + verified=false`，result 的「验证」节必须写清 `完成判定：实现已闭环`、阻塞枚举、已到达验证等级与补验步骤。
+- **实现未闭环**（验收项未实现、功能入口未接、已知缺陷未修、文档/产物未交付）：**不得标 done**；保持 `status='todo'` 并写明阻塞，或补齐实现后再走验证；需另单承接的实现按派生单规则建单。禁止用 `done+verified=false` 把半成品留在未验证清单。
+- 至少完成结构结论回传 + 静态自检才可标注完成；未达标准不得调 done。
 
 ## 三b、「下一步建议」节建单化（T01547，2026-10-07 口径反转）
 
