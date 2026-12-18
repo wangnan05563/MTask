@@ -14,6 +14,7 @@ import { ALL_FAV, isAllFav } from '../ui/favScope'; // T05687：分类下拉「�
 import { focusSettingsTab } from '../ui/settingsTabs'; // T03685：工具条「归档」直达归档管理页
 import { applyDeepLink } from '../ui/deepLink'; // T03685：focusSettingsTab 只落页签，切一级菜单要靠 deepLink（与 SonarScanPanel.goSettings 同口径）
 import { AiPolishButton, resolveAiToolId } from '../ui/AiPolishButton'; // T00796 二轮：通用需求正文 AI 美化
+import { NoticeToast, useNotice } from '../ui/notice'; // T09120：成功/失败提示对齐任务页分级提示
 import { PromptOptimizeButton } from '../ui/PromptOptimizeButton'; // T00842 二轮：正文改写为结构化提示词
 import { OPTIMIZE_SCOPE_REQ, useOptimizeStore } from '../stores/optimizeStore'; // T03684：优化运行态切页保持
 import { relTime } from '../ui/format';
@@ -106,7 +107,7 @@ export function ReqPage() {
   // T03684：搜索词/排序条件/显示范围跨页面切换保持——此前是组件级 useState，
   // App.tsx 切 tab 会卸载整页，回到本页即被重置（用户报「切页面后筛选/排序全丢」）
   const [search, setSearch] = useSessionState('req.search', '');
-  const [notice, setNotice] = useState('');
+  const { notice, flash, dismiss: dismissNotice } = useNotice();
 
   // T00629：复制到待办任务——目标项目选择弹窗（与提示词页一致）
   const [taskCopyEntry, setTaskCopyEntry] = useState<ReqEntry | null>(null);
@@ -184,16 +185,6 @@ export function ReqPage() {
   const [aiTitleBusy, setAiTitleBusy] = useState<Record<string, 'beautify' | 'simplify' | ''>>({});
   // 分组选择器容器引用：用于判断点击是否落在菜单外部（点击外部收起）
   const moveRef = useRef<HTMLDivElement | null>(null);
-
-  // T03683：提示条计时器单例——每次 flash 新建 setTimeout 会让「上一条提示的定时器」提前清掉下一条提示，
-  // 收藏失败回滚那条正好撞上（真机门实测：回滚提示 200ms 内就消失了，等于没有反馈）
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flash = (msg: string) => {
-    if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    setNotice(msg);
-    noticeTimer.current = setTimeout(() => setNotice(''), 2500);
-  };
-  useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current); }, []);
 
   const loadCategories = useCallback(async () => {
     const cats = await api.get<ReqCategory[]>('/req-categories');
@@ -350,22 +341,26 @@ export function ReqPage() {
     const draft = drafts[p.id];
     const baseTitle = draft?.title ?? p.title;
     const baseContent = draft?.content ?? p.content;
+    if (!baseTitle.trim()) {
+      flash('该需求无标题可操作', 'error');
+      return;
+    }
     if (mode === 'simplify' && !baseContent.trim()) {
-      flash('AI 简化需先有正文内容 —— 请先展开并补充这条通用需求的描述');
+      flash('AI 简化需先有正文内容 —— 请先展开并补充这条通用需求的描述', 'error');
       return;
     }
     setAiTitleBusy((prev) => ({ ...prev, [p.id]: mode }));
     try {
       const toolId = await resolveAiToolId();
-      if (!toolId) { flash('请先在「模型管理」页添加并选择 AI 工具'); return; }
+      if (!toolId) { flash('请先在「模型管理」页添加并选择 AI 工具', 'error'); return; }
       const endpoint = mode === 'beautify' ? '/ai/beautify' : '/ai/simplify';
       const body = mode === 'beautify'
         ? { toolId, title: baseTitle }
         : { toolId, title: baseTitle, description: baseContent };
       const r = await api.post<{ ok: boolean; content?: string; error?: string }>(endpoint, body);
-      if (!r.ok) { flash(r.error ?? (mode === 'beautify' ? 'AI 美化失败' : 'AI 简化失败')); return; }
+      if (!r.ok) { flash(r.error ?? (mode === 'beautify' ? 'AI 美化失败' : 'AI 简化失败'), 'error'); return; }
       const nextTitle = (r.content ?? '').trim();
-      if (!nextTitle) { flash(mode === 'beautify' ? 'AI 未返回美化标题' : 'AI 未返回简化标题'); return; }
+      if (!nextTitle) { flash(mode === 'beautify' ? 'AI 未返回美化标题' : 'AI 未返回简化标题', 'error'); return; }
       // 复查：只替换标题，保留用户尚未保存的正文/分类草稿，不能把编辑中的内容回退成服务端旧值。
       setDrafts((prev) => ({
         ...prev,
@@ -375,11 +370,12 @@ export function ReqPage() {
           categoryId: prev[p.id]?.categoryId ?? draft?.categoryId ?? p.category_id,
         },
       }));
+      setFlashAt((prev) => ({ ...prev, [p.id]: Date.now() }));
       flash(mode === 'beautify'
         ? 'AI 美化完成，已填入标题草稿，请核对后保存'
-        : 'AI 简化完成，已填入标题草稿，请核对后保存');
+        : '已简化（限 40 字），已填入标题草稿，请核对后保存');
     } catch (e) {
-      flash(e instanceof Error ? e.message : String(e));
+      flash(`${mode === 'beautify' ? 'AI 美化失败' : 'AI 简化失败'}：${e instanceof Error ? e.message : String(e)}`, 'error');
     } finally {
       setAiTitleBusy((prev) => ({ ...prev, [p.id]: '' }));
     }
@@ -734,7 +730,7 @@ export function ReqPage() {
           aria-label="搜索需求（标题或内容）" placeholder="搜索标题/内容…" data-page-search
           style={{ padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', marginLeft: 'auto' }}
         />
-        {notice && <output className="flash-toast">{notice}</output>}
+        <NoticeToast notice={notice} onDismiss={dismissNotice} />
       </FilterBar>
 
       {/* 新建条目表单 */}
@@ -923,19 +919,44 @@ export function ReqPage() {
                     >
                       <Pencil size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
                     </button>
-                    {/* T05811：标题级 AI 美化/简化改为真实可交互入口；结果只进编辑草稿，不覆盖历史原文 */}
-                    <button className="abtn" data-t05811="ai-beautify" onClick={() => void aiRewriteTitle(p, 'beautify')}
-                      disabled={Boolean(aiTitleBusy[p.id])}
-                      title="AI 美化 — 润色该需求标题，结果先填入编辑草稿，核对后保存" aria-label="AI 美化：润色通用需求标题"
-                      style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}>
-                      {aiTitleBusy[p.id] === 'beautify' ? <Loader2 size={13} className="aispin" /> : <Sparkles size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />}
-                    </button>
-                    <button className="abtn" data-t05811="ai-simplify" onClick={() => void aiRewriteTitle(p, 'simplify')}
-                      disabled={Boolean(aiTitleBusy[p.id])}
-                      title="AI 简化 — 依据正文高度概括标题（≤40 字），结果先填入编辑草稿，核对后保存" aria-label="AI 简化：依据正文概括通用需求标题"
-                      style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}>
-                      {aiTitleBusy[p.id] === 'simplify' ? <Loader2 size={13} className="aispin" /> : <Minimize2 size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />}
-                    </button>
+                    {/* T05811/T09120：标题级 AI 美化/简化改为真实可交互入口；结果只进编辑草稿，不覆盖历史原文。
+                        动效与任务页对齐：task-op 悬浮/点击缩放 + task-breathe 呼吸 + aispin 加载旋转。 */}
+                    {(() => {
+                      const busy = aiTitleBusy[p.id];
+                      const hasContent = Boolean((drafts[p.id]?.content ?? p.content).trim());
+                      const btnBase = {
+                        fontSize: 'var(--fs-s)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '2px 4px',
+                        background: busy ? 'var(--accent)' : 'transparent',
+                        color: busy ? 'var(--accent-text)' : 'var(--text)',
+                      } as const;
+                      return (
+                        <>
+                          <button className={`abtn task-op tbtn-anim${busy === 'beautify' ? ' task-breathe' : ''}`}
+                            data-t05811="ai-beautify" onClick={() => void aiRewriteTitle(p, 'beautify')}
+                            disabled={Boolean(busy)}
+                            title={busy === 'beautify' ? 'AI 美化进行中…' : 'AI 美化 — 润色该需求标题，结果先填入编辑草稿，核对后保存'}
+                            aria-label={busy === 'beautify' ? 'AI 美化进行中' : 'AI 美化：润色通用需求标题'}
+                            style={btnBase}>
+                            {busy === 'beautify' ? <Loader2 size={13} className="aispin" /> : <Sparkles size={13} />}
+                          </button>
+                          <button className={`abtn task-op tbtn-anim${busy === 'simplify' ? ' task-breathe' : ''}`}
+                            data-t05811="ai-simplify" onClick={() => void aiRewriteTitle(p, 'simplify')}
+                            disabled={Boolean(busy)}
+                            title={busy === 'simplify'
+                              ? 'AI 简化进行中…'
+                              : hasContent
+                                ? 'AI 简化 — 依据正文高度概括标题（≤40 字），结果先填入编辑草稿，核对后保存'
+                                : 'AI 简化不可用 — 该需求暂无正文内容，请先补充后再简化'}
+                            aria-label={busy === 'simplify' ? 'AI 简化进行中' : 'AI 简化：依据正文概括通用需求标题'}
+                            style={{ ...btnBase, color: busy ? 'var(--accent-text)' : hasContent ? 'var(--text)' : 'var(--text-muted)' }}>
+                            {busy === 'simplify' ? <Loader2 size={13} className="aispin" /> : <Minimize2 size={13} />}
+                          </button>
+                        </>
+                      );
+                    })()}
                     {/* T03685：归档由「未开放」转真实可用——需求侧补齐 archived/archived_at 列后，
                         与提示词页 T00525 同语义（软删、可在归档管理页还原） */}
                     <button className="abtn" data-t03685="archive-entry" onClick={() => void archiveEntry(p)}

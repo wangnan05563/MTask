@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, FolderPlus, LayoutGrid, List as ListIcon, ListTodo, Loader2, Move, Palette, Paperclip, Pencil, Plus, RotateCcw, Rocket, Save, SquarePen, Trash2, UnfoldVertical, FoldVertical, Wand2, X, Archive, Layers } from 'lucide-react';
+import { ChevronDown, ChevronUp, FolderPlus, LayoutGrid, List as ListIcon, ListTodo, Loader2, Minimize2, Move, Palette, Paperclip, Pencil, Plus, RotateCcw, Rocket, Save, SquarePen, Trash2, UnfoldVertical, FoldVertical, Wand2, X, Archive, Layers } from 'lucide-react';
 import { CopyButton } from '../ui/CopyButton';
 import { FontColorButton } from '../ui/FontColorButton';
 import { api, type AITool, type Project, type Prompt, type PromptCategory, type ReqCategory } from '../api/client';
@@ -22,6 +22,8 @@ import { Tooltip } from '../ui/components'; // T09078：截断标题悬浮显示
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：提示词多选 AI 合并
 import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThumb, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
 import { PromptCard } from '../ui/PromptCard'; // T08765：提示词卡片模式
+import { resolveAiToolId } from '../ui/AiPolishButton'; // T09120：标题级 AI 简化复用统一工具解析
+import { NoticeToast, useNotice } from '../ui/notice'; // T09120：成功/失败提示对齐任务页分级提示
 
 /** T00636：剥离大模型常见 ``` 代码围栏（仅整段包裹时），供提示词优化结果回写前清洗 */
 function stripFence(text: string): string {
@@ -401,7 +403,7 @@ export function PromptsPage() {
   // 当前分类：跨切换会话记忆用户选择，便于切回后继续操作
   const [activeCat, setActiveCat] = useSessionState('prompts.activeCat', ALL_FAV);
   const [search, setSearch] = useSessionState<string>('prompts.search', ''); // T00560：命令面板跳转写入搜索词
-  const [notice, setNotice] = useState('');
+  const { notice, flash, dismiss: dismissNotice } = useNotice();
   // 排序条件：sortKey 排序字段，sortDir 升降序（默认时间降序，与后端默认一致）
   // T03248（AI-104④）：可选字段含 usage（按累计使用次数），比较逻辑统一在 ui/promptSort
   const [sortKey, setSortKey] = useSessionState<PromptSortKey>('prompts.sortKey', 'updated_at');
@@ -480,17 +482,8 @@ export function PromptsPage() {
   const [overId, setOverId] = useState(''); // overId 供列表行接入拖拽高亮后读取，setOverId 用于拖拽悬停态重渲染
   // T00873：移动提示词分组弹窗——moveTarget 记录待移动的提示词及弹窗内选好的目标归属（catId=目标分组，reqId=通用需求分类）；null 关闭
   const [moveTarget, setMoveTarget] = useState<{ p: Prompt; catId: string; reqId: string } | null>(null);
-
-  // T03683：提示条计时器要单例——此前每次 flash 都新建一个 setTimeout，
-  // 「乐观成功提示 + 紧随其后的失败回滚提示」会在同一个 2500ms 窗口里被前一次的定时器提前清空，
-  // 真机门实测就是这条竞态让「收藏失败，已还原」一闪即没（用户看不到回滚说明）。
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flash = (msg: string) => {
-    if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    setNotice(msg);
-    noticeTimer.current = setTimeout(() => setNotice(''), 2500);
-  };
-  useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current); }, []);
+  // T09120：提示词标题级 AI 简化运行态（按条目隔离），动效对齐任务页
+  const [aiSimplifyBusy, setAiSimplifyBusy] = useState<Record<string, boolean>>({});
 
   // T00636：加载 AI 整理工具（模型菜单默认配置优先）——提示词优化使用
   // T02213：取数改走可见失败态层——此前吞异常后 organizeToolId 保持空，点「优化」只会得到
@@ -575,6 +568,59 @@ export function PromptsPage() {
     );
     if (r.ok) return; // 成功文案由 drain 回填草稿时给出
     flash(serverError || r.error || '优化失败');
+  }
+
+  /** T09120：AI 简化提示词标题——依据正文高度概括为 ≤40 字简洁标题。
+   *  交互与“任务”页保持一致：task-op 按钮动效 + task-breathe 呼吸 + 加载旋转，结果写入编辑草稿并提示保存。 */
+  async function aiSimplifyPrompt(p: Prompt) {
+    if (aiSimplifyBusy[p.id]) return;
+    const draft = drafts[p.id];
+    const baseTitle = (draft?.title ?? p.title).trim();
+    const baseContent = draft?.content ?? p.content;
+    if (!baseTitle) { flash('该提示词无标题可简化', 'error'); return; }
+    if (!baseContent.trim()) {
+      flash('AI 简化需先有正文内容 —— 请先展开并补充这条提示词的描述', 'error');
+      return;
+    }
+    setAiSimplifyBusy((prev) => ({ ...prev, [p.id]: true }));
+    try {
+      const toolId = organizeToolId || await resolveAiToolId();
+      if (!toolId) {
+        flash(toolsView.phase === 'error'
+          ? 'AI 整理工具列表加载失败，请先用工具条的「重试」再简化'
+          : '请先在「模型管理」页添加并选择 AI 工具', 'error');
+        return;
+      }
+      const r = await api.post<{ ok: boolean; content?: string; error?: string }>('/ai/simplify', {
+        toolId, title: baseTitle, description: baseContent,
+      });
+      if (!r.ok) { flash(r.error ?? 'AI 简化失败', 'error'); return; }
+      const nextTitle = (r.content ?? '').trim();
+      if (!nextTitle) { flash('AI 未返回简化标题', 'error'); return; }
+      setDrafts((prev) => ({
+        ...prev,
+        [p.id]: {
+          title: nextTitle,
+          content: prev[p.id]?.content ?? baseContent,
+          categoryId: prev[p.id]?.categoryId ?? draft?.categoryId ?? p.category_id,
+        },
+      }));
+      setFlashAt((prev) => ({ ...prev, [p.id]: Date.now() }));
+      if (viewMode === 'card') {
+        setViewMode('list');
+        setExpandedIds((prev) => ({ ...prev, [p.id]: true }));
+        globalThis.setTimeout(() => scrollToPromptRow(p.id), 80);
+      }
+      flash('已简化（限 40 字），已填入标题草稿，请核对后保存');
+    } catch (e) {
+      flash(`AI 简化失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setAiSimplifyBusy((prev) => {
+        const next = { ...prev };
+        delete next[p.id];
+        return next;
+      });
+    }
   }
 
   // T02283：分类与提示词列表接入共享可见失败态层（T02213 口径）。此前两处 `api.get` 抛错后要么被
@@ -935,21 +981,21 @@ export function PromptsPage() {
     setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? draft), [field]: v } }));
   const cancelEdit = (id: string) => setDrafts((prev) => { const next = { ...prev }; delete next[id]; return next; });
   const startEdit = (p: Prompt) => setDrafts((prev) => ({ ...prev, [p.id]: { title: p.title, content: p.content, categoryId: p.category_id } }));
+  /** 切回列表后行才挂载；最多重试 2s，避免列表取数慢时定位一次落空 */
+  const scrollToPromptRow = (id: string, tries = 0) => {
+    const el = document.getElementById(`prompt-row-${id}`);
+    if (el) {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    if (tries < 20) globalThis.setTimeout(() => scrollToPromptRow(id, tries + 1), 100);
+  };
   /** T08765：卡片里点编辑时回到列表模式并定位到该行，复用既有行内编辑表单，避免两套编辑逻辑漂移 */
   const editFromCard = (p: Prompt) => {
     setViewMode('list');
     setExpandedIds((prev) => ({ ...prev, [p.id]: true }));
     startEdit(p);
-    // 切回列表后行才挂载；最多重试 2s，避免列表取数慢时定位一次落空
-    const scrollToRow = (tries = 0) => {
-      const el = document.getElementById(`prompt-row-${p.id}`);
-      if (el) {
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        return;
-      }
-      if (tries < 20) globalThis.setTimeout(() => scrollToRow(tries + 1), 100);
-    };
-    globalThis.setTimeout(() => scrollToRow(), 80);
+    globalThis.setTimeout(() => scrollToPromptRow(p.id), 80);
   };
   const viewModeBtnStyle = (active: boolean): React.CSSProperties => ({
     display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 9px', border: 'none',
@@ -1193,7 +1239,7 @@ export function PromptsPage() {
         <ResourceHint view={toolsView} label="AI 整理工具" />
         {/* T02283：提示词列表取数失败态（配合上方 listFailed 空态抑制，断供不再冒充「暂无提示词」） */}
         <ResourceHint view={promptsView} label="提示词列表" />
-        {notice && <output className="flash-toast">{notice}</output>}
+        <NoticeToast notice={notice} onDismiss={dismissNotice} />
       </div>
       </FilterBar>
 
@@ -1240,6 +1286,8 @@ export function PromptsPage() {
               onApplyColor={(c) => applyColor(p.id, c)}
               onResetUsage={() => void resetUsage(p)}
               onRemoveImage={(imageId) => void removeSavedImage(p.id, imageId)}
+              onSimplify={() => void aiSimplifyPrompt(p)}
+              simplifying={Boolean(aiSimplifyBusy[p.id])}
             />
           ))}
         </ul>
@@ -1370,6 +1418,32 @@ export function PromptsPage() {
                     >
                       <Pencil size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
                     </button>
+                    {/* T09120：提示词标题 AI 简化——交互与任务页对齐（悬浮/点击缩放 + 呼吸 + 加载旋转） */}
+                    {(() => {
+                      const busy = Boolean(aiSimplifyBusy[p.id]);
+                      const hasContent = Boolean(p.content.trim());
+                      return (
+                        <button
+                          className={`abtn task-op tbtn-anim${busy ? ' task-breathe' : ''}`}
+                          data-t05811="ai-simplify"
+                          onClick={() => void aiSimplifyPrompt(p)}
+                          disabled={busy}
+                          title={busy
+                            ? 'AI 简化进行中…'
+                            : hasContent
+                              ? 'AI 简化 — 依据提示词正文高度概括标题（≤40 字），结果先填入编辑草稿，核对后保存'
+                              : 'AI 简化不可用 — 该提示词暂无正文内容，请先补充后再简化'}
+                          aria-label={busy ? 'AI 简化进行中' : 'AI 简化：依据提示词正文概括标题'}
+                          style={{
+                            fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px',
+                            background: busy ? 'var(--accent)' : 'transparent',
+                            color: busy ? 'var(--accent-text)' : hasContent ? 'var(--text)' : 'var(--text-muted)',
+                          }}
+                        >
+                          {busy ? <Loader2 size={13} className="aispin" /> : <Minimize2 size={13} />}
+                        </button>
+                      );
+                    })()}
                     <button className="abtn" onClick={() => void archivePrompt(p)} style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
                       title="归档 — 归档这条提示词（数据保留，列表不再显示）" aria-label="归档：归档这条提示词">
                       <Archive size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />

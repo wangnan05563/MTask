@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  Archive, ChevronDown, ChevronUp, Image as ImageIcon, ListTodo, Move,
+  Archive, ChevronDown, ChevronUp, Image as ImageIcon, ListTodo, Loader2, Minimize2, Move,
   Palette, Pencil, Rocket, RotateCcw, Trash2,
 } from 'lucide-react';
 import { imageUrl, type Prompt } from '../api/client';
@@ -41,6 +41,9 @@ interface Props {
   readonly onApplyColor: (color: string) => void;
   readonly onResetUsage: () => void;
   readonly onRemoveImage: (imageId: string) => void;
+  /** T09120：标题级 AI 简化（结果回填编辑草稿并切到列表定位） */
+  readonly onSimplify: () => void;
+  readonly simplifying?: boolean;
 }
 
 /** 卡片图片区：优先展示第一张附件，加载失败/无附件统一回落占位；整块可键盘展开。 */
@@ -83,6 +86,8 @@ function CardMedia({ prompt, expanded, onToggle }: { readonly prompt: Prompt; re
 export function PromptCard(props: Readonly<Props>) {
   const { prompt } = props;
   const excerpt = promptExcerpt(prompt.content);
+  const simplifying = Boolean(props.simplifying);
+  const hasContent = Boolean(prompt.content.trim());
   const menuItems: TaskMoreMenuItem[] = [
     {
       key: 'color', label: '字体颜色', icon: <Palette size={13} />,
@@ -183,6 +188,22 @@ export function PromptCard(props: Readonly<Props>) {
           <button type="button" onClick={props.onEdit} title="编辑 — 切换到列表模式编辑这条提示词" aria-label="编辑：编辑这条提示词"
             style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}>
             <Pencil size={13} />
+          </button>
+          <button type="button" onClick={props.onSimplify} disabled={simplifying}
+            data-t05811="ai-simplify"
+            className={`task-op tbtn-anim${simplifying ? ' task-breathe' : ''}`}
+            title={simplifying
+              ? 'AI 简化进行中…'
+              : hasContent
+                ? 'AI 简化 — 依据提示词正文高度概括标题（≤40 字），结果填入编辑草稿后可核对保存'
+                : 'AI 简化不可用 — 该提示词暂无正文内容，请先补充后再简化'}
+            aria-label={simplifying ? 'AI 简化进行中' : 'AI 简化：依据提示词正文概括标题'}
+            style={{
+              fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px',
+              background: simplifying ? 'var(--accent)' : 'transparent',
+              color: simplifying ? 'var(--accent-text)' : hasContent ? 'var(--text)' : 'var(--text-muted)',
+            }}>
+            {simplifying ? <Loader2 size={13} className="aispin" /> : <Minimize2 size={13} />}
           </button>
           <button type="button" onClick={props.onCopyToTask} title="复制到待办任务 — 以该提示词创建一条待办任务" aria-label="复制到待办任务"
             style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}>

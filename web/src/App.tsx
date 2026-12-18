@@ -480,6 +480,9 @@ function Shell() {
         .card-btn:active { transform: scale(0.95); }
         /* T00530：请求进行中的呼吸反馈上提为全局（任务页/计划页共用） */
         .task-breathe { animation: task-breathe 1.3s ease-in-out infinite; }
+        /* T09120：加载图标旋转动画上提为全局（此前仅在任务页/模型页局部定义，跨页按钮的 aispin 不旋转） */
+        @keyframes aispin { to { transform: rotate(360deg); } }
+        .aispin { animation: aispin .8s linear infinite; display: inline-block; }
         @keyframes task-breathe {
           0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.35); }
           50% { transform: scale(1.06); box-shadow: 0 0 0 5px rgba(37, 99, 235, 0); }
