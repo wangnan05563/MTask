@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api, type Project } from '../api/client';
 import { streamEvents } from '../api/sse';
 import { describeStreamFailure } from '../api/streamError'; // T03999：链路被掐时不再只透出裸文案
 import { useWorkspaceProject } from '../ui/activeProject';
 import { ProjectListHint, patchProject, projectListPlaceholder, useProjectList } from '../ui/projectList';
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { MarkdownContent } from '../ui/Markdown';
 import { prdGenStore, usePrdGen, type PrdGenIssue } from '../stores/prdGenStore';
 import { sessionJobId } from '../util/jobId'; // T03316（G-3）：会话稳定 jobId，重试合到同一 job
@@ -216,7 +217,7 @@ export function PrdGenPanel({ toolId, onClose, onSaved }: {
 
   // T00769 二轮：工作空间绑定状态——未绑定时缺少项目源码上下文，待确认问题识别质量显著下降
   const activeProject = projects.find((p) => p.id === projectId) ?? null;
-  const wsPath = activeProject?.workspace_path ?? '';
+  const wsPath = projectWorkspacePath(projectId, projects) || (activeProject?.workspace_path ?? '');
   const wsMissing = !!projectId && !wsPath;
 
   /** 绑定工作空间（PATCH 持久化 + 本地列表回显，与任务菜单同语义） */
@@ -474,12 +475,11 @@ export function PrdGenPanel({ toolId, onClose, onSaved }: {
         <label className="tbtn-anim" title="选择原始需求（.docx/.xlsx/.csv/.md/.txt；老式 .doc/.xls 请先另存）——支持一次选择多个"
           style={{ ...opBtn, display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
           <Upload size={12} /> 选择原始需求
-          <input type="file" multiple accept=".doc,.docx,.xls,.xlsx,.csv,.md,.markdown,.txt" style={FILE_INPUT_SR_ONLY}
-            onChange={(e) => {
+          <WorkspaceFileInput multiple accept=".doc,.docx,.xls,.xlsx,.csv,.md,.markdown,.txt" workspacePath={wsPath}
+            onPickError={flash}
+            onFiles={(files) => {
               // T00891：多选——逐个校验合法格式，非法的即时拒绝、合法者全部入列表；
               // 校验规则与 generate 内一致（T00841），保证入列即可用、避免确认时才报错
-              const files = [...(e.target.files ?? [])];
-              e.target.value = '';
               if (files.length === 0) return;
               const valid: File[] = [];
               for (const f of files) {

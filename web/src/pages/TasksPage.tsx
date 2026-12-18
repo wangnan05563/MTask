@@ -1,5 +1,6 @@
 import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { newPastedImageId, readClipboardImages, readImageFiles, type PastedImage } from '../ui/imageAttachments'; // T08751：图片粘贴/压缩与记录附件共用
 
 /** 任务截图放宽到 4096px，保留 4K 截图细节；超过 8MB 仍走服务端上限校验 */
@@ -892,6 +893,7 @@ export function TasksPage() {
   const activeProject = globalProject || ALL_PROJECTS;
   // 「全部项目」是聚合视图，不是具体项目：改名/删除/产品标签/工作空间操作必须显式排除。
   const hasConcreteProject = activeProject !== ALL_PROJECTS;
+  const activeWorkspacePath = projectWorkspacePath(hasConcreteProject ? activeProject : '', projects);
   // 任务列表请求代际：切项目/筛选/刷新都会失效在途响应，防止旧项目数据写进新作用域。
   const fetchSeqRef = useRef(0);
   /** 最近一次整页重取（loadTasks）的起始时刻：用于合并「本地保存 → SSE 回推 → 10s 轮询」的重复刷新 */
@@ -4925,8 +4927,9 @@ export function TasksPage() {
         <span>导入数据</span>
         {/* T00556：扩展为 CSV/JSON 双格式导入（Trello 导出 / JSON 数组） */}
         {/* T03214（UX-02 ⑤）：预览/写库在途时禁用文件框——键盘 Tab + Enter 也走不到重复选文件 */}
-        <input type="file" accept=".csv,.json" style={FILE_INPUT_SR_ONLY} data-t03214="import-file-input" disabled={batchOpBusy}
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) { void onCsvFile(f); } e.target.value = ''; }} />
+        <WorkspaceFileInput accept=".csv,.json" data-t03214="import-file-input" disabled={batchOpBusy}
+          workspacePath={activeWorkspacePath} onPickError={(m) => flash(m, 'error')}
+          onFiles={(files) => { const f = files[0]; if (f) void onCsvFile(f); }} />
       </label>
     );
   }
@@ -6053,6 +6056,8 @@ export function TasksPage() {
   /** T00610：验证失败反馈录入弹窗——支持截图（粘贴/选择文件），截图随反馈落库供 MCP 读取识别 */
   function renderFailDialog() {
     if (!failDialog) return null;
+    const failTask = [...todo, ...done].find((x) => x.id === failDialog.taskId);
+    const failWorkspacePath = projectWorkspacePath(failTask?.project_id || (hasConcreteProject ? activeProject : ''), projects);
     return (
       <dialog open aria-label="验证失败反馈"
         style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: 0, padding: 0, border: 'none', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', color: 'var(--text)' }}>
@@ -6086,10 +6091,11 @@ export function TasksPage() {
               <label className="tbtn-anim" title="选择截图文件（可多选）"
                 style={{ cursor: failBusy ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border-strong)', fontSize: 'var(--fs-s)', color: 'var(--text)' }}>
                 <ImagePlus size={13} /> 选择截图{' '}
-                <input type="file" accept="image/*" multiple style={FILE_INPUT_SR_ONLY}
-                  onChange={(e) => {
-                    readImageFiles(Array.from(e.target.files ?? []), appendFailImage, (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE });
-                    e.target.value = '';
+                <WorkspaceFileInput accept="image/*" multiple workspacePath={failWorkspacePath}
+                  onPickError={(m) => flash(m, 'error')}
+                  onFiles={(files) => {
+                    if (files.length === 0) return;
+                    readImageFiles(files, appendFailImage, (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE });
                   }} />
               </label>
               <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>已附 {failDialog.images.length} 张截图</span>

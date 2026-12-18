@@ -21,6 +21,9 @@ import { kickoffPptStore, useKickoffPpt, type KickoffOutlineItem, type KickoffSt
 import { sessionJobId } from '../util/jobId'; // T03316（G-3）：会话稳定 jobId，重试合到同一 job
 import { FlowProgress } from '../ui/FlowProgress';
 import { askConfirm } from '../ui/dialogs';
+import { useProjectList } from '../ui/projectList';
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { CONSOLE_RESET_EVENT } from '../ui/consoleReset'; // T02109：工作台重置广播——面板本地大纲稿随重置归零
 import { finishMaterialTiming } from '../ui/materialTiming'; // T03189（G-1）：成品下载即收口本轮材料准备耗时
 import { AiProvenanceSection } from '../components/AiProvenance'; // T03262（AI-101①④）：溯源面板 + 产物找回
@@ -256,7 +259,7 @@ function OutlinePageList({ rows, streaming, onPatch, onRemove, onMove, onAdd }: 
 }
 
 /** ③ 生成与下载条 */
-function GenerateBar({ streaming, canGenerate, blockReason, result, downloading, onGenerate, onDownload, onPreviewHtml, onDownloadHtml, htmlDownloading, style, onStyleChange, brandColor, onBrandColorChange, imageCount, onUploadImage, onClearImages }: {
+function GenerateBar({ streaming, canGenerate, blockReason, result, downloading, onGenerate, onDownload, onPreviewHtml, onDownloadHtml, htmlDownloading, style, onStyleChange, brandColor, onBrandColorChange, imageCount, onUploadImage, onClearImages, workspacePath, onPickError }: {
   readonly streaming: boolean;
   readonly canGenerate: boolean;
   readonly blockReason: string;
@@ -277,6 +280,9 @@ function GenerateBar({ streaming, canGenerate, blockReason, result, downloading,
   readonly imageCount: number;
   readonly onUploadImage: (file: File) => void;
   readonly onClearImages: () => void;
+  /** T09080：当前项目工作空间（文件选择框默认目录） */
+  readonly workspacePath?: string;
+  readonly onPickError?: (message: string) => void;
 }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -295,12 +301,9 @@ function GenerateBar({ streaming, canGenerate, blockReason, result, downloading,
       {/* T05678：图片先上传换令牌，生成时只传短 token；需在大纲里有一页 image 版式才会上稿 */}
       <label title="上传图片（PNG/JPEG ≤3MB，最多 2 张；需在大纲加一页 image 版式）" aria-label="上传图片"
         style={{ ...opBtn, padding: '4px 10px', cursor: streaming ? 'default' : 'pointer', opacity: streaming ? 0.6 : 1 }}>
-        <input type="file" accept="image/png,image/jpeg" disabled={streaming} style={{ display: 'none' }}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onUploadImage(f);
-            e.currentTarget.value = '';
-          }} />
+        <WorkspaceFileInput accept="image/png,image/jpeg" disabled={streaming} style={{ display: 'none' }}
+          workspacePath={workspacePath} onPickError={onPickError}
+          onFiles={(files) => { const f = files[0]; if (f) onUploadImage(f); }} />
         <ImageIcon size={12} /> 图片 {imageCount}/2
       </label>
       {imageCount > 0 && !streaming && (
@@ -430,6 +433,8 @@ export function KickoffPptPanel({ projectId, toolId, onClose, openCard, scopeNot
   readonly scopeNote?: string;
 }) {
   const snap = useKickoffPpt();
+  const projectList = useProjectList();
+  const workspacePath = projectWorkspacePath(projectId, projectList.projects);
   // store 快照里的 outline 本面板从不读取（大纲编辑态一律用本地 rows + store），故不解构它
   const { streaming, result, outlineBusy } = snap;
   const [pre, setPre] = useState<PreflightResult | null>(null);
@@ -710,7 +715,8 @@ export function KickoffPptPanel({ projectId, toolId, onClose, openCard, scopeNot
         downloading={downloading} onGenerate={() => void generate()} onDownload={() => void download()}
         onPreviewHtml={() => setPreviewOpen(true)} onDownloadHtml={() => void downloadHtml()} htmlDownloading={htmlDownloading}
         style={style} onStyleChange={(v) => { setStyle(v); setBrandColor(''); }} brandColor={brandColor} onBrandColorChange={setBrandColor}
-        imageCount={images.length} onUploadImage={(f) => void uploadImage(f)} onClearImages={() => setImages([])} />
+        imageCount={images.length} onUploadImage={(f) => void uploadImage(f)} onClearImages={() => setImages([])}
+        workspacePath={workspacePath} onPickError={flash} />
 
       <BuildProgressPanel streaming={streaming} pageDone={pageDone} pageTotal={pageTotal} result={result} />
 

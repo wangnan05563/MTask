@@ -318,6 +318,7 @@
       "electron/preload.js",
       "electron/update-state.js",
       "electron/close-prefs.js",
+      "electron/file-dialog.js",
       "electron/splash.html",
       "electron/icon.png",
       "web/dist/**/*",

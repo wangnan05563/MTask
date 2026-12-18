@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api } from '../api/client';
+import { useProjectList } from '../ui/projectList';
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { askConfirm, askInput } from '../ui/dialogs';
 import { MarkdownContent } from '../ui/Markdown';
 import { EXPORT_MIME, safeExportName, saveBinary } from '../utils/download'; // T00959：导出下载
@@ -195,6 +197,8 @@ export function PrdPanel({ projectId, onClose }: {
   const [batchBusy, setBatchBusy] = useState<'' | 'writeback' | 'delete'>('');
   const [batchResult, setBatchResult] = useState<null | { kind: 'writeback' | 'delete'; ok: number; failed: BatchReport['failed'] }>(null);
   const headCbRef = useRef<HTMLInputElement>(null);
+  const projectList = useProjectList();
+  const workspacePath = projectWorkspacePath(projectId, projectList.projects);
 
   const flash = (m: string) => { setNotice(m); setTimeout(() => setNotice(''), 3000); };
   const selected = docs.find((d) => d.id === selectedId) ?? null;
@@ -685,8 +689,8 @@ export function PrdPanel({ projectId, onClose }: {
         <label className="tbtn-anim" title="导入 PRD 文档（.md / .markdown / .txt；.docx 请用 AI PRD 导入）"
           style={{ ...opBtn, display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
           <Upload size={12} />
-          <input type="file" accept=".md,.markdown,.txt" style={FILE_INPUT_SR_ONLY}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) { void importFile(f); } e.target.value = ''; }} />
+          <WorkspaceFileInput accept=".md,.markdown,.txt" workspacePath={workspacePath} onPickError={flash}
+            onFiles={(files) => { const f = files[0]; if (f) void importFile(f); }} />
         </label>
         <button onClick={() => { void load(); }} className="tbtn-anim" title="刷新" aria-label="刷新 PRD 列表" style={opBtn}><RefreshCw size={12} /></button>
         <button onClick={onClose} className="tbtn-anim" title="关闭" aria-label="关闭 PRD 管理" style={opBtn}><X size={12} /></button>
@@ -742,8 +746,8 @@ export function PrdPanel({ projectId, onClose }: {
               <label className="tbtn-anim" title="上传 HTML Demo（.html/.htm，单文件，≤8MB）" aria-label="上传 HTML Demo"
                 style={{ ...opBtn, cursor: demoBusyId === d.id ? 'wait' : 'pointer', opacity: demoBusyId === d.id ? 0.6 : 1 }}>
                 {demoBusyId === d.id ? <Loader2 size={11} className="task-breathe" /> : <FileCode2 size={11} />} 加 Demo
-                <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === d.id}
-                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachDemo(d, f); }} />
+                <WorkspaceFileInput accept=".html,.htm" workspacePath={workspacePath} onPickError={flash} disabled={demoBusyId === d.id}
+                  onFiles={(files) => { const f = files[0]; if (f) void attachDemo(d, f); }} />
               </label>
             )}
             {/* T08884：「加 SDD」与「加 Demo」同排同款——上传方案设计文档并挂到本行主 PRD；已有 SDD 时先给查看入口 */}
@@ -757,8 +761,8 @@ export function PrdPanel({ projectId, onClose }: {
               <label className="tbtn-anim" title="加 SDD — 上传方案设计文档（.md/.docx/.pdf/.xlsx/.html），解析正文后关联到本 PRD" aria-label="加 SDD"
                 style={{ ...opBtn, cursor: sddBusyId === d.id ? 'wait' : 'pointer', opacity: sddBusyId === d.id ? 0.6 : 1 }}>
                 {sddBusyId === d.id ? <Loader2 size={11} className="task-breathe" /> : <FileType size={11} />} 加 SDD
-                <input type="file" accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.csv,.html,.htm" style={FILE_INPUT_SR_ONLY} disabled={sddBusyId === d.id}
-                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachSdd(d, f); }} />
+                <WorkspaceFileInput accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.csv,.html,.htm" workspacePath={workspacePath} onPickError={flash} disabled={sddBusyId === d.id}
+                  onFiles={(files) => { const f = files[0]; if (f) void attachSdd(d, f); }} />
               </label>
             )}
             {/* T00824：跳转 AI 工作台导入入口——位于文档标题后、状态流转按钮前；T00907：带入该行文档，跳转后自动填充确认栏 */}
@@ -813,8 +817,8 @@ export function PrdPanel({ projectId, onClose }: {
                   </button>
                   <label className="tbtn-anim" title="替换为新的 HTML Demo" style={{ ...opBtn, cursor: demoBusyId === selected.id ? 'wait' : 'pointer', opacity: demoBusyId === selected.id ? 0.6 : 1 }}>
                     {demoBusyId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <Upload size={11} />} 替换
-                    <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === selected.id}
-                      onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachDemo(selected, f); }} />
+                    <WorkspaceFileInput accept=".html,.htm" workspacePath={workspacePath} onPickError={flash} disabled={demoBusyId === selected.id}
+                      onFiles={(files) => { const f = files[0]; if (f) void attachDemo(selected, f); }} />
                   </label>
                   <button onClick={() => { void removeDemo(selected); }} className="tbtn-anim" title="移除 Demo" style={{ ...opBtn, color: 'var(--danger)' }} disabled={demoBusyId === selected.id}><Trash2 size={11} /> 移除</button>
                 </>
@@ -824,8 +828,8 @@ export function PrdPanel({ projectId, onClose }: {
                   <span style={{ flex: 1 }} />
                   <label className="tbtn-anim" title="上传 HTML Demo（.html/.htm，单文件，≤8MB）" style={{ ...opBtn, cursor: demoBusyId === selected.id ? 'wait' : 'pointer', opacity: demoBusyId === selected.id ? 0.6 : 1 }}>
                     {demoBusyId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <FileCode2 size={11} />} 上传 Demo
-                    <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY} disabled={demoBusyId === selected.id}
-                      onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachDemo(selected, f); }} />
+                    <WorkspaceFileInput accept=".html,.htm" workspacePath={workspacePath} onPickError={flash} disabled={demoBusyId === selected.id}
+                      onFiles={(files) => { const f = files[0]; if (f) void attachDemo(selected, f); }} />
                   </label>
                 </>
               )}
@@ -851,8 +855,8 @@ export function PrdPanel({ projectId, onClose }: {
               <span style={{ flex: 1 }} />
               <label className="tbtn-anim" title="加 SDD — 上传方案设计文档并关联到本 PRD" style={{ ...opBtn, cursor: sddBusyId === selected.id ? 'wait' : 'pointer', opacity: sddBusyId === selected.id ? 0.6 : 1 }}>
                 {sddBusyId === selected.id ? <Loader2 size={11} className="task-breathe" /> : <FileType size={11} />} 加 SDD
-                <input type="file" accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.csv,.html,.htm" style={FILE_INPUT_SR_ONLY} disabled={sddBusyId === selected.id}
-                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachSdd(selected, f); }} />
+                <WorkspaceFileInput accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.csv,.html,.htm" workspacePath={workspacePath} onPickError={flash} disabled={sddBusyId === selected.id}
+                  onFiles={(files) => { const f = files[0]; if (f) void attachSdd(selected, f); }} />
               </label>
             </div>
           )}

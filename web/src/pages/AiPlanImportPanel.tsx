@@ -1,9 +1,10 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api } from '../api/client';
 import { Save, Sparkles, Upload, X } from 'lucide-react';
 import { useWorkspaceProject } from '../ui/activeProject';
 import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/projectList';
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { aiImportStore, type AiImportDraftRow } from '../stores/aiImportStore';
 
 /**
@@ -22,7 +23,12 @@ export function AiPlanImportPanel({ toolId, onClose, onSaved }: {
   const projectList = useProjectList();
   const { projects } = projectList;
   const [projectId, setProjectId] = useWorkspaceProject('ai-import.project', projects);
+  const workspacePath = projectWorkspacePath(projectId, projects);
   const { busy, fileName, error, rows } = snap;
+  const reportPickError = (message: string) => {
+    aiImportStore.patch({ error: message });
+    aiImportStore.log(`选择文件失败：${message}`, 'error');
+  };
 
   /** 上传文件 → 后端解析（Excel 表格文本 + AI 识别；md/docx 走 WBS 拆分）→ 草稿预览 */
   const parse = useCallback(async (file: File) => {
@@ -120,8 +126,9 @@ export function AiPlanImportPanel({ toolId, onClose, onSaved }: {
         <label className="tbtn-anim" title="选择计划 Excel（.xlsx/.csv）或需求文档（.md/.docx）"
           style={{ cursor: busy ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 6, border: '1px solid var(--accent)', color: 'var(--accent)', fontSize: 'var(--fs-s)' }}>
           <Upload size={13} /> 选择文件
-          <input type="file" accept=".xlsx,.csv,.md,.markdown,.docx" style={FILE_INPUT_SR_ONLY}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) { void parse(f); } e.target.value = ''; }} />
+          <WorkspaceFileInput accept=".xlsx,.csv,.md,.markdown,.docx" workspacePath={workspacePath}
+            onPickError={reportPickError}
+            onFiles={(files) => { const f = files[0]; if (f) void parse(f); }} />
         </label>
         {fileName && <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{fileName}</span>}
         {busy && <span className="ai-shimmer" style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, ['--ai-shimmer-color' as never]: 'var(--accent)' }}>处理中…</span>}

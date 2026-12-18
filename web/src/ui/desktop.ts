@@ -41,9 +41,36 @@ export interface UpdatePendingResult {
   code?: number | null;
 }
 
+/** T09080：系统文件选择对话框参数（与 electron/main.js 的 dialog:open-files 对齐） */
+export interface DesktopOpenFilesOptions {
+  title?: string;
+  /** 默认打开目录（当前项目工作空间绝对路径）；主进程会校验存在/可读后使用，否则回退系统默认 */
+  defaultPath?: string;
+  /** HTML accept 字符串（.md,.docx / image/* 等），主进程转为系统对话框 filters */
+  accept?: string;
+  multiple?: boolean;
+}
+
+/** T09080：主进程读取到的所选文件（经 IPC 结构化克隆传给渲染进程，再组装为 File） */
+export interface DesktopPickedFile {
+  name: string;
+  path?: string;
+  size: number;
+  lastModified: number;
+  data: Uint8Array;
+}
+
+export interface DesktopOpenFilesResult {
+  cancelled: boolean;
+  files: DesktopPickedFile[];
+  error?: string;
+}
+
 export interface DesktopApi {
   /** 唤起系统「选择文件夹」对话框，返回绝对路径；用户取消返回 null */
   openDirectory: () => Promise<string | null>;
+  /** T09080：唤起系统「选择文件」对话框（defaultPath 指向项目工作空间）；取消返回 cancelled=true */
+  openFiles?: (options: DesktopOpenFilesOptions) => Promise<DesktopOpenFilesResult>;
   /** T03240（AI-101 ④）：在系统文件管理器中定位产物文件；浏览器降级为无此能力 */
   revealPath?: (path: string) => Promise<boolean>;
   /** 应用内下载更新安装包（T00878）；T02071 起返回结果对象并支持取消后续传 */
@@ -73,5 +100,5 @@ export interface DesktopApi {
 export function desktopApi(): DesktopApi | null {
   const w = globalThis as unknown as { mtaskDesktop?: Partial<DesktopApi> };
   const api = w.mtaskDesktop;
-  return typeof api?.openDirectory === 'function' ? (api as DesktopApi) : null;
+  return typeof api?.openDirectory === 'function' || typeof api?.openFiles === 'function' ? (api as DesktopApi) : null;
 }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api } from '../api/client';
 import { Eye, FileCode2, FileUp, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useWorkspaceProject } from '../ui/activeProject';
 import { useSessionState } from '../ui/session';
 import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/projectList';
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { CopyButton } from '../ui/CopyButton';
 import { EXPORT_MIME, saveBlob } from '../utils/download';
 import { aiImportStore } from '../stores/aiImportStore';
@@ -838,6 +839,11 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
   const projectList = useProjectList();
   const { projects } = projectList;
   const [projectId, setProjectId] = useWorkspaceProject('prd-import.project', projects, initialProjectId);
+  const workspacePath = projectWorkspacePath(projectId, projects);
+  const reportPickError = (message: string) => {
+    aiImportStore.patch({ error: message });
+    aiImportStore.log(`选择文件失败：${message}`, 'error');
+  };
   const [createTasks, setCreateTasks] = useSessionState<boolean>('prd-import.createTasks', true);
   // T02076：同名计划处置开关——缺省新建让号，显式选 'reuse' 走幂等补写（不改原行 status/progress）
   const [onDuplicatePlan, setOnDuplicatePlan] = useSessionState<'rename' | 'reuse'>('prd-import.onDuplicatePlan', 'rename');
@@ -1559,25 +1565,20 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
         <label className="tbtn-anim" title="选择 PRD 文件（可多选 .docx/.md/.markdown/.txt/.xlsx/.csv/.pdf/.html/.htm，将合并分析为单一需求矩阵与项目计划；HTML 支持 Confluence 导出与网页另存）"
           style={{ cursor: busy ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 6, border: '1px solid var(--accent)', color: 'var(--accent)', fontSize: 'var(--fs-s)' }}>
           <Upload size={13} /> 选择 PRD 文件{pickedFiles.length > 0 ? `（已选 ${pickedFiles.length}）` : ''}
-          <input type="file" multiple accept=".docx,.md,.markdown,.txt,.xlsx,.csv,.pdf,.html,.htm" style={FILE_INPUT_SR_ONLY}
-            onChange={(e) => {
-              const fs = e.target.files ? Array.from(e.target.files) : [];
-              e.target.value = '';
-              if (fs.length === 0) return;
+          <WorkspaceFileInput multiple accept=".docx,.md,.markdown,.txt,.xlsx,.csv,.pdf,.html,.htm" workspacePath={workspacePath}
+            onPickError={reportPickError}
+            onFiles={(files) => {
+              if (files.length === 0) return;
               // 选择仅追加到待解析列表、不立即解析；确认后统一走 parseAll（T00841）
-              setPickedFiles((prev) => [...prev, ...fs]);
+              setPickedFiles((prev) => [...prev, ...files]);
             }} />
         </label>
         <label className="tbtn-anim" data-t06417="demo-picker"
           title="关联 HTML Demo（.html/.htm，单文件）——作为视觉/交互参考挂到主 PRD，并随每个派生待办下发；不参与 PRD 正文解析"
           style={{ cursor: busy ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 6, border: `1px solid ${demoDraft ? 'var(--success)' : 'var(--border-strong)'}`, color: demoDraft ? 'var(--success)' : 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>
           <FileCode2 size={13} /> {demoDraft ? 'HTML Demo 已选' : '添加 HTML Demo'}
-          <input type="file" accept=".html,.htm" style={FILE_INPUT_SR_ONLY}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) void addDemoFile(f);
-            }} />
+          <WorkspaceFileInput accept=".html,.htm" workspacePath={workspacePath} onPickError={reportPickError}
+            onFiles={(files) => { const f = files[0]; if (f) void addDemoFile(f); }} />
         </label>
         {demoDraft && (
           <span data-t06417="demo-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--fs-xs)', color: 'var(--success)', border: '1px dashed var(--success)', borderRadius: 6, padding: '2px 6px' }}>
@@ -1591,13 +1592,8 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
         <label className="tbtn-anim" title="关联设计/测试文档（.md/.pdf，可多选）——不参与 AI 解析，读原文后随主 PRD 一起导入「PRD 管理」；类型默认 design，可在下方列表改为 test"
           style={{ cursor: busy ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 6, border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', fontSize: 'var(--fs-s)' }}>
           <FileUp size={13} /> 添加设计文档{designDocs.length > 0 ? `（${designDocs.length}）` : ''}
-          <input type="file" multiple accept=".md,.markdown,.pdf,.txt" style={FILE_INPUT_SR_ONLY}
-            onChange={(e) => {
-              const fs = e.target.files ? Array.from(e.target.files) : [];
-              e.target.value = '';
-              if (fs.length === 0) return;
-              void addDesignDocs(fs);
-            }} />
+          <WorkspaceFileInput multiple accept=".md,.markdown,.pdf,.txt" workspacePath={workspacePath} onPickError={reportPickError}
+            onFiles={(files) => { if (files.length > 0) void addDesignDocs(files); }} />
         </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--fs-s)', color: 'var(--text-secondary)', cursor: 'pointer' }}
           title="勾选后：WBS 节点同时生成待办任务（携带需求关联），便于 AI 推进执行">

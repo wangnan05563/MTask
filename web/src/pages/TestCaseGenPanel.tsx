@@ -10,13 +10,14 @@
  * 草稿字段口径以 `stores/testCaseGenStore.ts` 的 `Draft*`（镜像后端 testCaseGenParse）为单源，此处不二次运算。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api } from '../api/client';
 import { streamEvents } from '../api/sse';
 import { describeStreamFailure } from '../api/streamError'; // T03959：传输层断连不再只透出「network error」
 import { useWorkspaceProject } from '../ui/activeProject';
 import { useSessionState } from '../ui/session';
 import { ProjectListHint, projectListPlaceholder, useProjectList } from '../ui/projectList';
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import {
   testCaseGenStore, useTestCaseGen,
   type TestCaseGenResult, type DraftCase, type DraftRequirement,
@@ -90,6 +91,7 @@ export function TestCaseGenPanel({ toolId, onClose, onImported }: {
   const projectList = useProjectList();
   const { projects } = projectList;
   const [projectId, setProjectId] = useWorkspaceProject('tcgen.project', projects);
+  const workspacePath = projectWorkspacePath(projectId, projects);
   const [docs, setDocs] = useState<Array<{ id: string; filename: string }>>([]);
   /** 项目已有需求条数：生成前把「默认复用、不按所选 PRD 拆分」说在前面（T03592） */
   const [reqCount, setReqCount] = useState(0);
@@ -311,8 +313,9 @@ export function TestCaseGenPanel({ toolId, onClose, onImported }: {
 
         <label className="tbtn-anim" title="② 外部导入：上传需求文档（.docx/.xlsx/.csv/.md/.txt）" style={{ ...opBtn, cursor: 'pointer' }}>
           <Upload size={12} /> 选择文件
-          <input type="file" accept=".doc,.docx,.xls,.xlsx,.csv,.md,.markdown,.txt" style={FILE_INPUT_SR_ONLY}
-            onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; if (f) { setPickedFile(f); setDocId(''); } }} />
+          <WorkspaceFileInput accept=".doc,.docx,.xls,.xlsx,.csv,.md,.markdown,.txt" workspacePath={workspacePath}
+            onPickError={flash}
+            onFiles={(files) => { const f = files[0] ?? null; if (f) { setPickedFile(f); setDocId(''); } }} />
         </label>
         {pickedFile && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>

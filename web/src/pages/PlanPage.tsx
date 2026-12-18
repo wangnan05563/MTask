@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BTN_SECONDARY, FIELD_ROW } from '../ui/primitives'; // PM-302 ① 单源 ui/primitives.ts（取值与整改前逐字段相同）
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { childParentIdOf } from '../util/planDeps'; // T01621：里程碑显式挂接判定单源（与时间线分组共用）
 import { Archive, ArrowUpDown, CalendarDays, CalendarPlus, Check, Download, Gauge, Layers, LineChart, Webhook, ListChecks, GitBranch, MoreHorizontal, FileSpreadsheet, FileText, FilePenLine, Link2, Link2Off, Loader2, Pin, Plus, RefreshCw, Share2, Table2, TestTubes, Trash2, Upload, Zap, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import { EmptyState } from '../ui/EmptyState'; // T01072-FR1.10：统一空态组件
@@ -17,6 +16,8 @@ import { GUIDE_SEEN_EVENT, hasSeenGuide } from './PageGuide'; // T03183（PM-103
 import { GUIDE_SEEN_KEY, EmptyProjectGuide, dismissEmptyGuide, isEmptyGuideDismissed, type ProjectEmptiness } from './ProjectGuide'; // T03183（PM-103）：零资料项目三步引导
 import { PROJ_SORT_OPTIONS, PROJ_SORT_LABEL, sortProjects, toggleProjectPin, reorderProjects, type ProjectSortMode } from '../ui/projectOrder'; // T00663：排序/置顶共享模块
 import { ProjectListHint, refreshProjectList, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { ResourceHint, useResource } from '../ui/resourceState'; // T02213：节假日取数改走可见失败态层（工期换算依赖）
 import { AiUnavailableHint, aiBlocked, aiBlockedTitle, useAiReadiness } from '../ui/aiReadiness'; // T03176（D-14）：AI 不可用入口可见但禁用 + 原因/修复动作
 import { FontColorButton } from '../ui/FontColorButton';
@@ -436,8 +437,9 @@ const PLAN_MORE_ITEM_STYLE: React.CSSProperties = {
  *  把 T06394 的下拉菜单改成任务页同款展开式布局：触发按钮固定在工具条行尾，
  *  点击后整行展开低频操作；面板按「计划 / 数据 / 分享」分类，窄屏组内换行。
  *  原六个入口的回调、禁用条件与分享快照弹窗状态保持不变。 */
-function PlanMoreMenu({ busy, projectId, projectName, createPlan, importExcel, exportExcel, exportMarkdown, downloadTemplate }: {
+function PlanMoreMenu({ busy, projectId, projectName, workspacePath, onPickError, createPlan, importExcel, exportExcel, exportMarkdown, downloadTemplate }: {
   readonly busy: boolean; readonly projectId: string; readonly projectName: string;
+  readonly workspacePath?: string; readonly onPickError?: (message: string) => void;
   readonly createPlan: () => Promise<void>;
   readonly importExcel: (f: File) => Promise<void>; readonly exportExcel: () => Promise<void>;
   readonly exportMarkdown: () => Promise<void>;
@@ -548,8 +550,8 @@ function PlanMoreMenu({ busy, projectId, projectName, createPlan, importExcel, e
         </div>
       )}
       {/* 文件选择器不放进面板按钮内，避免 button 嵌套 input / label 的非法结构 */}
-      <input ref={importRef} type="file" accept=".xlsx" style={FILE_INPUT_SR_ONLY}
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) { void importExcel(f); e.target.value = ''; } }} />
+      <WorkspaceFileInput ref={importRef} accept=".xlsx" workspacePath={workspacePath} onPickError={onPickError}
+        onFiles={(files) => { const f = files[0]; if (f) void importExcel(f); }} />
       <ShareSnapshotDialog open={shareOpen} onClose={() => setShareOpen(false)} projectId={projectId} projectName={projectName} />
     </>
   );
@@ -3168,6 +3170,7 @@ ${p.start_date} ~ ${p.end_date}（${p.duration_days} 工作日）· 进度 ${p.p
         <button onClick={reload} data-t06410="refresh" style={btnStyle} title="刷新" aria-label="刷新计划数据"><RefreshCw size={13} /></button>
         {/* T06410：低频操作收口为行尾「更多」+ 行内展开面板；新建计划任务仍在该面板内（T00506 不回到主排） */}
         <PlanMoreMenu busy={busy} projectId={projectId} projectName={projects.find((p) => p.id === projectId)?.name ?? ''}
+          workspacePath={projectWorkspacePath(projectId, projects)} onPickError={flash}
           createPlan={createPlan} importExcel={importExcel} exportExcel={exportExcel} exportMarkdown={exportMarkdown} downloadTemplate={downloadTemplate} />
         {/* T00735：移除本页原有的「向导」按钮——与全局导航右上角常驻按钮重复（两者打开同一份项目管理向导内容），
             统一保留全局那个（已改为静态图标、无呼吸动画） */}

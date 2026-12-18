@@ -23,6 +23,8 @@ const fs = require('node:fs');
 const { resumePlan, writePending, readPending, clearPending, reconcilePending, installOutcome } = require('./update-state');
 // T03776：关闭交互（最小化到托盘/直接关闭 + 记住选择）的决策内核（纯函数，可脱离 electron 单测）
 const { readClosePrefs, writeClosePrefs, decideOnClose, outcomeAfterDialog, prefsFromSettings } = require('./close-prefs');
+// T09080：文件上传控件的原生文件选择（defaultPath=项目工作空间 + 安全回退，内核可脱离 electron 单测）
+const { buildOpenFilesDialogOptions, readPickedFiles } = require('./file-dialog');
 
 const DEV = process.env.MTask_DEV === '1';
 const VITE_PORT = 5175;
@@ -628,6 +630,33 @@ ipcMain.handle('dialog:open-directory', async () => {
   });
   if (r.canceled || !r.filePaths?.length) return null;
   return r.filePaths[0];
+});
+
+/**
+ * T09080：系统「选择文件」对话框（支持 defaultPath 与扩展名过滤）。
+ * 渲染进程经 preload 的 mtaskDesktop.openFiles 调用；defaultPath 指向当前项目工作空间，
+ * 路径缺失/无权限时内核自动省略 defaultPath（回退系统默认）。选中文件在主进程读取后回传字节，
+ * 渲染进程重新组装为 File，复用各控件原有校验/读取/上传链路。
+ */
+ipcMain.handle('dialog:open-files', async (_evt, input) => {
+  try {
+    const options = buildOpenFilesDialogOptions(input);
+    const win = BrowserWindow.getFocusedWindow() ?? mainWin;
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (r.canceled || !r.filePaths?.length) return { cancelled: true, files: [] };
+    const picked = await readPickedFiles(r.filePaths);
+    return {
+      cancelled: false,
+      files: picked.files,
+      ...(picked.error ? { error: picked.error } : {}),
+    };
+  } catch (e) {
+    return {
+      cancelled: false,
+      files: [],
+      error: `打开文件选择窗口失败：${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
 });
 
 /**

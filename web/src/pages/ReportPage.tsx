@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { FIELD_XS } from '../ui/primitives'; // PM-302 ① 单源 ui/primitives.ts（取值与整改前逐字段相同）
-import { FILE_INPUT_SR_ONLY } from '../ui/fileInput'; // T01674：file input 视觉隐藏但保留键盘焦点
 import { api, type Project, type AITool } from '../api/client';
 import { ProjectListHint, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
+import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
+import { projectWorkspacePath } from '../ui/workspaceForFile';
 import { useActiveProject, useWorkspaceProjectIds } from '../ui/activeProject'; // T06329/T06770：顶栏工作区 → 能力卡片默认范围
 import { scopeSummary } from '../ui/projectScopePicker'; // T02857：范围多选器提到 ui 层（总结汇表面板复用同一份）
 import { NoticeToast, useNotice } from '../ui/notice';
@@ -1222,6 +1223,7 @@ export function ReportPage() {
   // 顶部「报表范围」仍保留跨项目聚合语义，不被卡片同步改写。
   const [cardProjectIds, setCardProjectIds] = useWorkspaceProjectIds('report.cardProjects', projects);
   const cardProjectId = cardProjectIds[0] ?? '';
+  const templateWorkspacePath = projectWorkspacePath(cardProjectId, projects);
   // 进入页面渲染时就判定「本会话是否已有报表范围」：useSessionState 会在挂载 effect 里立刻写入当前值，
   // 若放到 effect 里再看 storage，空数组也会被当成“已有值”，分不清首次进入与用户主动清空。
   const scopeWasStored = useMemo(() => {
@@ -1839,10 +1841,7 @@ export function ReportPage() {
   }
 
   /** 选择本地 .xlsx/.docx 模板，转 base64 上传 */
-  async function onUpload(e: ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
+  async function uploadTemplateFile(f: File) {
     if (!/(\.xlsx|\.docx)$/i.test(f.name)) {
       flash('仅支持 .xlsx / .docx 模板文件');
       return;
@@ -2098,7 +2097,9 @@ export function ReportPage() {
       <NoticeToast notice={notice} onDismiss={dismissNotice} />
 
       {/* T00621：原「内置技能」「模板管理」独立区块已整合进各自工作面板（AI 周报面板=内置技能；离线周报面板=模板管理），此处仅保留隐藏的上传入口与占位符说明 */}
-      <input ref={fileRef} type="file" accept=".xlsx,.docx" aria-label="上传 Word 模板文件（.xlsx / .docx）" style={FILE_INPUT_SR_ONLY} onChange={(e) => void onUpload(e)} />
+      <WorkspaceFileInput ref={fileRef} accept=".xlsx,.docx" aria-label="上传 Word 模板文件（.xlsx / .docx）"
+        workspacePath={templateWorkspacePath} onPickError={(m) => flash(m, 'error')}
+        onFiles={(files) => { const f = files[0]; if (f) void uploadTemplateFile(f); }} />
         </div>
         <aside className="report-workbench-console" style={consoleAsideStyle(consoleCollapsed, splitCollapsed)}>
           <ReportConsole tools={aiTools} toolId={activeToolId} onToolIdChange={(id) => { setAiToolManual(true); setAiToolId(id); }} onToolContextChange={(id, capacity) => void changeAiToolContext(id, capacity)} period={period} projectIds={projectIds} scopeLabel={scopeLabel} streaming={aiStreaming} logs={aiLogs} streamText={aiStreamText}
