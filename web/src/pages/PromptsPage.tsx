@@ -24,6 +24,7 @@ import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThu
 import { PromptCard } from '../ui/PromptCard'; // T08765：提示词卡片模式
 import { pickAiToolId, resolveAiToolId } from '../ui/AiPolishButton'; // T09120：标题级 AI 简化复用统一工具解析
 import { NoticeToast, useNotice } from '../ui/notice'; // T09120：成功/失败提示对齐任务页分级提示
+import { buildDraftSavePayload, handleEnterSaveKey } from '../ui/enterSave'; // T09170：标题 Enter / 内容 Ctrl(Cmd)+Enter 保存
 
 /** T00636：剥离大模型常见 ``` 代码围栏（仅整段包裹时），供提示词优化结果回写前清洗 */
 function stripFence(text: string): string {
@@ -132,6 +133,7 @@ function NewPromptForm({ newTitle, setNewTitle, newContent, setNewContent, newIm
         value={newTitle}
         aria-label="新提示词的标题"
         onChange={(e) => setNewTitle(e.target.value)}
+        onKeyDown={(e) => handleEnterSaveKey('title', e, () => { void createPrompt(); })}
         onPaste={(e) => readClipboardImages(e, addImage, onImageError)}
         placeholder="提示词标题（可在框内 Ctrl+V 粘贴截图）"
         style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-l)', boxSizing: 'border-box', marginBottom: 8 }}
@@ -140,6 +142,7 @@ function NewPromptForm({ newTitle, setNewTitle, newContent, setNewContent, newIm
         value={newContent}
         aria-label="新提示词的内容"
         onChange={(e) => setNewContent(e.target.value)}
+        onKeyDown={(e) => handleEnterSaveKey('content', e, () => { void createPrompt(); })}
         onPaste={(e) => readClipboardImages(e, addImage, onImageError)}
         rows={6}
         placeholder="提示词内容（可用 {{变量}} 标记发起时需填写的部分；可在框内 Ctrl+V 粘贴截图）"
@@ -420,6 +423,9 @@ export function PromptsPage() {
   // 读取最新草稿用于异步 AI 结果回填时防并发覆盖（await 返回后不能依赖闭包里的旧 drafts）。
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
+  // T09170：保存/新建请求进行中去重，避免快速连按 Enter 或重复点击产生多次请求。
+  const savingRef = useRef<Set<string>>(new Set());
+  const NEW_SAVE_KEY = '__new__';
 
   // T00636：提示词优化——与任务页「提示词优化」同款能力（复用 AI 整理工具把内容改写为结构化提示词）
   const [organizeToolId, setOrganizeToolId] = useState('');
@@ -781,7 +787,11 @@ export function PromptsPage() {
   }
 
   async function createPrompt() {
-    if (!newTitle.trim() || !activeCat || isAllFav(activeCat)) return;
+    const title = newTitle.trim();
+    if (!title) { flash('标题不能为空，未保存', 'error'); return; }
+    if (!activeCat || isAllFav(activeCat)) { flash('请先选择具体分类，再保存提示词', 'error'); return; }
+    if (savingRef.current.has(NEW_SAVE_KEY)) return;
+    savingRef.current.add(NEW_SAVE_KEY);
     try {
       // T08751：原图 + 缩略图一起提交；缩略图失败由服务端回退原图
       const images = await Promise.all(
@@ -789,7 +799,7 @@ export function PromptsPage() {
       );
       await api.post('/prompts', {
         categoryId: activeCat,
-        title: newTitle.trim(),
+        title,
         content: newContent,
         images,
       });
@@ -802,29 +812,36 @@ export function PromptsPage() {
       clearSessionState('prompts.new.title');
       clearSessionState('prompts.new.content');
       clearSessionState('prompts.new.images');
+      flash('已保存');
       void loadPrompts(activeCat, search);
       void loadCategories();
     } catch (e) {
       flash(e instanceof Error ? e.message : String(e));
+    } finally {
+      savingRef.current.delete(NEW_SAVE_KEY);
     }
   }
 
   async function saveDraft(p: Prompt) {
-    const d = drafts[p.id];
-    // 可选链一步覆盖「无草稿」与「标题为空」两种返回条件
-    if (!d?.title.trim()) return;
+    const validation = buildDraftSavePayload(drafts[p.id], p);
+    if (!validation.ok) { flash(validation.error, 'error'); return; }
+    if (savingRef.current.has(p.id)) return;
+    savingRef.current.add(p.id);
     try {
-      await api.patch(`/prompts/${p.id}`, { title: d.title.trim(), content: d.content, categoryId: d.categoryId });
+      await api.patch(`/prompts/${p.id}`, validation.payload);
       setDrafts((prev) => {
         const next = { ...prev };
         delete next[p.id];
         return next;
       });
       setFlashAt((prev) => ({ ...prev, [p.id]: Date.now() }));
+      flash('已保存');
       void loadPrompts(activeCat, search);
       void loadCategories();
     } catch (e) {
       flash(e instanceof Error ? e.message : String(e));
+    } finally {
+      savingRef.current.delete(p.id);
     }
   }
 
@@ -1334,6 +1351,7 @@ export function PromptsPage() {
                       value={draft.title}
                       aria-label="编辑提示词标题"
                       onChange={(e) => patchDraft(p.id, draft, 'title', e.target.value)}
+                      onKeyDown={(e) => handleEnterSaveKey('title', e, () => { void saveDraft(p); })}
                       style={{ flex: 1, padding: 6, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-l)' }}
                     />
                     <select
@@ -1349,6 +1367,7 @@ export function PromptsPage() {
                     value={draft.content}
                     aria-label="编辑提示词内容"
                     onChange={(e) => patchDraft(p.id, draft, 'content', e.target.value)}
+                    onKeyDown={(e) => handleEnterSaveKey('content', e, () => { void saveDraft(p); })}
                     rows={6}
                     style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-m)', boxSizing: 'border-box', fontFamily: 'inherit' }}
                   />

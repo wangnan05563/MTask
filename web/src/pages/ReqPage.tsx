@@ -23,6 +23,7 @@ import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06327：核
 import { Tooltip } from '../ui/components'; // T09078：截断标题悬浮显示全量文本
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：通用需求多选 AI 合并
 import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThumb, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
+import { buildDraftSavePayload, handleEnterSaveKey } from '../ui/enterSave'; // T09170：标题 Enter / 内容 Ctrl(Cmd)+Enter 保存
 
 type ReqSortKey = 'updated_at' | 'created_at' | 'title' | 'manual';
 
@@ -140,6 +141,9 @@ export function ReqPage() {
   // 读取最新草稿用于异步 AI 结果回填时防并发覆盖。
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
+  // T09170：保存/新建请求进行中去重，避免快速连按 Enter 或重复点击产生多次请求。
+  const savingRef = useRef<Set<string>>(new Set());
+  const NEW_SAVE_KEY = '__new__';
   // 内容 展开/收起：expandedIds 记录已展开的条目 id，默认全部收起（点击标题切换，降低信息密度）
   const [expandedIds, setExpandedIds] = useSessionState<Record<string, boolean>>('req.expandedIds', {});
   // T03684：「提示词优化」的运行态与结果提升到模块级 store（键域 `req:`）。
@@ -276,7 +280,11 @@ export function ReqPage() {
   }
 
   async function createEntry() {
-    if (!newTitle.trim() || !activeCat || isAllFav(activeCat)) return;
+    const title = newTitle.trim();
+    if (!title) { flash('标题不能为空，未保存', 'error'); return; }
+    if (!activeCat || isAllFav(activeCat)) { flash('请先选择具体分类，再保存通用需求', 'error'); return; }
+    if (savingRef.current.has(NEW_SAVE_KEY)) return;
+    savingRef.current.add(NEW_SAVE_KEY);
     try {
       // T08751：图片随记录同事务落库
       // T08751：原图 + 缩略图一起提交；缩略图失败由服务端回退原图
@@ -285,7 +293,7 @@ export function ReqPage() {
       );
       await api.post('/req-entries', {
         categoryId: activeCat,
-        title: newTitle.trim(),
+        title,
         content: newContent,
         images,
       });
@@ -298,29 +306,36 @@ export function ReqPage() {
       clearSessionState('req.new.title');
       clearSessionState('req.new.content');
       clearSessionState('req.new.images');
+      flash('已保存');
       void loadEntries(activeCat, search);
       void loadCategories();
     } catch (e) {
       flash(e instanceof Error ? e.message : String(e));
+    } finally {
+      savingRef.current.delete(NEW_SAVE_KEY);
     }
   }
 
   async function saveDraft(p: ReqEntry) {
-    const d = drafts[p.id];
-    // 可选链一步覆盖「无草稿」与「标题为空」两种返回条件
-    if (!d?.title.trim()) return;
+    const validation = buildDraftSavePayload(drafts[p.id], p);
+    if (!validation.ok) { flash(validation.error, 'error'); return; }
+    if (savingRef.current.has(p.id)) return;
+    savingRef.current.add(p.id);
     try {
-      await api.patch(`/req-entries/${p.id}`, { title: d.title.trim(), content: d.content, categoryId: d.categoryId });
+      await api.patch(`/req-entries/${p.id}`, validation.payload);
       setDrafts((prev) => {
         const next = { ...prev };
         delete next[p.id];
         return next;
       });
       setFlashAt((prev) => ({ ...prev, [p.id]: Date.now() }));
+      flash('已保存');
       void loadEntries(activeCat, search);
       void loadCategories();
     } catch (e) {
       flash(e instanceof Error ? e.message : String(e));
+    } finally {
+      savingRef.current.delete(p.id);
     }
   }
 
@@ -759,6 +774,7 @@ export function ReqPage() {
             value={newTitle}
             aria-label="新需求的标题"
             onChange={(e) => setNewTitle(e.target.value)}
+            onKeyDown={(e) => handleEnterSaveKey('title', e, () => { void createEntry(); })}
             onPaste={(e) => readClipboardImages(e, addNewImage, (message) => flash(`图片处理失败：${message}`))}
             placeholder="通用需求标题（可在框内 Ctrl+V 粘贴截图）"
             style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-l)', boxSizing: 'border-box', marginBottom: 8 }}
@@ -767,6 +783,7 @@ export function ReqPage() {
             value={newContent}
             aria-label="新需求的内容"
             onChange={(e) => setNewContent(e.target.value)}
+            onKeyDown={(e) => handleEnterSaveKey('content', e, () => { void createEntry(); })}
             onPaste={(e) => readClipboardImages(e, addNewImage, (message) => flash(`图片处理失败：${message}`))}
             rows={6}
             placeholder="通用需求内容（描述该优秀实现/解决方案，可用 {占位符} 标记使用时需替换的部分；可在框内 Ctrl+V 粘贴截图）"
@@ -832,6 +849,7 @@ export function ReqPage() {
                       value={draft.title}
                       aria-label="编辑需求标题"
                       onChange={(e) => setDrafts((prev) => ({ ...prev, [p.id]: { ...draft, title: e.target.value } }))}
+                      onKeyDown={(e) => handleEnterSaveKey('title', e, () => { void saveDraft(p); })}
                       style={{ flex: 1, padding: 6, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-l)' }}
                     />
                     <select
@@ -847,6 +865,7 @@ export function ReqPage() {
                     value={draft.content}
                     aria-label="编辑需求内容"
                     onChange={(e) => setDrafts((prev) => ({ ...prev, [p.id]: { ...draft, content: e.target.value } }))}
+                    onKeyDown={(e) => handleEnterSaveKey('content', e, () => { void saveDraft(p); })}
                     rows={6}
                     style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-m)', boxSizing: 'border-box', fontFamily: 'inherit' }}
                   />
