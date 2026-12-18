@@ -802,17 +802,18 @@ const PRD_WORD = /[A-Za-z][A-Za-z0-9_-]{2,}/g;
 const PRD_CJK_RUN = /[\u4e00-\u9fa5]{2,}/g;
 /** T08887：只有「上下文明确在讲路由/接口地址」的行才把 /x/y 当路径证据，否则
  *  PRD 里的 ACTIVE_FLAG=0/MERGE_CUST_NO、1/2、Q20/R5 这类斜杠串会被当成路由，污染词表。 */
-const PRD_PATH_CONTEXT = /(路由|路径|url|URL|接口地址|接口路径|菜单地址|页面地址|api)/;
-const LOCALE_PATH_SEGMENT = /^[a-z][a-z0-9-]*$/;
+const PRD_PATH_CONTEXT = /(路由|路径|url|接口地址|接口路径|菜单地址|页面地址|api)/i;
+const ROUTE_PATH_SEGMENT = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
-/** 路径合法性：≥2 段、小写字母开头、不接受 Q20/R5/N11 这类问题编号段。 */
+/** 路径合法性：≥2 段，支持驼峰/下划线/短数字段；不接受 Q20/R5/N11 这类问题编号段。 */
 function isRouteLikePath(candidate: string): boolean {
   const segments = candidate.split('/').filter(Boolean);
   if (segments.length < 2) return false;
-  return segments.every((seg) => (
-    (LOCALE_PATH_SEGMENT.test(seg) && seg.length >= 2 && !/^[qrcn]\d{1,2}$/.test(seg))
-    || /^\d{4,}$/.test(seg)
-  ));
+  return segments.every((seg) => {
+    const lower = seg.toLowerCase();
+    if (/^[qrcn]\d{1,2}$/.test(lower)) return false;
+    return /^\d+$/.test(seg) || (ROUTE_PATH_SEGMENT.test(seg) && seg.length >= 2);
+  });
 }
 
 export function prdScopeTerms(text: string): string[] {
@@ -921,10 +922,12 @@ export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: 
     return { keep: false, via: 'term', terms: hits.slice(0, 3) };
   };
 
-  const evidence: PrdScopeResult['evidence'] = [];
+  const evidenceByCode = new Map<string, { via: PrdScopeResult['evidence'][number]['via']; terms: string[] }>();
   let keepPages = pages.filter((p) => {
     const res = pageEvidence(p);
-    if (res.keep) evidence.push({ title: p.title, via: res.via, terms: res.terms.map((t) => t.slice(0, 24)) });
+    if (res.keep) {
+      evidenceByCode.set(p.code, { via: res.via, terms: res.terms.map((t) => t.slice(0, 24)) });
+    }
     return res.keep;
   });
 
@@ -934,12 +937,13 @@ export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: 
   if (tooMany) {
     tightened = true;
     keepPages = keepPages.filter((p) => {
-      const via = evidence.find((e) => e.title === p.title)?.via;
+      const via = evidenceByCode.get(p.code)?.via;
       return via === 'route' || via === 'title';
     });
   }
 
   let fallback: '' | 'module' = '';
+  let moduleEvidence: PrdScopeResult['evidence'] = [];
   if (keepPages.length === 0) {
     const hitMenus = nodes.filter((n) => {
       if (n.level !== 'menu') return false;
@@ -953,12 +957,23 @@ export function filterNodesByPrd(nodes: ParsedNode[], terms: string[], prdText: 
       const codes = new Set(hitMenus.map((m) => m.code));
       keepPages = pages.filter((p) => Boolean(p.parentCode && codes.has(p.parentCode)));
       fallback = 'module';
-      evidence.push(...hitMenus.map((m) => ({ title: `模块：${m.title}`, via: 'term' as const, terms: [] })));
+      moduleEvidence = hitMenus.map((m) => ({ title: `模块：${m.title}`, via: 'term' as const, terms: [] }));
     }
   }
   if (keepPages.length === 0) {
     throw new Error(`PRD《${label}》未匹配到任何页面：请更换 PRD 文档，或改用「按 PRD 功能点拆分」（本需求不新增页面时请用功能点拆分）`);
   }
+
+  // 只保留最终入选页面的证据；模块回退时附上命中的模块行，避免诊断面板与实际范围不一致。
+  const evidence: PrdScopeResult['evidence'] = [
+    ...moduleEvidence,
+    ...keepPages.map((p) => {
+      const hit = evidenceByCode.get(p.code);
+      return hit
+        ? { title: p.title, via: hit.via, terms: hit.terms }
+        : { title: p.title, via: 'term' as const, terms: [] };
+    }),
+  ];
 
   const keep = new Set<string>();
   const byCode = new Map(nodes.map((n) => [n.code, n]));
@@ -3888,7 +3903,6 @@ async function runPrdPointAnalyze(
       diagnostics: {
         ai: { used: false, patched: 0, reason: 'prd-points 通道不依赖 AI 语义补全' },
         evidence: { dropped: 0, weak: 0 },
-        ...(parsed.diagnostics ?? {}),
         ...built.diagnostics,
       },
     },

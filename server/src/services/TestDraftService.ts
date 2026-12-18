@@ -102,8 +102,7 @@ function nodePath(nodes: NodeRow[], node: NodeRow): string {
   return parts.join(' → ');
 }
 
-/** 菜单节点的全部后代页面（页面挂在二级页签下，不能只看直接子节点）。 */
-function descendantPages(node: NodeRow, nodes: NodeRow[]): NodeRow[] {
+function descendantNodes(node: NodeRow, nodes: NodeRow[]): NodeRow[] {
   const children = new Map<string, NodeRow[]>();
   for (const n of nodes) {
     if (!n.parent_id) continue;
@@ -115,15 +114,27 @@ function descendantPages(node: NodeRow, nodes: NodeRow[]): NodeRow[] {
   const queue = [...(children.get(node.id) ?? [])];
   while (queue.length > 0) {
     const cur = queue.shift() as NodeRow;
-    if (cur.level === 'page') out.push(cur);
+    out.push(cur);
     queue.push(...(children.get(cur.id) ?? []));
   }
   return out;
 }
 
+/** 菜单节点的全部后代页面（页面挂在二级页签下，不能只看直接子节点）。 */
+function descendantPages(node: NodeRow, nodes: NodeRow[]): NodeRow[] {
+  return descendantNodes(node, nodes).filter((n) => n.level === 'page');
+}
+
+/** T08887：功能点地图没有 page 节点，菜单下的能力节点（capability）也需纳入统计与模板。 */
+function descendantCapabilities(node: NodeRow, nodes: NodeRow[]): NodeRow[] {
+  return descendantNodes(node, nodes).filter((n) => n.level === 'capability');
+}
+
 function descendantFunctions(node: NodeRow, nodes: NodeRow[]): NodeRow[] {
-  const pages = node.level === 'page' ? [node] : descendantPages(node, nodes);
-  return nodes.filter((n) => n.level === 'function' && n.parent_id && pages.some((p) => p.id === n.parent_id));
+  if (node.level === 'function') return [node];
+  const ids = new Set<string>([node.id]);
+  for (const d of descendantNodes(node, nodes)) ids.add(d.id);
+  return nodes.filter((n) => n.level === 'function' && n.parent_id && ids.has(n.parent_id));
 }
 
 function shortVersion(version: string): string {
@@ -207,8 +218,9 @@ function priorityOf(node: NodeRow, granularity: SplitGranularity, nodes: NodeRow
 function complexityOf(node: NodeRow, granularity: SplitGranularity, nodes: NodeRow[]): number {
   if (granularity === 'function') return 1;
   const pages = granularity === 'menu' ? descendantPages(node, nodes) : [node];
+  const capabilities = granularity === 'menu' ? descendantCapabilities(node, nodes) : [];
   const fns = descendantFunctions(node, nodes);
-  const value = granularity === 'menu' ? pages.length : fns.length;
+  const value = granularity === 'menu' ? (pages.length || capabilities.length || fns.length) : fns.length;
   return Math.min(5, Math.max(1, Math.ceil(value / 6)));
 }
 
@@ -223,7 +235,16 @@ function buildTemplateVars(
   testType: TestType,
 ): Record<string, unknown> {
   const pages = descendantPages(node, nodes);
-  const fns = nodes.filter((n) => n.level === 'function' && n.parent_id === node.id);
+  const capabilities = descendantCapabilities(node, nodes);
+  // 菜单粒度在 prd-points 地图下没有 page 层：主流程步骤改由后代 function 提供，避免退化为通用占位步骤。
+  const fns = granularity === 'menu'
+    ? descendantFunctions(node, nodes)
+    : nodes.filter((n) => n.level === 'function' && n.parent_id === node.id);
+  const pageList = pages.length
+    ? pages.map((p) => `  - ${p.title}（${p.route}）`).join('\n')
+    : capabilities.length
+      ? capabilities.map((c) => `  - ${c.title}（PRD 能力）`).join('\n')
+      : '  - （无页面节点）';
   const menuPath = granularity === 'function' ? pathText.split(/\s*(?:→|\/)\s*/).filter(Boolean).slice(0, -1).join(' / ') || pathText : pathText;
   const context = granularity === 'function' ? pageContextOf(node) : '';
   const pathParts = pathText.split(/\s*(?:→|\/)\s*/).filter(Boolean);
@@ -242,7 +263,8 @@ function buildTemplateVars(
     菜单路径: menuPath,
     页面: pageName,
     功能点: node.title,
-    页面清单: pages.length ? pages.map((p) => `  - ${p.title}（${p.route}）`).join('\n') : '  - （无页面节点）',
+    页面清单: pageList,
+    能力清单: capabilities.length ? capabilities.map((c) => `  - ${c.title}`).join('\n') : '  - （无能力节点）',
     baseUrl: '（由运行配置注入）',
     数据准备说明: '按页面实际准备；空态与正常态各一份数据',
     主流程步骤: fns.length ? fns.slice(0, 5).map((f, i) => `${i + 1}. ${f.title}`).join('\n') : '1. 打开页面并完成主操作',

@@ -52,16 +52,15 @@ function toUint8Array(data: unknown): Uint8Array {
   if (serialized && Array.isArray(serialized.data)) {
     return Uint8Array.from(serialized.data as number[]);
   }
-  return new Uint8Array(0);
+  throw new TypeError('桌面文件数据格式无效');
 }
 
 /** 把主进程回传的字节 + 元信息组装为浏览器 File（保留类型与最后修改时间） */
 export function fileFromDesktopPicked(picked: DesktopPickedFile): File {
   const bytes = toUint8Array(picked.data);
   const type = mimeForFilename(picked.name);
-  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const lastModified = Number.isFinite(picked.lastModified) ? picked.lastModified : Date.now();
-  return new File([buffer], picked.name, { type, lastModified });
+  return new File([bytes as BlobPart], picked.name, { type, lastModified });
 }
 
 export interface WorkspaceFileInputProps
@@ -96,10 +95,23 @@ export const WorkspaceFileInput = forwardRef<HTMLInputElement, WorkspaceFileInpu
         multiple: Boolean(multiple),
         ...(defaultPath ? { defaultPath } : {}),
       }).then((res) => {
-        if (!res || res.cancelled) return;
+        if (!res) { onPickError?.('打开文件选择窗口未返回结果'); return; }
+        if (res.cancelled) return;
         if (res.error) onPickError?.(res.error);
-        const files = (res.files ?? []).map(fileFromDesktopPicked);
-        if (files.length > 0) onFiles(files);
+        let files: File[];
+        try {
+          files = (res.files ?? []).map(fileFromDesktopPicked);
+        } catch (err) {
+          onPickError?.(`处理所选文件失败：${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+        if (files.length > 0) {
+          try {
+            onFiles(files);
+          } catch (err) {
+            onPickError?.(`处理所选文件失败：${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
       }).catch((err: unknown) => {
         onPickError?.(`打开文件选择窗口失败：${err instanceof Error ? err.message : String(err)}`);
       }).finally(() => {

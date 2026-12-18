@@ -229,6 +229,9 @@ testApi.post('/maps/analyze', (req, res) => {
         }
         scope = { mode: 'workspace' };
       } else {
+        if (scopeMode && scopeMode !== 'prd' && scopeMode !== 'prd-points') {
+          return fail(res, 422, 'TEST_422_SCOPE_MODE', `不支持的拆分模式：${scopeMode}`);
+        }
         if (!prdId) return fail(res, 422, 'TEST_422_PRD_REQUIRED', '请选择该项目的 PRD 文档：按页面拆分走「PRD + 工作空间」，按功能点拆分只读 PRD');
         const doc = getDb().prepare('SELECT id FROM prd_docs WHERE id = ? AND project_id = ? AND archived = 0').get(prdId, projectId);
         if (!doc) return fail(res, 422, 'TEST_422_PRD_NOT_FOUND', 'PRD 文档不存在、已归档或不属于当前项目');
@@ -363,18 +366,20 @@ testApi.post('/maps/:id/reanalyze', (req, res) => {
     if (!map.project_id) return fail(res, 409, 'TEST_409_MAP_SCOPE', '产品级地图不扫描工作空间，不能直接重分析');
     // T08714：重分析沿用该版本记录的拆分口径；旧版本没记录时按项目是否绑定产品标签兜底，
     // 非产品类项目拒绝隐式全站扫描，要求回到「AI 分析 UI 地图」重新选 PRD。
-    let scope: { mode: 'prd' | 'workspace'; prdId?: string } | undefined;
+    let scope: { mode: 'prd' | 'prd-points' | 'workspace'; prdId?: string } | undefined;
     if (testType === 'ui') {
       const source = (() => { try { return JSON.parse(String(map.source_json ?? '{}')) as { prd?: { mode?: string; prdId?: string } }; } catch { return {}; } })();
       const prd = source.prd;
-      if (prd?.mode === 'prd') {
+      if (prd?.mode === 'prd' || prd?.mode === 'prd-points') {
         const prdId = String(prd.prdId ?? '').trim();
         if (!prdId) {
           return fail(res, 422, 'TEST_422_PRD_REQUIRED', '该版本记录的 PRD 拆分口径不完整：请点「AI 分析 UI 地图」重新选择 PRD 文档');
         }
-        scope = { mode: 'prd', prdId };
+        scope = { mode: prd.mode, prdId };
       } else if (prd?.mode === 'workspace') {
         scope = { mode: 'workspace' };
+      } else if (prd?.mode) {
+        return fail(res, 422, 'TEST_422_SCOPE_INVALID', `该版本记录的拆分口径不受支持：${prd.mode}`);
       } else {
         const project = getDb().prepare('SELECT product_key FROM projects WHERE id = ?').get(String(map.project_id)) as { product_key?: string | null } | undefined;
         if (!String(project?.product_key ?? '').trim()) {

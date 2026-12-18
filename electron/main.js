@@ -35,6 +35,27 @@ const VITE_PORT = 5175;
 let SERVER_PORT = Number(process.env.MTask_PORT ?? (app.isPackaged ? 39877 : 39876));
 const SERVER_HOST = '127.0.0.1';
 
+/** T09080：仅信任应用自身页面（开发态 Vite origin / 打包态 app://ui）调用桌面文件选择等 IPC。 */
+function isTrustedRendererUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const url = new URL(rawUrl);
+    if (DEV) return url.protocol === 'http:' && url.hostname === 'localhost' && url.port === String(VITE_PORT);
+    return url.protocol === 'app:' && url.hostname === 'ui';
+  } catch {
+    return false;
+  }
+}
+
+/** 阻止主窗口/监控窗口被导航到不可信页面；外链交给系统浏览器。 */
+function guardWindowNavigation(win) {
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isTrustedRendererUrl(url)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+  });
+}
+
 // 单实例锁：应用持有唯一用户数据目录（%APPDATA%\MTask\data）。多个实例并发打开并写入
 // 同一 SQLite 库时，Windows 文件锁偶发触发 SQLITE_IOERR_TRUNCATE 崩溃（表现即「后端未连接」）。
 // 同一时间只保留一个实例，从源头避免并发写同一数据库文件。
@@ -638,10 +659,13 @@ ipcMain.handle('dialog:open-directory', async () => {
  * 路径缺失/无权限时内核自动省略 defaultPath（回退系统默认）。选中文件在主进程读取后回传字节，
  * 渲染进程重新组装为 File，复用各控件原有校验/读取/上传链路。
  */
-ipcMain.handle('dialog:open-files', async (_evt, input) => {
+ipcMain.handle('dialog:open-files', async (evt, input) => {
   try {
+    if (!isTrustedRendererUrl(evt.senderFrame?.url ?? '')) {
+      return { cancelled: false, files: [], error: '不允许的调用来源：仅应用内页面可打开文件选择窗口' };
+    }
     const options = buildOpenFilesDialogOptions(input);
-    const win = BrowserWindow.getFocusedWindow() ?? mainWin;
+    const win = BrowserWindow.fromWebContents(evt.sender) ?? mainWin;
     const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
     if (r.canceled || !r.filePaths?.length) return { cancelled: true, files: [] };
     const picked = await readPickedFiles(r.filePaths);
@@ -1487,6 +1511,7 @@ async function bootstrapApp() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  guardWindowNavigation(mainWin);
 
   // 全局右键菜单（webContents 级监听，覆盖 SPA 内所有页面）：
   // 选中文字时弹「复制」（含输入框内的选中场景）；可编辑且未选中时弹「粘贴」；其余场景不弹菜单。
@@ -1562,6 +1587,7 @@ async function openExecMonitorWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  guardWindowNavigation(win);
 
   win.once('ready-to-show', () => {
     win.show();

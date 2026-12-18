@@ -673,14 +673,14 @@ function MapTree({ roots, selectedId, onSelect }: { readonly roots: TreeNode[]; 
   );
 }
 
-function MapStatusBar({ nodeCount, pageCount, coveredPages, scenarios, confidence, updatedAt }: {
-  readonly nodeCount: number; readonly pageCount: number; readonly coveredPages: number;
+function MapStatusBar({ nodeCount, pageCount, coveredPages, coverageLabel = '页面', scenarios, confidence, updatedAt }: {
+  readonly nodeCount: number; readonly pageCount: number; readonly coveredPages: number; readonly coverageLabel?: string;
   readonly scenarios: number; readonly confidence: string; readonly updatedAt?: string;
 }) {
   return (
     <div data-t06493="map-status-bar" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', padding: '8px 10px', marginTop: 8, borderRadius: 8, background: 'var(--surface-2)', fontSize: 12, color: 'var(--text-secondary)' }}>
       <span>{`节点总数 ${nodeCount}`}</span>
-      <span>{`页面 ${pageCount} · 已覆盖 ${coveredPages}`}</span>
+      <span>{`${coverageLabel} ${pageCount} · 已覆盖 ${coveredPages}`}</span>
       <span>{`场景覆盖 ${scenarios}`}</span>
       <span>{`置信度分布 ${confidence}`}</span>
       <span>{`最近分析 ${updatedAt ? new Date(updatedAt).toLocaleString() : '—'}`}</span>
@@ -1344,7 +1344,13 @@ export function TestMapPage() {
   const uiTree = buildNodeTree(uiNodes);
   const uiDetailNode = uiNodes.find((n) => n.id === uiSelectedNode);
   const uiPageNodes = uiNodes.filter((n) => n.level === 'page');
+  const uiCapabilityNodes = uiNodes.filter((n) => n.level === 'capability');
   const uiCoveredPages = uiPageNodes.filter((n) => n.health && n.health !== 'untested').length;
+  const uiCoveredCapabilities = uiCapabilityNodes.filter((n) => n.health && n.health !== 'untested').length;
+  // T08887：prd-points 地图为 menu → capability → function，没有 page 层；能力图在没有页面节点时改用能力节点渲染。
+  const uiUseCapabilityCoverage = uiPageNodes.length === 0 && uiCapabilityNodes.length > 0;
+  const uiGraphNodes = uiUseCapabilityCoverage ? uiCapabilityNodes : uiPageNodes;
+  const uiGraphChildren = (parentId: string) => uiNodes.filter((n) => n.level === 'function' && n.parent_id === parentId);
   const perfServices = nodes.filter((n) => n.level === 'service');
   const perfDetailNode = nodes.find((n) => n.id === perfSelectedNode);
   const perfServiceChildren = (svc: PerfNodeRow) => nodes.filter((n) => n.level !== 'service' && (n.parent_id === svc.id || n.code.startsWith(`${svc.code}.`) || n.path?.includes(svc.code)));
@@ -1441,18 +1447,21 @@ export function TestMapPage() {
                   </div>
                   {mapView === 'menu' ? <MapTree roots={uiTree} selectedId={uiSelectedNode} onSelect={(n) => { setUiSelectedNode(n.id); setUiEditTitle(n.title); }} /> : mapView === 'capability' ? (
                     <div data-t06493="capability-graph" style={{ display: 'grid', gap: 6, padding: 4 }}>
-                      {uiPageNodes.map((p) => (
-                        <div key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 8, background: 'var(--card-bg)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{healthDot(p.health)}<strong style={{ fontSize: 13 }}>{p.title}</strong><span style={{ fontSize: 11, color: 'var(--text-muted)' }}>page</span></div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                            {uiNodes.filter((n) => n.level === 'function' && n.parent_id === p.id).map((f) => (
-                              <button key={f.id} type="button" data-node-id={f.id} onClick={() => { setUiSelectedNode(f.id); setUiEditTitle(f.title); }} style={{ ...btn('#eef4ff'), color: '#1d4ed8', border: '1px solid #c7d7fe' }}>{f.title}</button>
-                            ))}
-                            {uiNodes.filter((n) => n.level === 'function' && n.parent_id === p.id).length === 0 ? <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>暂无功能点</span> : null}
+                      {uiGraphNodes.map((p) => {
+                        const children = uiGraphChildren(p.id);
+                        return (
+                          <div key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 8, background: 'var(--card-bg)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{healthDot(p.health)}<strong style={{ fontSize: 13 }}>{p.title}</strong><span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{uiUseCapabilityCoverage ? 'capability' : 'page'}</span></div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                              {children.map((f) => (
+                                <button key={f.id} type="button" data-node-id={f.id} onClick={() => { setUiSelectedNode(f.id); setUiEditTitle(f.title); }} style={{ ...btn('#eef4ff'), color: '#1d4ed8', border: '1px solid #c7d7fe' }}>{f.title}</button>
+                              ))}
+                              {children.length === 0 ? <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>暂无功能点</span> : null}
+                            </div>
                           </div>
-                        </div>
-                      ))}
-                      {uiPageNodes.length === 0 ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂无页面节点，能力图暂不可用。</div> : null}
+                        );
+                      })}
+                      {uiGraphNodes.length === 0 ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂无页面或能力节点，能力图暂不可用。</div> : null}
                     </div>
                   ) : (
                     <div data-t06493="service-graph-placeholder" style={{ fontSize: 12, color: 'var(--text-secondary)', padding: 8 }}>
@@ -1506,8 +1515,9 @@ export function TestMapPage() {
               </div>
               <MapStatusBar
                 nodeCount={uiNodes.length}
-                pageCount={uiPageNodes.length}
-                coveredPages={uiCoveredPages}
+                pageCount={uiGraphNodes.length}
+                coveredPages={uiUseCapabilityCoverage ? uiCoveredCapabilities : uiCoveredPages}
+                coverageLabel={uiUseCapabilityCoverage ? '能力' : '页面'}
                 scenarios={0}
                 confidence={confidenceSummary(uiNodes)}
                 updatedAt={uiActive?.updated_at}

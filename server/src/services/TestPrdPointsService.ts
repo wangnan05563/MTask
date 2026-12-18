@@ -52,6 +52,7 @@ interface Section {
   title: string;
   chapterNum: string;
   chapterTitle: string;
+  chapterLine: number;
   startLine: number;
   endLine: number;
 }
@@ -92,7 +93,7 @@ const clipTitle = (raw: string, max: number): string => {
 };
 
 const headingNum = (title: string): string => {
-  const m = /^(\d+(?:\.\d+)*)[.、\s]/.exec(title.trim());
+  const m = /^(\d+(?:\.\d+)*)/.exec(title.trim());
   return m ? m[1] : '';
 };
 
@@ -116,6 +117,14 @@ function parseHeadings(lines: string[]): Heading[] {
 function buildSections(lines: string[], headings: Heading[]): { chapters: Heading[]; sections: Section[] } {
   const chapters = headings.filter((h) => h.level === 2 && h.num && POINT_CHAPTERS.has(h.num.split('.')[0]));
   const sections: Section[] = [];
+  const usedSectionIds = new Set<string>();
+  const nextSectionId = (base: string): string => {
+    let id = base;
+    let seq = 2;
+    while (usedSectionIds.has(id)) id = `${base}-${seq++}`;
+    usedSectionIds.add(id);
+    return id;
+  };
   /** 章结束行 = 下一个 ## 标题（含附录），没有则到文末。 */
   const chapterEnd = (chapter: Heading): number => {
     const next = headings.find((h) => h.level === 2 && h.line > chapter.line);
@@ -126,10 +135,11 @@ function buildSections(lines: string[], headings: Heading[]): { chapters: Headin
     const subHeads = headings.filter((h) => h.level === 3 && h.line > chapter.line && h.line < end && h.num.startsWith(`${chapter.num}.`));
     if (subHeads.length === 0) {
       sections.push({
-        id: chapter.num,
+        id: nextSectionId(chapter.num),
         title: chapter.title,
         chapterNum: chapter.num,
         chapterTitle: chapter.title,
+        chapterLine: chapter.line,
         startLine: chapter.line,
         endLine: end,
       });
@@ -138,10 +148,11 @@ function buildSections(lines: string[], headings: Heading[]): { chapters: Headin
     subHeads.forEach((sub, index) => {
       const endLine = index + 1 < subHeads.length ? subHeads[index + 1].line : end;
       sections.push({
-        id: sub.num,
+        id: nextSectionId(sub.num),
         title: sub.title,
         chapterNum: chapter.num,
         chapterTitle: chapter.title,
+        chapterLine: chapter.line,
         startLine: sub.line,
         endLine,
       });
@@ -152,7 +163,23 @@ function buildSections(lines: string[], headings: Heading[]): { chapters: Headin
 
 const splitRow = (line: string): string[] => {
   const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((cell) => cleanInline(cell));
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '|') {
+      let backslashes = 0;
+      for (let j = i - 1; j >= 0 && trimmed[j] === '\\'; j -= 1) backslashes += 1;
+      if (backslashes % 2 === 0) {
+        cells.push(cleanInline(current));
+        current = '';
+        continue;
+      }
+    }
+    current += ch;
+  }
+  cells.push(cleanInline(current));
+  return cells;
 };
 
 const isSeparatorRow = (line: string): boolean => /^\s*\|?[\s:|-]+\|?\s*$/.test(line) && line.includes('-');
@@ -325,7 +352,6 @@ function extractPoints(lines: string[], section: Section): Point[] {
     if (i + 1 >= section.endLine || !isSeparatorRow(lines[i + 1])) continue;
     const header = splitRow(line);
     const kind = classifyTable(header);
-    const start = i;
     let cursor = i + 2;
     while (cursor < section.endLine && /^\s*\|/.test(lines[cursor])) {
       const row = splitRow(lines[cursor]);
@@ -336,7 +362,6 @@ function extractPoints(lines: string[], section: Section): Point[] {
       cursor += 1;
     }
     i = cursor - 1;
-    if (kind) void start;
   }
   if (points.length >= 2) return points;
   const bullet = /^\s*(?:[-*+]\s+|（\d+）|\(\d+\)|\d+[.)]\s+)(.+)$/;
@@ -359,7 +384,7 @@ function extractPoints(lines: string[], section: Section): Point[] {
       ? (after.split(/[；。]/)[0] || after)
       : (lead.length >= 6 && lead.length <= 30 ? lead : (sentence.length >= 6 ? sentence : text));
     points.push({
-      title: clipTitle(rawTitle, 30),
+      title: clipTitle(rawTitle, MAX_TITLE_CHARS),
       desc: clip(text, MAX_DESC_CHARS),
       kind: 'rule',
       line: section.startLine + 1 + offset,
@@ -384,26 +409,51 @@ export function buildPrdPointMap(input: PrdPointInput): PrdPointResult {
 
   const nodes: ParsedNode[] = [];
   const edges: ParsedEdge[] = [];
-  const usedTitles = new Set<string>();
   const skippedTables: string[] = [];
   const kindCount: Record<string, number> = {};
   let sortOrder = 0;
   let functionTotal = 0;
   let sectionWithPoints = 0;
+  let duplicateSkipped = 0;
+  let sectionLimitSkipped = 0;
+  let totalLimitSkipped = 0;
 
-  // 先算每节的测试点，再决定是否落节点：没有测试点的节/章不建空节点（否则地图上出现大量「只有标题」的空壳）
+  // 先算每节的测试点并完成节内去重/上限判断，再决定是否落节点：
+  // 没有可用测试点的节/章不建空 capability/menu；同名测试点只在同一节内去重，避免跨章节误删。
   const sectionPoints = new Map<string, Point[]>();
   for (const section of sections) {
-    const points = extractPoints(lines, section).slice(0, MAX_FUNCTIONS_PER_SECTION);
-    sectionPoints.set(section.id, points);
-    if (points.length === 0) skippedTables.push(`${section.id} ${section.title}`);
+    const rawPoints = extractPoints(lines, section);
+    const accepted: Point[] = [];
+    const seenInSection = new Set<string>();
+    for (const point of rawPoints) {
+      const key = normalizeTitle(point.title);
+      if (!key) continue;
+      if (seenInSection.has(key)) { duplicateSkipped += 1; continue; }
+      if (accepted.length >= MAX_FUNCTIONS_PER_SECTION) { sectionLimitSkipped += 1; continue; }
+      if (functionTotal >= MAX_FUNCTIONS_TOTAL) { totalLimitSkipped += 1; continue; }
+      seenInSection.add(key);
+      accepted.push(point);
+      functionTotal += 1;
+    }
+    sectionPoints.set(section.id, accepted);
+    if (accepted.length === 0) skippedTables.push(`${section.id} ${section.title}`);
   }
 
+  const usedMenuCodes = new Set<string>();
+  const nextMenuCode = (chapterNum: string): string => {
+    const base = `menu:prd-${chapterNum}`;
+    let code = base;
+    let seq = 2;
+    while (usedMenuCodes.has(code)) code = `${base}-${seq++}`;
+    usedMenuCodes.add(code);
+    return code;
+  };
+
   chapters.forEach((chapter) => {
-    const ownSections = sections.filter((s) => s.chapterNum === chapter.num);
+    const ownSections = sections.filter((s) => s.chapterLine === chapter.line);
     const chapterHasPoints = ownSections.some((s) => (sectionPoints.get(s.id) ?? []).length > 0);
     if (!chapterHasPoints) return; // 整章无可测内容（如纯说明章）
-    const menuCode = `menu:prd-${chapter.num}`;
+    const menuCode = nextMenuCode(chapter.num);
     nodes.push({
       code: menuCode,
       level: 'menu',
@@ -436,10 +486,6 @@ export function buildPrdPointMap(input: PrdPointInput): PrdPointResult {
       });
       let perSection = 0;
       points.forEach((point, index) => {
-        if (functionTotal >= MAX_FUNCTIONS_TOTAL) return;
-        const key = normalizeTitle(point.title);
-        if (!key || usedTitles.has(key)) return;
-        usedTitles.add(key);
         const code = `function:prd-${section.id}-${String(index + 1).padStart(2, '0')}`;
         nodes.push({
           code,
@@ -456,7 +502,6 @@ export function buildPrdPointMap(input: PrdPointInput): PrdPointResult {
         });
         edges.push({ fromCode: capCode, toCode: code, type: 'covers' });
         perSection += 1;
-        functionTotal += 1;
         kindCount[point.kind] = (kindCount[point.kind] ?? 0) + 1;
       });
       if (perSection > 0) sectionWithPoints += 1;
@@ -467,6 +512,7 @@ export function buildPrdPointMap(input: PrdPointInput): PrdPointResult {
     throw new Error('PRD 章节已识别但未抽出任何测试点：请确认 PRD 是否包含异常场景/检查项/业务规则/验收标准等结构化内容');
   }
 
+  const truncated = sectionLimitSkipped > 0 || totalLimitSkipped > 0;
   const stats = {
     nodes: nodes.length,
     menus: nodes.filter((n) => n.level === 'menu').length,
@@ -486,12 +532,21 @@ export function buildPrdPointMap(input: PrdPointInput): PrdPointResult {
       prd: {
         mode: 'prd-points',
         prdId: input.prdId,
+        projectId: input.projectId,
         filename: input.filename,
         chapters: chapters.length,
         sections: sections.length,
         sectionsWithPoints: sectionWithPoints,
         kinds: kindCount,
         emptySections: skippedTables.slice(0, 20),
+        duplicatesDropped: duplicateSkipped,
+        limits: {
+          maxFunctionsPerSection: MAX_FUNCTIONS_PER_SECTION,
+          maxFunctionsTotal: MAX_FUNCTIONS_TOTAL,
+          truncated,
+          skippedBySectionLimit: sectionLimitSkipped,
+          skippedByTotalLimit: totalLimitSkipped,
+        },
       },
     },
   };
@@ -500,7 +555,14 @@ export function buildPrdPointMap(input: PrdPointInput): PrdPointResult {
     parsed,
     diagnostics: {
       prd: parsed.diagnostics?.prd,
-      prdPoints: { total: functionTotal, byKind: kindCount },
+      prdPoints: {
+        total: functionTotal,
+        byKind: kindCount,
+        duplicatesDropped: duplicateSkipped,
+        truncated,
+        skippedBySectionLimit: sectionLimitSkipped,
+        skippedByTotalLimit: totalLimitSkipped,
+      },
     },
   };
 }

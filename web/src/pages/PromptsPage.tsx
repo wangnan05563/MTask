@@ -22,7 +22,7 @@ import { Tooltip } from '../ui/components'; // T09078：截断标题悬浮显示
 import { AiMergeDialog, AiMergeToolbar, MergeRowCheckbox, mergeLimitNotice, mergeSourceList, useMergeSelection } from '../ui/aiMerge'; // T01115：提示词多选 AI 合并
 import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThumb, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T08751：记录录入图片粘贴/挂载
 import { PromptCard } from '../ui/PromptCard'; // T08765：提示词卡片模式
-import { resolveAiToolId } from '../ui/AiPolishButton'; // T09120：标题级 AI 简化复用统一工具解析
+import { pickAiToolId, resolveAiToolId } from '../ui/AiPolishButton'; // T09120：标题级 AI 简化复用统一工具解析
 import { NoticeToast, useNotice } from '../ui/notice'; // T09120：成功/失败提示对齐任务页分级提示
 
 /** T00636：剥离大模型常见 ``` 代码围栏（仅整段包裹时），供提示词优化结果回写前清洗 */
@@ -417,6 +417,9 @@ export function PromptsPage() {
   // T03684：草稿是用户正在敲的内容 → 会话级持久化（此前是裸 useState，切一级菜单即整页卸载清空；
   // 且「提示词优化」的结果回填也依赖它存在，否则回切后无处可落）
   const [drafts, setDrafts] = useSessionState<Record<string, { title: string; content: string; categoryId: string }>>('prompts.drafts', {});
+  // 读取最新草稿用于异步 AI 结果回填时防并发覆盖（await 返回后不能依赖闭包里的旧 drafts）。
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
 
   // T00636：提示词优化——与任务页「提示词优化」同款能力（复用 AI 整理工具把内容改写为结构化提示词）
   const [organizeToolId, setOrganizeToolId] = useState('');
@@ -492,8 +495,8 @@ export function PromptsPage() {
   useEffect(() => {
     const ts = toolsView.data;
     if (!ts) return;
-    const def = ts.find((t) => t.isDefaultOrganize) ?? ts[0];
-    if (def) setOrganizeToolId(def.id);
+    // 与需求页共用 pickAiToolId：只选启用且有模型的工具，避免默认工具被禁用/未配模型时 AI 简化直接失败。
+    setOrganizeToolId(pickAiToolId(ts));
   }, [toolsView.data]);
 
   /** T03247：打开发起弹窗——解析模板变量并给空值初值；模型默认沿用整理工具或首个可用工具 */
@@ -501,7 +504,7 @@ export function PromptsPage() {
     setLaunchTarget(p);
     setLaunchTitle(p.title);
     setLaunchVars(Object.fromEntries(parsePromptVars(p.content).map((name) => [name, ''])));
-    setLaunchToolId((cur) => cur || organizeToolId || toolsView.data?.[0]?.id || '');
+    setLaunchToolId((cur) => cur || organizeToolId || pickAiToolId(toolsView.data) || '');
   }
 
   /** T03247/T03248：发起——服务端渲染模板并建任务；成功即 usage_count+1（失败预检不计数、不建任务） */
@@ -597,6 +600,20 @@ export function PromptsPage() {
       if (!r.ok) { flash(r.error ?? 'AI 简化失败', 'error'); return; }
       const nextTitle = (r.content ?? '').trim();
       if (!nextTitle) { flash('AI 未返回简化标题', 'error'); return; }
+      // 请求期间用户可能已修改标题或关闭编辑态：以请求发起时的快照为准，禁止异步结果覆盖用户输入。
+      const latest = draftsRef.current[p.id];
+      if (draft && !latest) {
+        flash('编辑态已关闭，AI 简化结果未应用；请重新进入编辑后再简化', 'error');
+        return;
+      }
+      if (draft && latest && latest.title !== draft.title) {
+        flash('标题已被修改，AI 简化结果未覆盖；请核对后重新简化', 'error');
+        return;
+      }
+      if (!draft && latest && latest.title.trim() !== p.title.trim()) {
+        flash('标题已被修改，AI 简化结果未覆盖；请核对后重新简化', 'error');
+        return;
+      }
       setDrafts((prev) => ({
         ...prev,
         [p.id]: {

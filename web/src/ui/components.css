@@ -1009,6 +1009,8 @@
   z-index: 1300;
   width: max-content;
   max-width: min(280px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   padding: 5px 8px;
   border-radius: 6px;
   background: var(--mt-component-toast-bg);

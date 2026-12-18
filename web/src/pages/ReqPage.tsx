@@ -137,6 +137,9 @@ export function ReqPage() {
   // T03684：草稿与展开态升为会话级——切到别的菜单再回来，编辑到一半的正文和展开的行都还在
   // （此前是组件级 useState，页面卸载即丢；这是用户报「状态保持失效」的主症状）
   const [drafts, setDrafts] = useSessionState<Record<string, { title: string; content: string; categoryId: string }>>('req.drafts', {});
+  // 读取最新草稿用于异步 AI 结果回填时防并发覆盖。
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   // 内容 展开/收起：expandedIds 记录已展开的条目 id，默认全部收起（点击标题切换，降低信息密度）
   const [expandedIds, setExpandedIds] = useSessionState<Record<string, boolean>>('req.expandedIds', {});
   // T03684：「提示词优化」的运行态与结果提升到模块级 store（键域 `req:`）。
@@ -361,6 +364,21 @@ export function ReqPage() {
       if (!r.ok) { flash(r.error ?? (mode === 'beautify' ? 'AI 美化失败' : 'AI 简化失败'), 'error'); return; }
       const nextTitle = (r.content ?? '').trim();
       if (!nextTitle) { flash(mode === 'beautify' ? 'AI 未返回美化标题' : 'AI 未返回简化标题', 'error'); return; }
+      // 请求期间用户可能已修改标题或关闭编辑态：以请求发起时的快照为准，禁止异步结果覆盖用户输入。
+      const latest = draftsRef.current[p.id];
+      const actionLabel = mode === 'beautify' ? '美化' : '简化';
+      if (draft && !latest) {
+        flash(`编辑态已关闭，AI ${actionLabel}结果未应用；请重新进入编辑后再操作`, 'error');
+        return;
+      }
+      if (draft && latest && latest.title !== draft.title) {
+        flash(`标题已被修改，AI ${actionLabel}结果未覆盖；请核对后重新操作`, 'error');
+        return;
+      }
+      if (!draft && latest && latest.title.trim() !== p.title.trim()) {
+        flash(`标题已被修改，AI ${actionLabel}结果未覆盖；请核对后重新操作`, 'error');
+        return;
+      }
       // 复查：只替换标题，保留用户尚未保存的正文/分类草稿，不能把编辑中的内容回退成服务端旧值。
       setDrafts((prev) => ({
         ...prev,

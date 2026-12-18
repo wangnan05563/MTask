@@ -10,6 +10,8 @@ const path = require('node:path');
 
 const MAX_PATH_LENGTH = 4096;
 const MAX_TITLE_LENGTH = 120;
+const MAX_PICK_FILE_BYTES = 30 * 1024 * 1024;
+const MAX_PICK_TOTAL_BYTES = 60 * 1024 * 1024;
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'ico'];
 const MIME_EXTENSION_MAP = {
   'application/json': 'json',
@@ -92,31 +94,58 @@ function buildOpenFilesDialogOptions(input) {
   return options;
 }
 
+const formatSize = (bytes) => {
+  if (bytes >= 1024 * 1024) return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}MB`;
+  if (bytes >= 1024) return `${Math.round((bytes / 1024) * 10) / 10}KB`;
+  return `${bytes}B`;
+};
+
+function positiveLimit(value, fallback) {
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
 /**
  * 读取用户在系统对话框里选中的文件，返回可经 IPC 传给渲染进程的文件载荷。
- * 非文件项忽略；单个文件读取失败时保留其他成功文件并汇总 error 文案。
+ * 非文件项忽略；超过单文件/总大小上限或读取失败时保留其他成功文件并汇总 error 文案。
  */
-async function readPickedFiles(filePaths) {
+async function readPickedFiles(filePaths, options = {}) {
   const paths = Array.isArray(filePaths) ? filePaths.filter((p) => typeof p === 'string' && p.trim()) : [];
+  const maxFileBytes = positiveLimit(options.maxFileBytes, MAX_PICK_FILE_BYTES);
+  const maxTotalBytes = positiveLimit(options.maxTotalBytes, MAX_PICK_TOTAL_BYTES);
   const files = [];
   const errors = [];
+  let totalBytes = 0;
   for (const raw of paths) {
     const filePath = path.resolve(raw);
+    const base = path.basename(filePath);
     try {
       const stat = await fs.promises.stat(filePath);
       if (!stat.isFile()) continue;
+      if (stat.size > maxFileBytes) {
+        errors.push(`${base}：文件大小超过 ${formatSize(maxFileBytes)} 上限`);
+        continue;
+      }
+      if (totalBytes + stat.size > maxTotalBytes) {
+        errors.push(`${base}：所选文件总大小超过 ${formatSize(maxTotalBytes)} 上限`);
+        continue;
+      }
       const buf = await fs.promises.readFile(filePath);
-      const data = new Uint8Array(buf.length);
+      if (buf.byteLength > maxFileBytes || totalBytes + buf.byteLength > maxTotalBytes) {
+        errors.push(`${base}：文件读取时大小超过限制`);
+        continue;
+      }
+      totalBytes += buf.byteLength;
+      const data = new Uint8Array(buf.byteLength);
       data.set(buf);
       files.push({
-        name: path.basename(filePath),
+        name: base,
         path: filePath,
         size: stat.size,
         lastModified: Math.floor(stat.mtimeMs),
         data,
       });
     } catch (e) {
-      errors.push(`${path.basename(filePath)}：${e instanceof Error ? e.message : String(e)}`);
+      errors.push(`${base}：${e instanceof Error ? e.message : String(e)}`);
     }
   }
   if (errors.length > 0) return { files, error: `读取所选文件失败：${errors.join('；')}` };
@@ -128,4 +157,6 @@ module.exports = {
   filtersFromAccept,
   buildOpenFilesDialogOptions,
   readPickedFiles,
+  MAX_PICK_FILE_BYTES,
+  MAX_PICK_TOTAL_BYTES,
 };

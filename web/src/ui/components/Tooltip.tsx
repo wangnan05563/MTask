@@ -83,7 +83,11 @@ export function Tooltip({
       let side = placement;
       if (side === 'top' && rect.top < 52) side = 'bottom';
       if (side === 'bottom' && rect.bottom > window.innerHeight - 52) side = 'top';
-      const clampLeft = (value: number) => Math.min(Math.max(value, 12 + maxWidth / 2), window.innerWidth - 12 - maxWidth / 2);
+      const effectiveMaxWidth = Math.max(1, Math.min(maxWidth, window.innerWidth - 24));
+      const clampLeft = (value: number) => Math.min(
+        Math.max(value, 12 + effectiveMaxWidth / 2),
+        Math.max(12 + effectiveMaxWidth / 2, window.innerWidth - 12 - effectiveMaxWidth / 2),
+      );
       const left = side === 'left' ? rect.left - gap : side === 'right' ? rect.right + gap : clampLeft(rect.left + rect.width / 2);
       const top = side === 'top' ? rect.top - gap : side === 'bottom' ? rect.bottom + gap : rect.top + rect.height / 2;
       const transform = side === 'top' ? 'translate(-50%, -100%)'
@@ -127,7 +131,6 @@ export function Tooltip({
         changed = true;
       }
       if (transform === 'translate(-50%, 0)' && br.bottom > vh - edge) {
-        const prevTop = top;
         const flippedTop = tr.top - gap - br.height;
         if (flippedTop >= edge) {
           top = tr.top - gap;
@@ -135,24 +138,39 @@ export function Tooltip({
         } else {
           top = Math.max(edge, vh - edge - br.height);
         }
-        if (Math.abs(top - prevTop) > 0.5) changed = true;
       } else if (transform === 'translate(-50%, -100%)' && br.top < edge) {
-        const prevTop = top;
         const flippedBottom = tr.bottom + gap + br.height;
         if (flippedBottom <= vh - edge) {
           top = tr.bottom + gap;
           transform = 'translate(-50%, 0)';
         } else {
-          top = Math.min(vh - edge - br.height, Math.max(edge, tr.bottom + gap));
+          // 翻到下方也放不下：切换到 top 锚点后整体夹回视口，不能保留 -100% 位移导致气泡跑出屏幕。
+          transform = 'translate(-50%, 0)';
+          top = Math.max(edge, Math.min(vh - edge - br.height, tr.bottom + gap));
         }
-        if (Math.abs(top - prevTop) > 0.5) changed = true;
       }
+      if (Math.abs(top - coords.top) > 0.5 || transform !== coords.transform) changed = true;
     }
     if (changed) setCoords({ left, top, transform });
-  }, [coords, isOpen, portal, placement, maxWidth]);
+  }, [coords, isOpen, portal, placement, maxWidth, content]);
 
   // aria-describedby 必须落到真正可聚焦的子元素上；wrapper span 通常不可聚焦，挂在这里读屏无效。
   const describedBy = isOpen ? tooltipId : undefined;
+  useEffect(() => {
+    if (!isOpen) return;
+    const root = triggerRef.current;
+    if (!root) return;
+    const focusable = root.querySelector<HTMLElement>('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    if (!focusable) return;
+    const prev = focusable.getAttribute('aria-describedby');
+    if (prev && prev.split(/\s+/).includes(tooltipId)) return;
+    focusable.setAttribute('aria-describedby', [prev, tooltipId].filter(Boolean).join(' '));
+    return () => {
+      if (prev === null) focusable.removeAttribute('aria-describedby');
+      else focusable.setAttribute('aria-describedby', prev);
+    };
+  }, [isOpen, tooltipId]);
+
   let triggerNode = children;
   if (isValidElement(children)) {
     const child = children as ReactElement<{ 'aria-describedby'?: string }>;
@@ -162,6 +180,7 @@ export function Tooltip({
     });
   }
 
+  const responsiveMaxWidth = `min(${maxWidth}px, calc(100vw - 24px))`;
   const bubble = isOpen && (!portal || coords) ? (
     <span
       ref={bubbleRef}
@@ -169,8 +188,8 @@ export function Tooltip({
       id={tooltipId}
       role="tooltip"
       style={portal && coords
-        ? { position: 'fixed', left: coords.left, top: coords.top, transform: coords.transform, maxWidth }
-        : { maxWidth }}
+        ? { position: 'fixed', left: coords.left, top: coords.top, transform: coords.transform, maxWidth: responsiveMaxWidth }
+        : { maxWidth: responsiveMaxWidth }}
     >
       {content}
     </span>

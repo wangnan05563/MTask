@@ -219,7 +219,7 @@
     "verify:t06076-queue-adopt": "node node_modules/tsx/dist/cli.mjs scripts/verify-t06076-queue-adopt.mts",
     "verify:t06926-ruling": "node node_modules/tsx/dist/cli.mjs server/scripts/verify-t06926-ruling.mts",
     "verify:vue-ui-map": "node scripts/tests/run-tsx-abi.mjs server/scripts/verify-vue-ui-map.mts",
-    "verify:t08887-prd-points": "node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t08887-prd-points.mts"
+    "verify:t08887-prd-points": "node node_modules/tsx/dist/cli.mjs server/scripts/verify-t08887-prd-points.mts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

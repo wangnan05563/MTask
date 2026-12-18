@@ -18,14 +18,23 @@ import { aiBlocked, aiBlockedTitle, useAiReadiness } from './aiReadiness';
 let toolCache: string | null = null;
 let toolPending: Promise<string> | null = null;
 
+/** 可用工具口径：启用且已配置模型；提示词页与需求页的 AI 操作统一按此过滤。 */
+export function isUsableAiTool(tool: AITool): boolean {
+  return tool.enabled !== false && Boolean(tool.model?.trim());
+}
+
+/** 优先默认整理工具，否则首个可用工具；保证不同页面对同一工具列表选出同一 ID。 */
+export function pickAiToolId(tools: readonly AITool[] | null | undefined): string {
+  const usable = (tools ?? []).filter(isUsableAiTool);
+  return (usable.find((t) => t.isDefaultOrganize) ?? usable[0])?.id ?? '';
+}
+
 async function resolveToolId(): Promise<string> {
   if (toolCache) return toolCache;
   // S6606：用 ??= 代替「判空再赋值」
   toolPending ??= api.get<AITool[]>('/aitools')
     .then((list) => {
-      // S7750：取首个命中用 find 即可，无需 filter 后再取首项
-      const first = (list ?? []).find((t) => t.model);
-      toolCache = first?.id ?? '';
+      toolCache = pickAiToolId(list);
       return toolCache;
     })
     .catch(() => '')

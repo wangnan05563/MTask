@@ -217,7 +217,7 @@ export function PrdGenPanel({ toolId, onClose, onSaved }: {
 
   // T00769 二轮：工作空间绑定状态——未绑定时缺少项目源码上下文，待确认问题识别质量显著下降
   const activeProject = projects.find((p) => p.id === projectId) ?? null;
-  const wsPath = projectWorkspacePath(projectId, projects) || (activeProject?.workspace_path ?? '');
+  const wsPath = (projectWorkspacePath(projectId, projects) || (activeProject?.workspace_path ?? '')).trim();
   const wsMissing = !!projectId && !wsPath;
 
   /** 绑定工作空间（PATCH 持久化 + 本地列表回显，与任务菜单同语义） */
