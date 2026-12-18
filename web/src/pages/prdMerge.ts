@@ -49,7 +49,12 @@ export function mergeRestoredFailures(
 export interface PrdParseResult {
   /** T04064：sourceIndex = 该需求来自第几个来源文件（与 import payload 的 prdDocs 下标对齐） */
   requirements: Array<{ reqNo: string; title: string; content: string; sourceRef: string; priority: string; sourceIndex?: number; type?: string; acceptanceRefs?: string[] }>;
-  drafts: Array<{ title: string; description: string; durationDays: number; reqNos: string[]; kind?: 'milestone' | 'normal' | 'daily'; wbsCode?: string; parentCode?: string; phaseCode?: string; priority?: string; sourceSection?: string; deliverable?: string; acceptanceRefs?: string[]; dependsOn?: string[]; taskType?: string; estimateDays?: number }>;
+  drafts: Array<{ title: string; description: string; durationDays: number; reqNos: string[]; kind?: 'milestone' | 'normal' | 'daily'; wbsCode?: string; parentCode?: string; phaseCode?: string; priority?: string; sourceSection?: string; deliverable?: string; acceptanceRefs?: string[]; dependsOn?: string[]; taskType?: string; estimateDays?: number; auditOnly?: boolean }>;
+  /** T09175：覆盖质量门（P0/P1 未被真实任务承接时 blocked） */
+  coverageGate?: { ok: boolean; blocked: boolean; needsConfirm: boolean; blockingReqNos: string[]; onlyCoverageReqNos: string[]; uncovered: Array<{ reqNo: string; title: string; priority: string; coverage: 'only_audit' | 'uncovered'; onlyCoverage: boolean; blocking: boolean }>; message: string };
+  /** T09173：审计/覆盖核对类计划标记，不驱动需求 done */
+  uncoveredReqNoList?: string[];
+  missedReqNos?: string[];
   coverageWarn?: string;
   /** T00908：后端随解析返回的 PRD 提取全文，供确认导入时落库到 PRD 管理视图 */
   textMd?: string;
@@ -124,6 +129,162 @@ export function buildGapFillDrafts(
   }));
 }
 
+/** 来源角色：PRD 决定原文需求与阶段骨架，design/test 只补任务，不另立需求体系。 */
+export type PrdSourceRole = 'prd' | 'design' | 'test';
+
+/** 通用词不参与相似度计分，否则「实现/查询/处理」会让任意两条需求被判为相关。 */
+const GENERIC_TITLE_GRAMS = new Set([
+  '实现', '开发', '新增', '改造', '支持', '功能', '需求', '业务', '系统', '数据', '记录', '任务',
+  '处理', '确认', '验证', '测试', '设计', '方案', '优化', '管理', '流程', '规则', '接口', '页面', '查询',
+]);
+
+function normalizeTitleForMatch(raw: string): string {
+  return (raw ?? '')
+    .replace(/^验收标准[:：]/, '')
+    .replace(/…$/, '')
+    .replaceAll(/[\s\p{P}\p{S}]+/gu, '')
+    .toLowerCase();
+}
+
+function titleBigrams(raw: string): Set<string> {
+  const clean = normalizeTitleForMatch(raw);
+  const out = new Set<string>();
+  for (let i = 0; i < clean.length - 1; i += 1) {
+    const gram = clean.slice(i, i + 2);
+    if (!GENERIC_TITLE_GRAMS.has(gram)) out.add(gram);
+  }
+  return out;
+}
+
+/** 标题相似度：完全相等 100、包含 60、其余按非通用二元词交集计分。 */
+function titleMatchScore(a: string, b: string): number {
+  const na = normalizeTitleForMatch(a);
+  const nb = normalizeTitleForMatch(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 100;
+  if (na.includes(nb) || nb.includes(na)) return 60;
+  const ga = titleBigrams(a);
+  const gb = titleBigrams(b);
+  let hit = 0;
+  for (const gram of ga) if (gb.has(gram)) hit += 1;
+  return hit;
+}
+
+/** 设计需求编号 → PRD 已有需求编号：同号优先，其次标题相似度最高且达到阈值的一条。 */
+function mapDesignReqNo(title: string, prdReqs: ReadonlyArray<{ reqNo: string; title: string }>): string {
+  let best = '';
+  let bestScore = 0;
+  for (const r of prdReqs) {
+    const score = titleMatchScore(title, r.title);
+    if (score > bestScore) {
+      bestScore = score;
+      best = r.reqNo;
+    }
+  }
+  return bestScore >= 2 ? best : '';
+}
+
+/** 「全量AC验收（1/2）」「（2/2）」是同一任务的分片，不是两条独立交付；
+ *  保留首行并合并关联，避免同一件事被拆成多行占用 45 条上限。 */
+function mergeSplitShards(drafts: PrdParseResult['drafts']): PrdParseResult['drafts'] {
+  const out: PrdParseResult['drafts'] = [];
+  const keptByBase = new Map<string, PrdParseResult['drafts'][number]>();
+  for (const d of drafts) {
+    const m = d.kind === 'milestone' ? null : /^(.+?)（\d+\s*\/\s*\d+）$/.exec((d.title ?? '').trim());
+    if (!m) { out.push(d); continue; }
+    const base = m[1].trim();
+    const kept = keptByBase.get(base);
+    if (!kept) { keptByBase.set(base, d); out.push(d); continue; }
+    kept.reqNos = [...new Set([...(kept.reqNos ?? []), ...(d.reqNos ?? [])])];
+    const ac = new Set([...(kept.acceptanceRefs ?? []), ...(d.acceptanceRefs ?? [])]);
+    kept.acceptanceRefs = ac.size > 0 ? [...ac] : undefined;
+  }
+  return out;
+}
+
+/** 零关联任务补齐：模型常漏写 reqNos，但标题与需求高度相关
+ *  （「确认ECIF接口基线」↔「仅保留ECIF为合并入口」）。
+ *  先按标题相似度挂，再按阶段内出现最多的需求挂；仍对不上的保留空白，交质量门阻断由人工处置。 */
+function ensureZeroLinkedMapped(
+  drafts: PrdParseResult['drafts'],
+  requirements: PrdParseResult['requirements'],
+): void {
+  const prdReqs = requirements.map((r) => ({ reqNo: r.reqNo, title: r.title }));
+  if (prdReqs.length === 0) return;
+  const stageRefCount = new Map<string, Map<string, number>>();
+  for (const d of drafts) {
+    if (d.kind === 'milestone') continue;
+    const parent = (d.parentCode ?? '').trim();
+    if (!parent) continue;
+    for (const ref of [...(d.reqNos ?? []), ...(d.acceptanceRefs ?? [])]) {
+      const m = stageRefCount.get(parent) ?? new Map<string, number>();
+      m.set(ref, (m.get(ref) ?? 0) + 1);
+      stageRefCount.set(parent, m);
+    }
+  }
+  for (const d of drafts) {
+    if (d.kind === 'milestone') continue;
+    if ((d.reqNos ?? []).length > 0 || (d.acceptanceRefs ?? []).length > 0) continue;
+    const byTitle = mapDesignReqNo(d.title, prdReqs);
+    if (byTitle) { d.reqNos = [byTitle]; continue; }
+    const parent = (d.parentCode ?? '').trim();
+    const m = parent ? stageRefCount.get(parent) : undefined;
+    if (m && m.size > 0) d.reqNos = [[...m.entries()].sort((a, b) => b[1] - a[1])[0][0]];
+  }
+}
+
+/** 标题的连续公共片段长度：设计文档与 PRD 常把同一交付物写成
+ *  「开发合并记录查询页面」/「实现合并记录查询接口」，二元词重叠不足以判定，
+ *  连续公共片段 ≥4 字（如「合并记录查询」）才是同一交付物的强信号。 */
+function longestCommonSubstring(a: string, b: string): number {
+  const x = normalizeTitleForMatch(a);
+  const y = normalizeTitleForMatch(b);
+  if (!x || !y) return 0;
+  let best = 0;
+  let prev = new Array<number>(y.length + 1).fill(0);
+  for (let i = 1; i <= x.length; i += 1) {
+    const cur = new Array<number>(y.length + 1).fill(0);
+    for (let j = 1; j <= y.length; j += 1) {
+      if (x[i - 1] === y[j - 1]) {
+        cur[j] = prev[j - 1] + 1;
+        if (cur[j] > best) best = cur[j];
+      }
+    }
+    prev = cur;
+  }
+  return best;
+}
+
+/** 设计任务并入后重算里程碑工期：声明工期是解析时按 PRD 自身子项算的，
+ *  不重算就会出现「15 天里程碑 + 25 天子项」，导入质量门直接阻断。 */
+function recalcMilestoneDurations(drafts: PrdParseResult['drafts']): void {
+  const msCodes = new Set(drafts.filter((d) => d.kind === 'milestone').map((d) => (d.wbsCode ?? '').trim()).filter(Boolean));
+  if (msCodes.size === 0) return;
+  const sum = new Map<string, number>();
+  for (const d of drafts) {
+    if (d.kind === 'milestone') continue;
+    // 系统补齐/覆盖核对卡是管理动作，不计入交付工期（与面板口径一致）。
+    if ((d.description ?? '').startsWith('自动补齐：') || /需求追溯与覆盖核对/.test(d.title ?? '')) continue;
+    let parent = (d.parentCode ?? '').trim();
+    if (!parent) {
+      const code = (d.wbsCode ?? '').trim();
+      parent = code.includes('.') ? code.slice(0, code.lastIndexOf('.')) : '';
+    }
+    for (let guard = 0; guard < 16 && parent; guard += 1) {
+      if (msCodes.has(parent)) {
+        sum.set(parent, (sum.get(parent) ?? 0) + Math.max(1, Math.round(Number(d.durationDays) || 1)));
+        break;
+      }
+      parent = parent.includes('.') ? parent.slice(0, parent.lastIndexOf('.')) : '';
+    }
+  }
+  for (const d of drafts) {
+    if (d.kind !== 'milestone') continue;
+    const s = sum.get((d.wbsCode ?? '').trim());
+    if (s && s > 0) d.durationDays = s;
+  }
+}
+
 /**
  * T00824：多文件解析结果合并——把每份 WBS 草稿的 `reqNos` 与 `acceptanceRefs`
  * 同步到最终需求编号后再拼接。
@@ -132,11 +293,26 @@ export function buildGapFillDrafts(
  * 单文件直接保留原文编号（含 `AC-13b` 字母后缀）；只有多来源出现同号冲突时，
  * 才给冲突行生成 `AC-xx`/`REQ-xxx` 备用号，并把对应计划引用同步重映射。
  * T01995：old→new 表**按来源文件分表**，避免后份文档的同名旧号覆盖前份。
+ *
+ * 2026-12-13：设计/测试文档只补任务，不再另立需求体系——
+ * 它们解析出的 REQ-### 原本会与 PRD 的 AC/EX 重复建模，并各造一套 M1~M5；
+ * 现在设计需求不进入矩阵，草稿按标题相似度重挂到 PRD 需求与阶段上。
+ * 纯设计文档（无 PRD 需求）时退化为旧行为，避免整份无法导入。
  */
-export function mergePrdResults(list: PrdParseResult[]): {
+export function mergePrdResults(
+  list: PrdParseResult[],
+  roles?: ReadonlyArray<PrdSourceRole>,
+): {
   requirements: PrdParseResult['requirements'];
   drafts: PrdParseResult['drafts'];
 } {
+  const hasRoles = !!roles && roles.length === list.length;
+  const isDesignSource = (i: number): boolean => hasRoles && (roles![i] === 'design' || roles![i] === 'test');
+  const prdReqCount = list.reduce((n, r, i) => n + (isDesignSource(i) ? 0 : r.requirements.length), 0);
+  // 只有设计文档时没有骨架可挂，保留旧行为（全部视为 PRD），否则导入会整份为空。
+  const designOnly = hasRoles && prdReqCount === 0;
+  const keepAsPrd = (i: number): boolean => !hasRoles || designOnly || !isDesignSource(i);
+
   const maps = list.map(() => new Map<string, string>());
   const requirements: PrdParseResult['requirements'] = [];
   const used = new Set<string>();
@@ -152,6 +328,7 @@ export function mergePrdResults(list: PrdParseResult[]): {
     }
   };
   list.forEach((r, fileIdx) => {
+    if (!keepAsPrd(fileIdx)) return;
     for (const x of r.requirements) {
       const ac = isAcceptanceReq(x);
       const original = (x.reqNo ?? '').trim();
@@ -166,6 +343,7 @@ export function mergePrdResults(list: PrdParseResult[]): {
   });
   const drafts: PrdParseResult['drafts'] = [];
   list.forEach((r, fileIdx) => {
+    if (!keepAsPrd(fileIdx)) return;
     const map = maps[fileIdx];
     for (const d of r.drafts) {
       // 服务端自动补齐行把原编号写进标题前缀；跨文件全局重排后同步改写前缀，
@@ -178,5 +356,130 @@ export function mergePrdResults(list: PrdParseResult[]): {
       drafts.push({ ...d, title, reqNos, acceptanceRefs: acceptanceRefs.length > 0 ? acceptanceRefs : undefined });
     }
   });
-  return { requirements, drafts };
+
+  if (!hasRoles || designOnly) {
+    const mergedDrafts = mergeSplitShards(drafts);
+    ensureZeroLinkedMapped(mergedDrafts, requirements);
+    recalcMilestoneDurations(mergedDrafts);
+    return { requirements, drafts: mergedDrafts };
+  }
+
+  // 设计来源：需求不进入矩阵；草稿的引用按「同号 → 标题相似」重挂到 PRD 需求。
+  const prdReqs = requirements.map((r) => ({ reqNo: r.reqNo, title: r.title }));
+  const prdReqKeys = new Set(prdReqs.map((r) => keyOf(r.reqNo)));
+  // 设计自己的编号（REQ-001）和 PRD 编号体系对不上，编号本身没有语义；
+  // 只有借它对应的设计需求标题才能判断这条任务承接的是哪条 PRD 需求。
+  const designReqTitle = new Map<string, string>();
+  list.forEach((r, fileIdx) => {
+    if (!isDesignSource(fileIdx)) return;
+    for (const x of r.requirements) designReqTitle.set(keyOf(x.reqNo ?? ''), x.title);
+  });
+  const prdMilestones = drafts.filter((d) => d.kind === 'milestone' && (d.wbsCode ?? '').trim());
+  // 每个 PRD 阶段已占用的子序号，设计任务续编，避免 M1.1 两套重号。
+  const childSeq = new Map<string, number>();
+  for (const d of drafts) {
+    if (d.kind === 'milestone') continue;
+    const parent = (d.parentCode ?? '').trim();
+    const tail = /\.(\d+)$/.exec((d.wbsCode ?? '').trim());
+    if (parent && tail) childSeq.set(parent, Math.max(childSeq.get(parent) ?? 0, Number(tail[1])));
+  }
+  const designMilestoneMaps = list.map(() => new Map<string, string>());
+  list.forEach((r, fileIdx) => {
+    if (!isDesignSource(fileIdx)) return;
+    const ms = r.drafts.filter((d) => d.kind === 'milestone');
+    ms.forEach((d, idx) => {
+      const code = (d.wbsCode ?? '').trim();
+      if (!code) return;
+      let best = prdMilestones[Math.min(idx, Math.max(prdMilestones.length - 1, 0))];
+      let bestScore = 0;
+      for (const pm of prdMilestones) {
+        const score = titleMatchScore(d.title, pm.title);
+        if (score > bestScore) {
+          bestScore = score;
+          best = pm;
+        }
+      }
+      // 标题能匹配就按语义挂，匹配不上则按阶段顺序兜底，避免全部落到同一阶段。
+      const parentCodeValue = (best?.wbsCode ?? '').trim();
+      if (parentCodeValue) designMilestoneMaps[fileIdx].set(code, parentCodeValue);
+    });
+  });
+  const lastPrdMilestone = (prdMilestones[prdMilestones.length - 1]?.wbsCode ?? '').trim();
+  // PRD 编号常被直接写进任务描述（「通过 AC-09 验收」），比模型给的 reqNos 更贴近真实承接关系；
+  // 设计任务原引用的是设计文档自己的编号体系，直接按标题映射会把十几条任务都挂到同一条 AC 上。
+  const PRD_REF_RE = /(?:UX|UI|NFR|FR|EX|AC|R(?=[-_]))[-_][A-Za-z0-9][A-Za-z0-9._-]*/g;
+  // 设计正文里的编号属于设计自己的体系（AC-01 与 PRD 的 AC-01 同号异义），
+  // 原样留在描述里会被追溯校验当成「描述引用了 PRD 编号却没写进 req_ids」而整批阻断。
+  const stripDesignRefs = (text: string): string => text.replaceAll(PRD_REF_RE, '（设计编号）');
+  const prdTasks = drafts.filter((d) => d.kind !== 'milestone');
+  list.forEach((r, fileIdx) => {
+    if (!isDesignSource(fileIdx)) return;
+    const msMap = designMilestoneMaps[fileIdx];
+    for (const d of r.drafts) {
+      if (d.kind === 'milestone') continue;
+      const text = `${d.description ?? ''}\n${d.deliverable ?? ''}`;
+      // 设计文档可能自带与 PRD 同号的编号（设计 AC-01「合并成功数据落库验证」≠ PRD AC-01「入口唯一」），
+      // 因此必须先按设计需求标题映射，映射不到才当作 PRD 编号使用，否则同号异义会把任务全挂到错误需求上。
+      const resolveRef = (raw: string): string => {
+        const key = keyOf(raw);
+        const designTitle = designReqTitle.get(key);
+        if (designTitle) return mapDesignReqNo(designTitle, prdReqs);
+        return prdReqKeys.has(key) ? raw.trim() : '';
+      };
+      const textRefs = [...new Set([...text.matchAll(PRD_REF_RE)]
+        .map((m) => resolveRef(m[0]))
+        .filter(Boolean))].slice(0, 4);
+      const remap = (nos: string[]): string[] => [...new Set(nos
+        .map((no) => resolveRef(no ?? ''))
+        .filter(Boolean))];
+      const textAc = textRefs.filter((x) => /^AC/i.test(x));
+      const textImpl = textRefs.filter((x) => !/^AC/i.test(x));
+      const reqNos = [...new Set([...remap(d.reqNos), ...textImpl, ...textAc])];
+      const acceptanceRefs = [...new Set([...remap(d.acceptanceRefs ?? []), ...textAc])];
+      if (reqNos.length === 0 && acceptanceRefs.length === 0) {
+        const byTitle = mapDesignReqNo(d.title, prdReqs);
+        if (byTitle) reqNos.push(byTitle);
+      }
+      // 同一交付物被两套文档各拆一遍时不再新增行（50 条超限的根源），把设计编号并进 PRD 任务便于回溯。
+      const myRefs = new Set([...reqNos, ...acceptanceRefs]);
+      const isAcceptanceTask = /验收|测试|回归/.test(d.title);
+      const dup = prdTasks.find((t) => longestCommonSubstring(d.title, t.title) >= 4
+        || titleMatchScore(d.title, t.title) >= 2
+        || (isAcceptanceTask && /验收|测试|回归/.test(t.title)
+          && [...(t.reqNos ?? []), ...(t.acceptanceRefs ?? [])].some((x) => myRefs.has(x))));
+      if (dup) {
+        dup.reqNos = [...new Set([...(dup.reqNos ?? []), ...reqNos])];
+        const mergedAc = new Set([...(dup.acceptanceRefs ?? []), ...acceptanceRefs]);
+        dup.acceptanceRefs = mergedAc.size > 0 ? [...mergedAc] : undefined;
+        // 设计正文不并入 PRD 执行卡（编号体系不同，正文拼接只会制造断链误报）；
+        // 以设计任务标题留痕即可回溯到原文。
+        dup.description += `\n（并入设计来源任务：「${stripDesignRefs(d.title)}」）`;
+        continue;
+      }
+      const designParent = (d.parentCode ?? '').trim();
+      const parentCode = (msMap.get(designParent) ?? lastPrdMilestone).trim();
+      let wbsCode = (d.wbsCode ?? '').trim();
+      if (parentCode) {
+        const next = (childSeq.get(parentCode) ?? 0) + 1;
+        childSeq.set(parentCode, next);
+        wbsCode = `${parentCode}.${next}`;
+      }
+      const idx = drafts.length;
+      drafts.push({
+        ...d,
+        wbsCode,
+        parentCode,
+        reqNos,
+        acceptanceRefs: acceptanceRefs.length > 0 ? acceptanceRefs : undefined,
+        // 设计编号不写回描述（与 PRD 编号同号异义，写回会被追溯校验当成断链）；
+        // 以脱敏后的设计任务标题留痕，原文仍可按标题回溯。
+        description: stripDesignRefs(d.description)
+          + `\n（设计来源任务：「${stripDesignRefs(d.title)}」）`,
+      });
+    }
+  });
+  const dedupedDrafts = mergeSplitShards(drafts);
+  ensureZeroLinkedMapped(dedupedDrafts, requirements);
+  recalcMilestoneDurations(dedupedDrafts);
+  return { requirements, drafts: dedupedDrafts };
 }

@@ -501,10 +501,10 @@ export function normalizeWbsGroups<T extends { title: string; kind?: string }>(d
 
 /** 与 prdQuality.buildSourceCoverage 同源的 8 类编号抽取正则（顺序与标签保持一致） */
 export const SOURCE_ENTRY_GAP_DESC = '自动补齐：源文档条目';
-export const SOURCE_ENTRY_SPECS: Array<{ label: string; re: RegExp }> = [
+export const SOURCE_ENTRY_SPECS: Array<{ label: string; re: RegExp; skipLine?: RegExp }> = [
   { label: '章节 §x.y', re: /(?:§|^|\s)(\d{1,2}\.\d{1,2})(?:[\s\-A-Z]|$)/gm },
   { label: '确认项 Q-xx', re: /\bQ-\d{2}\b/g },
-  { label: '脚本 Sx / S3-x', re: /\bS3-[BCD]\b|\bS[1-4]\b/g },
+  { label: '脚本 Sx / S3-x', re: /\bS3-[BCD]\b|\bS[1-4]\b/g, skipLine: /(?:数据源|落地实现(?:评估)?|现有机制引用|决策落地|差异处置|评审(?:问题|结论)|处置索引)/ },
   { label: '设计决策 Dx', re: /\bD[1-7]\b/g },
   { label: '回归场景 Rx', re: /\bR(?:10|[1-9])\b/g },
   { label: '核实项 Tx', re: /\bT(?:11|10|[1-9])\b/g },
@@ -524,10 +524,16 @@ export function extractSourceEntries(sourceText: string): SourceEntryRow[] {
   const text = sourceText ?? '';
   const out: SourceEntryRow[] = [];
   const seen = new Set<string>();
-  for (const { label, re } of SOURCE_ENTRY_SPECS) {
+  for (const { label, re, skipLine } of SOURCE_ENTRY_SPECS) {
     const source = new RegExp(re.source, re.flags);
     let m: RegExpExecArray | null;
     while ((m = source.exec(text)) !== null) {
+      if (skipLine) {
+        const lineStart = text.lastIndexOf('\n', m.index) + 1;
+        let lineEnd = text.indexOf('\n', m.index);
+        if (lineEnd < 0) lineEnd = text.length;
+        if (skipLine.test(text.slice(lineStart, lineEnd))) continue;
+      }
       const id = m[1] ? `§${m[1]}` : m[0];
       if (seen.has(id)) continue;
       seen.add(id);

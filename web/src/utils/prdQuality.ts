@@ -52,6 +52,8 @@ export interface QualityPlan {
   estimateDays?: number;
   /** 系统补齐的覆盖模板：只作编辑草稿，默认不勾选、不计入覆盖 */
   gapFill?: boolean;
+  /** T09173：审计/覆盖核对类计划标记（服务端持久化；此类计划不得驱动需求 done） */
+  auditOnly?: boolean;
 }
 
 export interface QualitySource {
@@ -99,12 +101,21 @@ export function normalizePlanTitle(title: string): string {
 /** 阶段族：数字章号（1/2/5.3/M1）或标签族（P0/P1/EX/Q/F/R） */
 type PhaseKey = { kind: 'num'; n: number } | { kind: 'label'; label: string };
 
-function phaseKeyOf(title: string): PhaseKey | null {
+function phaseKeyOf(title: string, wbsCode?: string): PhaseKey | null {
   const t = (title ?? '').trim();
   const num = /^(?:M)?(\d+)(?:\s|\.|$)/i.exec(t);
   if (num) return { kind: 'num', n: Number(num[1]) };
   const label = /^(P0|P1|EX|Q|F|R)(?:[-\s.]|$)/i.exec(t);
   if (label) return { kind: 'label', label: label[1].toUpperCase() };
+  // 两套 M1~M5 合并后标题常只写阶段名（如「核心合并逻辑开发」），编号只在 wbsCode 字段；
+  // 只读标题会漏判成 0 套，导入后两套阶段互相覆盖。
+  const code = (wbsCode ?? '').trim();
+  if (code) {
+    const cnum = /^(?:M)?(\d+)(?:\.|$)/i.exec(code);
+    if (cnum) return { kind: 'num', n: Number(cnum[1]) };
+    const clabel = /^(P0|P1|EX|Q|F|R)(?:[-\s.]|$)/i.exec(code);
+    if (clabel) return { kind: 'label', label: clabel[1].toUpperCase() };
+  }
   return null;
 }
 
@@ -121,10 +132,10 @@ export function detectWbsGroups(plans: ReadonlyArray<QualityPlan>): {
   let groups = 1;
   const groupStartTitles: string[] = [ms[0].title];
   const families: string[] = [];
-  let prev: PhaseKey | null = phaseKeyOf(ms[0].title ?? '');
+  let prev: PhaseKey | null = phaseKeyOf(ms[0].title ?? '', ms[0].wbsCode);
   families.push(prev ? (prev.kind === 'num' ? `num:${prev.n}` : `label:${prev.label}`) : 'unknown');
   for (let i = 1; i < ms.length; i += 1) {
-    const cur = phaseKeyOf(ms[i].title ?? '');
+    const cur = phaseKeyOf(ms[i].title ?? '', ms[i].wbsCode);
     let nextGroup = false;
     if (prev && cur) {
       if (prev.kind !== cur.kind) nextGroup = true;
@@ -149,10 +160,10 @@ export function splitWbsGroupRanges(plans: ReadonlyArray<QualityPlan>): Array<{ 
   plans.forEach((p, i) => { if (p.kind === 'milestone') ms.push({ p, i }); });
   if (ms.length === 0) return [];
   const groupStartMs: number[] = [0];
-  let prev: PhaseKey | null = phaseKeyOf(ms[0].p.title ?? '');
+  let prev: PhaseKey | null = phaseKeyOf(ms[0].p.title ?? '', ms[0].p.wbsCode);
   ms.forEach((x, k) => {
     if (k === 0) return;
-    const cur = phaseKeyOf(x.p.title ?? '');
+    const cur = phaseKeyOf(x.p.title ?? '', x.p.wbsCode);
     let next = false;
     if (prev && cur) {
       if (prev.kind !== cur.kind) next = true;
@@ -168,10 +179,82 @@ export function splitWbsGroupRanges(plans: ReadonlyArray<QualityPlan>): Array<{ 
   }));
 }
 
+/** T09173：审计/覆盖核对类计划集中判定——优先用显式 auditOnly 标记，旧数据/未标记草稿回落标题识别。 */
+export function isAuditPlan(p: Pick<QualityPlan, 'title' | 'auditOnly'>): boolean {
+  if (p.auditOnly === true) return true;
+  return /需求追溯与覆盖核对/.test(p.title ?? '');
+}
+
 /** 系统兜底的「需求追溯与覆盖核对」卡：按不同需求组拆成多张，标题只差序号，
  *  语义上不是重复任务；同题去重不能把它们算成重复行（真正的重复卡由导入侧幂等去重消除）。 */
-export function isPrdCoveragePlan(p: Pick<QualityPlan, 'title'>): boolean {
-  return /需求追溯与覆盖核对/.test(p.title ?? '');
+export function isPrdCoveragePlan(p: Pick<QualityPlan, 'title' | 'auditOnly'>): boolean {
+  return isAuditPlan(p);
+}
+
+/** T09171/T09175：未覆盖/仅覆盖核对卡的需求条目与覆盖门结果（与服务端 buildPrdCoverageGate 同口径）。 */
+export interface CoverageGap {
+  reqNo: string;
+  title: string;
+  priority: string;
+  coverage: 'only_audit' | 'uncovered';
+  onlyCoverage: boolean;
+  blocking: boolean;
+}
+
+export interface CoverageGate {
+  ok: boolean;
+  blocked: boolean;
+  needsConfirm: boolean;
+  blockingReqNos: string[];
+  onlyCoverageReqNos: string[];
+  uncovered: CoverageGap[];
+  message: string;
+}
+
+export function buildCoverageGate(
+  reqs: ReadonlyArray<Pick<QualityReq, 'reqNo' | 'title' | 'priority'>>,
+  plans: ReadonlyArray<QualityPlan>,
+): CoverageGate {
+  const empty: CoverageGate = { ok: true, blocked: false, needsConfirm: false, blockingReqNos: [], onlyCoverageReqNos: [], uncovered: [], message: '' };
+  const normals = plans.filter((p) => p.kind !== 'milestone');
+  if (normals.length === 0) return empty;
+  const realRefs = new Set<string>();
+  const auditRefs = new Set<string>();
+  for (const p of normals) {
+    const bucket = isAuditPlan(p) ? auditRefs : realRefs;
+    for (const ref of [...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])].map(normalizeReqRefKey).filter(Boolean)) bucket.add(ref);
+  }
+  const uncovered: CoverageGap[] = [];
+  for (const r of reqs) {
+    const reqNo = (r.reqNo ?? '').trim();
+    if (!reqNo || /p[23]/i.test(r.priority ?? '')) continue;
+    const key = normalizeReqRefKey(reqNo);
+    if (!key || realRefs.has(key)) continue;
+    const onlyCoverage = auditRefs.has(key);
+    uncovered.push({
+      reqNo,
+      title: r.title ?? '',
+      priority: (r.priority ?? 'p1').toLowerCase(),
+      coverage: onlyCoverage ? 'only_audit' : 'uncovered',
+      onlyCoverage,
+      blocking: true,
+    });
+  }
+  const onlyCoverageReqNos = uncovered.filter((x) => x.onlyCoverage).map((x) => x.reqNo);
+  const p0 = uncovered.filter((x) => x.priority === 'p0');
+  const p1 = uncovered.filter((x) => x.priority !== 'p0');
+  const sample = uncovered.slice(0, 8).map((x) => `${x.reqNo}《${x.title.slice(0, 16)}》`).join('、');
+  const message = uncovered.length === 0 ? ''
+    : `有 ${uncovered.length} 条 P0/P1 需求未被真实任务承接（P0 ${p0.length} 条、P1 ${p1.length} 条；其中只被覆盖核对卡承接 ${onlyCoverageReqNos.length} 条：${sample}${uncovered.length > 8 ? '…' : ''}）——请补真实交付任务`;
+  return {
+    ok: uncovered.length === 0,
+    blocked: uncovered.length > 0,
+    needsConfirm: uncovered.length > 0,
+    blockingReqNos: uncovered.map((x) => x.reqNo),
+    onlyCoverageReqNos,
+    uncovered,
+    message,
+  };
 }
 
 /** 设计/运维/工程治理类支撑任务（enabler）：架构评审、风险登记册、环境准备、代码审查与清理等。
@@ -179,6 +262,9 @@ export function isPrdCoveragePlan(p: Pick<QualityPlan, 'title'>): boolean {
  *  实现/测试类零关联仍按孤儿阻断。 */
 export function isEnablerPlan(p: Pick<QualityPlan, 'title' | 'taskType' | 'sourceSection' | 'description'>): boolean {
   const type = (p.taskType ?? '').toLowerCase();
+  // 测试/验证类任务本身是跨需求的验证动作，带章节溯源且描述充分时可以零直接关联；
+  // 实现类（backend/frontend）零关联仍按孤儿阻断。
+  // 测试/验证类零关联仍按孤儿阻断（C-05：单模块压测不能靠 enabler 放行）；仅设计/运维/支撑类可按章节放行。
   const explicitSupport = type === 'design' || type === 'ops' || type === 'enabler';
   const sourced = /§\s*\d+(?:\.\d+)*/.test(p.sourceSection ?? '');
   const descOk = (p.description ?? '').replaceAll(/\s/g, '').length >= 50;
@@ -273,7 +359,9 @@ export function findMilestoneDurationIssues(plans: ReadonlyArray<QualityPlan>): 
       }
     }
     const declared = Math.max(1, Math.round(Number(plans[i].durationDays) || 1));
-    if (children > 0 && sum !== declared) out.push({ title: plans[i].title, index: i, declared, computed: sum, children });
+    // 与 T05438 服务端口径一致：并行排期时里程碑工期取 max(子项合计, 日历包络)，
+    // declared 可以大于 sum；只有小于子项工作量合计才说明汇总缺失或被改坏。
+    if (children > 0 && declared < sum) out.push({ title: plans[i].title, index: i, declared, computed: sum, children });
   }
   return out;
 }
@@ -319,6 +407,7 @@ export function findMilestoneScheduleGaps(
 ): MilestoneScheduleGap[] {
   const maxGap = Math.max(0, options.maxGapDays ?? 3);
   const out: MilestoneScheduleGap[] = [];
+  const structured = plans.some((p) => !!planWbsCodeOf(p) || !!planParentCodeOf(p));
   // 收集里程碑区间（自身声明 + 子项实际）
   interface Ms { index: number; title: string; start: number | null; end: number | null; childStart: number | null; childEnd: number | null }
   const msList: Ms[] = [];
@@ -329,17 +418,46 @@ export function findMilestoneScheduleGaps(
       index: i, title: p.title, start: toDay(p.startDate), end: toDay(p.endDate), childStart: null, childEnd: null,
     };
     let prevChild: { title: string; index: number; end: number } | null = null;
-    for (let j = i + 1; j < plans.length; j++) {
+    const childIndexes = structured
+      ? plans.map((c, j) => ({ c, j })).filter(({ c, j }) => c.kind !== 'milestone'
+        && c.include !== false && !isGapFillPlan(c) && milestoneOwnerOf(plans, j) === i)
+        .sort((a, b) => (a.c.startDate ?? '').localeCompare(b.c.startDate ?? '') || a.j - b.j)
+        .map(({ j }) => j)
+      : (() => {
+          const indexes: number[] = [];
+          for (let j = i + 1; j < plans.length; j += 1) {
+            if (plans[j].kind === 'milestone') break;
+            indexes.push(j);
+          }
+          return indexes;
+        })();
+    const dependencyAware = plans.some((p) => (p.dependsOn ?? []).length > 0);
+    for (const j of childIndexes) {
       const c = plans[j];
-      if (c.kind === 'milestone') break;
       if (c.include === false || isGapFillPlan(c)) continue;
       const cs = toDay(c.startDate);
       const ce = toDay(c.endDate) ?? (cs !== null ? cs + Math.max(1, Math.round(Number(c.durationDays) || 1)) - 1 : null);
       if (cs === null || ce === null) continue;
       if (cur.childStart === null || cs < cur.childStart) cur.childStart = cs;
       if (cur.childEnd === null || ce > cur.childEnd) cur.childEnd = ce;
-      // ③ 同里程碑内相邻明细空档
-      if (prevChild && cs - prevChild.end - 1 > maxGap) {
+      if (dependencyAware) {
+        // 并行任务之间的日期差不是“空档”；只检查真实 serial 前置是否留下不合理等待。
+        for (const depCode of c.dependsOn ?? []) {
+          const predIndex = plans.findIndex((x) => planWbsCodeOf(x) === depCode);
+          if (predIndex < 0 || milestoneOwnerOf(plans, predIndex) !== i) continue;
+          const pred = plans[predIndex];
+          const pe = toDay(pred.endDate);
+          if (pe === null) continue;
+          const days = cs - pe - 1;
+          if (days > maxGap) {
+            out.push({
+              kind: 'child-gap', title: pred.title, index: predIndex, next: c.title, days,
+              detail: `前置「${pred.title}」结束到「${c.title}」开始等待 ${days} 天`,
+            });
+          }
+        }
+      } else if (prevChild && cs - prevChild.end - 1 > maxGap) {
+        // 导入前草稿可能没有 dependsOn：保留相邻日期检查，避免漏掉明显断档。
         out.push({
           kind: 'child-gap', title: prevChild.title, index: prevChild.index, next: c.title,
           days: cs - prevChild.end - 1,
@@ -472,7 +590,7 @@ export function buildSourceCoverage(
     // 把它算成硬缺口会让一份正常 PRD 每次都要求补 20~40 条占位计划（2026-11-17 实测 39 项全为 §）。
     { label: '章节 §x.y（仅定位，不阻断）', re: /(?:§|^|\s)(\d{1,2}\.\d{1,2})(?:[\s\-A-Z]|$)/gm, soft: true },
     { label: '确认项 Q-xx', re: /\bQ-\d{2}\b/g, ctx: /待确认|确认项|待回复|问题/ },
-    { label: '脚本 Sx / S3-x', re: /\bS3-[BCD]\b|\bS[1-4]\b/g, ctx: /脚本|步骤|用例|测试/ },
+    { label: '脚本 Sx / S3-x', re: /\bS3-[BCD]\b|\bS[1-4]\b/g, ctx: /脚本|步骤|用例|测试/, skipLine: /(?:数据源|落地实现(?:评估)?|现有机制引用|决策落地|差异处置|评审(?:问题|结论)|处置索引)/ },
     { label: '设计决策 Dx（仅提示）', re: /\bD[1-7]\b/g, ctx: /设计|决策|方案/, soft: true },
     // 回归场景必须与编号相邻（R1 回归 / 回归场景 R1）；只看 ±60 字窗口会把「功能不回归 … R2」误判成缺口。
     { label: '回归场景 Rx', re: /\bR(?:10|[1-9])\b/g, ctxFor: (id) => new RegExp(String.raw`(?:${id}\s*[：:、-]?\s*回归)|(?:回归(?:场景|用例)?\s*[：:、-]?\s*${id})`) },
@@ -651,13 +769,41 @@ export function evaluateSourceTraceability(
       + (other.length ? `（FR/NFR/EX ${other.length}：${other.slice(0, 6).map((r) => r.id).join('、')}${other.length > 6 ? '…' : ''}）` : '')
       + '——请重新解析原文，禁止用模型自造编号替代');
   }
-  const extra = activeReqs.filter((r) => {
+  // 原文已有 FR 编号体系时，REQ-### 就是把 FR 改写掉（必须阻断）；
+  // 原文本来只有 AC/EX/Q、没有 FR 时，REQ-### 属于解析器补的派生需求，允许保留但要提示归并，
+  // 否则会把「设计文档补实现需求」误判成造假，用户只能删掉全部设计条目才能导入。
+  const sourceHasFr = sourceReqs.some((r) => r.type === 'FR');
+  const sourceHasAc = sourceReqs.some((r) => r.type === 'AC');
+  const syntheticReq = activeReqs.filter((r) => {
     const key = normalizeReqRefKey(r.reqNo ?? '');
-    if (!key || sourceByKey.has(key)) return false;
-    return /^REQ-\d+$/i.test(r.reqNo ?? '') || /^AC-/i.test(r.reqNo ?? '');
+    return !!key && !sourceByKey.has(key) && /^REQ-\d+$/i.test(r.reqNo ?? '');
   });
-  if (extra.length > 0) {
-    errors.push(`矩阵存在 ${extra.length} 条原文没有的需求编号（${extra.slice(0, 8).map((r) => r.reqNo).join('、')}）——不得把 FR/AC 改写成 REQ-### 或凭空造 AC`);
+  const syntheticAc = activeReqs.filter((r) => {
+    const key = normalizeReqRefKey(r.reqNo ?? '');
+    return !!key && !sourceByKey.has(key) && /^AC-/i.test(r.reqNo ?? '');
+  });
+  if (syntheticReq.length > 0) {
+    if (sourceHasFr) {
+      errors.push(`矩阵存在 ${syntheticReq.length} 条原文没有的需求编号（${syntheticReq.slice(0, 8).map((r) => r.reqNo).join('、')}）——不得把 FR 改写成 REQ-###`);
+    } else {
+      const dupWithSource = syntheticReq.filter((r) => sourceReqs.some((s) => {
+        const a = normalizeReqTitleForCompare(s.title);
+        const b = normalizeReqTitleForCompare(r.title);
+        return !!a && !!b && (a === b || a.includes(b) || b.includes(a));
+      }));
+      warnings.push(`矩阵有 ${syntheticReq.length} 条派生 REQ 编号（原文无 FR 编号体系，允许保留）`
+        + (dupWithSource.length > 0
+          ? `；其中 ${dupWithSource.length} 条与原文需求同题（${dupWithSource.slice(0, 5).map((r) => r.reqNo).join('、')}），建议归并到对应 AC/EX/Q 行`
+          : '；请确认这些派生需求是否确有必要独立成行'));
+    }
+  }
+  // 原文完全没有 AC 编号（只有行内验收）时，新增 AC 行是合法派生；原文有 AC 体系时新造 AC 仍按篡改阻断。
+  if (syntheticAc.length > 0) {
+    if (sourceHasAc) {
+      errors.push(`矩阵存在 ${syntheticAc.length} 条原文没有的 AC 编号（${syntheticAc.slice(0, 8).map((r) => r.reqNo).join('、')}）——不得凭空造 AC`);
+    } else {
+      warnings.push(`原文没有 AC 编号体系，矩阵新增 ${syntheticAc.length} 条 AC 行（按行内验收派生）——请确认编号与验收内容对应`);
+    }
   }
   const titleKey = (t: string): string => (t ?? '').replace(/^验收标准[:：]/, '').replace(/…$/, '').replaceAll(/[\s\p{P}\p{S}]+/gu, '').toLowerCase();
   const mismatched: string[] = [];
@@ -693,6 +839,269 @@ export function evaluateSourceTraceability(
   return { errors, warnings };
 }
 
+export interface SourceFeaturePoint {
+  no: string;
+  name: string;
+  type?: string;
+  /** 原文补充说明里的「功能点N→3.2」映射，用于按章节兜底判定承接 */
+  section?: string;
+}
+
+/** 从「功能点清单」表格提取功能点（表头含“功能点名称”）；并解析「功能点1→3.2」映射。
+ *  这类正文清单没有 FR 编号，只查 AC 是否进矩阵会漏掉整块功能需求。 */
+export function extractSourceFeaturePoints(sources: ReadonlyArray<QualitySource>): SourceFeaturePoint[] {
+  const out: SourceFeaturePoint[] = [];
+  const seen = new Set<string>();
+  const sectionByNo = new Map<string, string>();
+  for (const s of sources) {
+    const text = s.text ?? '';
+    for (const m of text.matchAll(/功能点\s*([\d/、,，\s]+?)\s*→\s*§?([\d.]+)/g)) {
+      for (const n of m[1].split(/[/、,，\s]+/)) if (/^\d+$/.test(n)) sectionByNo.set(n, m[2]);
+    }
+    const lines = text.split(/\r?\n/);
+    let inTable = false;
+    let nameCol = -1;
+    let typeCol = -1;
+    for (const raw of lines) {
+      if (!raw.trim().startsWith('|')) { inTable = false; continue; }
+      const cells = raw.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
+      const nameIdx = cells.findIndex((c) => /功能点名称/.test(c));
+      if (nameIdx >= 0) {
+        inTable = true;
+        nameCol = nameIdx;
+        typeCol = cells.findIndex((c) => /类型/.test(c));
+        continue;
+      }
+      if (!inTable || nameCol < 0) continue;
+      const no = cells[0] ?? '';
+      const name = cells[nameCol] ?? '';
+      if (!/^\d+$/.test(no) || !name || seen.has(no)) continue;
+      seen.add(no);
+      out.push({ no, name, type: typeCol >= 0 ? cells[typeCol] : undefined, section: sectionByNo.get(no) });
+    }
+  }
+  // 映射说明可能在表格后出现，补一次（表格解析时 section 还未知）。
+  for (const fp of out) if (!fp.section) fp.section = sectionByNo.get(fp.no);
+  return out;
+}
+
+/** 功能点名称的 2 字词；通用词不参与，避免“合并/查询”这类词让任意功能点都算承接。 */
+function featureGrams(name: string): string[] {
+  const clean = (name ?? '').replaceAll(/[\s\p{P}\p{S}]+/gu, '');
+  const generic = new Set(['功能', '需求', '业务', '系统', '处理', '记录', '数据', '任务', '支持', '管理', '流程', '规则', '操作', '信息']);
+  const out: string[] = [];
+  for (let i = 0; i < clean.length - 1; i += 1) {
+    const gram = clean.slice(i, i + 2);
+    if (!generic.has(gram)) out.push(gram);
+  }
+  return out;
+}
+
+/** 功能点/异常场景覆盖：正文有、矩阵和计划都没有 → 提示漏抽。
+ *  只告警不阻断：功能点与需求标题常不同名，按语义兜底判定会有误差，交人工确认。 */
+export function evaluateContentCompleteness(
+  sources: ReadonlyArray<QualitySource>,
+  reqs: ReadonlyArray<QualityReq>,
+  plans: ReadonlyArray<QualityPlan>,
+): { warnings: string[]; notes: string[] } {
+  const warnings: string[] = [];
+  const notes: string[] = [];
+  const activeReqs = reqs.filter((r) => r.include !== false);
+  const activePlans = plans.filter((p) => p.include !== false);
+  const corpus: string[] = [
+    ...activeReqs.map((r) => `${r.title ?? ''} ${r.content ?? ''} ${r.sourceRef ?? ''}`),
+    ...activePlans.filter((p) => p.kind !== 'milestone')
+      .map((p) => `${p.title ?? ''} ${p.description ?? ''} ${p.sourceSection ?? ''}`),
+  ];
+  const covered = (name: string, section?: string): boolean => {
+    if (corpus.some((t) => t.includes(name))) return true;
+    if (section && corpus.some((t) => t.includes(`§${section}`) || t.includes(section))) return true;
+    const grams = featureGrams(name);
+    if (grams.length === 0) return true;
+    const hit = new Set<string>();
+    for (const t of corpus) for (const g of grams) if (t.includes(g)) hit.add(g);
+    return hit.size >= 2;
+  };
+  const fps = extractSourceFeaturePoints(sources);
+  if (fps.length > 0) {
+    const missing = fps.filter((fp) => !covered(fp.name, fp.section));
+    if (missing.length > 0) {
+      warnings.push(`原文功能点 ${fps.length} 个中 ${missing.length} 个未在矩阵/计划中找到承接（${missing.slice(0, 5).map((f) => `${f.no}《${f.name}》`).join('、')}${missing.length > 5 ? '…' : ''}）——请确认是漏抽还是明确排除`);
+    } else {
+      notes.push(`原文功能点 ${fps.length} 个均能在矩阵或计划中找到承接`);
+    }
+  }
+  // 异常场景表：表头含“异常场景”，提取第一列场景名。
+  const scenes: string[] = [];
+  for (const s of sources) {
+    let inTable = false;
+    for (const raw of (s.text ?? '').split(/\r?\n/)) {
+      if (!raw.trim().startsWith('|')) { inTable = false; continue; }
+      const cells = raw.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
+      if (cells.some((c) => /异常场景/.test(c))) { inTable = true; continue; }
+      if (!inTable) continue;
+      const name = cells[0] ?? '';
+      if (!name || /^-+$/.test(name) || /异常场景/.test(name)) continue;
+      if (!scenes.includes(name)) scenes.push(name);
+    }
+  }
+  if (scenes.length > 0) {
+    const missing = scenes.filter((name) => !covered(name));
+    if (missing.length > 0 && missing.length === scenes.length) {
+      warnings.push(`原文异常场景 ${scenes.length} 个（如「${missing[0]}」）未在矩阵/计划中找到对应项——请确认异常分支是否已进入 EX 需求或测试任务`);
+    } else if (missing.length > 0) {
+      notes.push(`原文异常场景 ${scenes.length} 个，其中 ${missing.length} 个未直接命中（${missing.slice(0, 3).join('、')}${missing.length > 3 ? '…' : ''}），可能已由同类任务合并承接`);
+    }
+  }
+  return { warnings, notes };
+}
+
+
+/** 抽取 PRD 的 `##/### x.y 标题` 章节索引；同名章节以首个为准。 */
+export function extractSourceSections(
+  sources: ReadonlyArray<QualitySource>,
+): Map<string, { title: string; body: string }> {
+  const out = new Map<string, { title: string; body: string }>();
+  for (const s of sources) {
+    let no = '';
+    let title = '';
+    let buf: string[] = [];
+    const flush = (): void => {
+      if (no && !out.has(no)) out.set(no, { title, body: buf.join('\n') });
+    };
+    for (const line of (s.text ?? '').split(/\r?\n/)) {
+      const m = /^\s*#{2,3}\s+(\d+(?:\.\d+)*)\s*(.*)$/.exec(line);
+      if (m) {
+        flush();
+        no = m[1];
+        // 标题常写成「11. 验收标准（AC）」——编号后的点号属于分隔符，不是标题内容；
+        // 带进标题会让所有 AC 需求的章节语义比对全部落空（15 条误报）。
+        title = m[2].replace(/^[.、．:：\s-]+/, '').trim();
+        buf = [];
+        continue;
+      }
+      if (no) buf.push(line);
+    }
+    flush();
+  }
+  return out;
+}
+
+/** 溯源章节语义校验：章节号存在不代表引对章节。
+ *  只看章节标题（正文里出现一次客户号就会放行，等于没查）；0 个非通用词命中时提示。
+ *  该判据只能比对字面，业务近义（「任务停用」↔「只留一个入口」）必然误报，
+ *  因此只作为中性提示，不参与 readiness 判定。 */
+export function evaluateSectionRelevance(
+  sources: ReadonlyArray<QualitySource>,
+  reqs: ReadonlyArray<QualityReq>,
+): { notes: string[] } {
+  const sections = extractSourceSections(sources);
+  if (sections.size === 0) return { notes: [] };
+  const generic = new Set(['合并', '功能', '需求', '业务', '系统', '处理', '记录', '数据', '任务', '支持', '管理', '流程', '规则', '实现', '开发', '确认', '验证', '测试', '设计', '方案', '优化', '接口', '页面', '查询', '操作', '信息', '相关', '内容', '说明', '要求']);
+  const suspects: string[] = [];
+  for (const r of reqs) {
+    if (r.include === false || !/p[01]/i.test(r.priority ?? '')) continue;
+    // AC 的溯源章节通常就是「验收标准」章节，标题不会包含 AC 自身的关键词；
+    // 这不是引错章节，而是 AC 的结构性引用，参与语义比对只会制造整批误报。
+    if ((r.type ?? '').toUpperCase() === 'AC' || /^AC[-_.]?\d/i.test(r.reqNo ?? '')) continue;
+    const nums = [...(r.sourceRef ?? '').matchAll(/§\s*(\d+(?:\.\d+)*)/g)].map((m) => m[1]);
+    if (nums.length === 0) continue;
+    const found = nums.map((n) => ({ n, s: sections.get(n) })).filter((x) => !!x.s);
+    if (found.length === 0) continue;
+    const grams = featureGrams(r.title ?? '').filter((g) => !generic.has(g));
+    if (grams.length === 0) continue;
+    const related = found.some((x) => grams.some((g) => x.s!.title.includes(g)));
+    if (!related) suspects.push(`${r.reqNo}「${r.title}」→ §${found.map((x) => x.n).join('、')}「${found[0].s!.title}」`);
+  }
+  if (suspects.length === 0) return { notes: [] };
+  return {
+    notes: [`有 ${suspects.length} 条需求的溯源章节与标题字面不重合（${suspects.slice(0, 4).join('；')}${suspects.length > 4 ? '…' : ''}）——仅作核对提示，可能是业务近义表述`],
+  };
+}
+
+/** 关键遗留项：优先级被标成 P2/P3，但内容属于上线前必须关闭的契约/范围/通道项。
+ *  这类项不能因优先级标签被范围闸门静默排除（BEMP 的 Q11/Q18 即如此）。 */
+const CRITICAL_DEFERRED_RE =
+  /范围确认|文件规格|传输方式|调度时点|命名规范|非合并通道|接口契约|回执|基线确认|上线前|联调前|回滚|合规|报备|性能指标|审计保留/;
+
+export function isCriticalDeferredItem(p: Pick<QualityPlan, 'title' | 'description' | 'priority' | 'kind'>): boolean {
+  if (p.kind === 'milestone') return false;
+  if (!/p[23]/i.test(p.priority ?? '')) return false;
+  return CRITICAL_DEFERRED_RE.test(`${p.title ?? ''} ${p.description ?? ''}`);
+}
+
+
+/** 需求标题比较：允许 AC 显式带“验收标准：”前缀；其余空白/标点差异不影响同源判断。 */
+function normalizeReqTitleForCompare(raw: string): string {
+  return (raw ?? '').replace(/^验收标准[:：]/, '').replaceAll(/[\s\p{P}\p{S}]+/gu, '').toLowerCase();
+}
+
+/** 从 FR-COM-02 / AC-03 等编号提取“域-序号”；无域编号（AC-03）只保留序号。 */
+function reqNoFamilyParts(reqNo: string): { prefix: string; domain: string; seq: string } | null {
+  const s = normalizeReqRefKey(reqNo);
+  const m = /^(FR|NFR|EX|UX|AC|REQ)(?:-([A-Z]+))?-(\d+)$/.exec(s);
+  return m ? { prefix: m[1], domain: m[2] ?? '', seq: String(Number(m[3])) } : null;
+}
+
+/**
+ * AC 与 FR 描述同一验收能力时，标题天然相同；这不是重复需求，不能诱导用户直接删行。
+ * 仅当：① 一方为 AC、另一方为非 AC；② 标题相同或包含；③ 序号相同或同域编号可对应，
+ * 才视为同源。无法确认对应关系的同题行仍按重复告警，避免漏报真实重复。
+ */
+export function isSameSourceAcceptanceReq(a: QualityReq, b: QualityReq): boolean {
+  const ta = normalizeReqTitleForCompare(a.title ?? '');
+  const tb = normalizeReqTitleForCompare(b.title ?? '');
+  if (!ta || !tb || (ta !== tb && !ta.includes(tb) && !tb.includes(ta))) return false;
+  // 原文可能用 R-ENTRY-01 这类分段编号表达功能规则，与 AC-04 同题时是「验收行 + 实现行」，
+  // 不是重复建行；reqNoFamilyParts 只认单段编号，会漏掉整批 R-* ↔ AC-* 配对。
+  const isAc = (raw: string): boolean => /^(?:REQ-?)?AC[-_]?\d/i.test((raw ?? '').trim());
+  if (isAc(a.reqNo ?? '') !== isAc(b.reqNo ?? '') && ta === tb) return true;
+  const na = reqNoFamilyParts(a.reqNo ?? '');
+  const nb = reqNoFamilyParts(b.reqNo ?? '');
+  if (!na || !nb || na.prefix === nb.prefix) return false;
+  if (na.prefix !== 'AC' && nb.prefix !== 'AC') return false;
+  // 只认定 AC↔FR；EX/NFR/UX 即使标题相同也可能是独立异常或体验要求，不能一并放行。
+  if (na.seq === nb.seq) return na.prefix === 'FR' || nb.prefix === 'FR';
+  const ac = na.prefix === 'AC' ? na : nb;
+  const fr = na.prefix === 'AC' ? nb : na;
+  // 同题且一方为 AC：AC-06「全量业务记录同步」与 FR-08「全量业务记录同步」是同一业务能力的
+  // 验收行与实现行，只是序号不同（6 vs 8）；按序号/域判定会把它们误报成重复建行。
+  if (fr.prefix === 'FR' && ta === tb) return true;
+  return fr.prefix === 'FR' && !!fr.domain && !ac.domain;
+}
+
+export interface DuplicateReqTitleGroup {
+  title: string;
+  reqNos: string[];
+  /** 全部由同源 AC/FR 构成：仅提示关联分工，不再按“疑似重复建行”告警。 */
+  sameSourceAcceptance: boolean;
+}
+
+/** 重复标题分组；同源 AC/FR 单独标记，调用方可降级为中性提示。 */
+export function findDuplicateReqTitleGroups(reqs: ReadonlyArray<QualityReq>): DuplicateReqTitleGroup[] {
+  const groups = new Map<string, QualityReq[]>();
+  for (const r of reqs) {
+    const key = normalizeReqTitleForCompare(r.title ?? '');
+    if (!key || r.include === false) continue;
+    const list = groups.get(key) ?? [];
+    list.push(r);
+    groups.set(key, list);
+  }
+  const out: DuplicateReqTitleGroup[] = [];
+  for (const [title, list] of groups) {
+    const nos = [...new Set(list.map((r) => r.reqNo).filter(Boolean))] as string[];
+    if (nos.length <= 1) continue;
+    let sameSource = true;
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        if (!isSameSourceAcceptanceReq(list[i], list[j])) sameSource = false;
+      }
+    }
+    out.push({ title, reqNos: nos, sameSourceAcceptance: sameSource });
+  }
+  return out;
+}
+
 export type ImportReadiness = 'ready' | 'needs_review' | 'blocked';
 
 /** 2026-12-04：统计原文的行内验收段落（`**验收**：…` / `**验收（12a）**：…` / `验收标准：…`）。 */
@@ -709,7 +1118,7 @@ export function evaluateImportReadiness(
   reqs: ReadonlyArray<QualityReq>,
   plans: ReadonlyArray<QualityPlan>,
   sources?: ReadonlyArray<QualitySource>,
-): { readiness: ImportReadiness; errors: string[]; warnings: string[]; notes: string[] } {
+): { readiness: ImportReadiness; errors: string[]; warnings: string[]; notes: string[]; coverageGate: CoverageGate } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const notes: string[] = [];
@@ -717,6 +1126,13 @@ export function evaluateImportReadiness(
     const trace = evaluateSourceTraceability(sources, reqs, plans);
     errors.push(...trace.errors);
     warnings.push(...trace.warnings);
+    // 原文功能点清单/异常场景表没有编号，追溯校验只看编号会漏掉整块需求；
+    // 这里按语义兜底核对，只提示不阻断（同名差异由人工确认）。
+    const completeness = evaluateContentCompleteness(sources, reqs, plans);
+    warnings.push(...completeness.warnings);
+    notes.push(...completeness.notes);
+    const sectionRelevance = evaluateSectionRelevance(sources, reqs);
+    notes.push(...sectionRelevance.notes);
   }
   const ms = plans.filter((p) => p.kind === 'milestone');
   // 2026-11-22：覆盖核对卡是管理动作，不是交付任务——不占 45 条 executable 上限，也不计入里程碑工期。
@@ -771,25 +1187,9 @@ export function evaluateImportReadiness(
       errors.push(`覆盖核对卡 ${coveragePlans.length} 张，超过 ${seen.size} 条需求所需 ${needed} 张——请合并重复卡`);
     }
   }
-  // 覆盖核对只是管理动作，不能替代实现/验收卡；P0 仅被覆盖卡承接必须阻断，P1 强提示。
-  const realRefs = new Set<string>();
-  for (const p of normals) {
-    if (isPrdCoveragePlan(p)) continue;
-    for (const ref of [...(p.reqNos ?? []), ...(p.acceptanceRefs ?? [])].map(normalizeReqRefKey)) {
-      if (ref) realRefs.add(ref);
-    }
-  }
-  const onlyCoverageReqs = reqs.filter((r) => {
-    if (/p[23]/i.test(r.priority ?? '') || !r.reqNo) return false;
-    const key = normalizeReqRefKey(r.reqNo);
-    return !!key && coverageRefs.has(key) && !realRefs.has(key);
-  });
-  const onlyCoverageP0 = onlyCoverageReqs.filter((r) => /p0/i.test(r.priority ?? ''));
-  if (onlyCoverageP0.length > 0) {
-    errors.push(`有 ${onlyCoverageP0.length} 条 P0 需求只被覆盖核对卡承接、没有实现/验收任务（${onlyCoverageP0.slice(0, 5).map((r) => r.reqNo).join('、')}）——请补真实交付任务`);
-  } else if (onlyCoverageReqs.length > 0) {
-    warnings.push(`有 ${onlyCoverageReqs.length} 条 P1 需求只被覆盖核对卡承接（${onlyCoverageReqs.slice(0, 5).map((r) => r.reqNo).join('、')}）——确认是否进入本期交付`);
-  }
+  // T09171：覆盖核对只是管理动作，不能替代实现/验收卡；P0/P1 仅被覆盖卡承接或未覆盖真实任务一律 error 阻断。
+  const coverageGate = buildCoverageGate(reqs, plans);
+  if (coverageGate.blocked) errors.push(coverageGate.message);
   if (ms.length > 8) errors.push(`里程碑 ${ms.length} 个，超过上限 8 个——请合并阶段，保留 5~6 个交付阶段`);
   if (ms.length < 5) warnings.push(`里程碑只有 ${ms.length} 个，低于建议的 5~6 个`);
   // 2026-11-22：结构退化诊断——模型有时把 5 个里程碑集中输出在文档前部，再把全部明细挂到最后一个里程碑。
@@ -813,7 +1213,8 @@ export function evaluateImportReadiness(
   if (normals.length > 45) errors.push(`可执行任务 ${normals.length} 条，超过上限 45 条——粒度过细，请合并同一交付物`);
   if (normals.length < 20) warnings.push(`可执行任务只有 ${normals.length} 条，低于建议的 30~40 条，可能漏项`);
   if (normals.length === 0) errors.push('没有任何可执行任务（normal）——里程碑不能独立交付');
-  const missingPriority = normals.filter((p) => !/p[01]/i.test(p.priority ?? ''));
+  // 关键遗留项即使标 P2/P3 也要保留，不能再被「必须写 P0/P1」与「P2/P3 进入排期」两道闸门反向阻断。
+  const missingPriority = normals.filter((p) => !/p[01]/i.test(p.priority ?? '') && !isCriticalDeferredItem(p));
   if (missingPriority.length > 0) errors.push(`有 ${missingPriority.length} 条 normal 未写 P0/P1 优先级（如「${missingPriority[0].title}」）——必须显式标注优先级`);
   const missingStructure = normals.filter((p) => !p.wbsCode || !p.parentCode);
   if (missingStructure.length > 0) errors.push(`有 ${missingStructure.length} 条 normal 缺少 wbsCode/parentCode（如「${missingStructure[0].title}」）——会挂不到里程碑成为孤儿`);
@@ -854,7 +1255,13 @@ export function evaluateImportReadiness(
       warnings.push('未识别到 AC 类型需求——验收标准覆盖无法校验');
     }
   }
-  const p2p3 = plans.filter((p) => /p[23]/i.test(p.priority ?? ''));
+  // 关键遗留项（范围/通道/契约/回滚）不能因为标了 P2/P3 就被范围闸门静默排除。
+  const criticalDeferred = plans.filter(isCriticalDeferredItem);
+  if (criticalDeferred.length > 0) {
+    const inScope = criticalDeferred.filter((p) => p.include !== false);
+    notes.push(`识别到 ${criticalDeferred.length} 条关键遗留项（${criticalDeferred.slice(0, 5).map((p) => `「${p.title}」`).join('')}）——即使标为 P2/P3 也应按上线前必须关闭项保留；已勾选 ${inScope.length} 条`);
+  }
+  const p2p3 = plans.filter((p) => /p[23]/i.test(p.priority ?? '') && !isCriticalDeferredItem(p));
   if (p2p3.length > 0) errors.push(`P2/P3 条目 ${p2p3.length} 条进入了本次排期（如「${p2p3[0].title}」）——请取消勾选或拆到后续批次`);
   // 2026-11-18：覆盖兜底/骨架模式容易把多条需求堆到一条测试卡；这些不阻断，但必须在导入前可见。
   // 关联数按 reqNos ∪ acceptanceRefs 计——只数 reqNos 会漏掉「1 条 REQ + 6 条 AC」的假轻载。
@@ -869,17 +1276,14 @@ export function evaluateImportReadiness(
   if (longNormalRows.length > 0) {
     warnings.push(`有 ${longNormalRows.length} 条任务描述超过 800 字（如「${longNormalRows[0].title}」）——建议把长需求原文留在矩阵，执行卡只保留直接相关的 4~6 条`);
   }
-  const reqTitleGroups = new Map<string, string[]>();
-  for (const r of reqs) {
-    const key = (r.title ?? '').replaceAll(/\s/g, '').toLowerCase();
-    if (!key) continue;
-    const list = reqTitleGroups.get(key) ?? [];
-    list.push(r.reqNo);
-    reqTitleGroups.set(key, list);
+  const duplicateReqTitles = findDuplicateReqTitleGroups(reqs);
+  const realDuplicateReqTitles = duplicateReqTitles.filter((g) => !g.sameSourceAcceptance);
+  const sameSourceReqTitles = duplicateReqTitles.filter((g) => g.sameSourceAcceptance);
+  if (realDuplicateReqTitles.length > 0) {
+    warnings.push(`有 ${realDuplicateReqTitles.length} 组需求标题重复（如 ${realDuplicateReqTitles[0].reqNos.slice(0, 3).join('、')}）——请确认是否重复建行；同源 AC/FR 可保留，但 AC 应挂验收任务`);
   }
-  const duplicateReqTitles = [...reqTitleGroups.entries()].filter(([, nos]) => new Set(nos).size > 1);
-  if (duplicateReqTitles.length > 0) {
-    warnings.push(`有 ${duplicateReqTitles.length} 组需求标题重复（如 ${duplicateReqTitles[0][1].slice(0, 3).join('、')}）——建议 AC 标题加“验收标准：”前缀或合并重复行`);
+  if (sameSourceReqTitles.length > 0) {
+    notes.push(`${sameSourceReqTitles.length} 组同题为同源 AC/FR 验收关系，不计为重复需求；请确认 AC 由验收任务承接、FR 由实现任务承接`);
   }
   const explicitDurations = normals
     .map((p) => Number(p.durationDays))
@@ -888,7 +1292,7 @@ export function evaluateImportReadiness(
     warnings.push(`可执行任务 ${normals.length} 条全部为 ${explicitDurations[0]} 天——工期没有体现复杂度差异，建议按 complexity/任务类型拆分 1~5 天`);
   }
   const readiness: ImportReadiness = errors.length > 0 ? 'blocked' : warnings.length > 0 ? 'needs_review' : 'ready';
-  return { readiness, errors, warnings, notes };
+  return { readiness, errors, warnings, notes, coverageGate };
 }
 
 export interface QualitySummary {
@@ -954,7 +1358,7 @@ export function analyzeImportQuality(input: {
     unattributedReqs: activeReqs.filter((r) => !/^(§|\d+\.\d+|Q-\d+)/.test((r.sourceRef ?? '').trim())).length,
     durationIssues: durationDetails.length,
     versionConflicts: conflicts.length,
-    // 2026-11-17：只把「缺少结构依据」的行算推定；有 wbsCode/parentCode/acceptanceRefs 的行已有可追溯来源
+    // 仅表示缺少 WBS/来源定位；有定位也不代表工期、复杂度或优先级经过人力估算。
     inferredFieldRows: activePlans.filter((p) => !p.wbsCode && !p.parentCode && !p.sourceSection).length,
     // 2026-11-17：§x.y 是定位锚点、Dx 是设计决策标题，均非独立需求条目，单独计数为提示；
     // 硬缺口只算 Q/S/R/T/N/O，避免正常 PRD 因章节号或设计决策编号未回写就被拦在导入门外。
@@ -981,7 +1385,7 @@ export function formatQualitySummary(s: QualitySummary): string {
     + `WBS ${s.wbsGroups} 套、同题重复 ${s.duplicateRows} 行、占位 ${s.gapFillRows} 行、工期不符 ${s.durationIssues} 个、`
     + `否定口径 ${s.constraintReqs} 条、溯源未标注 ${s.unattributedReqs} 条、版本冲突 ${s.versionConflicts} 项、硬覆盖缺口 ${s.coverageGaps} 项、软定位缺口 ${s.coverageSectionGaps} 项（章节/设计决策，仅提示）；`
     + `原文需求 ${s.sourceReqCount} 条（AC ${s.sourceAcCount}），编号/标题/计划引用追溯阻断 ${s.traceabilityErrors} 项；`
-    + `另有 ${s.inferredFieldRows} 行工期/复杂度/优先级属推定值（源文档无依据）`;
+    + `另有 ${s.inferredFieldRows} 行缺少 WBS/来源定位；工期/复杂度/优先级均需责任方按实际工作量与产能确认，当前值不代表已有估算依据`;
 }
 
 /**

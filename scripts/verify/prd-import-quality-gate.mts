@@ -40,13 +40,16 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
   analyzeImportQuality, appendCoverageGapPlans, buildSourceCoverage, detectConstraintReqs, detectVersionConflicts,
-  detectWbsGroups, disableConstraintReqs, findDuplicatePlanGroups, findMilestoneDurationIssues,
+  detectWbsGroups, disableConstraintReqs, evaluateContentCompleteness, evaluateImportReadiness, evaluateSectionRelevance, evaluateSourceTraceability,
+  findDuplicatePlanGroups, findDuplicateReqTitleGroups, isCriticalDeferredItem, isSameSourceAcceptanceReq,
+  findMilestoneDurationIssues,
   findMilestoneScheduleGaps,
   formatQualitySummary, isConstraintReq, isGapFillPlan, normalizePlanTitle, normalizeWbs,
   type QualityPlan, type QualityReq, type QualitySource,
 } from '../../web/src/utils/prdQuality.ts';
-import { normalizeWbsGroups } from '../../server/src/util/prdWbs.ts';
+import { detectWbsGroups as detectWbsGroupsServer, normalizeWbsGroups } from '../../server/src/util/prdWbs.ts';
 import { intervalChildEdges } from '../../server/src/util/milestoneChild.ts';
+import { mergePrdResults, type PrdParseResult } from '../../web/src/pages/prdMerge.ts';
 
 const ROOT = process.cwd();
 const require = createRequire(import.meta.url);
@@ -313,11 +316,182 @@ check('A', 'A-14 覆盖缺口一键补齐生成未勾选模板且不假归零', 
     && !after.qualityErrors.some((e) => e.includes('系统补齐占位行') || e.includes('未写 P0/P1') || e.includes('缺少 wbsCode'));
 })(), '补齐模板默认未勾选；覆盖缺口保持；Dx 软定位不补；不触发占位行/优先级/WBS 阻断');
 
+// A-15：同源 AC/FR 同题是验收关系，不是重复需求；两个 FR 同题仍须告警。
+check('A', 'A-15 同源AC/FR标题去重与真实重复可区分', (() => {
+  const ac: QualityReq = { reqNo: 'AC-03', title: '验收标准：合并前检查', include: true };
+  const fr: QualityReq = { reqNo: 'FR-COM-02', title: '合并前检查', include: true };
+  const frDup: QualityReq = { reqNo: 'FR-COM-99', title: '合并前检查', include: true };
+  const same = findDuplicateReqTitleGroups([ac, fr]);
+  const mixed = findDuplicateReqTitleGroups([ac, fr, frDup]);
+  const unrelated = isSameSourceAcceptanceReq(
+    { reqNo: 'AC-05', title: '已报备不重报' },
+    { reqNo: 'FR-COM-02', title: '合并前检查' },
+  );
+  return same.length === 1 && same[0].sameSourceAcceptance
+    && mixed.length === 1 && !mixed[0].sameSourceAcceptance
+    && !unrelated;
+})());
+
+// A-16：S2/S4 的“数据源/落地实现评估”是方案引用，不是待补脚本；真实测试步骤编号仍纳入。
+check('A', 'A-16 S编号按语境排除方案引用但保留测试脚本', (() => {
+  const text = '【补充】同步客户拦截数据源（S2，避免延迟）\n'
+    + '【补充】落地实现评估（S4）：建表脚本与解析器\n'
+    + '测试步骤 S3-B：执行重复通知并核对数据库；另见 S1 用例。';
+  const g = buildSourceCoverage([{ name: 'prd.md', text, role: 'prd' }], [], []);
+  const s = g.find((x) => x.label.startsWith('脚本 Sx'));
+  return !!s && !s.missing.includes('S2') && !s.missing.includes('S4')
+    && s.missing.includes('S3-B') && s.missing.includes('S1');
+})());
+
+// A-17：两套 WBS 的里程碑标题只写阶段名（无 Mx 前缀）时，编号只在 wbsCode 字段里；
+// 只读标题会漏判成 1 套，导入后两套阶段会互相覆盖。前端与服务端必须同判。
+check('A', 'A-17 两套无前缀里程碑按 wbsCode 判出 2 套 WBS（前后端同口径）', (() => {
+  const mk = (t: string, code: string): QualityPlan => ({ title: t, kind: 'milestone', wbsCode: code, include: true });
+  const two = [
+    mk('需求澄清', 'M1'), mk('方案设计', 'M2'), mk('编码开发', 'M3'), mk('联调测试', 'M4'), mk('上线准备', 'M5'),
+    mk('设计复核', 'M1'), mk('接口实现', 'M2'), mk('集成验证', 'M3'), mk('回归测试', 'M4'), mk('发布评审', 'M5'),
+  ];
+  const fe = detectWbsGroups(two);
+  const se = detectWbsGroupsServer(two);
+  return fe.groups === 2 && se.groups === 2 && fe.groupStartTitles.length === 2;
+})());
+
+// A-18：原文没有 FR 编号体系时，REQ-### 是解析器补的派生需求（告警）；原文有 FR 时才是改写（阻断）。
+check('A', 'A-18 原文无FR时派生REQ只告警、原文有FR时改写REQ才阻断', (() => {
+  const noFrSources: QualitySource[] = [{ name: 'design.md', role: 'design', text: '### AC-01 客户合并校验\n### AC-02 重复通知拦截' }];
+  const noFr = evaluateSourceTraceability(noFrSources, [
+    { reqNo: 'AC-01', title: '客户合并校验', type: 'AC', include: true },
+    { reqNo: 'AC-02', title: '重复通知拦截', type: 'AC', include: true },
+    { reqNo: 'REQ-001', title: '客户合并校验', include: true },
+  ], []);
+  const withFrSources: QualitySource[] = [{ name: 'prd.md', role: 'prd', text: '### FR-01 客户合并校验' }];
+  const withFr = evaluateSourceTraceability(withFrSources, [{ reqNo: 'REQ-001', title: '客户合并校验', include: true }], []);
+  return !noFr.errors.some((e) => e.includes('REQ-001'))
+    && noFr.warnings.some((w) => w.includes('派生 REQ'))
+    && withFr.errors.some((e) => e.includes('不得把 FR 改写成 REQ-###'));
+})());
+
+// A-19：设计来源只补任务——需求不另立、里程碑不新增、wbsCode 在 PRD 阶段下续编、编号重挂 PRD 需求。
+check('A', 'A-19 设计来源不新增需求/里程碑，任务挂回PRD阶段并续编wbsCode', (() => {
+  const prd: PrdParseResult = {
+    requirements: [
+      { reqNo: 'FR-01', title: '客户合并校验', content: '', sourceRef: '§3.2', priority: 'P0' },
+      { reqNo: 'AC-01', title: '验收标准：合并前检查', content: '', sourceRef: '§3.2', priority: 'P1', type: 'AC' },
+    ],
+    drafts: [
+      { title: '核心合并逻辑开发', description: '', durationDays: 8, reqNos: [], kind: 'milestone', wbsCode: 'M1' },
+      { title: '合并校验实现', description: '', durationDays: 3, reqNos: ['FR-01'], kind: 'normal', wbsCode: 'M1.1', parentCode: 'M1', priority: 'P0' },
+    ],
+  };
+  const design: PrdParseResult = {
+    requirements: [{ reqNo: 'REQ-001', title: '合并校验增强', content: '', sourceRef: '§2', priority: 'P0' }],
+    drafts: [
+      { title: '核心合并逻辑开发', description: '', durationDays: 5, reqNos: [], kind: 'milestone', wbsCode: 'M1' },
+      { title: '批量通知拦截实现', description: '按设计编号 AC-01 执行（设计自己的编号体系）', durationDays: 2, reqNos: ['REQ-001'], kind: 'normal', wbsCode: 'M1.1', parentCode: 'M1', priority: 'P0' },
+    ],
+  };
+  const merged = mergePrdResults([prd, design], ['prd', 'design']);
+  const designTask = merged.drafts.find((d) => d.title === '批量通知拦截实现');
+  return merged.requirements.length === 2
+    && merged.drafts.filter((d) => d.kind === 'milestone').length === 1
+    && !!designTask && designTask.wbsCode === 'M1.2' && designTask.parentCode === 'M1'
+    && (designTask.reqNos ?? []).includes('FR-01')
+    && (designTask.description ?? '').includes('设计来源任务')
+    // 设计编号与 PRD 同号异义时必须脱敏，否则追溯校验会当成「描述引用了 PRD 编号却没写进 req_ids」。
+    && !/AC-01/.test(designTask.description ?? '');
+})());
+
+// A-24：模型漏写 reqNos 时（本次实测 4 条），按标题相似度与阶段主需求补齐，避免整批导入被孤儿阻断。
+check('A', 'A-24 零关联任务按标题/阶段主需求补挂', (() => {
+  const prd: PrdParseResult = {
+    requirements: [
+      { reqNo: 'R-ENTRY-01', title: '仅保留ECIF为合并入口', content: '', sourceRef: '§3.2', priority: 'P0' },
+      { reqNo: 'R-CHAIN-01', title: '链式合并解析', content: '', sourceRef: '§4.3', priority: 'P0' },
+    ],
+    drafts: [
+      { title: '核心合并与入口', description: '', durationDays: 8, reqNos: [], kind: 'milestone', wbsCode: 'M1' },
+      { title: '确认ECIF接口基线', description: '', durationDays: 2, reqNos: [], kind: 'normal', wbsCode: 'M1.1', parentCode: 'M1', priority: 'P0' },
+      { title: '实现链式解析算法', description: '', durationDays: 3, reqNos: [], kind: 'normal', wbsCode: 'M1.2', parentCode: 'M1', priority: 'P0' },
+      { title: '联调合并入口', description: '', durationDays: 2, reqNos: ['R-ENTRY-01'], kind: 'normal', wbsCode: 'M1.3', parentCode: 'M1', priority: 'P0' },
+      { title: '实现事务与补偿机制', description: '', durationDays: 3, reqNos: [], kind: 'normal', wbsCode: 'M1.4', parentCode: 'M1', priority: 'P0' },
+    ],
+  };
+  const merged = mergePrdResults([prd]);
+  const byTitle = (t: string) => merged.drafts.find((d) => d.title === t)?.reqNos ?? [];
+  return byTitle('确认ECIF接口基线').includes('R-ENTRY-01')
+    && byTitle('实现链式解析算法').includes('R-CHAIN-01')
+    && byTitle('实现事务与补偿机制').length > 0;
+})());
+
+// A-23：设计任务与 PRD 任务写的是同一交付物时不再新增行（否则两套文档各拆一遍必然冲破 45 条上限）。
+check('A', 'A-23 设计任务与PRD同交付物合并、里程碑工期按合并后子项重算', (() => {
+  const prd: PrdParseResult = {
+    requirements: [{ reqNo: 'FR-01', title: '合并记录查询', content: '', sourceRef: '§3.7', priority: 'P0' }],
+    drafts: [
+      { title: '核心合并逻辑开发', description: '', durationDays: 2, reqNos: [], kind: 'milestone', wbsCode: 'M1' },
+      { title: '开发合并记录查询页面', description: 'PRD 原始任务', durationDays: 3, reqNos: ['FR-01'], kind: 'normal', wbsCode: 'M1.1', parentCode: 'M1', priority: 'P0' },
+    ],
+  };
+  const design: PrdParseResult = {
+    requirements: [{ reqNo: 'FR-MAP-08', title: '合并记录查询接口', content: '', sourceRef: '§7.2', priority: 'P0' }],
+    drafts: [
+      { title: '设计阶段一', description: '', durationDays: 9, reqNos: [], kind: 'milestone', wbsCode: 'M1' },
+      { title: '实现合并记录查询接口', description: '设计描述', durationDays: 4, reqNos: ['FR-MAP-08'], kind: 'normal', wbsCode: 'M1.1', parentCode: 'M1', priority: 'P0' },
+    ],
+  };
+  const merged = mergePrdResults([prd, design], ['prd', 'design']);
+  const normals = merged.drafts.filter((d) => d.kind !== 'milestone');
+  const ms = merged.drafts.find((d) => d.kind === 'milestone');
+  return normals.length === 1
+    && normals[0].title === '开发合并记录查询页面'
+    && (normals[0].description ?? '').includes('并入设计来源任务')
+    && (normals[0].reqNos ?? []).includes('FR-01')
+    && ms?.durationDays === 3;
+})());
+
+// A-20：P2/P3 标签不能把「文件规格/传输方式/回滚」这类上线前必须关闭项静默排除。
+check('A', 'A-20 关键遗留项识别：P2契约项保留、P2普通优化不升级', (() => {
+  const crit = isCriticalDeferredItem({ title: 'Q11 文件规格与传输方式确认', priority: 'P2', kind: 'normal', description: '' });
+  const plain = isCriticalDeferredItem({ title: '历史看板样式优化', priority: 'P2', kind: 'normal', description: '' });
+  const ms = isCriticalDeferredItem({ title: '回滚演练', priority: 'P2', kind: 'milestone', description: '' });
+  const p0 = isCriticalDeferredItem({ title: '文件规格确认', priority: 'P0', kind: 'normal', description: '' });
+  // 保留后不能被「必须写 P0/P1」「P2/P3 进入排期」两道闸门反向阻断，否则前端勾了、后端仍报错。
+  const readiness = evaluateImportReadiness([{ reqNo: 'AC-01', title: '合并前检查', type: 'AC', priority: 'P0', include: true }], [
+    {
+      title: 'Q11 文件规格与传输方式确认', priority: 'P2', kind: 'normal', include: true,
+      description: '上线前与下游确认文件规格、传输方式与回执字段，避免联调返工。', wbsCode: 'M1.1', parentCode: 'M1', reqNos: ['AC-01'],
+    },
+  ]);
+  return crit && !plain && !ms && !p0
+    && !readiness.errors.some((e) => e.includes('未写 P0/P1') || e.includes('P2/P3 条目'))
+    && readiness.notes.some((n) => n.includes('关键遗留项'));
+})());
+
+// A-21：章节号存在不代表引对章节——标题语义 0 命中才提示，避免正文出现一次词就放行。
+check('A', 'A-21 溯源章节语义不匹配给告警、匹配时不误报', (() => {
+  const src: QualitySource[] = [{ name: 'prd.md', role: 'prd', text: '## 3.2 客户合并校验\n正文\n## 4.1 利率配置\n正文' }];
+  const bad = evaluateSectionRelevance(src, [{ reqNo: 'FR-02', title: '利率锁定期上限调整', priority: 'P0', sourceRef: '§3.2', include: true }]);
+  const good = evaluateSectionRelevance(src, [{ reqNo: 'FR-01', title: '客户合并校验改造', priority: 'P0', sourceRef: '§3.2', include: true }]);
+  return bad.notes.length === 1 && bad.notes[0].includes('字面不重合') && good.notes.length === 0;
+})());
+
+// A-22：功能点清单没有 FR 编号，只看编号追溯会整块漏抽；按语义兜底核对并只告警。
+check('A', 'A-22 功能点清单按语义核对承接，缺失项告警不阻断', (() => {
+  const src: QualitySource[] = [{
+    name: 'prd.md', role: 'prd',
+    text: '| 序号 | 功能点名称 | 类型 |\n|---|---|---|\n| 1 | 客户合并校验 | 功能 |\n| 2 | 重复通知拦截 | 功能 |',
+  }];
+  const r = evaluateContentCompleteness(src, [{ reqNo: 'FR-01', title: '客户合并校验', include: true }], []);
+  return r.warnings.length === 1 && r.warnings[0].includes('功能点 2 个中 1 个未在矩阵');
+})());
+
+
 // ---------------------------------------------------------------- B 组：导入产物结构化校验
 console.log('\n—— B 组 · 导入产物结构化校验（只读） ——');
 let data: DataSet | null = null;
 let sources: QualitySource[] = [];
 let summary: ReturnType<typeof analyzeImportQuality> | null = null;
+let reportPlans: QualityPlan[] = [];
 const diskSources = SRC_DIR ? loadDiskSources(SRC_DIR) : [];
 if (FIXTURE) data = loadFromFixture(FIXTURE);
 else if (DB_PATH && PROJECT) {
@@ -329,33 +503,66 @@ else record('SKIP', 'B', '未指定 --db/--project 或 --fixture，B/C 组跳过
 if (data) {
   sources = sourcesOf(data, diskSources);
   const rows = qualityRows(data);
-  summary = analyzeImportQuality({ sources, ...rows });
-  const { reqs, plans } = rows;
+  const { reqs } = rows;
   const activePlans = data.plans.filter((p) => !num(p.archived));
+  const taskById = new Map(data.tasks.map((t) => [str(t.id), t]));
+  // 落库计划没有 wbsCode/parentCode，只有 deps.child；补出结构字段后，
+  // 前端工期/区间函数才能按真实里程碑归属计算，而不是退回表格顺序推断。
+  const planIdToWbs = new Map<string, string>();
+  activePlans.filter((p) => str(p.kind) === 'milestone').forEach((p, i) => {
+    planIdToWbs.set(str(p.id), `M${i + 1}`);
+  });
+  for (const p of activePlans) {
+    if (str(p.kind) === 'milestone') continue;
+    const parent = jsonArray(p.deps).find((d) => d.type === 'child' && planIdToWbs.has(str(d.id)));
+    const parentCode = parent ? planIdToWbs.get(str(parent.id)) ?? '' : '';
+    const seq = activePlans.filter((q) => q.kind !== 'milestone').indexOf(p) + 1;
+    planIdToWbs.set(str(p.id), parentCode ? `${parentCode}.${seq}` : '');
+  }
+  const plans: QualityPlan[] = activePlans.map((p) => {
+    const id = str(p.id);
+    const wbsCode = planIdToWbs.get(id) ?? '';
+    const parent = jsonArray(p.deps).find((d) => d.type === 'child');
+    const parentCode = parent ? planIdToWbs.get(str(parent.id)) ?? '' : '';
+    const dependsOn = jsonArray(p.deps).filter((d) => d.type === 'serial')
+      .map((d) => planIdToWbs.get(str(d.id)) ?? '').filter(Boolean);
+    const taskPriority = str(taskById.get(str(p.linked_task_id))?.priority);
+    const priority = taskPriority === 'urgent' ? 'P0' : taskPriority === 'high' ? 'P1'
+      : taskPriority === 'low' ? 'P3' : taskPriority === 'normal' ? 'P2' : '';
+    return {
+      title: str(p.title), description: str(p.description), durationDays: num(p.duration_days) || 1,
+      kind: str(p.kind), include: true, startDate: str(p.start_date), endDate: str(p.end_date),
+      wbsCode, parentCode, priority, dependsOn,
+      reqNos: stringArray(p.req_ids).map((rid) => str(data.reqs.find((r) => str(r.id) === rid)?.req_no)),
+    };
+  });
+  summary = analyzeImportQuality({ sources, reqs, plans });
+  reportPlans = plans;
   const reqIds = new Set(data.reqs.map((r) => str(r.id)));
   const planIds = new Set(activePlans.map((p) => str(p.id)));
-  const taskById = new Map(data.tasks.map((t) => [str(t.id), t]));
 
-  // B-01 需求编号连续、无重复、无空标题/空内容
+  // B-01 原文编号族（AC/FR/NFR/EX/UX）不要求跨族连续；只有系统自造 REQ-### 才检查连续。
   const nos = data.reqs.map((r) => str(r.req_no));
-  const numbers = nos.map((n) => Number(/(\d+)$/.exec(n)?.[1] ?? Number.NaN)).filter((n) => Number.isFinite(n));
-  const expected = Array.from({ length: numbers.length }, (_, i) => i + 1);
-  check('B', 'B-01 需求编号连续且唯一、无空标题/空内容',
-    new Set(nos).size === nos.length && numbers.length === nos.length
-    && numbers.slice().sort((a, b) => a - b).every((n, i) => n === expected[i])
+  const reqNos = nos.filter((n) => /^REQ-\d+$/i.test(n));
+  const reqNumbers = reqNos.map((n) => Number(/(\d+)$/.exec(n)?.[1]));
+  const expected = Array.from({ length: reqNumbers.length }, (_, i) => i + 1);
+  check('B', 'B-01 需求编号唯一、REQ族连续且无空标题/空内容',
+    new Set(nos).size === nos.length && reqNumbers.length === reqNos.length
+    && reqNumbers.slice().sort((a, b) => a - b).every((n, i) => n === expected[i])
     && data.reqs.every((r) => str(r.title).trim() && str(r.content).trim()),
-    `${nos.length} 条`);
+    `${nos.length} 条（REQ族 ${reqNos.length}）`);
 
-  // B-02 计划↔待办一一对应且 req_ids 一致
-  const linked = activePlans.filter((p) => str(p.linked_task_id) && taskById.has(str(p.linked_task_id)));
+  // B-02 里程碑按产品口径不派生待办；所有 normal 必须与镜像待办一一对应且 req_ids 一致。
+  const executablePlans = activePlans.filter((p) => str(p.kind) !== 'milestone');
+  const linked = executablePlans.filter((p) => str(p.linked_task_id) && taskById.has(str(p.linked_task_id)));
   const reqIdsEq = linked.every((p) => {
     const a = new Set(stringArray(p.req_ids));
     const b = new Set(stringArray(taskById.get(str(p.linked_task_id))?.req_ids));
     return a.size === b.size && [...a].every((x) => b.has(x));
   });
-  check('B', 'B-02 计划↔待办一一对应且需求关联一致',
-    linked.length === activePlans.length && reqIdsEq,
-    `${linked.length}/${activePlans.length} 条命中`);
+  check('B', 'B-02 执行计划↔待办一一对应且需求关联一致',
+    linked.length === executablePlans.length && reqIdsEq,
+    `${linked.length}/${executablePlans.length} 条命中；${activePlans.length - executablePlans.length} 个里程碑不派生待办`);
 
   // B-03 req_ids 无孤儿引用
   const orphanRefs = activePlans.flatMap((p) => stringArray(p.req_ids).filter((x) => !reqIds.has(x)));
@@ -381,11 +588,14 @@ if (data) {
   const milestones = activePlans.filter((p) => str(p.kind) === 'milestone');
   const badDuration = milestones.filter((m) => {
     const s = childSum.get(str(m.id)) ?? 0;
-    return s > 0 && s !== (num(m.duration_days) || 1);
+    const declared = num(m.duration_days) || 1;
+    // T05438：并行子项的里程碑工期 = max(子项工作量合计, 实际日历包络)，
+    // 因此允许大于合计；小于合计通常意味着汇总未更新或工期被手工改坏。
+    return s > 0 && declared < s;
   });
-  check('B', 'B-05 里程碑工期 = 其 child 明细工期之和',
+  check('B', 'B-05 里程碑工期不小于 child 明细工作量合计',
     badDuration.length === 0,
-    `${milestones.length} 个里程碑，${badDuration.length} 个不符${badDuration.length ? `（例：${str(badDuration[0].title)}）` : ''}`);
+    `${milestones.length} 个里程碑，${badDuration.length} 个小于合计${badDuration.length ? `（例：${str(badDuration[0].title)}）` : ''}`);
   check('B', 'B-06 系统补齐占位行不挂 child 父边', gapFillWithChild.length === 0, `${gapFillWithChild.length} 行`);
 
   // B-07/08 WBS 与同题重复
@@ -415,13 +625,17 @@ if (data) {
     const k = str(r.prd_id);
     docRefCounts.set(k, (docRefCounts.get(k) ?? 0) + 1);
   }
-  const zeroRefDocs = data.docs.filter((d) => (docRefCounts.get(str(d.id)) ?? 0) === 0);
+  // 设计/测试文档按 T05208 作为 SDD 配套归档并由 prd_doc_links 关联，不要求直接承载需求行；
+  // 只有主 PRD（doc_kind=prd）必须被需求行的 prd_id 引用。
+  const zeroRefDocs = data.docs.filter((d) => str(d.doc_kind ?? 'prd') === 'prd'
+    && (docRefCounts.get(str(d.id)) ?? 0) === 0);
+  const archivedOnly = data.docs.filter((d) => str(d.doc_kind) !== 'prd').length;
   if (designDocs === 0 && diskSources.some((s) => s.role !== 'prd')) {
     record('WARN', 'B', 'B-11 设计/测试文档落库', `磁盘上有设计文档但 prd_docs 仅 ${data.docs.length} 份 prd 文档——按设计只归档、不参与解析，需确认是否为预期`);
-  } else check('B', 'B-11 每份登记文档都有需求引用', zeroRefDocs.length === 0,
-    `${zeroRefDocs.length} 份零引用${zeroRefDocs.length ? `（${zeroRefDocs.slice(0, 3).map((d) => str(d.filename)).join('、')}）` : ''}`);
-  record('WARN', 'B', 'B-12 推定字段提示',
-    `${summary.inferredFieldRows} 行工期/复杂度/优先级/排期在源文档中无依据（人工排期后标注为推定值）`);
+  } else check('B', 'B-11 主PRD有需求引用，设计/测试配套文档单独归档', zeroRefDocs.length === 0,
+    `${zeroRefDocs.length} 份主PRD零引用；${archivedOnly} 份设计/测试配套文档不要求直接挂需求`);
+  record('WARN', 'B', 'B-12 排期估算需人工确认',
+    `${summary.inferredFieldRows} 行缺少 WBS/来源定位；源文档未提供工作量与产能，工期/复杂度/优先级即使已填写也只是建议基线，需由责任方确认`);
 
   // B-13 覆盖缺口（T05575：默认 FAIL，--allow-coverage-gap 才降级 WARN）
   const gaps = summary.coverage.filter((g) => g.missing.length > 0);
@@ -512,11 +726,13 @@ check('D', 'D-10 T05570 设计文档可勾选「参与解析」并逐文件送�
   && /includeInParse/.test(panel)
   && /parsedDesigns/.test(panel)
   && /parseOneFile\(d\.file/.test(panel));
-check('D', 'D-11 T05571 单轮与分片两条路径都接源文档条目补齐',
-  (svc.match(/applySourceEntryGapFill\(docText/g) ?? []).length >= 2
-  && /SOURCE_ENTRY_GAP_DESC/.test(wbsUtil)
-  && /export function applySourceEntryGapFill/.test(wbsUtil)
-  && (svc.match(/sourceEntryFilled: sourceEntryRows\.length > 0/g) ?? []).length >= 2);
+check('D', 'D-11 T05571 源条目缺口由统一预演入口生成未勾选模板',
+  /export function appendCoverageGapPlans/.test(qualityUtil)
+  && /include: false/.test(qualityUtil)
+  && /g\.soft\) continue/.test(qualityUtil)
+  && /onFillGaps=|fillCoverageGaps|appendCoverageGapPlans\(/.test(panel)
+  && /export function buildSourceCoverage/.test(qualityUtil)
+  && /export function applySourceEntryGapFill/.test(wbsUtil));
 check('D', 'D-12 T05572 否定口径前移到 AI 解析 system prompt',
   /否定口径约束（必须遵守）/.test(svc) && /不得为它们生成 plans 计划行/.test(svc)
   && /不新增下发/.test(svc));
@@ -536,7 +752,24 @@ check('D', 'D-16 T05575 导入面板提供「补齐覆盖缺口」与「接受�
   && /data-t05575="coverage-required"/.test(panel)
   && /appendCoverageGapPlans/.test(panel)
   && /coverageRequired/.test(panel)
-  && /disabled=\{busy \|\| submittableReqs === 0 \|\| baselineRequired \|\| coverageRequired\}/.test(panel));
+  && /disabled=\{busy \|\| submittableReqs === 0 \|\| baselineRequired \|\| coverageRequired/.test(panel));
+check('D', 'D-17 设计文档在来源与落库两侧都只计一份（不重复成 PRD）',
+  /const byName = new Map<string, QualitySource>\(\)/.test(panel)
+  && /byName\.set\(d\.name, \{[\s\S]{0,120}role: d\.docKind/.test(panel)
+  && /const designNames = new Set\(designDocs\.map\(\(d\) => d\.name\)\)/.test(panel)
+  && /const mainPrdSources = prdSources\.filter\(\(s\) => !designNames\.has\(s\.name\)\)/.test(panel)
+  && /prdDocs: \[\s*\.\.\.mainPrdSources\.map/.test(panel)
+  && /singleSource = mainPrdSources\.length === 1/.test(panel));
+check('D', 'D-18 前后端追溯同口径：原文无FR时派生REQ只告警',
+  /const sourceHasFr = sourceReqs\.some\(\(r\) => r\.type === 'FR'\)/.test(qualityUtil)
+  && /const syntheticReq = activeReqs\.filter/.test(qualityUtil)
+  && /const sourceHasFr = source\.some/.test(svc)
+  && /不得把 FR 改写成 REQ-###/.test(svc)
+  && /派生 REQ/.test(svc));
+check('D', 'D-19 服务端范围闸门保留关键P2/P3遗留项（与前端同口径，不反向阻断）',
+  /function isPrdCriticalDeferredItem/.test(svc)
+  && /\/p\[23\]\/i\.test\(p\.priority \?\? ''\) && !isPrdCriticalDeferredItem\(p\)/.test(svc)
+  && /!isCriticalDeferredItem\(p\)/.test(qualityUtil));
 
 // ---------------------------------------------------------------- C 组：输出只读质量报告
 console.log('\n—— C 组 · 质量报告（导入附加产物） ——');
@@ -583,7 +816,7 @@ if (!data || !summary) {
     lines.push(`| ${g.label} | ${g.covered}/${g.total} | ${g.missing.slice(0, 40).join('、') || '—'}${g.missing.length > 40 ? ` 等 ${g.missing.length} 项` : ''} |`);
   }
   lines.push('', '## 五、里程碑工期不符（展示区间口径）', '');
-  const di = findMilestoneDurationIssues(qualityRows(data).plans);
+  const di = findMilestoneDurationIssues(reportPlans);
   if (!di.length) lines.push('（无）', '');
   else {
     lines.push('| 里程碑 | 声明工期 | 明细合计 | 子项数 |', '|---|---:|---:|---:|');
@@ -591,7 +824,7 @@ if (!data || !summary) {
     lines.push('');
   }
   // T05574：工期相符 ≠ 排期合理——区间空档单独成节
-  const gapsForReport = findMilestoneScheduleGaps(qualityRows(data).plans);
+  const gapsForReport = findMilestoneScheduleGaps(reportPlans);
   lines.push('## 五之二、里程碑区间连续性（排期空档）', '');
   if (!gapsForReport.length) lines.push('（无：里程碑与明细之间无 > 3 天空档）', '');
   else {

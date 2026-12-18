@@ -1506,6 +1506,12 @@ export interface ReqEntry {
   sort_weight: number;
   /** T00490：记录字体颜色，空串=默认色 */
   color?: string;
+  /** T09176：批量复制为待办任务的可选映射元数据（旧数据可为空） */
+  req_no?: string;
+  priority?: string;
+  plan_start_date?: string;
+  plan_end_date?: string;
+  owner?: string;
   created_at: string;
   updated_at: string;
   /** T01115：AI 合并产物引用；非空表示已被合并，活跃列表默认隐藏 */

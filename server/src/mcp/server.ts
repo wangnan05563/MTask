@@ -834,6 +834,9 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       onDuplicatePlan: z.enum(['new', 'reuse']).optional().describe("项目内已有同名计划时的处置：'new'（默认）= 仍新建，但新行标题自动加「（N）」后缀区分，原行不动；'reuse' = 命中同名原行做幂等补写（只补空描述/复杂度与需求关联，只增不减），不新建、绝不改原行状态与进度"),
       // T02967 回补（原 T02354 能力被 5eee8de 的过期副本覆盖掉）：预演与页面「导入预览」同源
       dryRun: z.boolean().optional().describe('true = 只预演不落库：用**完全相同的 payload**跑一遍判重，返回将要新建/复用/改名的计数与明细，业务表逐字节不变。Agent 在真导之前应先带 dryRun:true 跑一次（重复导入会把需求跟踪矩阵行数翻倍，T02303 实测 35→70），看过连带影响再去掉该参数实导'),
+      // T09175：P0/P1 未覆盖或仅被覆盖核对卡承接时默认拒绝自动导入；显式确认才放行并留痕
+      confirmCoverageGaps: z.boolean().optional().describe('T09175：确认放行未覆盖/仅覆盖核对卡的 P0/P1 需求（默认 false 拒绝导入）；传 true 才允许落库并记录确认'),
+      confirmedBy: z.string().optional().describe('T09175：覆盖缺口放行确认人（与 confirmCoverageGaps=true 配套，写入导入日志/回执）'),
     },
   }, async (a) => {
     try {
@@ -854,11 +857,26 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
           demoHtml, demoFilename: a.demoFilename,
         });
         // T03730：HTML 输入被跳过的片段随回执透出（Agent 可据此提示人补文或换格式）
-        const dry = { projectId: loc.id, dryRun: true, readOnly: true, preview, coverageWarn: parsed.coverageWarn || undefined, uncoveredReqNos: parsed.uncoveredReqNos ?? [], parseWarnings: parseWarnings.length ? parseWarnings : undefined };
+        const dry = {
+          projectId: loc.id, dryRun: true, readOnly: true, preview,
+          coverageWarn: parsed.coverageWarn || undefined,
+          coverageGate: preview.coverageGate ?? parsed.coverageGate,
+          uncoveredReqNos: preview.uncoveredReqNos ?? parsed.coverageGate?.uncovered ?? [],
+          uncoveredReqNoList: preview.uncoveredReqNoList ?? [],
+          onlyCoverageReqNos: preview.onlyCoverageReqNos ?? [],
+          missedReqNos: preview.missedReqNos ?? [],
+          parseWarnings: parseWarnings.length ? parseWarnings : undefined,
+        };
         return ok(JSON.stringify(dry), dry);
       }
       // T00763：PRD 原文（提取后的 Markdown）随导入完整落库，需求行回填 prd_id
-      const r = PlanService.importPrd(loc.id, { requirements: parsed.requirements, plans: parsed.drafts, createTasks: a.createTasks === true, prdMd: text, prdFilename: a.filename, onDuplicatePlan: a.onDuplicatePlan, demoHtml, demoFilename: a.demoFilename });
+      const r = PlanService.importPrd(loc.id, {
+        requirements: parsed.requirements, plans: parsed.drafts, createTasks: a.createTasks === true,
+        prdMd: text, prdFilename: a.filename, onDuplicatePlan: a.onDuplicatePlan,
+        demoHtml, demoFilename: a.demoFilename,
+        confirmCoverageGaps: a.confirmCoverageGaps === true,
+        confirmedBy: a.confirmedBy,
+      });
       const summary = {
         projectId: loc.id,
         imported: r,
@@ -866,7 +884,10 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
         plans: parsed.drafts.slice(0, 20).map((d) => ({ title: d.title, durationDays: d.durationDays, reqNos: d.reqNos })),
         truncated: parsed.requirements.length > 20 || parsed.drafts.length > 20,
         coverageWarn: parsed.coverageWarn || undefined,
-        uncoveredReqNos: parsed.uncoveredReqNos ?? [],
+        coverageGate: r.coverageGate ?? parsed.coverageGate,
+        uncoveredReqNos: r.uncoveredReqNos ?? parsed.coverageGate?.uncovered ?? [],
+        missedReqNos: r.missedReqNos ?? [],
+        coverageConfirm: r.coverageConfirm,
         truncatedNote: parsed.truncatedNote || undefined,
         parseWarnings: parseWarnings.length ? parseWarnings : undefined,
       };

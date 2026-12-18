@@ -1055,6 +1055,12 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
   ensureColumn('plan_tasks', 'color', "color TEXT DEFAULT ''");
   ensureColumn('plan_tasks', 'deps', "deps TEXT DEFAULT ''"); // T00499：前置依赖 JSON [{id,type:'serial'|'parallel'}]
   ensureColumn('plan_tasks', 'kind', "kind TEXT DEFAULT 'normal'"); // T00506：任务类型 normal=普通、milestone=阶段里程碑、daily=日常任务
+  // T09173：审计/覆盖核对类计划与待办标记（1=只做需求追溯核对，不承接实现交付，不驱动需求状态 done）
+  ensureColumn('plan_tasks', 'audit_only', 'audit_only INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('tasks', 'audit_only', 'audit_only INTEGER NOT NULL DEFAULT 0');
+  // 存量回填：按系统生成标题标记历史审计卡及派生待办（幂等；新卡写入显式带 audit_only=1）
+  db.exec("UPDATE plan_tasks SET audit_only = 1 WHERE COALESCE(audit_only, 0) = 0 AND title LIKE '%需求追溯与覆盖核对%'");
+  db.exec("UPDATE tasks SET audit_only = 1 WHERE COALESCE(audit_only, 0) = 0 AND (title LIKE '%[PRD]%需求追溯与覆盖核对%' OR id IN (SELECT linked_task_id FROM plan_tasks WHERE audit_only = 1 AND linked_task_id IS NOT NULL))");
   ensureColumn('tasks', 'pinned', 'pinned INTEGER NOT NULL DEFAULT 0');
   ensureColumn('tasks', 'category_id', 'category_id TEXT');
   // 任务编号：供 AI Agent 通过 MCP 按编号定位任务；老库先补列再用现有存量回填编号
@@ -1239,6 +1245,16 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
   // 使此前「需求侧无归档列」而置灰的归档入口可以真正落地；archived_at 供归档页展示「归档于」
   ensureColumn('req_entries', 'archived', 'archived INTEGER NOT NULL DEFAULT 0');
   ensureColumn('req_entries', 'archived_at', 'archived_at TEXT');
+  // T09176：需求菜单批量复制待办所需可选元数据（缺失不阻塞，按映射规则留空/默认）
+  ensureColumn('req_entries', 'req_no', "req_no TEXT DEFAULT ''");
+  ensureColumn('req_entries', 'priority', "priority TEXT DEFAULT ''");
+  ensureColumn('req_entries', 'plan_start_date', "plan_start_date TEXT DEFAULT ''");
+  ensureColumn('req_entries', 'plan_end_date', "plan_end_date TEXT DEFAULT ''");
+  ensureColumn('req_entries', 'owner', "owner TEXT DEFAULT ''");
+  // T09176：待办侧映射字段（计划开始/截止 + 操作人作负责人/创建人）
+  ensureColumn('tasks', 'start_date', "start_date TEXT DEFAULT ''");
+  ensureColumn('tasks', 'assignee', "assignee TEXT DEFAULT ''");
+  ensureColumn('tasks', 'created_by', "created_by TEXT DEFAULT ''");
   // 收藏筛选是「分类内只看收藏」的组合查询（GET /prompts?favorited=1），与既有 order 索引并列补一条
   db.exec("CREATE INDEX IF NOT EXISTS idx_prompts_favorited ON prompts(category_id, is_favorited)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_req_entries_favorited ON req_entries(category_id, is_favorited)");

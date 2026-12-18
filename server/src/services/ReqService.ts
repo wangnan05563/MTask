@@ -31,6 +31,12 @@ export interface ReqEntryRow {
   /** T03685：归档标记与归档时刻——补齐与 prompts / plan_tasks 同构的软删模型 */
   archived?: number;
   archived_at?: string | null;
+  /** T09176：需求编号/优先级/计划起止/负责人（供批量复制待办映射） */
+  req_no?: string;
+  priority?: string;
+  plan_start_date?: string;
+  plan_end_date?: string;
+  owner?: string;
   created_at: string;
   updated_at: string;
 }
@@ -59,6 +65,14 @@ interface ReqEntryUpdate {
   color?: string;
   isFavorited?: boolean;
   archived?: boolean;
+  reqNo?: string;
+  req_no?: string;
+  priority?: string;
+  planStartDate?: string;
+  planEndDate?: string;
+  plan_start_date?: string;
+  plan_end_date?: string;
+  owner?: string;
 }
 
 /** 一条列赋值（column 由本模块白名单产出，不接受外部传列名） */
@@ -82,6 +96,15 @@ function entryAssignments(input: ReqEntryUpdate): EntryAssignment[] {
       { column: 'archived_at', value: input.archived ? now() : null },
     );
   }
+  // T09176：元数据字段（支持 snake_case 与 camelCase 入参）
+  if (input.req_no !== undefined) out.push({ column: 'req_no', value: String(input.req_no ?? '').trim() });
+  else if (input.reqNo !== undefined) out.push({ column: 'req_no', value: String(input.reqNo ?? '').trim() });
+  if (input.priority !== undefined) out.push({ column: 'priority', value: String(input.priority ?? '').trim() });
+  if (input.plan_start_date !== undefined) out.push({ column: 'plan_start_date', value: String(input.plan_start_date ?? '').trim() });
+  else if (input.planStartDate !== undefined) out.push({ column: 'plan_start_date', value: String(input.planStartDate ?? '').trim() });
+  if (input.plan_end_date !== undefined) out.push({ column: 'plan_end_date', value: String(input.plan_end_date ?? '').trim() });
+  else if (input.planEndDate !== undefined) out.push({ column: 'plan_end_date', value: String(input.planEndDate ?? '').trim() });
+  if (input.owner !== undefined) out.push({ column: 'owner', value: String(input.owner ?? '').trim() });
   return out;
 }
 
@@ -154,12 +177,23 @@ export const ReqEntryService = {
     return db.prepare(`SELECT * FROM req_entries${whereSql} ORDER BY pinned DESC, CASE WHEN sort_weight = 0 THEN 1 ELSE 0 END, sort_weight, updated_at DESC`).all(...values) as ReqEntryRow[];
   },
 
-  create(input: { categoryId: string; title: string; content: string; fingerprint?: string }): ReqEntryRow {
+  create(input: {
+    categoryId: string; title: string; content: string; fingerprint?: string;
+    reqNo?: string; req_no?: string; priority?: string;
+    planStartDate?: string; planEndDate?: string; plan_start_date?: string; plan_end_date?: string; owner?: string;
+  }): ReqEntryRow {
     const db = getDb();
     const id = uuid();
     const t = now();
-    db.prepare('INSERT INTO req_entries (id, category_id, title, content, fingerprint, pinned, sort_weight, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)')
-      .run(id, input.categoryId, input.title.trim(), input.content, input.fingerprint ?? '', t, t);
+    const reqNo = String(input.reqNo ?? input.req_no ?? '').trim();
+    const priority = String(input.priority ?? '').trim();
+    const planStart = String(input.planStartDate ?? input.plan_start_date ?? '').trim();
+    const planEnd = String(input.planEndDate ?? input.plan_end_date ?? '').trim();
+    const owner = String(input.owner ?? '').trim();
+    db.prepare(
+      `INSERT INTO req_entries (id, category_id, title, content, fingerprint, req_no, priority, plan_start_date, plan_end_date, owner, pinned, sort_weight, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
+    ).run(id, input.categoryId, input.title.trim(), input.content, input.fingerprint ?? '', reqNo, priority, planStart, planEnd, owner, t, t);
     return db.prepare('SELECT * FROM req_entries WHERE id = ?').get(id) as ReqEntryRow;
   },
 

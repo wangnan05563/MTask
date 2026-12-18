@@ -3964,6 +3964,152 @@ api.post('/req-entries/:id/to-task', (req, res) => {
   catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
 
+// ---------- T09176：通用需求菜单批量复制为待办任务 ----------
+type BatchCopyReqRow = {
+  id: string;
+  title: string;
+  content: string;
+  req_no?: string | null;
+  priority?: string | null;
+  plan_start_date?: string | null;
+  plan_end_date?: string | null;
+  owner?: string | null;
+  archived?: number | null;
+};
+
+function mapReqPriorityToTask(raw: unknown): { priority: 'urgent' | 'high' | 'normal' | 'low'; note?: string } {
+  const text = String(raw ?? '').trim();
+  if (!text) return { priority: 'normal' };
+  const p = /^p([0-3])$/i.exec(text);
+  if (p) return { priority: (['urgent', 'high', 'normal', 'low'] as const)[Number(p[1])] };
+  const mapped = PRIORITY_ALIAS[text] ?? PRIORITY_ALIAS[text.toLowerCase()];
+  if (mapped && ['urgent', 'high', 'normal', 'low'].includes(mapped)) {
+    return { priority: mapped as 'urgent' | 'high' | 'normal' | 'low' };
+  }
+  return { priority: 'normal', note: `原需求优先级：${text}（待办不支持该优先级，已备注）` };
+}
+
+/** T09176 权限守卫：单机未接入账号（无 auth/user）默认允许；有权限上下文时按任务创建/需求操作权限判断。 */
+function canBatchCopyReqToTask(req: import('express').Request): boolean {
+  const raw = req as unknown as { auth?: Record<string, unknown>; user?: Record<string, unknown>; permissions?: unknown };
+  const ctx = raw.auth ?? raw.user;
+  if (!ctx) return true;
+  for (const key of ['canCreateTask', 'canOperateReq', 'canViewReq']) {
+    if (typeof ctx[key] === 'boolean') return ctx[key] as boolean;
+  }
+  const perms = ctx.permissions ?? raw.permissions;
+  if (Array.isArray(perms)) {
+    const list = perms.map((x) => String(x).toLowerCase());
+    return list.includes('*') || list.some((x) => /(task|todo).*(create|write)|req.*(operate|write|create)/.test(x));
+  }
+  return true;
+}
+
+api.get('/req-entries', (req, res) => {
+  const { categoryId, keyword, favorited, archived } = req.query;
+  // T03683 / T03685：查询条件收成对象——布尔轴用与 GET /prompts 相同的显式字符串判定
+  // （query 值可能是数组/对象，=== '1' 天然把它们当作未提供）
+  const items = ReqEntryService.listByCategory({
+    categoryId: categoryId as string | undefined,
+    keyword,
+    favorited: favorited === '1' || favorited === 'true',
+    archived: archived === '1' || archived === 'true',
+  });
+  // T08751：同提示词列表，回包直接带附件元信息
+  res.json(RecordImageService.attach('req', items));
+});
+
+api.post('/req-entries/batch-to-task', (req, res) => {
+  const body = (req.body ?? {}) as { ids?: unknown; projectId?: unknown; onDuplicate?: unknown };
+  const rawIds = Array.isArray(body.ids)
+    ? body.ids.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim())
+    : [];
+  const ids = [...new Set(rawIds)];
+  if (ids.length === 0) return res.status(400).json({ error: '请先勾选需求' });
+  if (!canBatchCopyReqToTask(req)) return res.status(403).json({ error: '无权限批量复制需求为待办' });
+  const db = getDb();
+  const onDuplicate: 'skip' | 'overwrite' = body.onDuplicate === 'overwrite' ? 'overwrite' : 'skip';
+  const projectId = typeof body.projectId === 'string' && body.projectId.trim()
+    ? body.projectId.trim()
+    : getDefaultNoteProjectId();
+  const project = db.prepare('SELECT id, name FROM projects WHERE id = ?').get(projectId) as { id: string; name: string } | undefined;
+  if (!project) return res.status(400).json({ error: '目标项目不存在' });
+  const operator = inboxActor(req);
+  const selectReq = db.prepare('SELECT * FROM req_entries WHERE id = ?');
+  const findExisting = db.prepare(
+    `SELECT id FROM tasks
+     WHERE project_id = ? AND archived = 0
+       AND (instr(COALESCE(description, ''), char(10) || ?) > 0 OR COALESCE(description, '') = ?)
+     LIMIT 1`,
+  );
+  const insTask = db.prepare(
+    `INSERT INTO tasks (id, task_no, project_id, title, description, priority, status, verified, archived, pinned,
+       start_date, due_date, assignee, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'todo', 0, 0, 0, ?, ?, ?, ?, ?, ?)`,
+  );
+  const updTask = db.prepare(
+    `UPDATE tasks SET title = ?, description = ?, priority = ?, start_date = ?, due_date = ?, assignee = ?,
+       created_by = CASE WHEN COALESCE(created_by, '') = '' THEN ? ELSE created_by END, updated_at = ?
+     WHERE id = ?`,
+  );
+  const items: Array<{ id: string; reqNo: string; title: string; taskId: string; action: 'created' | 'skipped' | 'overwritten' }> = [];
+  const failures: Array<{ id: string; title: string; error: string }> = [];
+  let created = 0;
+  let skipped = 0;
+  let overwritten = 0;
+  for (const id of ids) {
+    try {
+      const row = selectReq.get(id) as BatchCopyReqRow | undefined;
+      if (!row) throw new Error('来源需求不存在');
+      const reqNo = (row.req_no ?? '').trim() || `REQ-${row.id.slice(0, 8).toUpperCase()}`;
+      const marker = `来源需求：${reqNo}`;
+      const mapped = mapReqPriorityToTask(row.priority);
+      const title = `[通用需求] ${row.title}`.trim();
+      const descParts = [(row.content ?? '').trim(), marker].filter(Boolean);
+      if (mapped.note) descParts.push(mapped.note);
+      const description = descParts.join('\n\n');
+      const startDate = (row.plan_start_date ?? '').trim() || null;
+      const dueDate = (row.plan_end_date ?? '').trim() || null;
+      const assignee = (row.owner ?? '').trim() || operator;
+      const existing = findExisting.get(projectId, marker, marker) as { id: string } | undefined;
+      if (existing && onDuplicate === 'skip') {
+        skipped += 1;
+        items.push({ id, reqNo, title, taskId: existing.id, action: 'skipped' });
+        continue;
+      }
+      if (existing) {
+        updTask.run(title, description, mapped.priority, startDate, dueDate, assignee, operator, now(), existing.id);
+        overwritten += 1;
+        items.push({ id, reqNo, title, taskId: existing.id, action: 'overwritten' });
+        continue;
+      }
+      const taskId = uuid();
+      const t = now();
+      insTask.run(taskId, nextTaskNo(), projectId, title, description, mapped.priority, startDate, dueDate, assignee, operator, t, t);
+      created += 1;
+      items.push({ id, reqNo, title, taskId, action: 'created' });
+    } catch (e) {
+      const row = selectReq.get(id) as BatchCopyReqRow | undefined;
+      failures.push({ id, title: row?.title ?? '', error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  if (created > 0 || overwritten > 0) notifyChange('tasks');
+  res.status(created + overwritten > 0 ? 201 : 200).json({
+    ok: failures.length === 0,
+    total: ids.length,
+    created,
+    skipped,
+    overwritten,
+    failed: failures.length,
+    projectId,
+    projectName: project.name,
+    onDuplicate,
+    operator,
+    items,
+    failures,
+  });
+});
+
 // ---------- 归档（FR6） ----------
 api.post('/archive', (req, res) => {
   const { taskIds } = req.body ?? {};
@@ -4242,22 +4388,11 @@ api.delete('/req-categories/:id', (req, res) => {
   res.status(204).end();
 });
 
-api.get('/req-entries', (req, res) => {
-  const { categoryId, keyword, favorited, archived } = req.query;
-  // T03683 / T03685：查询条件收成对象——布尔轴用与 GET /prompts 相同的显式字符串判定
-  // （query 值可能是数组/对象，=== '1' 天然把它们当作未提供）
-  const items = ReqEntryService.listByCategory({
-    categoryId: categoryId as string | undefined,
-    keyword,
-    favorited: favorited === '1' || favorited === 'true',
-    archived: archived === '1' || archived === 'true',
-  });
-  // T08751：同提示词列表，回包直接带附件元信息
-  res.json(RecordImageService.attach('req', items));
-});
-
 api.post('/req-entries', (req, res) => {
-  const { categoryId, title, content = '', images } = req.body ?? {};
+  const {
+    categoryId, title, content = '', images,
+    reqNo, req_no, priority, planStartDate, planEndDate, plan_start_date, plan_end_date, owner,
+  } = req.body ?? {};
   if (!categoryId || !title || typeof title !== 'string') return res.status(400).json({ error: 'categoryId 与 title 必填' });
   // 分类不存在直接映射 400，避免写入悬空外键
   const catExists = getDb().prepare('SELECT 1 FROM req_categories WHERE id = ?').get(categoryId);
@@ -4266,7 +4401,11 @@ api.post('/req-entries', (req, res) => {
   try {
     // T08751：记录与附件同事务写入，失败整条回滚
     const entry = db.transaction(() => {
-      const created = ReqEntryService.create({ categoryId, title, content });
+      const created = ReqEntryService.create({
+        categoryId, title, content,
+        reqNo, req_no, priority,
+        planStartDate, planEndDate, plan_start_date, plan_end_date, owner,
+      });
       for (const raw of Array.isArray(images) ? images : []) {
         const image = parseImageUpload(raw);
         if (!image) throw new Error('图片数据无效');
@@ -4283,12 +4422,18 @@ api.post('/req-entries', (req, res) => {
 
 api.patch('/req-entries/:id', (req, res) => {
   // T03683：isFavorited 收藏位；T03685：archived 归档（删除改归档，服务层同步写 archived_at）
-  const { title, content, categoryId, pinned, color, isFavorited, archived } = req.body ?? {}; // T00490：color
+  const {
+    title, content, categoryId, pinned, color, isFavorited, archived,
+    reqNo, req_no, priority, planStartDate, planEndDate, plan_start_date, plan_end_date, owner,
+  } = req.body ?? {}; // T00490：color；T09176：需求元数据字段
   // 移动分组时校验目标分类存在，避免写入悬空外键
   if (categoryId !== undefined && !getDb().prepare('SELECT 1 FROM req_categories WHERE id = ?').get(categoryId)) {
     return res.status(400).json({ error: '归属分类不存在' });
   }
-  const entry = ReqEntryService.update(req.params.id, { title, content, categoryId, pinned, color, isFavorited, archived });
+  const entry = ReqEntryService.update(req.params.id, {
+    title, content, categoryId, pinned, color, isFavorited, archived,
+    reqNo, req_no, priority, planStartDate, planEndDate, plan_start_date, plan_end_date, owner,
+  });
   if (!entry) return res.status(404).json({ error: '条目不存在' });
   cacheClear('req-categories'); // 改分类/置顶/归档影响分类计数与顺序
   res.json({ ...entry, images: RecordImageService.listByOwner('req', req.params.id) });

@@ -58,13 +58,15 @@ export function syncReqStatuses(db: Db, projectId: string, reqIds: readonly stri
   const plans = db
     .prepare(
       `SELECT req_ids, status FROM plan_tasks
-        WHERE project_id = ? AND archived = 0 AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+        WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+          AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
     )
     .all(projectId) as Array<{ req_ids: string; status: string }>;
   const tasks = db
     .prepare(
       `SELECT req_ids, status FROM tasks
-        WHERE project_id = ? AND archived = 0 AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+        WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+          AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
     )
     .all(projectId) as Array<{ req_ids: string; status: string }>;
   const byReq = new Map<string, Array<{ status: string }>>();
@@ -92,10 +94,72 @@ export function syncReqStatuses(db: Db, projectId: string, reqIds: readonly stri
   return changed;
 }
 
+export interface AuditRepairRow {
+  projectId: string;
+  requirementId: string;
+  reqNo: string;
+  title: string;
+  fromStatus: string;
+  toStatus: 'todo';
+}
+
+/**
+ * T09173：存量修复扫描——仅由审计/覆盖核对计划（或审计待办）关联、没有任何真实计划/待办承接的需求，
+ * 若已被审计卡 done 误驱动为 done（或 doing），回退为未完成 todo 并输出清单。
+ * 默认 dryRun=true 只扫描不写库；迁移脚本/启动对账显式传 dryRun:false 才会落库。
+ */
+export function repairAuditOnlyReqStatuses(
+  db: Db = getDb(),
+  opts: { projectId?: string; dryRun?: boolean } = {},
+): AuditRepairRow[] {
+  const dryRun = opts.dryRun !== false;
+  const projectRows = opts.projectId
+    ? db.prepare('SELECT id FROM projects WHERE id = ?').all(opts.projectId) as Array<{ id: string }>
+    : db.prepare('SELECT id FROM projects').all() as Array<{ id: string }>;
+  const out: AuditRepairRow[] = [];
+  const ts = new Date().toISOString();
+  const upd = db.prepare("UPDATE prd_requirements SET status = 'todo', updated_at = ? WHERE id = ? AND project_id = ?");
+  for (const p of projectRows) {
+    const nonAuditPlans = db.prepare(
+      `SELECT req_ids FROM plan_tasks
+        WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+          AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+    ).all(p.id) as Array<{ req_ids: string }>;
+    const nonAuditTasks = db.prepare(
+      `SELECT req_ids FROM tasks
+        WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+          AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+    ).all(p.id) as Array<{ req_ids: string }>;
+    const auditPlans = db.prepare(
+      `SELECT req_ids FROM plan_tasks
+        WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 1
+          AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+    ).all(p.id) as Array<{ req_ids: string }>;
+    const auditTasks = db.prepare(
+      `SELECT req_ids FROM tasks
+        WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 1
+          AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+    ).all(p.id) as Array<{ req_ids: string }>;
+    const realIds = new Set([...nonAuditPlans, ...nonAuditTasks].flatMap((r) => parseReqIds(r.req_ids)));
+    const auditIds = new Set([...auditPlans, ...auditTasks].flatMap((r) => parseReqIds(r.req_ids)));
+    const candidates = [...auditIds].filter((id) => !realIds.has(id));
+    if (candidates.length === 0) continue;
+    const read = db.prepare('SELECT id, req_no, title, status FROM prd_requirements WHERE id = ? AND project_id = ? AND archived = 0');
+    for (const rid of candidates) {
+      const row = read.get(rid, p.id) as { id: string; req_no: string; title: string; status: string } | undefined;
+      if (!row) continue;
+      if (row.status !== 'done' && row.status !== 'doing') continue;
+      out.push({ projectId: p.id, requirementId: row.id, reqNo: row.req_no ?? '', title: row.title ?? '', fromStatus: row.status, toStatus: 'todo' });
+      if (!dryRun) upd.run(ts, row.id, p.id);
+    }
+  }
+  return out;
+}
+
 /**
  * T00470 对账家族的需求侧成员：启动时把**全部**有关联的需求按派生口径对齐
  * （AI/脚本直写 sqlite 绕过钩子、或旧版本从未派生过的存量，都在这里兜底）。
- * 生产库首跑预计把 308 条「关联项全 done 但 status 仍是待办」的需求归位。
+ * T09173：审计/覆盖核对计划不参与派生；仅由审计卡误置 done 的存量需求回退 todo 并输出清单。
  */
 export function reconcileReqStatuses(): number {
   const db = getDb();
@@ -105,17 +169,24 @@ export function reconcileReqStatuses(): number {
     const plans = db
       .prepare(
         `SELECT req_ids FROM plan_tasks
-          WHERE project_id = ? AND archived = 0 AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+          WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+            AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
       )
       .all(p.id) as Array<{ req_ids: string }>;
     const tasks = db
       .prepare(
         `SELECT req_ids FROM tasks
-          WHERE project_id = ? AND archived = 0 AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+          WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+            AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
       )
       .all(p.id) as Array<{ req_ids: string }>;
     const reqIds = [...plans, ...tasks].flatMap((r) => parseReqIds(r.req_ids));
     fixed += syncReqStatuses(db, p.id, reqIds).length;
+  }
+  const repaired = repairAuditOnlyReqStatuses(db, { dryRun: false });
+  if (repaired.length > 0) {
+    fixed += repaired.length;
+    console.log(`[req-status] 审计卡误驱动需求回退 ${repaired.length} 条：${repaired.slice(0, 8).map((r) => `${r.reqNo}/${r.title}(${r.fromStatus}→todo)`).join('、')}${repaired.length > 8 ? '…' : ''}`);
   }
   return fixed;
 }

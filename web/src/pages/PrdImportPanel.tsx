@@ -12,9 +12,9 @@ import { aiImportStore } from '../stores/aiImportStore';
 import { CONSOLE_RESET_EVENT } from '../ui/consoleReset'; // T06509：卡片/控制台重置广播——清理面板本地非会话态
 // 2026-11-10 质量复核优化：导入前质量自检（纯函数，只读分析 + 用户确认后才归一化）
 import {
-  analyzeImportQuality, appendCoverageGapPlans, disableConstraintReqs, evaluateImportReadiness, formatQualitySummary, isConstraintReq, isGapFillPlan,
-  isPrdCoveragePlan,
-  normalizeWbs, type QualitySource, type QualitySummary,
+  analyzeImportQuality, appendCoverageGapPlans, buildCoverageGate, disableConstraintReqs, evaluateImportReadiness, formatQualitySummary, isConstraintReq, isCriticalDeferredItem,
+  isGapFillPlan, isPrdCoveragePlan,
+  normalizeWbs, type CoverageGate, type QualitySource, type QualitySummary,
 } from '../utils/prdQuality';
 
 /** T00662：PRD 解析结果（需求项 + WBS 计划草稿） */
@@ -32,6 +32,8 @@ interface PrdPlan {
   deliverable?: string; acceptanceRefs?: string[]; dependsOn?: string[]; taskType?: string; estimateDays?: number;
   /** 2026-12-04：本次导入未勾选、保留在面板里的草稿行（不落库；勾选后可再次导入） */
   draftOnly?: boolean;
+  /** T09173：审计/覆盖核对类计划标记（不驱动需求 done，不计入真实覆盖） */
+  auditOnly?: boolean;
 }
 
 /**
@@ -121,6 +123,11 @@ interface ImportPrdResult {
   requirementsCreated?: number; reusedRequirements?: number;
   /** T06417：本次导入关联的 HTML Demo（有则回显文件名/大小） */
   demo?: { filename: string; size: number };
+  /** T09175：覆盖门与放行留痕 */
+  coverageGate?: CoverageGate;
+  uncoveredReqNos?: CoverageGate['uncovered'];
+  missedReqNos?: string[];
+  coverageConfirm?: { confirmedBy: string; confirmedAt: string; reqNos: string[] };
 }
 
 /** T02300：/plans/import-prd/preview 响应（只读预演，字段口径与 importPrd 同源） */
@@ -138,6 +145,12 @@ interface PrdPreviewResult {
   createTasks: boolean;
   /** T06417：预演回显本次将关联的 Demo；只读，不落盘 */
   demo?: { filename: string; size: number; action: 'attach' };
+  /** T09175：预览返回的结构化未覆盖需求与覆盖门状态 */
+  coverageGate?: CoverageGate;
+  uncoveredReqNos?: CoverageGate['uncovered'];
+  uncoveredReqNoList?: string[];
+  onlyCoverageReqNos?: string[];
+  missedReqNos?: string[];
   readOnly: true;
 }
 
@@ -515,7 +528,7 @@ function QualityCard({ s, sources, baselineDoc, onBaseline, previewDocRefs, busy
         <QualityMetric label="原文需求" value={`${s.sourceReqCount} 条 / AC ${s.sourceAcCount}`} bad={s.traceabilityErrors > 0} hint="从原文 FR/NFR/UX/UI/AC/EX 表格、标题与列表项确定性提取；原文有编号时矩阵必须同号同题" />
         <QualityMetric label="追溯阻断" value={s.traceabilityErrors} bad={s.traceabilityErrors > 0} hint="编号缺失/自造、同号不同题、计划引用不在 req_ids；先修追溯再导入" />
         <QualityMetric label="并行 WBS" value={`${s.wbsGroups} 套`} bad={s.wbsGroups > 1} hint="分片各自产出完整里程碑后直接拼接会造成重复排期" />
-        <QualityMetric label="同题重复" value={`${s.duplicateGroups} 组 / ${s.duplicateRows} 行`} bad={s.duplicateRows > 0} hint="归一化标题（去掉章号/空白/标点）后相同" />
+        <QualityMetric label="WBS同题重复" value={`${s.duplicateGroups} 组 / ${s.duplicateRows} 行`} bad={s.duplicateRows > 0} hint="归一化标题（去掉章号/空白/标点）后相同" />
         <QualityMetric label="占位模板" value={s.gapFillRows} bad={s.qualityErrors.some((e) => e.includes('系统补齐占位行'))} hint="默认未勾选；改写并勾选后才参与导入与覆盖统计" />
         <QualityMetric label="工期不符" value={s.durationIssues} bad={s.durationIssues > 0} hint="里程碑声明工期 ≠ 其下明细之和" />
         <QualityMetric label="否定口径" value={s.constraintReqs} bad={s.constraintReqs > 0} hint="约束/验收项，不应作为待开发需求" />
@@ -623,10 +636,20 @@ function qualitySources(
   prd: ReadonlyArray<{ name: string; text: string }>,
   design: ReadonlyArray<{ name: string; text: string; docKind: 'design' | 'test' }>,
 ): QualitySource[] {
-  return [
-    ...prd.map((s) => ({ name: s.name, text: s.text, role: 'prd' as const })),
-    ...design.map((d) => ({ name: d.name, text: d.text, role: d.docKind })),
-  ];
+  // 参与解析的设计文档会把服务端提取正文追加进 prdSources，这里若再按 design 追加一次，
+  // 同一份文档会被统计成「N 份 PRD + N 份设计」（BEMP 实测 1 PRD 报成 2 PRD）。
+  // 按文件名去重，role 以设计清单为准，正文优先用解析后的 textMd。
+  const byName = new Map<string, QualitySource>();
+  for (const s of prd) byName.set(s.name, { name: s.name, text: s.text, role: 'prd' });
+  for (const d of design) {
+    const parsed = byName.get(d.name);
+    byName.set(d.name, {
+      name: d.name,
+      text: parsed?.text || d.text,
+      role: d.docKind,
+    });
+  }
+  return [...byName.values()];
 }
 
 /** 解析前置校验：目标项目/AI 模型缺失或未选文件时给出可见原因并中止 */
@@ -812,7 +835,7 @@ function persistParseResult(
  * 缺陷本身在旧版 mergePrdResults：old→new 重编号表跨文件共用一张，后份文档的 REQ-001 覆盖前份的同名旧号，
  * 前份的 WBS 草稿因此整体偏移到后份的需求行上（实测 mtask四期 一次导 2 份 PRD，前 20 行零关联）。
  */
-import { buildGapFillDrafts, findUncoveredReqs, isAcceptanceReq, mergePrdResults, mergeRestoredFailures, type FailedShardRow, type PrdFailedChunk, type PrdParseResult, type RestoredFailedChunk } from './prdMerge';
+import { buildGapFillDrafts, findUncoveredReqs, isAcceptanceReq, mergePrdResults, mergeRestoredFailures, type FailedShardRow, type PrdFailedChunk, type PrdParseResult, type PrdSourceRole, type RestoredFailedChunk } from './prdMerge';
 
 /** 缺失原因 → 人话（决定用户该「稍后重试」还是「换模型/拆文档」） */
 const FAIL_REASON_LABEL: Record<PrdFailedChunk['reason'], string> = {
@@ -893,6 +916,9 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
   // 避免编辑表格时对每个按键都全文扫描源文档（单次扫描约 10 万字 × 8 组标识符）。
   const [qualitySnapshot, setQualitySnapshot] = useState<QualitySummary | null>(null);
   const [previewDocRefs, setPreviewDocRefs] = useState<NonNullable<PrdPreviewResult['docReferences']>>([]);
+  // T09175：覆盖质量门——存在 P0/P1 未覆盖/仅覆盖核对卡时，预览区明显阻断，必须显式确认并填写确认人
+  const [confirmCoverageGaps, setConfirmCoverageGaps] = useSessionState<boolean>('prd-import.confirmCoverageGaps', false);
+  const [confirmedBy, setConfirmedBy] = useSessionState<string>('prd-import.confirmedBy', '');
   // 2026-11-10 质量复核优化④：基线裁定走会话级持久化——切页回来不能把已选定的「唯一需求依据」丢了
   const [baselineDoc, setBaselineDoc] = useSessionState<string>('prd-import.baselineDoc', '');
   /** 冲突未裁定 → 导入软闸：不静默把矛盾口径一起落库（未检测到冲突时完全不干预既有流程） */
@@ -907,6 +933,12 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
   );
   const openGapIds = useMemo(() => hardGapIds.filter((id) => !(id in acceptedGaps)), [hardGapIds, acceptedGaps]);
   const coverageRequired = openGapIds.length > 0;
+  // T09175：实时覆盖门——P0/P1 仅被覆盖核对卡承接或未被真实任务覆盖时，预览区显示阻断清单并要求显式确认。
+  const liveCoverageGate = useMemo(
+    () => buildCoverageGate(reqs.filter((x) => x.include && x.title.trim()), plans.filter((x) => x.include && x.title.trim())),
+    [reqs, plans],
+  );
+  const coverageConfirmMissing = liveCoverageGate.blocked && (!confirmCoverageGaps || !confirmedBy.trim());
   const acceptGap = (id: string) => setAcceptedGaps((prev) => (id in prev ? prev : { ...prev, [id]: '' }));
   const unacceptGap = (id: string) => setAcceptedGaps((prev) => {
     const next = { ...prev };
@@ -1206,12 +1238,16 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
     // 复用 parseOneFile 的既有逐文件机制（单文件失败记录日志并跳过，不影响主 PRD 结果）；解析出的 textMd 并入 sources，
     // 使质量自检的 buildSourceCoverage 能核到这些编号，B-11/B-13 缺口随勾选而收敛。
     const parsedDesigns = designDocs.filter((d) => d.includeInParse && d.file);
+    // 角色随结果同序记录：合并时 design/test 只补任务，不再另立需求与 M1~M5；
+    // 同时 qualitySources 用同一角色判定来源，避免设计文档被重复统计成 PRD。
+    const resultRoles: PrdSourceRole[] = results.map(() => 'prd');
     for (const d of parsedDesigns) {
       if (!d.file || ctrl.signal.aborted) continue;
       aiImportStore.log(`解析关联文档（参与解析）：${d.name}…`);
       try {
         const dr = await parseOneFile(d.file, projectId, toolId, ctrl.signal);
         results.push(dr);
+        resultRoles.push(d.docKind);
         if (dr.textMd) sources.push({ name: d.name, text: dr.textMd });
       } catch (e) {
         if (ctrl.signal.aborted) break;
@@ -1219,11 +1255,11 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       }
     }
     if (parsedDesigns.length > 0 && !ctrl.signal.aborted) {
-      aiImportStore.log(`已并入 ${parsedDesigns.length} 份参与解析的关联文档（design/test）——其 D/R/T/N 等独有条目已进 WBS`, 'ok');
+      aiImportStore.log(`已并入 ${parsedDesigns.length} 份参与解析的关联文档（design/test）——其独有任务已挂到 PRD 需求与阶段，不另立需求编号`, 'ok');
     }
     if (sources.length > 0) setPrdSources(sources);
     setFailedShards(failed);
-    const { requirements, drafts } = mergePrdResults(results);
+    const { requirements, drafts } = mergePrdResults(results, resultRoles);
     // T03700+：服务端已为缺口需求自动补行——先播报补齐情况，再播报合并后仍未覆盖的残留（正常应为 0 条）
     logAutoFilled(drafts);
     // T03700+：覆盖缺口按合并后的最终编号播报（后端告警是单文件编号，多文件重排后会对不上）
@@ -1233,8 +1269,9 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
     // T01001 二轮：解析出来就先汇总一次里程碑工期（AI 给的里程碑工期与其明细合计常不相等）
     const planRows = recalcMilestoneDurations(drafts.map((x, i) => ({
       ...x,
-      // 2026-11-17：P2/P3 默认不进当前排期（取消勾选，行保留可勾回）；P0/P1 与未标优先级照常勾选
-      include: !(/p[23]/i.test(x.priority ?? '') || /backlog|future/i.test(x.taskType ?? '')),
+      // 2026-11-17：P2/P3 默认不进当前排期（取消勾选，行保留可勾回）；P0/P1 与未标优先级照常勾选。
+      // 2026-12-13：范围/通道/契约类关键遗留项即使标 P2/P3 也保留——Q11/Q18 被静默排除会让日终联调与回归边界缺位。
+      include: !(/p[23]/i.test(x.priority ?? '') || /backlog|future/i.test(x.taskType ?? '')) || isCriticalDeferredItem(x),
       key: `pp-${stamp}-${i}`,
     })));
     // 2026-12-04：先播报与上一轮的差异——此刻 sessionStorage 仍是上一轮快照，persistParseResult 在下方才覆盖。
@@ -1248,6 +1285,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
     } catch { /* 快照损坏只影响播报，不影响解析与导入 */ }
     setReqs(reqRows);
     setPlans(planRows);
+    setConfirmCoverageGaps(false); // T09175：新一轮解析结果必须重新确认覆盖缺口放行
     setPreviewDocRefs([]); // 上一轮的预演引用数作废，避免新解析结果还挂着旧文档统计
     // 2026-11-10 质量复核优化④/⑤/⑦：解析完成即算一次质量快照并播报（只读，不改任何行）。
     // 来源用本轮新读到的 sources + 当前关联文档；此时 prdSources 状态仍是上一轮，不能读状态。
@@ -1288,9 +1326,13 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
     // T00908：暂存的源文件 PRD 全文随导入落库（PRD 管理视图），需求行回填 prd_id 建立关联
     // T04064：多文件不再拼接成一条「N 个来源文件」——逐份传 prdDocs，后端每份落一条文档，
     // 需求按 sourceIndex 归属各自文档；单文件仍保留 prdMd/prdFilename 旧字段，兼容未升级的服务端。
-    const prdMd = prdSources.map((s) => `# 来源：${s.name}\n\n${s.text}`).join('\n\n---\n\n');
-    const prdFilename = prdSources.length > 1 ? `${prdSources.length} 个来源文件` : prdSources[0]?.name;
-    const singleSource = prdSources.length === 1;
+    // 参与解析的设计正文会被追进 prdSources；落库时必须剔除，否则同一份设计文档
+    // 会以 prd + design 两条记录重复写入（来源统计与原文追溯都会虚高）。
+    const designNames = new Set(designDocs.map((d) => d.name));
+    const mainPrdSources = prdSources.filter((s) => !designNames.has(s.name));
+    const prdMd = mainPrdSources.map((s) => `# 来源：${s.name}\n\n${s.text}`).join('\n\n---\n\n');
+    const prdFilename = mainPrdSources.length > 1 ? `${mainPrdSources.length} 个来源文件` : mainPrdSources[0]?.name;
+    const singleSource = mainPrdSources.length === 1;
     return {
       payload: {
         projectId,
@@ -1303,7 +1345,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
         })),
         // T04897：主 PRD（prdSources）docKind 默认 prd；关联设计/测试文档（designDocs）带各自 docKind 一并落 prd_docs
         prdDocs: [
-          ...prdSources.map((s) => ({ filename: s.name, contentMd: s.text, docKind: 'prd' as const })),
+          ...mainPrdSources.map((s) => ({ filename: s.name, contentMd: s.text, docKind: 'prd' as const })),
           ...designDocs.map((d) => ({ filename: d.name, contentMd: d.text, docKind: d.docKind })),
         ],
         prdMd: singleSource ? prdMd || undefined : undefined,
@@ -1346,6 +1388,10 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       const p = await api.post<PrdPreviewResult>('/plans/import-prd/preview', payload);
       logPreviewResult(p);
       setPreviewDocRefs(p.docReferences ?? []);
+      // T09175：服务端覆盖门状态随预览返回，页面上同样实时展示结构化未覆盖清单并阻断
+      if (p.coverageGate?.blocked) {
+        aiImportStore.log(`⚠ 覆盖质量门阻断：${p.coverageGate.message}（未覆盖编号：${(p.uncoveredReqNoList ?? []).join('、') || '见预览区'}）`, 'error');
+      }
     } catch (e) {
       const msg = String((e as Error).message ?? e);
       aiImportStore.patch({ error: msg });
@@ -1381,14 +1427,29 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       reqs.filter((x) => x.include && x.title.trim()),
       plans.filter((x) => x.include && x.title.trim()),
     );
-    if (gate.errors.length > 0) {
-      aiImportStore.patch({ error: `质量门阻断（${gate.errors.length} 项）：${gate.errors[0]}` });
-      aiImportStore.log(`导入已中止：质量门 ${gate.errors.length} 项阻断——\n- ${gate.errors.join('\n- ')}`, 'error');
+    // T09175：覆盖门单独处理——P0/P1 未覆盖/仅被覆盖核对卡承接时默认阻断；
+    // 用户显式勾选确认并填写确认人后才放行，并随 payload 传给服务端留痕。
+    const coverageGate = gate.coverageGate;
+    const nonCoverageErrors = coverageGate.blocked
+      ? gate.errors.filter((e) => e !== coverageGate.message)
+      : gate.errors;
+    if (nonCoverageErrors.length > 0) {
+      aiImportStore.patch({ error: `质量门阻断（${nonCoverageErrors.length} 项）：${nonCoverageErrors[0]}` });
+      aiImportStore.log(`导入已中止：质量门 ${nonCoverageErrors.length} 项阻断——\n- ${nonCoverageErrors.join('\n- ')}`, 'error');
       if (gate.warnings.length > 0) aiImportStore.log(`同时有 ${gate.warnings.length} 条提醒：${gate.warnings.join('；')}`, 'info');
       return;
     }
+    if (coverageGate.blocked && (!confirmCoverageGaps || !confirmedBy.trim())) {
+      const msg = `存在 ${coverageGate.uncovered.length} 条 P0/P1 需求未被真实任务承接（${coverageGate.blockingReqNos.join('、')}）——请先补真实交付任务，或勾选确认放行并填写确认人`;
+      aiImportStore.patch({ error: msg });
+      aiImportStore.log(`导入已中止：覆盖质量门阻断——${coverageGate.message}`, 'error');
+      return;
+    }
     if (gate.warnings.length > 0) aiImportStore.log(`质量门提醒（不阻断）：${gate.warnings.join('；')}`, 'info');
-    const payload = composed.payload;
+    const basePayload = composed.payload;
+    const payload = coverageGate.blocked
+      ? { ...basePayload, confirmCoverageGaps: true, confirmedBy: confirmedBy.trim() }
+      : basePayload;
     const rqCount = ((payload.requirements as unknown[]) ?? []).length;
     const plCount = ((payload.plans as unknown[]) ?? []).length;
     if (baselineDoc.trim()) {
@@ -1412,6 +1473,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       const leftoverReqs = reqs.filter((r) => leftoverNos.has(r.reqNo)).map((r) => ({ ...r, include: false }));
       setReqs(leftoverReqs); setPlans(leftovers); setPrdSources([]); setFailedShards([]);
       setQualitySnapshot(null); setPreviewDocRefs([]); // 快照/预演引用数随本批数据作废
+      setConfirmCoverageGaps(false); setConfirmedBy(''); // T09175：放行确认随本批数据清空，下一批必须重新确认
       setAcceptedGaps({}); // 2026-12-04：缺口接受留痕随本批数据一起清空
       setDemoDraft(null); // T06417：Demo 已随本批导入落库，清空避免下一批误带旧文件
       if (leftovers.length > 0) {
@@ -1685,6 +1747,43 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
           </div>
         </div>
       )}
+      {/* T09175：覆盖质量门阻断区——P0/P1 未被真实任务覆盖/仅被覆盖核对卡承接时，明确列出结构化清单并强制显式确认 */}
+      {liveCoverageGate.blocked && (
+        <div role="alert" data-t09175="coverage-gate" style={{ marginBottom: 10, border: '2px solid var(--danger)', borderRadius: 8, padding: '10px 12px', background: 'var(--card-bg)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 'var(--fs-s)', color: 'var(--danger)' }}>
+              ⛔ 导入阻断：{liveCoverageGate.uncovered.length} 条 P0/P1 需求未被真实任务承接
+            </strong>
+            <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+              其中只被覆盖核对卡承接 {liveCoverageGate.onlyCoverageReqNos.length} 条；覆盖核对卡不能替代实现/验收任务
+            </span>
+          </div>
+          <ul style={{ margin: '6px 0', paddingLeft: 18, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
+            {liveCoverageGate.uncovered.slice(0, 20).map((g) => (
+              <li key={g.reqNo}>
+                <strong>{g.reqNo}</strong>《{g.title}》 · {g.priority.toUpperCase()} · {g.onlyCoverage ? '仅覆盖核对卡承接' : '未被任何计划覆盖'}
+              </li>
+            ))}
+            {liveCoverageGate.uncovered.length > 20 && <li>… 另有 {liveCoverageGate.uncovered.length - 20} 条</li>}
+          </ul>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)', marginBottom: 6 }}>{liveCoverageGate.message}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--fs-xs)', color: 'var(--text)', cursor: 'pointer' }}>
+              <input type="checkbox" data-t09175="confirm-coverage" checked={confirmCoverageGaps}
+                onChange={(e) => setConfirmCoverageGaps(e.target.checked)} disabled={busy} />
+              我已核对上述缺口，确认放行导入（记录确认人/时间）
+            </label>
+            <input value={confirmedBy} onChange={(e) => setConfirmedBy(e.target.value)} disabled={busy || !confirmCoverageGaps}
+              placeholder="确认人（必填）" aria-label="覆盖缺口放行确认人"
+              style={{ fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 4, padding: '3px 6px', background: 'var(--card-bg)', color: 'var(--text)', minWidth: 140 }} />
+          </div>
+          {coverageConfirmMissing && (
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)', marginTop: 4 }}>
+              未确认放行前导入按钮不可用：请补真实实现/验收任务，或勾选确认并填写确认人。
+            </div>
+          )}
+        </div>
+      )}
       {outOfScopeUncovered.length > 0 && (
         <div role="status" data-scope="p2p3-unplanned" style={{ marginBottom: 10, border: '1px solid var(--border-strong)', borderRadius: 8, padding: '8px 10px', background: 'var(--card-bg)' }}>
           <strong style={{ fontSize: 'var(--fs-s)' }}>ℹ {outOfScopeUncovered.length} 条 P2/P3 需求未进入本期 WBS</strong>
@@ -1939,13 +2038,14 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 12px', borderRadius: 6, border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-s)', cursor: (busy || submittableReqs === 0) ? 'default' : 'pointer' }}>
             <Eye size={13} /> 预演（只读）
           </button>
-          <button onClick={() => void doImport()} disabled={busy || submittableReqs === 0 || baselineRequired || coverageRequired} className="tbtn-anim"
+          <button onClick={() => void doImport()} disabled={busy || submittableReqs === 0 || baselineRequired || coverageRequired || coverageConfirmMissing} className="tbtn-anim"
             title={submittableReqs === 0 ? '需先勾选至少一条需求 — 计划的需求关联以需求行为锚点，只勾计划会留下悬空关联'
               : baselineRequired ? '存在跨文档版本冲突且未指定版本基线 — 请先在「导入前质量自检」选定唯一需求依据'
                 : coverageRequired ? `存在 ${openGapIds.length} 个未接受的覆盖缺口 — 请先「补齐覆盖缺口」，或在「查看冲突 / 覆盖缺口」明细里逐条勾选接受并填原因`
-                  : '导入勾选的条目——需求进矩阵、计划进甘特（含需求关联）、可选生成待办任务'}
+                  : coverageConfirmMissing ? '存在 P0/P1 未覆盖/仅覆盖核对卡需求 — 请补真实任务，或勾选确认放行并填写确认人'
+                    : '导入勾选的条目——需求进矩阵、计划进甘特（含需求关联）、可选生成待办任务'}
             aria-label="导入 PRD 解析结果"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 14px', borderRadius: 6, border: 'none', background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)', cursor: (busy || submittableReqs === 0) ? 'default' : 'pointer' }}>
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 14px', borderRadius: 6, border: 'none', background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)', cursor: (busy || submittableReqs === 0 || coverageConfirmMissing) ? 'default' : 'pointer' }}>
             <Save size={13} /> 导入（需求 {includedReqs} 条 / 计划 {includedPlans} 条{createTasks ? ' + 待办' : ''}）
           </button>
           {/* T03185（UX-07③）：门槛原因就地说明，不靠点击后弹提示（禁用项须说明原因） */}

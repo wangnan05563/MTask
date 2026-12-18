@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, CalendarRange, ChevronDown, ChevronUp, FolderInput, FolderPlus, ListTodo, Loader2, Minimize2, Palette, Paperclip, Pencil, Plus, Save, Sparkles, SquarePen, Trash2, Wand2, X, UnfoldVertical, FoldVertical } from 'lucide-react';
 import { CopyButton } from '../ui/CopyButton';
 import { FontColorButton } from '../ui/FontColorButton';
@@ -114,6 +114,16 @@ export function ReqPage() {
   const [taskCopyEntry, setTaskCopyEntry] = useState<ReqEntry | null>(null);
   const [taskCopyProjectId, setTaskCopyProjectId] = useState('');
   const [taskCopyBusy, setTaskCopyBusy] = useState(false);
+  // T09176：需求菜单批量复制为待办任务——勾选集、批量队列进度与结果统计
+  const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchProjectId, setBatchProjectId] = useState('');
+  const [batchResult, setBatchResult] = useState<{
+    total: number; created: number; skipped: number; overwritten: number; failed: number;
+    failures: Array<{ id: string; title: string; error: string }>;
+    projectName?: string; transportError?: string;
+  } | null>(null);
   // T03185（UX-05①②③④）：转计划的目标项目——同样只走「下拉 + 携带 ID」，不再让用户手输项目名。
   // 手输项目名会把名称送进 projectId 槽位，后端按 ID 校验直接报「目标项目不存在」（U13）。
   const [planEntry, setPlanEntry] = useState<ReqEntry | null>(null);
@@ -589,6 +599,79 @@ export function ReqPage() {
    *  收藏视图下禁用拖拽（draggable 判定见列表行）：拖拽提交的 orderedIds 只覆盖子集，
    *  重排语义会作用不到未显示的兄弟条目，容易把权重写得与用户所见不符。 */
   const visibleEntries = viewScope === 'fav' ? sortedEntries.filter((p) => Boolean(p.is_favorited)) : sortedEntries;
+  // T09176：批量复制待办——勾选当前列表条目，分片队列提交避免大数量卡死界面；网络失败保留勾选
+  const visibleIds = useMemo(() => visibleEntries.map((p) => p.id), [visibleEntries]);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => batchSelected.has(id));
+  function toggleBatchSelect(id: string, checked: boolean) {
+    setBatchSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id); else next.delete(id);
+      return next;
+    });
+  }
+  function toggleBatchSelectAllVisible() {
+    setBatchSelected((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) visibleIds.forEach((id) => next.delete(id));
+      else visibleIds.forEach((id) => next.add(id));
+      return next;
+    });
+  }
+  async function runBatchCopyToTasks() {
+    const ids = Array.from(batchSelected);
+    if (ids.length === 0) { flash('请先勾选需求'); return; }
+    if (batchBusy) return;
+    setBatchBusy(true);
+    setBatchResult(null);
+    setBatchProgress({ done: 0, total: ids.length });
+    let created = 0; let skipped = 0; let overwritten = 0; let failed = 0;
+    const failures: Array<{ id: string; title: string; error: string }> = [];
+    let projectName: string | undefined;
+    let transportError: string | undefined;
+    const CHUNK_SIZE = 20;
+    try {
+      for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+        const chunk = ids.slice(i, i + CHUNK_SIZE);
+        try {
+          const r = await api.post<{
+            ok: boolean; total: number; created: number; skipped: number; overwritten: number; failed: number;
+            projectId: string; projectName?: string; operator?: string;
+            failures?: Array<{ id: string; title: string; error: string }>;
+          }>('/req-entries/batch-to-task', {
+            ids: chunk,
+            ...(batchProjectId || currentProject ? { projectId: batchProjectId || currentProject } : {}),
+            onDuplicate: 'skip',
+          });
+          created += r.created ?? 0;
+          skipped += r.skipped ?? 0;
+          overwritten += r.overwritten ?? 0;
+          failed += r.failed ?? 0;
+          projectName = r.projectName ?? projectName;
+          if (Array.isArray(r.failures)) failures.push(...r.failures);
+        } catch (e) {
+          // 网络/服务异常：提示操作失败，保留当前全部勾选状态，可重试
+          transportError = e instanceof Error ? e.message : String(e);
+          break;
+        } finally {
+          setBatchProgress({ done: Math.min(i + chunk.length, ids.length), total: ids.length });
+        }
+      }
+      if (transportError) {
+        setBatchResult({ total: ids.length, created, skipped, overwritten, failed, failures, projectName, transportError });
+        flash('操作失败，请重试');
+        return;
+      }
+      const result = { total: ids.length, created, skipped, overwritten, failed: Math.max(failed, failures.length), failures, projectName };
+      setBatchResult(result);
+      // 成功/跳过项取消勾选，失败项保留勾选便于重试
+      const failedIds = new Set(failures.map((f) => f.id));
+      setBatchSelected(new Set(Array.from(failedIds)));
+      flash(`批量复制完成：成功 ${created} 条，跳过 ${skipped} 条${failures.length ? `，失败 ${failures.length} 条` : ''}`);
+    } finally {
+      setBatchBusy(false);
+      setBatchProgress(null);
+    }
+  }
   // T01115：多选 + AI 合并弹窗；只对当前离线列表内的条目生效
   const merge = useMergeSelection(visibleEntries.map((p) => p.id));
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -819,6 +902,65 @@ export function ReqPage() {
         allSelected={merge.allSelected} someSelected={merge.someSelected}
         onSelectAll={merge.selectAll} onClear={merge.clear} onMerge={openMerge} />
 
+      {/* T09176：需求菜单批量复制为待办任务——勾选/全选当前页 + 批量队列提交 + 成功/失败统计 */}
+      <div data-t09176="batch-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', marginBottom: 10, background: 'var(--card-bg)' }}>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--fs-s)', cursor: 'pointer' }}>
+          <input type="checkbox" data-t09176="select-all-current" checked={allVisibleSelected}
+            ref={(el) => { if (el) el.indeterminate = batchSelected.size > 0 && !allVisibleSelected; }}
+            onChange={toggleBatchSelectAllVisible} disabled={batchBusy || visibleEntries.length === 0}
+            aria-label="全选当前页需求" />
+          全选当前页
+        </label>
+        <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>已选 {batchSelected.size} 条</span>
+        <select value={batchProjectId || currentProject || ''} onChange={(e) => setBatchProjectId(e.target.value)}
+          disabled={batchBusy} aria-label="批量复制待办目标项目"
+          title="目标项目 — 批量生成的待办任务落到该项目（缺省当前项目/默认收集箱）"
+          style={{ padding: '4px 6px', fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)', maxWidth: 180 }}>
+          <option value="">默认记事项目（收集箱）</option>
+          {projects.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+        </select>
+        <button data-t09176="batch-copy-btn" className="tbtn-anim"
+          onClick={() => void runBatchCopyToTasks()}
+          disabled={batchSelected.size === 0 || batchBusy}
+          title={batchSelected.size === 0 ? '请先勾选需求' : `批量复制 ${batchSelected.size} 条需求为待办任务（相同需求编号默认“已存在，跳过”）`}
+          aria-label="批量复制到待办任务"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 12px', borderRadius: 6, border: 'none',
+            background: batchSelected.size === 0 || batchBusy ? 'var(--border-strong)' : 'var(--accent)',
+            color: batchSelected.size === 0 || batchBusy ? 'var(--text-muted)' : 'var(--accent-text)',
+            fontSize: 'var(--fs-s)', cursor: batchSelected.size === 0 || batchBusy ? 'not-allowed' : 'pointer' }}>
+          {batchBusy ? <Loader2 size={13} className="aispin" /> : <ListTodo size={13} />}
+          {batchBusy && batchProgress ? `复制中 ${batchProgress.done}/${batchProgress.total}` : `批量复制到待办任务${batchSelected.size ? `（${batchSelected.size}）` : ''}`}
+        </button>
+        {batchSelected.size > 0 && !batchBusy && (
+          <button onClick={() => setBatchSelected(new Set())} style={{ fontSize: 'var(--fs-xs)', padding: '3px 8px', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer', color: 'var(--text-secondary)' }}>
+            清空勾选
+          </button>
+        )}
+        {batchResult && (
+          <div role="status" data-t09176="batch-result" style={{ width: '100%', fontSize: 'var(--fs-xs)', borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+            {batchResult.transportError ? (
+              <span style={{ color: 'var(--danger)' }}>操作失败，请重试（已保留勾选状态）：{batchResult.transportError}</span>
+            ) : (
+              <>
+                <span style={{ color: 'var(--text)' }}>
+                  批量复制完成：成功 {batchResult.created} 条，跳过 {batchResult.skipped} 条{batchResult.overwritten ? `，覆盖 ${batchResult.overwritten} 条` : ''}，
+                  <span style={{ color: batchResult.failed ? 'var(--danger)' : 'var(--success)' }}>失败 {batchResult.failed} 条</span>
+                  {batchResult.projectName ? `（目标：${batchResult.projectName}）` : ''}
+                </span>
+                {batchResult.failures.length > 0 && (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--danger)' }}>
+                    {batchResult.failures.slice(0, 20).map((f) => (
+                      <li key={f.id}>{f.title ? `${f.title}（${f.id}）` : f.id}：{f.error}</li>
+                    ))}
+                    {batchResult.failures.length > 20 && <li>… 另有 {batchResult.failures.length - 20} 条失败</li>}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* 条目列表 */}
       {visibleEntries.length === 0 && (
         <p style={{ color: 'var(--text-muted)' }}>
@@ -911,6 +1053,12 @@ export function ReqPage() {
                         视觉位置仍是标题左侧。 */}
                     {/* T03683：收藏星标与置顶图标并列标题左侧（同 T02146 约束：button 不能套 button），
                         星标在前；两者都自带 stopPropagation，与「展开/收起」互不干扰 */}
+                    {/* T09176：批量复制待办勾选框（与 AI 合并勾选独立，互不影响） */}
+                    <input type="checkbox" data-t09176="batch-check" checked={batchSelected.has(p.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => toggleBatchSelect(p.id, e.target.checked)}
+                      aria-label={`勾选需求 ${p.title}`} title="勾选后可批量复制到待办任务"
+                      style={{ flexShrink: 0, cursor: 'pointer' }} />
                     <MergeRowCheckbox checked={merge.selectedIds.has(p.id)} onChange={() => merge.toggle(p.id)} label={`通用需求 ${p.title}`} />
                     <FavoriteToggle favorited={Boolean(p.is_favorited)} onToggle={() => void toggleFavorite(p)} />
                     <PinToggle pinned={Boolean(p.pinned)} onToggle={() => void togglePin(p)} />

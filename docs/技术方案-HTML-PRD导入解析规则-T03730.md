@@ -96,3 +96,12 @@ node node_modules/tsx/dist/cli.mjs scripts/tests/verify-t03730-html-prd-e2e.mts
 
 端到端断言覆盖：HTML 上传 → 200 且计划/需求由桩模型回包生成；`parseWarnings` 透出；**转换后的层级文本确实进入提示词**；
 `.md` 回归逐字透传；不支持格式与空壳页各自报错；数据目录隔离在 `D:` 临时目录。
+
+## 7. T09174 需求抽取规则补充（原文确定性抽取）
+
+- **编号识别**：抽取器识别 `FR / NFR / AC / UX / UI / EX / R` 编号家族；跨切面前置项支持 `[EX-01]` 括号写法及 `EX01` 无连字符写法，统一归一为 `EX-01` 进入需求矩阵与计划 `reqNos`。
+- **表格列语义**：表格第二遍按表头识别「编号/编号 ID/ID」「标题/需求/描述」「优先级/priority」列，不再假设「编号右侧固定是标题」。
+- **优先级列**：NFR 表、AC 验收表必须包含「优先级」列；对缺优先级列的旧格式 PRD，抽取器产生 `parseWarnings`（`§x 表格缺少「优先级」列，已按默认优先级 p1 处理`），默认值可由环境变量 `MTASK_PRD_DEFAULT_PRIORITY`（`p0`~`p3`）配置；有优先级列但值无法识别同样给 warning 并按默认值兜底，不静默全 p1。
+- **跨切面前置项**：`input_stats`、`MULTI_SYNC_V1`、`sync_state`、`video_profile` 等可选协议位在 PRD 中必须标注「纳入 WBS」或「非 WBS」；抽取器按编号进入矩阵，未编号协议位不会凭空生成计划。
+- **里程碑映射**：§8 里程碑表要求逐条映射 NFR/AC 交付物；§6 技术架构建议若进入 WBS 必须逐项编号并映射 M1–M4，否则标注「仅架构建议/评审确认」。
+- **告警透出**：`/api/plans/ai-parse-prd` 返回的 `parseWarnings` 合并 HTML 提取告警与需求抽取告警，预览面板显式提示。

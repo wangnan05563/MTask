@@ -826,8 +826,8 @@ planApi.post('/ai-parse-prd', raw({ type: () => true, limit: '30mb' }), (req, re
       if (req.query.persist !== '0') {
         try { failedChunkIds = PlanService.persistParseFailures(projectId, filename, text, r.failedChunks ?? []); } catch { /* 旁路留档失败不影响解析 */ }
       }
-      // T03730：HTML 里无法转成正文的片段（内嵌页/图表/无 alt 图片等）随响应透出，由界面显式提示
-      return { ok: true, ...r, textMd: text, parseWarnings: warnings, failedChunkIds };
+      // T03730/T09174：HTML 解析告警 + 需求抽取告警（如表格缺优先级列）合并透出，由界面显式提示
+      return { ok: true, ...r, textMd: text, parseWarnings: [...warnings, ...(r.parseWarnings ?? [])], failedChunkIds };
     })
     .then((r) => {
       reportAiJob({ jobId, cardKey: 'ai.prd_import', status: 'done', mode: 'ai', sectionsTotal: 1, sectionsOk: 1, startedAt: jobStartedAt });
@@ -875,6 +875,10 @@ function normalizePrdImportBody(b: Record<string, unknown>) {
       onDuplicatePlan: b.onDuplicatePlan === 'reuse' ? 'reuse' as const : undefined,
       // 2026-11-17：质量门显式豁免（仅测试/迁移；前端正常路径不传）
       allowQualityOverride: b.allowQualityOverride === true,
+      // T09175：存在 P0/P1 未覆盖/仅覆盖核对卡时，必须显式确认放行并记录确认人/时间
+      confirmCoverageGaps: b.confirmCoverageGaps === true || b.confirmCoverage === true,
+      confirmedBy: typeof b.confirmedBy === 'string' ? b.confirmedBy : undefined,
+      confirmedAt: typeof b.confirmedAt === 'string' ? b.confirmedAt : undefined,
     },
   };
 }
