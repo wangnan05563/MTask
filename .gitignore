@@ -182,3 +182,6 @@ build/social-preview.jpg
 # 覆盖率报告为流水线生成物，正式扫描结论归档在 docs/sonar-reports/
 /coverage/
 /lcov-report/
+
+# ---------- 本地 Git 同步临时包（跨机转发用，不入库） ----------
+*.bundle

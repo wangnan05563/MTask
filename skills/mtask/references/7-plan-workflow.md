@@ -46,7 +46,7 @@ python scripts/prd_to_plan.py --prd ... --hld ... --out ... --project <项目名
 
 ### 关键坑（实测）
 1. **列表响应会被截断**：`mtask_list_plans` 返回体超过约 5KB 时 SSE 会在中途断开（末尾 JSON 断在半个字段）。`scripts/mcp-direct-call.py` 只取**最后一个** `data:` 事件，会拿到不完整数据 → **核验条数必须拼接全部 SSE data 事件**，否则会误判（实测：36 条被数成 10 条）。
-2. **改/删有工具，别再手工删界面**：`mtask_update_plan`（按 id 或标题改日期/工期/进度/状态/kind/deps，deps 变更会触发排期联动与里程碑包络重算）、`mtask_delete_plan`（**软归档**，可在归档菜单恢复，非硬删）。历史版本此处曾记「无删除/更新工具」，已过期。
+2. **改/删有工具，别再手工删界面**：`mtask_update_plan`（按 id 或标题改日期/工期/进度/状态/kind/deps，deps 变更会触发排期联动与里程碑包络重算；`reqNos` 为**全量替换**并同步镜像待办，空数组清空，未知/跨项目编号直接报错；MCP `mtask_update_task` 可用 `dueDate` 维护待办截止日）、`mtask_delete_plan`（**软归档**，可在归档菜单恢复，非硬删）。历史版本此处曾记「无删除/更新工具」，已过期。
 3. **回写防重入分两层**：`mtask_create_plans` 默认带 T01868 拦截——本批标题与项目已有计划同名占比 ≥3 条且 ≥60% 时判定「同一份拆解重复回写」直接拒写，确属补录才传 `allowDuplicates:true`；关联通道（importPrd）另有 T01875 口径，撞名默认让号加「（2）」后缀、传 `onDuplicatePlan:'reuse'` 才幂等复用原行（reuse 不改原行 status/progress）。重跑前仍应先 `mtask_list_plans` 核对。
 4. `--project` 必须显式传：否则（对 `mtask_create_task`）会被兜底到 `sys-inbox` 收件箱。
 5. **回写后必查关联（T02131 口径）**：`mtask_list_plans {projectId}` 逐条看 `reqIds` 是否非空、里程碑行是否有子边；带 `createTasks` 时再 `mtask_list_tasks` 复核 `[PRD]` 待办与计划徽标。任一为空 = 走成了裸通道，当场补 `requirements`/`reqNos` 重写，不要把孤儿留给下一次巡检（K1~K8 是事后 12 行整批归档善后的）。result 里写明「矩阵 N 行 / 计划 M 条（全部带 req_ids）/ 待办 K 条」。

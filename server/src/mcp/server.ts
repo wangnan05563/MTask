@@ -12,6 +12,7 @@ import { getDb } from '../db/connection';
 import { getDefaultNoteProjectId } from '../services/AppSettings';
 import { readPoolStatus, poolFullHint } from '../services/ConcurrencyPool'; // T01066 后续：MCP 领取路径池满提示
 import { TaskService } from '../services/TaskService';
+import { normalizeDueDateInput } from '../util/taskDueDate';
 import { resolveCreateOrigin, alreadyMerged, mergedContentMatches, refreshMergedBody } from '../services/derivedOrigin'; // T02320：溯源兜底 + 归并幂等（与 REST 建单共用同一判据）；T04546：修订回灌
 import { AIService } from '../services/AIService'; // T02168：mtask_summarize_task 直接复用页面/REST 同一条摘要链
 import { TaskImageService } from '../services/TaskImageService'; // T00610：截图读取（供 AI 识别验证失败反馈截图）
@@ -586,7 +587,9 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       status: z.enum(['todo', 'doing', 'done', 'blocked']).optional(),
       assignee: z.string().optional(),
       kind: z.enum(['normal', 'milestone', 'daily']).optional(),
+      complexity: z.number().int().min(1).max(5).optional().describe('复杂度 1~5；仅修正评估值，不代表已重新估算工期'),
       color: z.string().optional().describe('强调色 hex，如 #2563eb'),
+      reqNos: z.array(z.string()).optional().describe('需求编号（也接受需求 id）全量替换；空数组=清空。会同步该计划的镜像待办并重新派生需求状态；未知编号直接报错'),
       deps: z.array(z.object({
         planId: z.string().optional().describe('被引条目 id（与 planTitle 二选一）'),
         planTitle: z.string().optional().describe('被引条目标题（同项目内唯一匹配）'),
@@ -607,6 +610,7 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
         const row = PlanService.update(id, {
           title: a.newTitle, description: a.description, startDate: a.startDate, durationDays: a.durationDays,
           progress: a.progress, status: a.status, assignee: a.assignee, kind: a.kind, color: a.color, deps: depsStr,
+          reqIds: a.reqNos, complexity: a.complexity,
         });
         if (!row) return err('计划条目不存在：' + id);
         return ok(json({ plan: row, warnings }), { ok: true, warnings });
@@ -614,6 +618,7 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       const row = PlanService.update(id, {
         title: a.newTitle, description: a.description, startDate: a.startDate, durationDays: a.durationDays,
         progress: a.progress, status: a.status, assignee: a.assignee, kind: a.kind, color: a.color,
+        reqIds: a.reqNos, complexity: a.complexity,
       });
       if (!row) return err('计划条目不存在：' + id);
       // 展开为字面量对象：PlanTaskRow 接口不满足 json/ok 的 Record<string, unknown> 索引签名约束
@@ -662,6 +667,7 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       title: z.string().optional(),
       description: z.string().optional(),
       priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+      dueDate: z.string().nullable().optional().describe('截止日期 YYYY-MM-DD；null/空串清空。与 Web 日历共用真实日期校验'),
       status: z.enum(['todo', 'done']).optional(),
       verified: z.boolean().optional().describe('验证完成标记'),
       feedback: z.string().optional().describe('T00502：验证失败反馈——verified=false 时建议提供，将自动回退待办并以【验证失败】前缀写入处理结果'),
@@ -680,10 +686,12 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
         const stamp = new Date().toISOString().slice(0, 10);
         handle_result = `${target.handle_result ?? ''}\n\n【验证失败 ${stamp}】${a.feedback.trim()}`.trim();
       }
+      const due = normalizeDueDateInput(a.dueDate);
+      if (due.error) return err(due.error);
       const task = TaskService.update(target.id, {
         title: a.title, description: a.description, priority: a.priority,
         status, verified: a.verified, pinned: a.pinned, category_id: a.categoryId,
-        handle_result,
+        handle_result, due_date: due.value,
       });
       // T00566 二轮：状态**自动驱动**（不依赖技能显式调用）——验证失败→failed；标记完成→unread（待查看）
       if (failRollback) TaskService.setAiState(target.id, 'failed');

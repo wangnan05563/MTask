@@ -5231,8 +5231,8 @@ export const PlanService = {
     return created;
   },
 
-  /** 更新：标题/描述/工期/进度/状态/负责人；开始日与工期变化会触发从该任务起的时间线重排 */
-  update(id: string, patch: { title?: string; description?: string; startDate?: string; durationDays?: number; progress?: number; status?: PlanStatus; assignee?: string; color?: string; deps?: string; kind?: string }): PlanTaskRow | null {
+  /** 更新：标题/描述/工期/进度/状态/负责人/需求关联；开始日与工期变化会触发从该任务起的时间线重排 */
+  update(id: string, patch: { title?: string; description?: string; startDate?: string; durationDays?: number; progress?: number; status?: PlanStatus; assignee?: string; color?: string; deps?: string; kind?: string; reqIds?: string[]; complexity?: number }): PlanTaskRow | null {
     const db = getDb();
     const row = this.get(id);
     if (!row) return null;
@@ -5241,12 +5241,40 @@ export const PlanService = {
     const duration = patch.durationDays === undefined ? row.duration_days : Math.max(1, Math.floor(Number(patch.durationDays) || 1));
     let status = row.status;
     let linkedTaskId = row.linked_task_id;
+    // reqIds 是全量替换而非追加：调用方通常在纠正错挂/拆分验收职责，追加会让旧关联永远清不掉。
+    // 编号统一经项目内需求行解析，未知编号显式失败，避免静默制造孤儿引用。
+    let nextReqIds: string[] | undefined;
+    if (patch.reqIds !== undefined) {
+      const reqRows = db.prepare('SELECT id, req_no FROM prd_requirements WHERE project_id = ? AND archived = 0').all(row.project_id) as
+        Array<{ id: string; req_no: string | null }>;
+      const byNo = new Map<string, string>();
+      for (const r of reqRows) if (r.req_no) byNo.set(normalizedReqNoKey(r.req_no), r.id);
+      const resolved: string[] = [];
+      const unknown: string[] = [];
+      for (const raw of patch.reqIds) {
+        const value = String(raw ?? '').trim();
+        if (!value) continue;
+        const hit = reqRows.some((r) => r.id === value) ? value : byNo.get(normalizedReqNoKey(value));
+        if (!hit) unknown.push(value);
+        else if (!resolved.includes(hit)) resolved.push(hit);
+      }
+      if (unknown.length > 0) throw new Error(`需求编号不存在或不属于本项目：${unknown.slice(0, 8).join('、')}`);
+      nextReqIds = resolved;
+    }
     db.transaction(() => {
+      if (nextReqIds !== undefined) {
+        const reqIdsJson = nextReqIds.length > 0 ? JSON.stringify(nextReqIds) : null;
+        db.prepare('UPDATE plan_tasks SET req_ids = ?, updated_at = ? WHERE id = ?').run(reqIdsJson, now(), id);
+        // 镜像待办与计划必须同源；只改计划会让矩阵两侧读数和后续需求状态派生不一致。
+        if (linkedTaskId) {
+          db.prepare('UPDATE tasks SET req_ids = ?, updated_at = ? WHERE id = ?').run(reqIdsJson, now(), linkedTaskId);
+        }
+      }
       // 状态变更先落列，再同步关联待办（同步读取最新 plan 状态）
       if (patch.status !== undefined && PLAN_STATUSES.has(patch.status)) status = patch.status;
       db.prepare(
         `UPDATE plan_tasks SET title = ?, description = ?, start_date = ?, duration_days = ?,
-           progress = ?, status = ?, assignee = ?, color = ?, deps = ?, kind = ?, updated_at = ? WHERE id = ?`,
+           progress = ?, status = ?, assignee = ?, color = ?, deps = ?, kind = ?, complexity = ?, updated_at = ? WHERE id = ?`,
       ).run(
         title,
         patch.description ?? row.description,
@@ -5258,6 +5286,7 @@ export const PlanService = {
         patch.color ?? (row.color ?? ''),
         patch.deps ?? (row.deps ?? ''),
         patch.kind ?? (row.kind ?? 'normal'),
+        patch.complexity === undefined ? row.complexity : clampComplexity(patch.complexity),
         now(),
         id,
       );
@@ -5287,10 +5316,14 @@ export const PlanService = {
       // T01266：需求追溯维度（req_ids）关联待办的同步（矩阵关联场景）。
       // 仅当本次确实变更了计划状态才传播，避免普通字段编辑（标题/工期等）误触待办回退。
       if (patch.status !== undefined && PLAN_STATUSES.has(patch.status)) {
-        const planReqIds = parseLinkIds(row.req_ids);
+        const planReqIds = nextReqIds ?? parseLinkIds(row.req_ids);
         if (planReqIds.length > 0) syncReqLinkedTasks(db, row.project_id, planReqIds, status);
-        // T02087：需求状态随计划完成度派生（与上一行同一闸门：仅状态变更时触发）。
-        syncReqStatuses(db, row.project_id, planReqIds);
+        // T02087：需求状态随计划完成度派生；被移除的旧关联也要重算，否则状态可能停留在 doing。
+        const affectedReqIds = [...new Set([...parseLinkIds(row.req_ids), ...planReqIds])];
+        syncReqStatuses(db, row.project_id, affectedReqIds);
+      } else if (nextReqIds !== undefined) {
+        // 仅调整关联也要重算旧/新需求：移除最后一个关联后状态可能回落，新增关联后可能由人工态转为派生口径。
+        syncReqStatuses(db, row.project_id, [...parseLinkIds(row.req_ids), ...nextReqIds]);
       }
     })();
     const updated = this.get(id);
