@@ -558,7 +558,9 @@ export const IterationService = {
   backfillWeeklyCards(at: Date = new Date()): { generated: Array<{ iterationId: string; name: string }>; scanned: number } {
     const rows = getDb().prepare(
       `SELECT i.* FROM project_iterations i
+        JOIN projects p ON p.id = i.project_id
         WHERE i.archived = 0
+          AND COALESCE(p.project_type, 'standard') <> 'maintenance'
           AND NOT EXISTS (SELECT 1 FROM iteration_events e WHERE e.iteration_id = i.id AND e.kind = ?)
         ORDER BY i.end_date`,
     ).all(CARD_KIND) as IterationRow[];

@@ -22,6 +22,7 @@ export function initSchema(): void {
       sort_weight INTEGER DEFAULT 0,
       -- T03209（PM-101）：项目级 WIP 软上限，仅统计未完成 todo 卡片；1~50，超限只做橙色提示
       wip_limit   INTEGER NOT NULL DEFAULT 10,
+      project_type TEXT NOT NULL DEFAULT 'standard',
       created_at  TEXT NOT NULL,
       updated_at  TEXT NOT NULL
     );
@@ -814,6 +815,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
   ensureColumn('ai_usage', 'total_tokens', 'total_tokens INTEGER');
   // T03268（PRD 4.2 时区功能）：项目级时区，空串＝跟随系统时区（D-12）
   ensureColumn('projects', 'timezone', "timezone TEXT NOT NULL DEFAULT ''");
+  // T09225（质保运维 FR-01）：项目类型 standard|maintenance，创建后只读；存量行默认 standard
+  ensureColumn('projects', 'project_type', "project_type TEXT NOT NULL DEFAULT 'standard'");
   // T04127（PRD MEM-101①）：产品维度长期记忆的两个项目级字段。
   // product_key = 归一化文本标签（trim + 小写），''＝未绑定产品；memory_auto_extract = 自动抽取开关。
   // 均不带 REFERENCES（PRD 选型：全表无外键），老库启动由 ensureColumn 幂等补列，存量项目读出 '' / 1。

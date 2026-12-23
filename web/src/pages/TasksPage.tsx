@@ -13,6 +13,8 @@ import { OPTIMIZE_SCOPE_TASKS, busyScope, optimizeStore, runOptimize, useOptimiz
 import { askConfirm, askInput, askProductTag } from '../ui/dialogs';
 import { NewProjectDialog, type NewProjectInput } from '../ui/NewProjectDialog'; // T06415：新建项目必填表单（名称/工作空间/产品标签）
 import { MarkdownContent } from '../ui/Markdown';
+import { MaintenanceBadge, MaintenanceMissingBar, MaintenanceResultCards } from '../ui/MaintenanceResultView'; // T09225：质保运维任务徽标与三要素结果
+import { isMaintenanceTask, validateMaintenanceResult, insertMissingSkeleton, type MaintenanceSectionKey } from '../util/maintenanceResult'; // T09225：质保三要素预校验与补全骨架
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
 import { TaskDetailDrawer, type TaskDetailTab, type TaskPatch } from '../components/TaskDetailDrawer'; // T01562：真抽屉详情
 import { TaskCalendar } from '../components/TaskCalendar'; // T06302（REQ-009）：日历视图（月/周 + 拖拽改期 + 未排期分组）
@@ -42,7 +44,7 @@ import { arrangeTaskTree, makeTaskMatcher, matchVerified, sortOptions, sortTasks
 import { useTaskListWindow } from '../utils/taskListWindow'; // T03215（PM-304）：文档滚动 + 变高行的窗口化
 import { toggleProjectPin as togglePinShared } from '../ui/projectOrder'; // T00663：置顶逻辑复用共享模块；T06408：排序入口迁至框架顶栏
 import { useBusy, setBusy } from '../ui/busy';
-import { AlertTriangle, AlignLeft, Archive, CalendarDays, Check, CheckCheck, ChevronDown, ChevronUp, Circle, CirclePause, ClipboardEdit, ClipboardList, Copy, CopyPlus, Download, FolderPlus, GitBranch, ImagePlus, LayoutGrid, ListChecks, ListTodo, Loader2, Minimize2, MoreHorizontal, Palette, PanelRightOpen, Plus, Save, ScanSearch, MessageSquareText, Sparkle, Sparkles, SquarePen, Table2, Tags, Trash2, Wand2, X, UnfoldVertical, FoldVertical, RotateCcw } from 'lucide-react';
+import { AlertTriangle, AlignLeft, Archive, ArrowRightLeft, CalendarDays, Check, CheckCheck, ChevronDown, ChevronUp, Circle, CirclePause, ClipboardEdit, ClipboardList, Copy, CopyPlus, Download, FolderPlus, GitBranch, ImagePlus, LayoutGrid, ListChecks, ListTodo, Loader2, Minimize2, MoreHorizontal, Palette, PanelRightOpen, Plus, Save, ScanSearch, MessageSquareText, Sparkle, Sparkles, SquarePen, Table2, Tags, Trash2, Wand2, X, UnfoldVertical, FoldVertical, RotateCcw, ShieldAlert } from 'lucide-react';
 import { FontColorButton } from '../ui/FontColorButton';
 import { TaskMoreMenu, type TaskMoreMenuItem } from '../ui/TaskMoreMenu'; // T05712：低频功能「...」下拉
 import { CopyButton } from '../ui/CopyButton'; // T04544：项目下拉条右缘的项目名复制按钮（复用全站统一按钮，动画/交互一致）
@@ -888,6 +890,11 @@ export function TasksPage() {
   const [reqCats, setReqCats] = useState<ReqCategory[]>([]);
   // 复用（创建副本）操作进行中：全局 busy store，切页不丢失，防止请求进行中重复提交
   const reuseBusy = useBusy('tasks.reuse');
+  // T09268：任务结转弹窗状态——把当前项目未完成（遗留）任务直接迁移到其他现行项目
+  const [carryOpen, setCarryOpen] = useState<string | null>(null);
+  const [carryProjectId, setCarryProjectId] = useState('');
+  const [carrySearch, setCarrySearch] = useState('');
+  const carryBusy = useBusy('tasks.carryover');
   // 项目为顶栏全局上下文（localStorage 持久化 + 跨页订阅）；任务页复用 __all__ 哨兵表示全部项目
   const [globalProject, setGlobalProject] = useActiveProject();
   const activeProject = globalProject || ALL_PROJECTS;
@@ -1119,6 +1126,8 @@ export function TasksPage() {
   const [summaryExpanded, setSummaryExpanded] = useSessionState<Record<string, boolean>>('tasks.summaryExpanded', {});
   // 处理结果 草稿/展开状态：resultDrafts 存在即进入编辑态（有值时可点击「编辑」重新编辑）
   const [resultDrafts, setResultDrafts] = useSessionState<Record<string, string>>('tasks.resultDrafts', {});
+  // T09225：质保三要素保存前本地校验错误（按任务 id）
+  const [resultSaveErrors, setResultSaveErrors] = useState<Record<string, string>>({});
   // 处理结果 展开/收起：随任务行详情一起收起/展开，默认收起（有值也收起，点操作行图标展开）
   const [resultOpen, setResultOpen] = useSessionState<Record<string, boolean>>('tasks.resultOpen', {});
   // T00521 调整：验证失败反馈展开态（查看/修改窗口与处理结果同款，展示态聚焦【验证失败】段）
@@ -2101,11 +2110,14 @@ export function TasksPage() {
       name: input.name,
       workspacePath: input.workspacePath,
       productKey: input.productKey,
+      projectType: input.projectType ?? 'standard',
     });
     setNewProjectOpen(false);
     setActiveProject('');
     void loadProjects();
-    flash(`已创建项目「${created?.name ?? input.name}」并绑定工作空间与产品标签`);
+    flash(input.projectType === 'maintenance'
+      ? `已创建质保运维项目「${created?.name ?? input.name}」`
+      : `已创建项目「${created?.name ?? input.name}」并绑定工作空间与产品标签`);
   }
 
   /** T00771：绑定工作空间到项目（PATCH + 本地状态同步，项目切换时下拉条自动联动回显） */
@@ -3549,6 +3561,28 @@ export function TasksPage() {
     }
   }
 
+  /** T09268：任务结转——将未完成（遗留/待办）任务直接迁移到所选的其他现行项目；
+   *  元数据随原任务行保留，源项目列表移除该任务，源项目无遗留待办时提示可沉淀为历史资产。 */
+  async function carryoverTask() {
+    if (!carryOpen || !carryProjectId || carryBusy) return;
+    const task = [...todo, ...done, ...shelvedTasks].find((x) => x.id === carryOpen);
+    setBusy('tasks.carryover', true);
+    try {
+      const res = await api.post<{ toProject?: { name?: string }; sourceRemaining?: number; sourceCleared?: boolean }>('/history/carryover', { taskId: carryOpen, projectId: carryProjectId });
+      const targetName = res?.toProject?.name || projects.find((p) => p.id === carryProjectId)?.name || '目标项目';
+      const clearedNote = res?.sourceCleared ? '；源项目已无遗留待办，可前往「设置 → 历史版本」沉淀为历史资产' : '';
+      flash(`已结转「${task?.title ?? '任务'}」至「${targetName}」${clearedNote}`);
+      setCarryOpen(null);
+      setCarryProjectId('');
+      setCarrySearch('');
+      void loadTasks(activeProject);
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setBusy('tasks.carryover', false);
+    }
+  }
+
   /** 复制单张图片到剪贴板（渲染进程 fetch blob 后写入 ClipboardItem） */
   async function copyImage(img: TaskImage) {
     try {
@@ -3672,22 +3706,36 @@ export function TasksPage() {
   async function saveResult(task: Task) {
     const content = resultDrafts[task.id];
     if (content === undefined) return;
+    // T09225：质保运维任务本地预校验，缺项不提交并内联提示（最终以服务端校验为准）
+    if (isMaintenanceTask(task)) {
+      const v = validateMaintenanceResult(content);
+      if (!v.ok) {
+        const msg = `保存失败：处理结果缺少必填项「${v.missingLabels[0]}」`;
+        setResultSaveErrors((prev) => ({ ...prev, [task.id]: msg }));
+        flash(msg, 'error');
+        return;
+      }
+    }
     try {
       await api.patch(`/tasks/${task.id}`, { handleResult: content });
     } catch (e) {
-      return flash(e instanceof Error ? e.message : String(e), 'error');
+      const msg = e instanceof Error ? e.message : String(e);
+      setResultSaveErrors((prev) => ({ ...prev, [task.id]: `保存失败：${msg}` }));
+      return flash(msg, 'error');
     }
     setResultDrafts((prev) => {
       const next = { ...prev };
       delete next[task.id];
       return next;
     });
+    setResultSaveErrors((prev) => { const next = { ...prev }; delete next[task.id]; return next; });
     void loadTasks(activeProject);
     flash('处理结果已保存');
   }
 
   /** 进入处理结果编辑态：草稿预填现有值，便于基于原内容修改 */
   function startEditResult(task: Task) {
+    setResultSaveErrors((prev) => { const next = { ...prev }; delete next[task.id]; return next; });
     setResultDrafts((prev) => ({ ...prev, [task.id]: task.handle_result ?? '' }));
   }
 
@@ -3821,7 +3869,9 @@ export function TasksPage() {
             {t.task_no}
           </button>
         )}
-        {/* T00502/T00521 调整：验证失败徽标——点击展开「验证失败反馈」窗口（聚焦失败段查看/修改）
+        {/* T09225 质保运维任务行级徽标：放在任务编号之后 */}
+        {t.project_type === 'maintenance' && <MaintenanceBadge />}
+        {/* 验证失败标签：——点击展开「验证失败反馈」窗口（聚焦失败段查看/修改）
             T00623：验证通过（verified=true）后隐藏该标签——历史【验证失败】段仍在 handle_result（供追溯），但不再作为当前状态提示
             T03703：判据从「!verified」收紧为「非验证通过（done+verified）」——退回待办但 verified 残留未清的任务
                     按约束 5 仍属其他状态，不得移除标签；四处异常标签走同一谓词，避免各自漂移 */}
@@ -3917,6 +3967,12 @@ export function TasksPage() {
     // 整行贴到行首后勾选框与编号水平错开约 30px，误触消除；不影响右侧优先级/分类/按钮组。
     // T05712：7 项低频功能归入「...」下拉。onClick / title / aria-label / disabled / 显隐口径
     // 全部沿用迁移前各独立按钮的原值，只换承载容器；菜单为纯静态渲染，不依赖网络请求。
+    // T09268：目标项目候选=现行项目里排除任务当前所属项目；仅未完成（待办）遗留任务可结转。
+    const carryTargets = projects.filter((p) => p.id !== t.project_id);
+    const carryDisabled = t.status !== 'todo' || carryTargets.length === 0 || carryBusy;
+    let carryTitle = '任务结转 — 将该未完成遗留任务直接结转到其他项目（保留编号、创建时间、描述与附件）';
+    if (t.status !== 'todo') carryTitle = '任务结转 — 仅未完成（待办）的遗留任务可结转；已完成任务请随项目沉淀至历史资产';
+    else if (carryTargets.length === 0) carryTitle = '任务结转 — 暂无可结转的其他现行项目';
     const moreItems: TaskMoreMenuItem[] = [
       {
         key: 'detail', label: '查看详细信息',
@@ -3996,6 +4052,15 @@ export function TasksPage() {
         icon: <CopyPlus size={14} />,
         onClick: () => { setReuseOpen(t.id); setReuseProjectId(''); setReuseSearch(''); setReuseCategoryId(''); void loadPromptCats(); void loadReqCats(); },
       },
+      {
+        key: 'carryover', label: '任务结转',
+        title: carryTitle,
+        ariaLabel: `任务结转：${t.title}`,
+        icon: <ArrowRightLeft size={14} />,
+        dataAttrs: { 'data-t09268': 'more-carryover' },
+        disabled: carryDisabled,
+        onClick: () => { setCarryOpen(t.id); setCarryProjectId(''); setCarrySearch(''); },
+      },
     ];
     return (
       <div className="task-op task-toolbar" style={{ marginLeft: 0, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
@@ -4051,7 +4116,7 @@ export function TasksPage() {
         {/* T05712：7 项低频功能不再直接显示，统一收进「...」下拉；
             原按钮的回调/参数/禁用/显隐全部原样迁移至 moreItems，主工具栏只留高频操作。 */}
         <TaskMoreMenu items={moreItems} taskTitle={t.title}
-          triggerTitle="更多操作 — 展开低频功能（创建子任务 / 文件导出 / 字体颜色 / 搁置 / 分类建议 / 修改处理结果 / 复用此任务）" />
+          triggerTitle="更多操作 — 展开低频功能（创建子任务 / 文件导出 / 字体颜色 / 搁置 / 分类建议 / 修改处理结果 / 复用此任务 / 任务结转）" />
         {/* 记录时间：与操作按钮同行的最右侧，紧凑格式，创建/编辑并排 */}
         <span style={{ display: 'inline-flex', gap: 10 }}>
           <span>{fmtShort(t.created_at)} 创建</span>
@@ -4515,11 +4580,52 @@ export function TasksPage() {
         </div>
         {editing ? (
           <div style={{ padding: 6 }}>
+            {isMaintenanceTask(t) && resultSaveErrors[t.id] && (
+              <div data-t09225="save-error" role="alert" style={{ marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--danger)', background: 'color-mix(in srgb, var(--danger) 8%, transparent)', color: 'var(--danger)', fontSize: 'var(--fs-s)' }}>
+                {resultSaveErrors[t.id]}
+              </div>
+            )}
+            {isMaintenanceTask(t) && !validateMaintenanceResult(resultDrafts[t.id] ?? '').ok && (
+              <div data-t09225="editor-missing" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
+                <span>处理结果缺少必填项：{validateMaintenanceResult(resultDrafts[t.id] ?? '').missingLabels.join('、')}</span>
+                <button
+                  type="button"
+                  data-t09225="insert-template"
+                  onClick={() => {
+                    const draft = resultDrafts[t.id] ?? '';
+                    const v = validateMaintenanceResult(draft);
+                    const parsed = v.parsed;
+                    const hasExistingHeading = v.missing.some((k) => parsed.find((p) => p.key === k)?.hasHeading);
+                    const next = insertMissingSkeleton(draft, v.missing);
+                    if (!next || next === draft) {
+                      flash('三要素已齐全，无需插入模板');
+                    } else if (v.missing.some((k) => parsed.find((p) => p.key === k)?.hasHeading)) {
+                      flash('缺失章节标题已存在，请直接补充章节正文后保存');
+                      if (next !== draft) setResultDrafts((prev) => ({ ...prev, [t.id]: next }));
+                    } else {
+                      setResultDrafts((prev) => ({ ...prev, [t.id]: next }));
+                      setTimeout(() => {
+                        const el = document.getElementById(`result-editor-${t.id}`) as HTMLTextAreaElement | null;
+                        if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
+                      }, 0);
+                    }
+                    void hasExistingHeading;
+                  }}
+                  style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid #f59e0b', background: '#fff', color: '#92400e', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
+                >
+                  插入质保模板
+                </button>
+              </div>
+            )}
             <textarea
+              id={`result-editor-${t.id}`}
+              data-result-editor={t.id}
               value={resultDrafts[t.id]}
               onChange={(e) => setResultDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))}
               rows={6}
-              placeholder="处理结果：记录根因分析、解决方案或结论（支持 Markdown）"
+              placeholder={isMaintenanceTask(t)
+                ? '处理结果：请包含 ## 根因分析、## 临时解决方案、## 彻底解决方案 三节（支持 Markdown）'
+                : '处理结果：记录根因分析、解决方案或结论（支持 Markdown）'}
               aria-label={resultEditLabel}
               style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', boxSizing: 'border-box' }}
             />
@@ -4564,6 +4670,31 @@ export function TasksPage() {
         ) : (
           // 有值展示 Markdown；无值且展开（理论上按钮点击即进入编辑，此处为收起按钮单独状态兜底）
           <div style={{ padding: 6 }}>
+            {isMaintenanceTask(t) && (
+              <>
+                <MaintenanceMissingBar
+                  markdown={t.handle_result ?? ''}
+                  onComplete={(missing: MaintenanceSectionKey[]) => {
+                    const draft = t.handle_result ?? '';
+                    const v = validateMaintenanceResult(draft);
+                    const hasExisting = missing.some((k) => v.parsed.find((p) => p.key === k)?.hasHeading);
+                    if (hasExisting) {
+                      flash('缺失章节标题已存在，请直接补充章节正文后保存');
+                      startEditResult(t);
+                      return;
+                    }
+                    const next = insertMissingSkeleton(draft, missing);
+                    setResultSaveErrors((prev) => { const x = { ...prev }; delete x[t.id]; return x; });
+                    setResultDrafts((prev) => ({ ...prev, [t.id]: next }));
+                    setTimeout(() => {
+                      const el = document.getElementById(`result-editor-${t.id}`) as HTMLTextAreaElement | null;
+                      if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
+                    }, 0);
+                  }}
+                />
+                <MaintenanceResultCards markdown={t.handle_result ?? ''} />
+              </>
+            )}
             {t.handle_result ? (
               <MarkdownContent
                 content={t.handle_result}
@@ -5992,6 +6123,68 @@ export function TasksPage() {
     );
   }
 
+  /** T09268：任务结转弹窗——选择其他现行项目作为承接方，确认后把该遗留任务整体结转过去 */
+  function renderCarryoverDialog() {
+    if (!carryOpen) return null;
+    const task = [...todo, ...done, ...shelvedTasks].find((x) => x.id === carryOpen);
+    const srcId = task?.project_id ?? '';
+    const srcName = projects.find((p) => p.id === srcId)?.name ?? '当前项目';
+    const candidates = projects.filter((p) => p.id !== srcId);
+    const matched = candidates.filter((p) => p.name.toLowerCase().includes(carrySearch.trim().toLowerCase()));
+    const closeCarry = () => {
+      if (carryBusy) return;
+      setCarryOpen(null);
+      setCarryProjectId('');
+      setCarrySearch('');
+    };
+    return (
+      <dialog open aria-label="任务结转" data-t09268="carryover-dialog"
+        style={{ ...OVERLAY_MASK, position: 'fixed', zIndex: 60, margin: 0, padding: 0, border: 'none', width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text)' }}>
+        <ModalBackdrop label="关闭任务结转弹窗（点按空白处）" disabled={carryBusy} onClose={closeCarry} />
+        <div data-t09268="carryover-panel" style={{ position: 'relative', zIndex: 1, background: 'var(--card-bg)', border: '1px solid var(--border-strong)', borderRadius: 10, boxShadow: '0 10px 28px rgba(0,0,0,.22)', width: 400, maxWidth: '92vw', padding: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div style={{ fontSize: 'var(--fs-m)', fontWeight: 600 }}>任务结转</div>
+            <button type="button" className="tbtn-anim" onClick={closeCarry} disabled={carryBusy} aria-label="关闭任务结转弹窗"
+              style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: carryBusy ? 'not-allowed' : 'pointer', padding: 2 }}>
+              <X size={14} />
+            </button>
+          </div>
+          <div style={{ fontSize: 'var(--fs-s)', color: 'var(--text-secondary)', marginBottom: 10 }}>
+            将任务{task?.task_no ? ` ${task.task_no}` : ''}「{task?.title ?? ''}」从「{srcName}」结转至其他现行项目；任务编号、创建时间、描述与附件原样保留。
+          </div>
+          <input
+            autoFocus
+            value={carrySearch}
+            onChange={(e) => setCarrySearch(e.target.value)}
+            placeholder="搜索目标项目…"
+            aria-label="搜索目标项目"
+            data-t09268="carryover-search"
+            style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-l)', boxSizing: 'border-box' }}
+          />
+          <div role="listbox" aria-label="目标项目列表" style={{ marginTop: 8, maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {matched.map((p) => (
+              <button key={p.id} type="button" role="option" aria-selected={carryProjectId === p.id}
+                data-t09268={`carryover-target-${p.id}`}
+                onClick={() => setCarryProjectId(p.id)}
+                style={{ textAlign: 'left', padding: '6px 8px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border)', background: carryProjectId === p.id ? 'var(--accent)' : 'transparent', color: carryProjectId === p.id ? 'var(--accent-text)' : 'var(--text)' }}>
+                {p.name}
+              </button>
+            ))}
+            {matched.length === 0 && (
+              <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-s)' }}>{candidates.length === 0 ? '暂无其他可结转的现行项目' : '无匹配项目'}</div>
+            )}
+          </div>
+          <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="ghost" onClick={closeCarry} disabled={carryBusy} style={{ padding: '6px 14px' }}>取消</button>
+            <button type="button" data-t09268="carryover-submit" onClick={() => void carryoverTask()} disabled={!carryProjectId || carryBusy} style={{ padding: '6px 14px', background: 'var(--accent)', color: 'var(--accent-text)' }}>
+              {carryBusy ? '结转中…' : '确认结转'}
+            </button>
+          </div>
+        </div>
+      </dialog>
+    );
+  }
+
   // T03215（PM-304）：sortOptions / SortKey / sortTasks 上提为 ../utils/taskListQuery 的模块级导出——
   // 可见列表要用 useMemo 缓存，缓存依赖的函数标识必须稳定，留在渲染体里每帧都是新函数。
 
@@ -6261,6 +6454,13 @@ export function TasksPage() {
         minimal
         description="统一查看待办、已完成与搁置任务；列表、看板、表格与日历共用同一套筛选和任务集。"
       />
+      {/* T09225：当前作用域为质保运维项目时的常驻提示条（全部项目视图不显示） */}
+      {projects.find((p) => p.id === activeProject)?.project_type === 'maintenance' && (
+        <div data-t09225="maintenance-scope-hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px', margin: '6px 0', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
+          <ShieldAlert size={14} aria-hidden="true" />
+          <span>质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」</span>
+        </div>
+      )}
       {renderToolbar()}
       {/* T06415：新建项目必填表单——名称/工作空间/产品标签在创建前统一校验，取消不产生半成品项目 */}
       {newProjectOpen && (
@@ -6275,6 +6475,7 @@ export function TasksPage() {
       {renderTaskLists()}
       {renderLoadMore()}
       {reuseOpen && renderReuseDialog()}
+      {carryOpen && renderCarryoverDialog()}
       {/* T00610：验证失败反馈录入弹窗——见 renderFailDialog */}
       {renderFailDialog()}
 

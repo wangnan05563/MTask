@@ -17,6 +17,8 @@ export interface NewProjectInput {
   readonly name: string;
   readonly workspacePath: string;
   readonly productKey: string;
+  /** T09225：项目类型，缺省 standard；质保运维项目为 maintenance */
+  readonly projectType?: 'standard' | 'maintenance';
 }
 
 export interface NewProjectDialogProps {
@@ -36,6 +38,7 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
   const [name, setName] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
   const [productKey, setProductKey] = useState('');
+  const [isMaintenance, setIsMaintenance] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -60,7 +63,7 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
     setBusy(true);
     setError('');
     try {
-      await onSubmit({ name: trimmedName, workspacePath: trimmedWorkspace, productKey: trimmedProductKey });
+      await onSubmit({ name: trimmedName, workspacePath: trimmedWorkspace, productKey: trimmedProductKey, projectType: isMaintenance ? 'maintenance' : 'standard' });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -176,6 +179,35 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
           </div>
         </div>
 
+        {/* T09225：是否质保运维（默认否；勾选后展开琥珀说明块，创建后类型不可修改） */}
+        <div style={{ marginTop: 12 }} data-t09225="maintenance-field">
+          <label htmlFor="new-project-maintenance" style={{ ...labelStyle, display: 'inline-flex', alignItems: 'center', gap: 6, cursor: busy ? 'default' : 'pointer' }}>
+            <input
+              id="new-project-maintenance"
+              data-t09225="maintenance-checkbox"
+              type="checkbox"
+              checked={isMaintenance}
+              onChange={(event) => setIsMaintenance(event.target.checked)}
+              disabled={busy}
+              aria-label="是否质保运维"
+              aria-describedby="new-project-maintenance-hint new-project-maintenance-desc"
+              style={{ width: 14, height: 14, margin: 0, accentColor: 'var(--accent)', cursor: busy ? 'default' : 'pointer' }}
+            />
+            <span>是否质保运维</span>
+          </label>
+          <div id="new-project-maintenance-hint" style={{ ...fieldHintStyle, marginTop: 4 }}>
+            默认否（普通项目）；勾选后项目类型标记为质保运维
+          </div>
+          {isMaintenance && (
+            <div
+              id="new-project-maintenance-desc"
+              data-t09225="maintenance-desc"
+              style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)', lineHeight: 1.55 }}
+            >
+              质保运维项目用于生产问题的响应与长期治理：任务处理结果必须包含「根因分析 / 临时解决方案 / 彻底解决方案」；不支持项目计划、里程碑、PRD 导入计划等项目管理能力。创建后类型不可修改。
+            </div>
+          )}
+        </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
           <button
             type="button"

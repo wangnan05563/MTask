@@ -10,6 +10,11 @@ import { parseProductKeyInput } from '../util/productKey'; // T04132：产品标
 import { normalizeDueDateInput } from '../util/taskDueDate'; // T06302：REST/MCP 共用截止日期校验
 import { detachMemoriesFromProject } from '../util/memoryProjectRef'; // T04136：删项目前记忆降级为产品级共享（PRD MEM-105）
 import { getDb } from '../db/connection';
+import {
+  normalizeProjectTypeInput, MaintenanceResultValidationError, PlanTaskMoveBlockedError,
+  matchBlockedFeature, resolveProjectIdsForRequest, assertFeatureAllowedForProjects,
+  isMaintenanceProjectId, getProjectType, resolveProjectIdForRequest,
+} from '../util/projectType';
 import { TaskService, nextTaskNo, TASK_STATUSES, type TaskInput, type TaskListOptions } from '../services/TaskService';
 import { compileTaskQuery, parseTaskQuery } from '../util/taskQuery'; // T03184（PM-102）：命令面板结构化搜索语法
 import { resolveCreateOrigin } from '../services/derivedOrigin'; // T02320：建单溯源判据与 MCP 通道同一实现
@@ -134,6 +139,56 @@ function parseReqDraft(text: string): { title: string; content: string; category
 
 export const api = Router();
 
+// T09225 FR-05：质保运维项目能力互斥——接口层统一拦截（必须先于 /plans、/estimates、/iterations 各路由注册）
+api.use((req, res, next) => {
+  try {
+    // 补丁路径：/plans 下全量项目列表剔除质保项目
+    if (req.method.toUpperCase() === 'GET' && req.path === '/plans/code-review-lecture/projects') {
+      const rawJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        const arr = Array.isArray(body) ? body : (body && typeof body === 'object' && Array.isArray((body as { projects?: unknown[] }).projects) ? (body as { projects: unknown[] }).projects : null);
+        if (!arr) return rawJson(body);
+        const isMaint = (x: unknown): boolean => !!x && typeof x === 'object' && (x as { project_type?: string }).project_type === 'maintenance';
+        if (Array.isArray(body)) return rawJson(body.filter((x) => !isMaint(x)));
+        const obj = body as { projects: unknown[] };
+        obj.projects = obj.projects.filter((x) => !isMaint(x));
+        return rawJson(obj);
+      }) as typeof res.json;
+      return next();
+    }
+    const hit = matchBlockedFeature(req.method, req.path);
+    if (!hit) return next();
+    if ('filtered' in hit) return next();
+    const feature = hit.feature;
+    // 多项目聚合（body/query projectIds）逐一检查
+    const ids = resolveProjectIdsForRequest(req);
+    if (ids.length > 1) {
+      const err = assertFeatureAllowedForProjects(ids, feature);
+      if (err) return res.status(403).json({ error: err, code: 'PROJECT_TYPE_FEATURE_BLOCKED', feature, projectType: 'maintenance' });
+      return next();
+    }
+    const pid = ids[0] || resolveProjectIdForRequest(req);
+    if (pid && isMaintenanceProjectId(pid)) {
+      const featureLabel = maintenanceFeatureLabelForRoute(feature);
+      console.warn(`[project_type_blocked] feature=${feature} projectId=${pid} source=REST path=${req.method} ${req.path}`);
+      return res.status(403).json({
+        error: `该项目为「质保运维」类型，不适用「${featureLabel}」。如需使用，请新建普通项目。`,
+        code: 'PROJECT_TYPE_FEATURE_BLOCKED', feature, projectType: 'maintenance',
+      });
+    }
+    return next();
+  } catch {
+    return next();
+  }
+});
+function maintenanceFeatureLabelForRoute(feature: string): string {
+  const map: Record<string, string> = {
+    plans: '项目计划', 'prd-import-plan': '从 PRD 导入项目计划', 'prd-matrix': 'PRD 文档与需求矩阵',
+    estimates: '估算视图与工作量评估', 'ceremony-ppt': '项目启动会 / 总结汇报材料', iterations: '迭代与燃尽',
+  };
+  return map[feature] ?? '项目管理能力';
+}
+
 // ---------- 健康检查 ----------
 api.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'mtask-server', time: now() });
@@ -195,6 +250,10 @@ api.post('/projects', (req, res) => {
   // T06415：新建项目允许一次提交工作空间与产品标签，前端表单据此在创建前完成必填校验；
   // 两个字段仍保持可选（旧客户端/自动化脚本按 name 创建后再 PATCH 的路径不受影响）。
   const { name, description = '', timezone = '', workspacePath } = body;
+  // T09225 FR-01：项目类型（standard|maintenance），非法值 400 INVALID_PROJECT_TYPE
+  const ptRaw = 'projectType' in body ? body.projectType : body.project_type;
+  const projectType = normalizeProjectTypeInput(ptRaw);
+  if (projectType === null) return res.status(400).json({ code: 'INVALID_PROJECT_TYPE', error: '项目类型仅支持 standard / maintenance' });
   if (!name || typeof name !== 'string') return res.status(400).json({ error: 'name 必填' });
   // T04132（PRD MEM-101②）：产品标签写入闭环——接受 product_key（PRD 字面）与 productKey（前端 camelCase 别名），
   // 归一化后落库；非字符串类型直接 400，避免静默转换把隔离边界写成 '[object Object]'。
@@ -213,8 +272,8 @@ api.post('/projects', (req, res) => {
   const owners = findProjectNameOwners(name);
   if (owners.length > 0) return res.status(400).json({ error: projectNameConflictError(name, owners) });
   const id = uuid();
-  getDb().prepare('INSERT INTO projects (id, name, description, timezone, product_key, workspace_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, name, description, tz, pk.value, ws.path, now(), now());
+  getDb().prepare('INSERT INTO projects (id, name, description, timezone, product_key, workspace_path, project_type, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, name, description, tz, pk.value, ws.path, projectType, now(), now());
   if (ws.path) recordWorkspaceHistory(ws.path);
   cacheClear('projects'); // 新建项目后列表缓存失效，立即可见
   res.status(201).json(getDb().prepare('SELECT * FROM projects WHERE id = ?').get(id));
@@ -382,6 +441,16 @@ api.patch('/projects/:id', (req, res) => {
   const body = req.body ?? {};
   const { name, description, sortWeight, workspacePath, wipLimit, timezone } = body;
   const db = getDb();
+  // T09225：项目类型创建后只读——传不同值 400 PROJECT_TYPE_IMMUTABLE；同值幂等忽略
+  if ('projectType' in body || 'project_type' in body) {
+    const rawPt = 'projectType' in body ? body.projectType : body.project_type;
+    const nextPt = normalizeProjectTypeInput(rawPt);
+    if (nextPt === null) return res.status(400).json({ code: 'INVALID_PROJECT_TYPE', error: '项目类型仅支持 standard / maintenance' });
+    const cur = (db.prepare('SELECT project_type FROM projects WHERE id = ?').get(req.params.id) as { project_type?: string | null } | undefined)?.project_type ?? 'standard';
+    if ((cur === 'maintenance' ? 'maintenance' : 'standard') !== nextPt) {
+      return res.status(400).json({ code: 'PROJECT_TYPE_IMMUTABLE', error: '项目类型创建后不可修改' });
+    }
+  }
   const sets: string[] = [];
   const values: unknown[] = [];
   if (name !== undefined) {
@@ -412,7 +481,10 @@ api.patch('/projects/:id', (req, res) => {
   const prevWorkspace = (db.prepare('SELECT workspace_path FROM projects WHERE id = ?').get(req.params.id) as { workspace_path?: string | null } | undefined)?.workspace_path ?? '';
   const wsErr = applyWorkspacePath(workspacePath, sets, values);
   if (wsErr) return res.status(400).json({ error: wsErr });
-  if (sets.length === 0) return res.status(400).json({ error: '无更新字段' });
+  if (sets.length === 0) {
+    if ('projectType' in body || 'project_type' in body) return res.json(db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id));
+    return res.status(400).json({ error: '无更新字段' });
+  }
   sets.push('updated_at = ?'); values.push(now());
   db.prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = ?`).run(...values, req.params.id);
   clearSymbolsIfWorkspaceChanged(req.params.id, workspacePath, prevWorkspace);
@@ -1617,6 +1689,12 @@ api.put('/tasks/:id/tags', (req, res) => {
   res.json({ data: tags });
 });
 
+api.get('/tasks/:id', (req, res) => {
+  const task = TaskService.getById(req.params.id);
+  if (!task) return res.status(404).json({ error: '任务不存在' });
+  res.json(attachTaskTags([task])[0]);
+});
+
 api.patch('/tasks/:id', (req, res) => {
   const { title, description, priority, status, verified, aiSummary, handleResult, pinned, categoryId, parentId, color, aiState, derivedFrom, archived, dispatchAuto, dueDate } = req.body ?? {}; // T00566：aiState AI 处理状态 // T00490：color 记录字体颜色 // T00779：archived 归档（派生单闭环） // T06244：dispatchAuto 任务级自动派发闸门 // T06302：dueDate 日历改期
   // T02070 裁决（待办状态二元口径）：tasks 表无 CHECK 约束，本端点与 POST /tasks 是仅有的两个
@@ -1640,14 +1718,26 @@ api.patch('/tasks/:id', (req, res) => {
   // T00566 二轮：状态**自动驱动**（REST 侧同样不依赖技能）——显式 aiState 优先；
   // 否则按语义推导：验证失败→failed；标记完成→unread；回传处理结果→unread
   const autoAiState = computeAutoAiState({ aiState, verified, status, handleResult });
-  res.json(TaskService.update(req.params.id, { title, description, priority, status, verified, ai_summary: aiSummary, handle_result: handleResult, pinned, category_id: categoryId, parent_id: toParentIdColumn(parentId), color, ai_state: autoAiState, derived_from: derivedFrom, archived, dispatch_auto: dispatchAuto, due_date: due.value })); // T00779：archived 归档 // T06302：due_date 日历排期
+  try {
+    res.json(TaskService.update(req.params.id, { title, description, priority, status, verified, ai_summary: aiSummary, handle_result: handleResult, pinned, category_id: categoryId, parent_id: toParentIdColumn(parentId), color, ai_state: autoAiState, derived_from: derivedFrom, archived, dispatch_auto: dispatchAuto, due_date: due.value })); // T00779：archived 归档 // T06302：due_date 日历排期
+  } catch (e) {
+    if (e instanceof MaintenanceResultValidationError) {
+      return res.status(400).json({ code: e.code, error: e.message, missing: e.missing, missingLabels: e.missingLabels, template: e.template });
+    }
+    return res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
 });
 
 api.post('/tasks/move', (req, res) => {
   const { taskIds, projectId } = req.body ?? {};
   if (!Array.isArray(taskIds) || !projectId) return res.status(400).json({ error: 'taskIds 数组与 projectId 必填' });
-  TaskService.moveProject(taskIds, projectId);
-  res.status(204).end();
+  try {
+    TaskService.moveProject(taskIds, projectId);
+    res.status(204).end();
+  } catch (e) {
+    if (e instanceof PlanTaskMoveBlockedError) return res.status(400).json({ code: e.code, error: e.message });
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
 });
 
 // T00719：搁置 / 恢复任务——shelved=true 从待办/已完成列表隔离进搁置列表，false 恢复
@@ -3821,7 +3911,7 @@ function processCleanGroup(
       '- 说明：被合并任务已归档（可在归档菜单还原），关键信息已并入本条。',
     ].join('\n');
     const prev = keepTask.handle_result?.trim() ?? '';
-    TaskService.update(keepRef.id, { handle_result: prev ? `${prev}\n\n${note}` : note });
+    TaskService.update(keepRef.id, { handle_result: prev ? `${prev}\n\n${note}` : note, handleResultWriteKind: 'system' });
   }
   // 归档被合并任务：走 ArchiveService（可逆，误合并可 restore）
   ArchiveService.archive(ids);

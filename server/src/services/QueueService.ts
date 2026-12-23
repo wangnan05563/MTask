@@ -1132,7 +1132,7 @@ export const QueueService = {
     // running 是「处理中」的瞬时态，撤回后回不到运行中的进程；回落 unread 表示结果仍需人工看
     if (snap.ai_state === 'running') patch.ai_state = 'unread';
     else if (snap.ai_state === 'unread' || snap.ai_state === 'failed' || snap.ai_state === '') patch.ai_state = snap.ai_state;
-    const restored = TaskService.update(job.task_id, patch);
+    const restored = TaskService.update(job.task_id, { ...patch, handleResultWriteKind: 'system' } as typeof patch);
     getDb().prepare("UPDATE queue_jobs SET adopted_at = '', adopt_snapshot = '' WHERE id = ?").run(jobId);
     this.clearListCache();
     notifyChange('queue');

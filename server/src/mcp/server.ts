@@ -55,6 +55,11 @@ import {
 } from '../services/MemoryService'; // T04151（PRD MEM-401/402/403）：记忆七件工具复用服务层
 import { resolveMemoryScope } from '../util/memoryScope'; // T04151：作用域解析与 REST 同源（C4 / MEM-302）
 import { registerPerfTools } from './perfTools'; // T06654：6 个 mtask_perf_* Agent 工具
+import {
+  MAINTENANCE_BLOCKED_TOOLS, maintenanceBlockedMessage, maintenanceFeatureLabel, isMaintenanceType,
+  validateMaintenanceResult, maintenanceValidationErrorText, getProjectType, PlanTaskMoveBlockedError,
+  type MaintenanceFeature,
+} from '../util/projectType'; // T09225 质保运维：MCP 能力互斥与三要素校验
 
 /** MCP 工具统一返回结构：文本供 LLM 阅读，structuredContent 供程序消费 */
 function ok(text: string, data?: Record<string, unknown>): CallToolResult {
@@ -319,15 +324,65 @@ function findDuplicateTask(pid: string, title: string): Record<string, unknown> 
 /** 创建 MCP server 并注册全部工具 */
 export async function createMCPServer(accessToken?: string): Promise<McpServer> {
   const server = new McpServer({ name: 'mtask', version: '1.0.0' });
+  // T09225 FR-05：13 个被禁工具统一拦截（按真实库中项目类型判定，普通项目零影响）
+  const origRegisterTool = server.registerTool.bind(server);
+  const blockedToolFeature = new Map<string, MaintenanceFeature>(MAINTENANCE_BLOCKED_TOOLS.map((x) => [x.tool, x.feature]));
+  const resolveMcpProjectId = (a: Record<string, unknown>): string => {
+    const pick = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+    const db = getDb();
+    const direct = pick(a.projectId);
+    if (direct) return direct;
+    const pname = pick(a.projectName);
+    if (pname) return projectIdByName(pname, db);
+    const byTable = (table: string, id: string): string => {
+      try {
+        const row = db.prepare(`SELECT project_id FROM ${table} WHERE id = ?`).get(id) as { project_id?: string } | undefined;
+        return row?.project_id ?? '';
+      } catch { return ''; }
+    };
+    if (pick(a.prdId)) return byTable('prd_docs', pick(a.prdId));
+    if (pick(a.planId)) return byTable('plan_tasks', pick(a.planId));
+    if (pick(a.reqId)) return byTable('prd_requirements', pick(a.reqId)) || byTable('prd_issues', pick(a.reqId));
+    if (pick(a.id)) {
+      for (const t of ['plan_tasks', 'prd_docs', 'prd_requirements', 'prd_issues']) {
+        const pid = byTable(t, pick(a.id));
+        if (pid) return pid;
+      }
+    }
+    const taskId = pick(a.taskId);
+    if (taskId) return byTable('tasks', taskId);
+    if (pick(a.taskNo)) {
+      const row = db.prepare('SELECT project_id FROM tasks WHERE task_no = ?').get(pick(a.taskNo)) as { project_id?: string } | undefined;
+      return row?.project_id ?? '';
+    }
+    return '';
+  };
+  (server as unknown as { registerTool: typeof server.registerTool }).registerTool = ((name: string, config: unknown, handler: (a: unknown, extra: unknown) => unknown) => {
+    const feature = blockedToolFeature.get(name);
+    if (!feature) return origRegisterTool(name as never, config as never, handler as never);
+    return origRegisterTool(name as never, config as never, (async (a: Record<string, unknown>, extra: unknown) => {
+      const pid = resolveMcpProjectId(a ?? {});
+      if (pid && isMaintenanceType(getProjectType(pid))) {
+        console.warn(`[project_type_blocked] feature=${feature} projectId=${pid} source=MCP tool=${name}`);
+        return err(maintenanceBlockedMessage(feature));
+      }
+      return handler(a, extra);
+    }) as never);
+  }) as typeof server.registerTool;
   registerPerfTools(server, accessToken ?? ''); // T06654：压测 6 工具集中注册于 perfTools.ts
 
   // ---------------- 任务管理 ----------------
   server.registerTool('mtask_list_projects', {
     title: '列出项目',
     description: '返回 MTask 全部项目（项目维度任务管理的容器）。',
-  }, async () => {
+    inputSchema: {
+      projectType: z.enum(['standard', 'maintenance']).optional().describe('T09225：按项目类型过滤（standard 普通 / maintenance 质保运维），缺省全部'),
+    },
+  }, async (a) => {
     try {
-      const rows = getDb().prepare('SELECT * FROM projects ORDER BY sort_weight, created_at').all();
+      let rows = getDb().prepare('SELECT * FROM projects ORDER BY sort_weight, created_at').all() as Array<Record<string, unknown>>;
+      rows = rows.map((r) => ({ ...r, project_type: r.project_type === 'maintenance' ? 'maintenance' : 'standard' }));
+      if (a.projectType) rows = rows.filter((r) => r.project_type === a.projectType);
       return ok(json(rows), { projects: rows });
     } catch (e) { return err((e as Error).message); }
   });
@@ -691,7 +746,7 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       const task = TaskService.update(target.id, {
         title: a.title, description: a.description, priority: a.priority,
         status, verified: a.verified, pinned: a.pinned, category_id: a.categoryId,
-        handle_result, due_date: due.value,
+        handle_result, due_date: due.value, handleResultWriteKind: 'system',
       });
       // T00566 二轮：状态**自动驱动**（不依赖技能显式调用）——验证失败→failed；标记完成→unread（待查看）
       if (failRollback) TaskService.setAiState(target.id, 'failed');
@@ -713,6 +768,7 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       status: z.enum(['todo', 'done']).optional().describe('按状态精确过滤（todo/done）；status 与 scope 均不传时默认返回「待处理+未验证」'),
       scope: z.enum(['pending', 'all']).optional().describe('查询范围：pending=待处理或未验证（默认）；all=该范围内全部任务（等价旧行为）'),
       archived: z.boolean().optional().default(false).describe('是否列出已归档任务'),
+      projectType: z.enum(['standard', 'maintenance']).optional().describe('T09225：按所属项目类型过滤（maintenance 只看质保任务）'),
     },
   }, async (a) => {
     try {
@@ -729,7 +785,9 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       let listOpts: Parameters<typeof TaskService.list>[0] = { projectId: pid, archived: a.archived ?? false };
       if (a.status) listOpts.status = a.status;
       else if (a.scope !== 'all') listOpts.pending = true;
-      const tasks = TaskService.list(listOpts);
+      const allTasks = TaskService.list(listOpts);
+      // T09225：按项目类型过滤（task 行已带 project_type）
+      const tasks = a.projectType ? allTasks.filter((t) => (t.project_type ?? 'standard') === a.projectType) : allTasks;
       // T03350：列表内联关联提交（与 REST 列表同一实现）——Agent 不必逐条查详情即可发现
       // 「done 但 gitLinkCount=0」的任务，把漏回写暴露在查询入口而不是等人工发现。
       const withLinks = TaskGit.attachGitLinks(tasks);
@@ -1209,18 +1267,45 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
 
   server.registerTool('mtask_update_task_result', {
     title: '同步任务处理结果',
-    description: '把 AI 总结的根因分析与解决方案等结论写入指定任务的「处理结果」字段（Markdown 文本）。按 id 或任务编号 taskNo 定位。适合在排查结束后将结论回写到 MTask 对应任务，供用户在任务「处理结果」区块查看/编辑。',
+    description: '把 AI 总结的根因分析与解决方案等结论写入指定任务的「处理结果」字段（Markdown 文本）。按 id 或任务编号 taskNo 定位。适合在排查结束后将结论回写到 MTask 对应任务，供用户在任务「处理结果」区块查看/编辑。'
+      + '【T09225 质保运维】所属项目为 maintenance 时结果强制包含「根因分析 / 临时解决方案 / 彻底解决方案」三节且正文达标，缺项拒写并返回完整模板；'
+      + '也可不传 result，改传 root_cause / workaround / permanent_fix 三个结构化字段（服务端合成规范三节 + 本次回写）；'
+      + 'project_type 仅作断言，与库中项目类型不一致返回 PROJECT_TYPE_ASSERT_MISMATCH；result 与三字段同传时以 result 为准。',
     inputSchema: {
       id: z.string().optional().describe('任务内部 id（与 taskNo 二选一），来自 mtask_list_tasks / mtask_get_task 的 id'),
       taskNo: z.string().optional().describe('任务编号（如 T00001，与 id 二选一）'),
-      result: z.string().describe('处理结果正文（Markdown）：根因分析、解决方案、验证结论等'),
+      result: z.string().optional().describe('处理结果正文（Markdown）：根因分析、解决方案、验证结论等；与三字段至少提供一组'),
+      project_type: z.enum(['standard', 'maintenance']).optional().describe('T09225：项目类型断言（仅校验，不改判）；与库中 projects.project_type 不一致返回 PROJECT_TYPE_ASSERT_MISMATCH'),
+      root_cause: z.string().optional().describe('T09225 结构化字段：根因分析（不传 result 时与 workaround/permanent_fix 一起合成三节 Markdown）'),
+      workaround: z.string().optional().describe('T09225 结构化字段：临时解决方案'),
+      permanent_fix: z.string().optional().describe('T09225 结构化字段：彻底解决方案'),
     },
   }, async (a) => {
     try {
       const target = resolveTask(a);
       if (!target) return err(a.id || a.taskNo ? `任务不存在：${a.id || a.taskNo}` : taskLocateError());
-      if (!a.result) return err('result 必填');
-      const task = TaskService.update(target.id, { handle_result: a.result });
+      const actualType = isMaintenanceType(target.project_type) ? 'maintenance' : 'standard';
+      if (a.project_type && a.project_type !== actualType) {
+        return err(`project_type 入参为 ${a.project_type}，但任务所属项目类型为 ${actualType}（PROJECT_TYPE_ASSERT_MISMATCH）。请移除 project_type 或核对任务归属。`);
+      }
+      const hasStructured = a.root_cause !== undefined || a.workaround !== undefined || a.permanent_fix !== undefined;
+      if (!a.result && !hasStructured) return err('result 必填（或提供 root_cause / workaround / permanent_fix 三个结构化字段）');
+      let finalResult = '';
+      if (a.result) {
+        finalResult = a.result;
+      } else {
+        finalResult = [
+          '## 根因分析', a.root_cause ?? '', '',
+          '## 临时解决方案', a.workaround ?? '', '',
+          '## 彻底解决方案', a.permanent_fix ?? '', '',
+          '## 本次回写', '本结果由结构化字段（root_cause / workaround / permanent_fix）合成。',
+        ].join('\n');
+      }
+      if (actualType === 'maintenance') {
+        const check = validateMaintenanceResult(finalResult);
+        if (!check.ok) return err(maintenanceValidationErrorText(check));
+      }
+      const task = TaskService.update(target.id, { handle_result: finalResult });
       // T00566 二轮：状态**自动驱动**——回传处理结果 = 处理完成待用户查看（unread）
       TaskService.setAiState(target.id, 'unread');
       // T00577：派生单整合——本任务若为派生单（derived_from 有值），把结论同时追加回原任务处理结果，
@@ -1229,38 +1314,37 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
       const originNo = row?.derived_from?.trim();
       let merged = '';
       if (originNo) {
-        const origin = TaskService.findByNo(originNo);
-        if (!origin) {
-          // T02320：编号查无（历史脏值/母单已被物理删除）⇒ 如实回告，不猜目标、不静默
-          merged = `；⚠ 溯源母单 ${originNo} 在库中查无，结论未归并（请补正 derived_from 或按脚本 merge 手工补录）`;
-        } else if (alreadyMerged(origin.handle_result, task.task_no)) {
-          // T02320 归并幂等：母单已含本单号的标记（自动归并节或脚本补录节）⇒ 不重复叠加同一段结论。
-          // T04546：旧判据只看「编号标记在不在」，于是子单**二次修订**永远不回灌——
-          // 母单被钉在首次整合快照上（实测 T04186 修订 3 行、母单 85 秒即冻结）。
-          // 现在比内容：一致才真幂等跳过，不一致就把母单那一节就地刷新（母单其余内容逐字保留）。
-          if (mergedContentMatches(origin.handle_result, task.task_no, a.result)) {
-            merged = `；母单 ${originNo} 已含本单归并记录且内容一致，未重复追加`;
+        try {
+          const origin = TaskService.findByNo(originNo);
+          if (!origin) {
+            // T02320：编号查无（历史脏值/母单已被物理删除）⇒ 如实回告，不猜目标、不静默
+            merged = `；⚠ 溯源母单 ${originNo} 在库中查无，结论未归并（请补正 derived_from 或按脚本 merge 手工补录）`;
+          } else if (alreadyMerged(origin.handle_result, task.task_no)) {
+            if (mergedContentMatches(origin.handle_result, task.task_no, finalResult)) {
+              merged = `；母单 ${originNo} 已含本单归并记录且内容一致，未重复追加`;
+            } else {
+              const stamp = new Date().toISOString().slice(0, 10);
+              TaskService.update(origin.id, {
+                handle_result: refreshMergedBody(origin.handle_result, task.task_no, finalResult, stamp),
+                handleResultWriteKind: 'system',
+              });
+              TaskService.setAiState(origin.id, 'unread');
+              merged = `；母单 ${originNo} 的归并快照已按本次修订刷新（旧版只按编号判幂等，修订不回灌）`;
+            }
           } else {
             const stamp = new Date().toISOString().slice(0, 10);
-            TaskService.update(origin.id, {
-              handle_result: refreshMergedBody(origin.handle_result, task.task_no, a.result, stamp),
-            });
-            // 与首次归并同口径：回灌了就要让用户看得见（原单置 unread）
-            TaskService.setAiState(origin.id, 'unread');
-            merged = `；母单 ${originNo} 的归并快照已按本次修订刷新（旧版只按编号判幂等，修订不回灌）`;
-          }
-        } else {
-          const stamp = new Date().toISOString().slice(0, 10);
-          const originText = (origin.handle_result ?? '').trim();
-          const prefix = originText ? originText + '\n\n' : '';
-          const mergedText = `${prefix}---
+            const originText = (origin.handle_result ?? '').trim();
+            const prefix = originText ? originText + '\n\n' : '';
+            const mergedText = `${prefix}---
 【派生单 ${task.task_no ?? target.id} 处理结果 ${stamp}】
-${a.result}`;
-          TaskService.update(origin.id, { handle_result: mergedText });
-          // T00713：结论归并进原单后置原单 unread——用户在列表上能看到「原单有新内容待查看」，
-          // 否则回流结论只躺在处理结果里无人知晓
-          TaskService.setAiState(origin.id, 'unread');
-          merged = `；并已整合回原任务 ${originNo}`;
+${finalResult}`;
+            TaskService.update(origin.id, { handle_result: mergedText, handleResultWriteKind: 'system' });
+            TaskService.setAiState(origin.id, 'unread');
+            merged = `；并已整合回原任务 ${originNo}`;
+          }
+        } catch (mergeErr) {
+          // T09225 AC-31/32：派生单归并母单失败降级为警告文本，不推翻已成功的子单回写
+          merged = `；⚠ 母单 ${originNo} 归并失败（${mergeErr instanceof Error ? mergeErr.message : String(mergeErr)}），子单结果已保存`;
         }
       }
       // T03637：若该派生单早已完成（先 done 后补结论的顺序），归并完成的这一刻就是闭环终点，补归档。
@@ -1423,7 +1507,10 @@ ${a.result}`;
     try {
       TaskService.moveProject(a.taskIds, a.projectId);
       return ok(`已移动 ${a.taskIds.length} 个任务`); 
-    } catch (e) { return err((e as Error).message); }
+    } catch (e) {
+      if (e instanceof PlanTaskMoveBlockedError) return err(`PLAN_TASK_MOVE_BLOCKED：${e.message}`);
+      return err((e as Error).message);
+    }
   });
 
   server.registerTool('mtask_set_tasks_archived', {
@@ -1516,7 +1603,14 @@ ${a.result}`;
           isError: true,
         };
       }
-      return ok(json(r), { conflict: false, ...r });
+      // T09225：领取回执带 project_type（maintenance 时含 required_result_sections），让 Agent 领取前就知道要写三要素
+      const claimedTask = resolveTask({ id: a.task_id }) ?? resolveTask({ taskNo: a.task_id });
+      const enriched = claimedTask ? {
+        ...r,
+        project_type: claimedTask.project_type ?? 'standard',
+        ...(isMaintenanceType(claimedTask.project_type) ? { required_result_sections: ['根因分析', '临时解决方案', '彻底解决方案'] } : {}),
+      } : r;
+      return ok(json(enriched), { conflict: false, ...enriched });
     } catch (e) { return err((e as Error).message); }
   });
 
@@ -1732,7 +1826,10 @@ ${a.result}`;
   }, async (a) => {
     try {
       const r = importBundle(a.data, a.mode as ImportMode);
-      return ok(json(r), { result: r });
+      const text = r.skippedMaintenanceData
+        ? `${json(r)}\n\n已跳过 ${r.skippedMaintenanceData} 条质保项目不适用的计划/PRD/估算数据`
+        : json(r);
+      return ok(text, { result: r });
     } catch (e) { return err((e as Error).message); }
   });
 

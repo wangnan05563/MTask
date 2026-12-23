@@ -150,7 +150,7 @@ function cardActionBarStyle(): CSSProperties {
 
 /** 能力入口卡片（T00621，S3776 抽取；T00908 支持可选右上角动作按钮；T01038 支持底部运行状态徽标）
  *  T06015：移除卡片级说明文字与展开提示，操作按钮移到标题下方并改为 hover 显示。 */
-function ReportCard({ icon, title, hint, aria, open, onToggle, onOpen, action, statusNode, onReset, glow, blocked, onBlocked, blockedVisual, favorite, onToggleFavorite, onCardDragStart, onCardDragEnd }: {
+function ReportCard({ icon, title, hint, aria, open, onToggle, onOpen, action, statusNode, onReset, glow, blocked, onBlocked, blockedVisual, maintenanceDisabled, favorite, onToggleFavorite, onCardDragStart, onCardDragEnd }: {
   readonly icon: React.ReactNode; readonly title: string;
   readonly hint: string; readonly aria: string; readonly open: boolean; readonly onToggle: () => void;
   /** T03189（G-1）：只在「展开」这一半触发，收起不算一轮材料准备的开始 */
@@ -165,6 +165,8 @@ function ReportCard({ icon, title, hint, aria, open, onToggle, onOpen, action, s
   readonly onBlocked?: () => void;
   /** T03366：blocked 视觉但点击照常展开（环境未就绪，修复入口在面板内） */
   readonly blockedVisual?: boolean;
+  /** T09225：质保运维项目不可用——置灰、aria-disabled、右上角「质保不可用」角标，点击仅 toast 不请求 */
+  readonly maintenanceDisabled?: boolean;
   /** T06008：常用视图星标状态 */
   readonly favorite?: boolean;
   readonly onToggleFavorite?: () => void;
@@ -184,26 +186,31 @@ function ReportCard({ icon, title, hint, aria, open, onToggle, onOpen, action, s
   }
   const hasCorner = Boolean(action || onReset || onToggleFavorite || onCardDragStart);
   /** T03366：灰化与警示色可由 blockedVisual 触发，但光标/aria-disabled 仍只属于「点了没用」的真 blocked */
-  const dimmed = Boolean(blocked) || Boolean(blockedVisual);
+  const dimmed = Boolean(blocked) || Boolean(blockedVisual) || Boolean(maintenanceDisabled);
+  const effectivelyBlocked = Boolean(blocked) || Boolean(maintenanceDisabled);
   const act = () => {
-    if (blocked) { onBlocked?.(); return; }
+    if (effectivelyBlocked) { onBlocked?.(); return; }
     if (!open) onOpen?.();
     onToggle();
   };
   return (
     <div
-      className={`card-btn ln${glow && !blocked ? ' flow-glow' : ''}`}
+      className={`card-btn ln${glow && !effectivelyBlocked ? ' flow-glow' : ''}`}
       data-t06009="function-card"
-      style={cardFrameStyle(open, Boolean(blocked), dimmed)}
+      data-maintenance-disabled={maintenanceDisabled ? 'true' : undefined}
+      style={cardFrameStyle(open, effectivelyBlocked, dimmed)}
     >
+      {maintenanceDisabled && (
+        <span data-t09225="maintenance-unavailable-badge" style={{ position: 'absolute', top: 6, right: 8, zIndex: 3, padding: '1px 6px', borderRadius: 999, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-2xs)', fontWeight: 600, pointerEvents: 'none' }}>质保不可用</span>
+      )}
       <button
         type="button"
         onClick={act}
-        aria-disabled={blocked || undefined}
-        aria-expanded={blocked ? undefined : open}
-        title={open ? `点击收起：${title}` : hint}
+        aria-disabled={effectivelyBlocked || undefined}
+        aria-expanded={effectivelyBlocked ? undefined : open}
+        title={effectivelyBlocked ? (maintenanceDisabled ? `质保运维项目不可用：${title}` : hint) : (open ? `点击收起：${title}` : hint)}
         aria-label={aria}
-        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', margin: 0, padding: 0, border: 'none', borderRadius: 10, background: 'transparent', cursor: blocked ? 'not-allowed' : 'pointer' }}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', margin: 0, padding: 0, border: 'none', borderRadius: 10, background: 'transparent', cursor: effectivelyBlocked ? 'not-allowed' : 'pointer' }}
       />
       <span data-t06009="card-icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 8, background: 'transparent', border: 'none', flexShrink: 0 }}>{icon}</span>
       {/* 展开态给一个可见的收起提示：铺满卡片的按钮重复点击会折叠，没有指示时容易误以为「点了没反应」 */}
@@ -975,22 +982,27 @@ function WorkbenchHeader({ consoleCollapsed, onToggleConsole, sheet, onSheetChan
 }
 
 /** T00908：「已上传 PRD 文档」角标按钮（无文字图标入口）——未选项目时不弹层，先提示确定范围 */
-function PrdDocsActionButton({ hasScope, onOpen, onNoScope }: {
+function PrdDocsActionButton({ hasScope, onOpen, onNoScope, disabled }: {
   readonly hasScope: boolean;
   readonly onOpen: () => void;
   readonly onNoScope: () => void;
+  readonly disabled?: boolean;
 }) {
   const onClick = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (disabled) return;
     if (!hasScope) { onNoScope(); return; }
     onOpen();
   };
   return (
     <button type="button"
       onClick={onClick}
-      title="已上传 PRD 文档 — 查看当前项目已上传的 PRD 文档并关联到导入计划"
+      disabled={disabled}
+      aria-disabled={disabled || undefined}
+      data-t09225="prd-docs-disabled"
+      title={disabled ? '质保运维项目不可用：已上传 PRD 文档' : '已上传 PRD 文档 — 查看当前项目已上传的 PRD 文档并关联到导入计划'}
       aria-label="已上传 PRD 文档：查看当前项目已上传的 PRD 文档并关联到导入计划"
-      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 7, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--accent)', cursor: 'pointer' }}>
+      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 7, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--accent)', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1 }}>
       {/* T01558：去除文档面板专属的 3D 倾斜，改为与其余卡片一致的扁平卡片按钮（chrome 与卡片重置按钮同源） */}
       <FileStack size={14} />
     </button>
@@ -1212,14 +1224,18 @@ export function ReportPage() {
   const projectId = projectIds[0] ?? '';
   // T01058-FR1.3：就绪任务推荐——deps 前置均完成的执行行（跟随工作台项目选择刷新）
   const [readyPlans, setReadyPlans] = useState<ReadyPlanRow[]>([]);
+  // T09225：质保运维项目作用域不请求 /api/plans/ready（质保项目不适用项目计划）
+  const mainPanelProject = projects.find((p) => p.id === projectIds[0]) ?? undefined;
+  const mainPanelIsMaintenance = mainPanelProject?.project_type === 'maintenance'
+    || (projectIds.length === 0 && projects.length > 0 && projects.every((p) => p.project_type === 'maintenance'));
   useEffect(() => {
-    if (!projectId) { setReadyPlans([]); return; }
+    if (!projectId || mainPanelIsMaintenance) { setReadyPlans([]); return; }
     let alive = true;
     void api.get<ReadyPlanRow[]>(`/plans/ready?projectId=${encodeURIComponent(projectId)}&limit=2`)
       .then((rows) => { if (alive) setReadyPlans(Array.isArray(rows) ? rows : []); })
       .catch(() => { if (alive) setReadyPlans([]); });
     return () => { alive = false; };
-  }, [projectId]);
+  }, [projectId, mainPanelIsMaintenance]);
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
   const [templateId, setTemplateId] = useSessionState('report.template', '');
   const [busy, setBusy] = useState(false);
@@ -1433,8 +1449,25 @@ export function ReportPage() {
 
   // T00908：「已上传 PRD 文档」倾斜动画按钮——无文字图标入口，置于「从 PRD 导入项目计划」卡片右上角。
   // 未选项目时不弹层，改用 flash 提示先确定范围（弹层需按项目拉取 PRD 管理视图）
+  // T09225：质保运维项目在能力卡片的判定（按真实目标项目，而非只看全局 activeProject）
+  const scopeIdsForCards = cardProjectIds.length > 0 ? cardProjectIds : projects.map((p) => p.id);
+  const excludedMaintIds = scopeIdsForCards.filter((id) => projects.find((p) => p.id === id)?.project_type === 'maintenance');
+  const excludedMaintCount = excludedMaintIds.length;
+  const standardCardIds = scopeIdsForCards.filter((id) => !excludedMaintIds.includes(id));
+  const allScopeMaintenance = excludedMaintCount > 0 && standardCardIds.length === 0;
+  const cardTargetIsMaintenance = cardProjectId
+    ? projects.find((p) => p.id === cardProjectId)?.project_type === 'maintenance'
+    : allScopeMaintenance;
+  const MAINT_DISABLED_SINGLE = ['prd-import', 'ai-import', 'prd-gen', 'tc-gen', 'kickoff-ppt'];
+  const MAINT_DISABLED_MULTI = ['summary-ppt', 'review-lecture'];
+  const maintDisabledKeys = [
+    ...(cardTargetIsMaintenance ? MAINT_DISABLED_SINGLE : []),
+    ...(allScopeMaintenance ? MAINT_DISABLED_MULTI : []),
+  ];
+  const scopedCardProjectIdsForPanels = cardProjectIds.filter((id) => !excludedMaintIds.includes(id));
   const prdDocsAction = (
-    <PrdDocsActionButton hasScope={Boolean(cardProjectId)} onOpen={() => setPrdDocsOpen(true)}
+    <PrdDocsActionButton hasScope={Boolean(cardProjectId)} disabled={cardTargetIsMaintenance}
+      onOpen={() => setPrdDocsOpen(true)}
       onNoScope={() => flash('请先在顶部选择当前项目/工作区，再查看已上传 PRD 文档')} />
   );
 
@@ -1989,11 +2022,17 @@ export function ReportPage() {
         data-t06593="sheet-functions"
         hidden={workbenchSheet !== 'functions'}
       >
+        {excludedMaintCount > 0 && (
+          <div data-t09225="excluded-maint-note" role="status" style={{ margin: '10px 0 0', padding: '6px 10px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
+            已排除 {excludedMaintCount} 个质保运维项目
+          </div>
+        )}
         {/* T00621：功能入口九卡片同行（统一风格：图标 + 标题 + 描述 + 底部展开提示；S3776 数据驱动抽取） */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, margin: '14px 0 0' }}>
           {visibleReportCards.map((c) => {
             const st = cardStatus(c.key);
             const cardDown = Boolean(c.needsAi) && aiDown;
+            const maintenanceDisabled = maintDisabledKeys.includes(c.key);
             return (
               <div
                 key={c.key}
@@ -2017,13 +2056,17 @@ export function ReportPage() {
                   open={c.open}
                   action={c.action}
                   onReset={c.onReset}
-                  blocked={cardDown}
+                  blocked={cardDown || maintenanceDisabled}
+                  maintenanceDisabled={maintenanceDisabled}
                   blockedVisual={c.blockedVisual}
                   favorite={cardFavorites.includes(c.key)}
                   onToggleFavorite={() => toggleCardFavorite(c.key)}
                   onCardDragStart={(e) => startCardDrag(e, c.key)}
                   onCardDragEnd={endCardDrag}
-                  onBlocked={() => flash(`「${c.title}」暂不可用：${readiness?.reason ?? 'AI 未就绪'}——点击上方「去模型管理」配置后重试`)}
+                  onBlocked={() => {
+                    if (maintenanceDisabled) { flash(`「${c.title}」在质保运维项目中不可用`); return; }
+                    flash(`「${c.title}」暂不可用：${readiness?.reason ?? 'AI 未就绪'}——点击上方「去模型管理」配置后重试`);
+                  }}
                   glow={st.status === 'running'} /* T01068-FR4.4：运行中卡片光晕呼吸 */
                   onOpen={c.onOpen}
                   onToggle={c.onToggle}
@@ -2041,7 +2084,7 @@ export function ReportPage() {
           )}
         </div>
 
-        <ReportWorkPanels aiToolId={activeToolId} cardProjectId={cardProjectId} cardProjectIds={cardProjectIds} onProjectIdsChange={setCardProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
+        <ReportWorkPanels aiToolId={activeToolId} cardProjectId={cardTargetIsMaintenance ? '' : cardProjectId} cardProjectIds={scopedCardProjectIdsForPanels} onProjectIdsChange={setCardProjectIds} projects={projects} scopeNote={scopeNoteOf('本面板')}
           showKickoffPpt={showKickoffPpt} closeKickoffPpt={closeKickoffPpt} openCard={openCard}
           showSummaryPpt={showSummaryPpt} closeSummaryPpt={() => setShowSummaryPpt(false)}
           showReviewLecture={showReviewLecture} closeReviewLecture={() => setShowReviewLecture(false)}

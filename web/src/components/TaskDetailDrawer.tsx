@@ -14,6 +14,8 @@ import { MarkdownContent } from '../ui/Markdown';
 import { openTestDeepLink } from '../ui/testDeepLink'; // T06484（十一期 M2.4 续1）：任务详情「测试运行」区块跳专属监控
 import { useTestRefresh } from '../ui/testEvents'; // T06485：任务详情测试区块订阅 test:runs / test:archive
 import { ResultDiffPanel } from '../ui/ResultDiff'; // T01607：结果历史 diff/回滚——与行内共用同一组件
+import { MaintenanceMissingBar, MaintenanceResultCards } from '../ui/MaintenanceResultView'; // T09225：质保运维结果三要素展示
+import { isMaintenanceTask, validateMaintenanceResult, insertMissingSkeleton } from '../util/maintenanceResult'; // T09225
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
 import { SlideOver } from './SlideOver';
 import { Badge } from '../ui/Badge'; // PM-302 ①：徽标单源（原为抽屉私有 Badge，borderRadius/padding 与她处各异）
@@ -155,6 +157,7 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
   const [descDraft, setDescDraft] = useState(task.description);
   const [result, setResult] = useState(task.handle_result ?? '');
   const [resultDraft, setResultDraft] = useState(task.handle_result ?? '');
+  const [resultError, setResultError] = useState(''); // T09225：质保三要素保存失败提示
   // T02164：摘要视图从「只读展示」升级为「可触发梳理」——正文/生成时间随服务端写回更新，
   // busy 与 err 支撑按钮态与失败原因回显（抽屉无全局 toast 通道，就地提示）。
   const [summary, setSummary] = useState(task.ai_summary ?? '');
@@ -318,7 +321,21 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
         setDesc(descDraft);
         patch = { description: descDraft };
       } else {
-        await api.patch(`/tasks/${task.id}`, { handleResult: resultDraft });
+        // T09225：质保任务保存前本地预校验，缺项不提交（服务端仍兜底校验）
+        if (isMaintenanceTask(task)) {
+          const v = validateMaintenanceResult(resultDraft);
+          if (!v.ok) {
+            setResultError(`保存失败：处理结果缺少必填项「${v.missingLabels[0]}」`);
+            return;
+          }
+        }
+        try {
+          await api.patch(`/tasks/${task.id}`, { handleResult: resultDraft });
+        } catch (e) {
+          setResultError(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+          return;
+        }
+        setResultError('');
         setResult(resultDraft);
         patch = { handle_result: resultDraft };
       }
@@ -473,6 +490,35 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
       <div>
         {editing === 'result' ? (
           <div>
+            {isMaintenanceTask(task) && resultError && (
+              <div data-t09225="drawer-save-error" role="alert" style={{ marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--danger)', background: 'color-mix(in srgb, var(--danger) 8%, transparent)', color: 'var(--danger)', fontSize: 'var(--fs-s)' }}>{resultError}</div>
+            )}
+            {isMaintenanceTask(task) && !validateMaintenanceResult(resultDraft).ok && (
+              <div data-t09225="drawer-editor-missing" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
+                <span>处理结果缺少必填项：{validateMaintenanceResult(resultDraft).missingLabels.join('、')}</span>
+                <button
+                  type="button"
+                  data-t09225="insert-template"
+                  onClick={() => {
+                    const v = validateMaintenanceResult(resultDraft);
+                    const hasExisting = v.missing.some((k) => v.parsed.find((p) => p.key === k)?.hasHeading);
+                    if (hasExisting) {
+                      const next = insertMissingSkeleton(resultDraft, v.missing);
+                      if (next !== resultDraft) setResultDraft(next);
+                      return;
+                    }
+                    const next = insertMissingSkeleton(resultDraft, v.missing);
+                    if (!next || next === resultDraft) return;
+                    setResultDraft(next);
+                    setTimeout(() => {
+                      const el = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑处理结果"]');
+                      if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
+                    }, 0);
+                  }}
+                  style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid #f59e0b', background: '#fff', color: '#92400e', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
+                >插入质保模板</button>
+              </div>
+            )}
             <textarea
               value={resultDraft}
               onChange={(e) => setResultDraft(e.target.value)}
@@ -491,6 +537,26 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
           </div>
         ) : (
           <div>
+            {isMaintenanceTask(task) && (
+              <>
+                <MaintenanceMissingBar
+                  markdown={result}
+                  onComplete={(missing) => {
+                    const v = validateMaintenanceResult(result);
+                    const hasExisting = missing.some((k) => v.parsed.find((p) => p.key === k)?.hasHeading);
+                    const next = insertMissingSkeleton(result, missing);
+                    setResultDraft(next || result);
+                    setEditing('result');
+                    setResultError(hasExisting ? '缺失章节标题已存在，请直接补充章节正文后保存' : '');
+                    setTimeout(() => {
+                      const el = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑处理结果"]');
+                      if (el) { el.focus(); if (next) el.setSelectionRange(next.length, next.length); }
+                    }, 0);
+                  }}
+                />
+                <MaintenanceResultCards markdown={result} />
+              </>
+            )}
             {result ? <MarkdownContent content={result} /> : <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-m)' }}>（暂无处理结果，AI 分析结论将回写于此）</div>}
             <button onClick={() => { setResultDraft(result); setEditing('result'); }} className="tbtn-anim" style={{ marginTop: 10, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-s)' }}>
               <Pencil size={12} /> 编辑 / 回传结果

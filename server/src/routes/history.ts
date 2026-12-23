@@ -5,6 +5,7 @@ import { cacheClear } from '../util/ttl-cache';
 import { ACTIVE_PROJECT_WHERE, findProjectNameOwners } from '../util/projectRouting'; // T02938：现行项目判据单源；T02943：快照恢复前的同名现行项目检查
 import { archiveProject, restoreProject, snapshotProject, statsForProject } from '../services/TestArchiveService'; // T06475：测试资产随项目生命周期联动；T06481：历史卡片测试统计
 import { archivePerfAssets, restoreArchivedPerfAssets, restorePerfAssets, snapshotPerfAssets } from '../services/PerfArchiveService'; // T06655：性能资产随项目生命周期联动
+import { TaskService } from '../services/TaskService'; // T09268：任务结转复用既有跨项目迁移链路
 
 function now(): string {
   return new Date().toISOString();
@@ -131,6 +132,55 @@ historyApi.post('/transfer', (req, res) => {
   notifyChange('projects');
   notifyChange('tasks');
   res.json({ ok: true, projects: 1, tasks, plans, projectName: proj.name });
+});
+
+/** T09268：任务结转——把源项目的未完成（遗留/待办）任务直接迁移到其他现行项目。
+ *  复用 TaskService.moveProject 仅切换 tasks.project_id，原任务行（task_no/created_at/created_by/
+ *  description/handle_result/task_images 等元数据）原样保留；已归档/历史沉淀任务、已完成任务、
+ *  同项目与已沉淀/归档目标项目一律拒绝。返回源项目剩余待办数，供前端提示可沉淀为历史资产。 */
+historyApi.post('/carryover', (req, res) => {
+  const { taskId, projectId } = (req.body ?? {}) as { taskId?: unknown; projectId?: unknown };
+  if (typeof taskId !== 'string' || !taskId) return res.status(400).json({ error: 'taskId 必填' });
+  if (typeof projectId !== 'string' || !projectId) return res.status(400).json({ error: '目标项目 projectId 必填' });
+  const db = getDb();
+  const task = db.prepare('SELECT id, task_no, title, project_id, status, archived, history_at FROM tasks WHERE id = ?').get(taskId) as
+    | { id: string; task_no: string | null; title: string; project_id: string; status: string; archived: number; history_at: string | null }
+    | undefined;
+  if (!task) return res.status(404).json({ error: '任务不存在' });
+  if (task.archived || task.history_at) return res.status(400).json({ error: '已归档或已沉淀历史资产的任务不可结转' });
+  if (task.status !== 'todo') return res.status(400).json({ error: '仅未完成（待办）的遗留任务可结转；已完成任务请随项目沉淀至历史资产' });
+  const src = db.prepare('SELECT id, name, archived, history_at FROM projects WHERE id = ?').get(task.project_id) as
+    | { id: string; name: string; archived: number; history_at: string | null }
+    | undefined;
+  if (!src) return res.status(400).json({ error: '源项目不存在' });
+  if (src.archived || src.history_at) return res.status(400).json({ error: '源项目已归档或已沉淀为历史资产，无法结转' });
+  if (projectId === task.project_id) return res.status(400).json({ error: '目标项目不能与当前项目相同' });
+  const target = db.prepare('SELECT id, name, archived, history_at FROM projects WHERE id = ?').get(projectId) as
+    | { id: string; name: string; archived: number; history_at: string | null }
+    | undefined;
+  if (!target) return res.status(400).json({ error: '目标项目不存在' });
+  if (target.archived || target.history_at) return res.status(400).json({ error: '目标项目已归档或已沉淀为历史资产，请选择现行项目' });
+  try {
+    TaskService.moveProject([taskId], projectId);
+  } catch (e) {
+    return res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+  const remainingRow = db.prepare(
+    "SELECT COUNT(*) AS c FROM tasks WHERE project_id = ? AND archived = 0 AND COALESCE(history_at, '') = '' AND status = 'todo'",
+  ).get(src.id) as { c: number } | undefined;
+  const sourceRemaining = Number(remainingRow?.c ?? 0);
+  cacheClear('projects');
+  notifyChange('projects');
+  notifyChange('tasks');
+  res.json({
+    ok: true,
+    taskId,
+    taskNo: task.task_no,
+    fromProject: { id: src.id, name: src.name },
+    toProject: { id: target.id, name: target.name },
+    sourceRemaining,
+    sourceCleared: sourceRemaining === 0,
+  });
 });
 
 /** 恢复：整个项目快照回到活跃（任务/计划菜单的项目列表重新可见） */

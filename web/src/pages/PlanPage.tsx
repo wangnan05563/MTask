@@ -24,6 +24,9 @@ import { FontColorButton } from '../ui/FontColorButton';
 import { saveBlob } from '../utils/download'; // T03197：分享快照下载（文件名取自服务端 Content-Disposition）
 import { api, type AITool } from '../api/client';
 import { PageHeader, PageShell } from '../ui/layout'; // T06327：核心页统一页面壳与页头
+import { NewProjectDialog, type NewProjectInput } from '../ui/NewProjectDialog'; // T09225：质保项目空态「新建普通项目」
+import { ShieldAlert } from 'lucide-react'; // T09225：质保空态图标
+import type { Project } from '../api/client';
 // T06410：计划页低频操作改为行尾「更多」+ 行内展开面板，不再使用下拉菜单
 import { useActiveProject } from '../ui/activeProject'; // T06329：计划项目跟随顶栏全局上下文
 import { askConfirm, askInput, askInputEx, showReport } from '../ui/dialogs';
@@ -1651,6 +1654,10 @@ export function PlanPage() {
   // T06329 修正：Plan 不再用 session 旧项目覆盖“全部项目”，也不在自动兜底时写全局。
   const [globalProject, setGlobalProject] = useActiveProject();
   const projectId = globalProject;
+  // T09225：质保运维项目不适用项目计划——整页空态且不请求 /api/plans 等计划域接口
+  const currentProjectRow = projects.find((p) => p.id === projectId);
+  const isMaintenanceProject = currentProjectRow?.project_type === 'maintenance';
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
   const setProjectId = useCallback((id: string) => {
@@ -1996,6 +2003,14 @@ export function PlanPage() {
   }, [depMenuId]);
 
   const reload = useCallback(() => {
+    if (isMaintenanceProject) {
+      planLoadSeqRef.current++;
+      planAbortRef.current?.abort();
+      setPlans([]);
+      setPlansLoading(false);
+      setForecasts({}); setForecastAt(''); setForecastErr(''); setSnapCoverage(null); setSnapErr('');
+      return;
+    }
     const seq = ++planLoadSeqRef.current;
     planAbortRef.current?.abort();
     const ac = new AbortController();
@@ -2053,7 +2068,7 @@ export function PlanPage() {
         if (!sameScope() || ac.signal.aborted) return;
         setSnapCoverage(null); setSnapErr(String((e as Error).message ?? e));
       });
-  }, [projectId]);
+  }, [projectId, isMaintenanceProject]);
   useEffect(() => {
     reload();
     return () => planAbortRef.current?.abort();
@@ -3115,6 +3130,48 @@ ${p.start_date} ~ ${p.end_date}（${p.duration_days} 工作日）· 进度 ${p.p
     }
     onDropReorder(p.id);
   };
+
+  // T09225 FR-05：质保运维项目整页空态（不渲染 EstimatePanel/迭代面板/时间线，也不发起计划域请求）
+  if (isMaintenanceProject) {
+    const submitPlainProject = async (input: NewProjectInput) => {
+      const created = await api.post<Project>('/projects', {
+        name: input.name, workspacePath: input.workspacePath, productKey: input.productKey, projectType: 'standard',
+      });
+      setNewProjectOpen(false);
+      setProjectId(created.id);
+      refreshProjectList();
+      flash(`已创建普通项目「${created?.name ?? input.name}」`);
+    };
+    return (
+      <PageShell className="mt-plan-page">
+        <div data-t09225="plan-maintenance-empty" style={{ padding: '40px 16px', maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 54, height: 54, borderRadius: 14, border: '1px solid #f59e0b', background: '#fffbeb', color: '#b45309', marginBottom: 14 }}>
+            <ShieldAlert size={26} aria-hidden="true" />
+          </div>
+          <h2 style={{ fontSize: 'var(--fs-xl)', fontWeight: 700, margin: '0 0 8px' }}>质保运维项目不适用「项目计划」</h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-m)', lineHeight: 1.7, margin: '0 0 18px' }}>
+            质保运维项目仅承载生产问题的处理与结论沉淀，不提供甘特图、里程碑、WBS 等项目管理能力。
+          </p>
+          <div style={{ display: 'inline-flex', gap: 8 }}>
+            <button type="button" onClick={() => document.querySelector<HTMLButtonElement>('[data-project-switcher] button')?.click()} style={{ padding: '7px 14px', borderRadius: 6, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text)', fontSize: 'var(--fs-s)', cursor: 'pointer' }}>
+              切换到其他项目
+            </button>
+            <button type="button" onClick={() => setNewProjectOpen(true)} style={{ padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--accent)', color: 'var(--on-solid)', fontSize: 'var(--fs-s)', cursor: 'pointer' }}>
+              新建普通项目
+            </button>
+          </div>
+          {newProjectOpen && (
+            <NewProjectDialog
+              productKeyOptions={[...new Set(projects.map((p) => p.product_key ?? '').filter(Boolean))]}
+              onSubmit={submitPlainProject}
+              onCancel={() => setNewProjectOpen(false)}
+              flash={flash}
+            />
+          )}
+        </div>
+      </PageShell>
+    );
+  }
 
   return (
     <PageShell className="mt-plan-page">

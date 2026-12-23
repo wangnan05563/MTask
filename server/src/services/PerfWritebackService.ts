@@ -199,7 +199,7 @@ function appendTaskVerification(run: RunRow): boolean {
     `- 真实缺陷率：${run.err_rate_defect == null ? '—' : `${(run.err_rate_defect * 100).toFixed(2)}%`}；P95：${run.p95_ms == null ? '—' : `${run.p95_ms} ms`}`,
     `- 报告：${run.report_path ?? '（未生成）'}`,
   ].join('\n');
-  TaskService.update(task.id, { handle_result: `${(task.handle_result ?? '').trimEnd()}${task.handle_result ? '\n\n' : ''}${verification}` });
+  TaskService.update(task.id, { handle_result: `${(task.handle_result ?? '').trimEnd()}${task.handle_result ? '\n\n' : ''}${verification}`, handleResultWriteKind: 'system' });
   return true;
 }
 

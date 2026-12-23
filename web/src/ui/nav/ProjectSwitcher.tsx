@@ -2,11 +2,19 @@
  * T06329 顶栏项目/工作区切换器：常驻显示当前作用域，键盘可选择，切换后各页面订阅同一全局值。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ShieldAlert } from 'lucide-react'; // T09225：质保运维项目标识
 import { INBOX_PROJECT_ID, INBOX_PROJECT_LABEL, refreshProjectList, useProjectList } from '../projectList';
 import { sortProjects } from '../projectOrder';
 import { useTasksProjectSort } from '../tasksProjectSort';
 import { CopyButton } from '../CopyButton';
 import { activeProjectLabel, useActiveProject } from '../activeProject';
+
+function isMaintenanceProject(p?: { project_type?: string }): boolean { return p?.project_type === 'maintenance'; }
+
+const maintenanceCapsuleStyle = { display: 'inline-flex', alignItems: 'center', padding: '1px 6px', borderRadius: 999, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 11, fontWeight: 600, lineHeight: 1.4, whiteSpace: 'nowrap' as const };
+function MaintenanceBadge({ small }: { small?: boolean }) {
+  return <span data-t09225="maintenance-badge" style={{ ...maintenanceCapsuleStyle, fontSize: small ? 10 : 11 }}>质保运维</span>;
+}
 
 function FolderIcon() {
   return (
@@ -82,6 +90,7 @@ export function ProjectSwitcher() {
       : activeProjectLabel(projectId, displayProjects);
 
   const currentProject = projectId ? displayProjects.find((p) => p.id === projectId) : undefined;
+  const currentIsMaintenance = isMaintenanceProject(currentProject);
   const allTodo = useMemo(() => displayProjects.reduce((sum, p) => sum + (p.todo_count ?? 0), 0), [displayProjects]);
   const allUnverified = useMemo(() => displayProjects.reduce((sum, p) => sum + (p.unverified_count ?? 0), 0), [displayProjects]);
   // 全部项目取合计；具体项目取自身计数。列表尚未就绪时不展示 0/0，避免把“加载中”误报成空。
@@ -177,8 +186,13 @@ export function ProjectSwitcher() {
           }
         }}
       >
-        <FolderIcon />
+        {currentIsMaintenance ? (
+          <span data-t09225="maintenance-shield" title="质保运维项目" style={{ display: 'inline-flex', color: '#f59e0b', flexShrink: 0 }}>
+            <ShieldAlert size={14} aria-hidden="true" />
+          </span>
+        ) : <FolderIcon />}
         <span className="mt-project-switcher-label">{label}</span>
+        {currentIsMaintenance && <span title="质保运维项目"><MaintenanceBadge /></span>}
         {counts && <ProjectBadges todo={counts.todo} unverified={counts.unverified} scopeName={label} />}
         <ChevronIcon open={open} />
       </button>
@@ -210,6 +224,7 @@ export function ProjectSwitcher() {
           )}
           {options.map((o, index) => {
             const optionProject = o.id ? displayProjects.find((p) => p.id === o.id) : undefined;
+            const optionIsMaintenance = isMaintenanceProject(optionProject);
             const optionTodo = o.id ? (optionProject?.todo_count ?? 0) : allTodo;
             const optionUnverified = o.id ? (optionProject?.unverified_count ?? 0) : allUnverified;
             return (
@@ -223,10 +238,14 @@ export function ProjectSwitcher() {
                 className="mt-project-option"
                 onMouseEnter={() => setCursor(index)}
                 onClick={() => select(o.id)}
-                aria-label={`${o.name}，待办 ${optionTodo} 条，未验证 ${optionUnverified} 条`}
+                aria-label={optionIsMaintenance ? `${o.name}（质保运维项目），待办 ${optionTodo} 条，未验证 ${optionUnverified} 条` : `${o.name}，待办 ${optionTodo} 条，未验证 ${optionUnverified} 条`}
                 title={`${o.name}：待办 ${optionTodo} 条，未验证 ${optionUnverified} 条`}
               >
-                <span className="mt-project-option-name">{o.name}</span>
+                <span className="mt-project-option-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  {optionIsMaintenance && <span data-t09225="maintenance-shield" style={{ display: 'inline-flex', color: '#f59e0b', flexShrink: 0 }}><ShieldAlert size={14} aria-hidden="true" /></span>}
+                  {o.name}
+                  {optionIsMaintenance && <MaintenanceBadge small />}
+                </span>
                 <span className="mt-project-option-meta">
                   <ProjectBadges todo={optionTodo} unverified={optionUnverified} scopeName={o.name} />
                   {o.id === projectId && <CheckIcon />}

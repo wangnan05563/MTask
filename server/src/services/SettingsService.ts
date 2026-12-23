@@ -12,6 +12,7 @@
 import { getDb } from '../db/connection';
 import { encrypt, decrypt } from '../util/crypto';
 import { findProjectNameOwners } from '../util/projectRouting'; // T02945：导入通道的重名查重复用 T02943 单源判据
+import { isMaintenanceType } from '../util/projectType'; // T09225：导入保留/规范化项目类型
 import { cacheClear } from '../util/ttl-cache'; // T02945：导入是全覆盖写路径，收口时清集合缓存
 import Database from 'better-sqlite3';
 
@@ -38,6 +39,8 @@ export type ImportResult = {
   skippedDuplicateNames: number;
   /** 因父项目重名被跳过而无法安全落库的关联行数（任务、任务图片） */
   skippedDependents: number;
+  /** T09225：目标为质保项目而被剔除的计划/PRD/估算数据行数 */
+  skippedMaintenanceData?: number;
   /** 冲突明细（bundle 行名 ↔ 占用行 id），供事后核对 */
   nameConflicts: ImportNameConflict[];
 };
@@ -282,7 +285,32 @@ function filterProjectRows(
 export function importBundle(b: unknown, mode: ImportMode): ImportResult {
   if (!validateBundle(b)) throw new Error('导入文件无效或格式不受支持');
   const db = getDb();
-  const nameConflicts: ImportNameConflict[] = [];
+  // T09225：项目类型随包往返，缺列/非法值一律回落 standard；目标为质保项目则剔除不适用的计划/PRD/估算数据
+  const bundleData = (b as { data: Record<string, unknown[]> }).data;
+  let skippedMaintenanceData = 0;
+  const maintenanceIds = new Set<string>();
+  if (Array.isArray(bundleData.projects)) {
+    bundleData.projects = bundleData.projects.map((row) => {
+      const r = row as Record<string, unknown>;
+      const pt = isMaintenanceType(r.project_type) ? 'maintenance' : 'standard';
+      if (pt === 'maintenance' && typeof r.id === 'string') maintenanceIds.add(r.id);
+      return { ...r, project_type: pt };
+    });
+  }
+  if (maintenanceIds.size) {
+    for (const key of ['plans', 'plan_tasks', 'prd_docs', 'prd_requirements', 'estimates']) {
+      const rows = bundleData[key];
+      if (!Array.isArray(rows)) continue;
+      skippedMaintenanceData += rows.filter((row) => {
+        const r = row as Record<string, unknown>;
+        return typeof r.project_id === 'string' && maintenanceIds.has(r.project_id);
+      }).length;
+      bundleData[key] = rows.filter((row) => {
+        const r = row as Record<string, unknown>;
+        return !(typeof r.project_id === 'string' && maintenanceIds.has(r.project_id));
+      });
+    }
+  }  const nameConflicts: ImportNameConflict[] = [];
   let skippedDependents = 0;
   const imported = db.transaction(() => {
     if (mode === 'overwrite') {
@@ -345,7 +373,8 @@ export function importBundle(b: unknown, mode: ImportMode): ImportResult {
   // cacheClear」——projects 等列表有 5s TTL 兜底，但导入后立刻看列表会看到导入前的旧数据
   // （T02945 门 R-05 实测）。清全部集合缓存：导入可能改任意业务表，保守全清（TTL 仅 5s，代价可忽略）。
   cacheClear();
-  return { imported, skippedDuplicateNames: nameConflicts.length, skippedDependents, nameConflicts };
+  if (skippedMaintenanceData > 0) console.warn(`[project_type_import] 已跳过 ${skippedMaintenanceData} 条质保项目不适用的计划/PRD/估算数据`);
+  return { imported, skippedDuplicateNames: nameConflicts.length, skippedDependents, nameConflicts, skippedMaintenanceData };
 }
 
 /** 按目标表规范化导入行（base64 → Buffer 解码、明文 key → 密文），并插入 */

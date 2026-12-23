@@ -22,6 +22,7 @@ import { FieldService, type ProjectFieldView, type TaskFieldValueView } from './
 import { scheduleMemoryExtract } from './MemoryService'; // T04143：结论变更异步触发记忆抽取（PRD MEM-201）
 import { autoTriggerRegression } from './TestRegressionService'; // T06502：缺陷任务完成 → 自动生成回归草稿（FR-CLOSE-03）
 import { releaseTaskTestAssets } from './TestLinkageService'; // T06485（十一期 M2.5）：任务 done/归档释放测试 dedupe 并发 test:drafts
+import { validateMaintenanceResult, MaintenanceResultValidationError, isMaintenanceProjectId, getProjectType, PlanTaskMoveBlockedError, type ProjectType } from '../util/projectType'; // T09225 质保运维三要素校验
 
 /** 批量 IN 查询的每批 id 数：SQLite 变量上限 999，留足余量并与图片批量查询（≤200）同量级 */
 const PLAN_LOOKUP_BATCH = 200;
@@ -173,6 +174,10 @@ export interface TaskView {
   /** T03231（PM-203②）：项目自定义字段的值（仅非空项，按字段排序）。
    *  列表徽标与详情展示直接消费 `display`（单选项已回 label），不必前端再查字段定义。 */
   field_values?: TaskFieldValueView[];
+  /** T09225：所属项目类型（standard|maintenance），列表/详情均带出（additive） */
+  project_type?: ProjectType;
+  /** T09225：质保任务必填结果章节 */
+  required_result_sections?: string[];
 }
 
 export interface TaskInput {
@@ -271,7 +276,12 @@ function logEvent(db: ReturnType<typeof getDb>, taskId: string, kind: string, de
 }
 
 function rowToTask(r: TaskRow, images: TaskImageMeta[] = []): TaskView {
-  return { ...r, verified: Boolean(r.verified), archived: Boolean(r.archived), pinned: Boolean(r.pinned), shelved: Boolean(r.shelved), images };
+  const projectType = getProjectType(r.project_id);
+  return {
+    ...r, verified: Boolean(r.verified), archived: Boolean(r.archived), pinned: Boolean(r.pinned), shelved: Boolean(r.shelved), images,
+    project_type: projectType,
+    ...(projectType === 'maintenance' ? { required_result_sections: ['根因分析', '临时解决方案', '彻底解决方案'] } : {}),
+  } as TaskView;
 }
 
 /** 待办状态变更后反向同步关联的计划任务（已完成↔已完成，待办→进行中），并按完成比例汇总父任务进度 */
@@ -692,7 +702,10 @@ function decorateRows(db: ReturnType<typeof getDb>, rows: TaskRow[]): TaskView[]
 type UpdateEventPatch = Partial<Pick<TaskRow, 'status' | 'verified' | 'ai_state' | 'handle_result'>>;
 type UpdateEventBefore = { status: string; verified: number; ai_state: string; handle_result: string | null };
 /** PATCH 可写字段白名单（update 与联动副作用共用同一形状） */
-type TaskPatch = Partial<Pick<TaskRow, 'title' | 'description' | 'priority' | 'status' | 'verified' | 'ai_summary' | 'handle_result' | 'pinned' | 'category_id' | 'parent_id' | 'color' | 'ai_state' | 'ai_state_at' | 'derived_from' | 'shelved' | 'archived' | 'dispatch_auto' | 'due_date'>>;
+type TaskPatch = Partial<Pick<TaskRow, 'title' | 'description' | 'priority' | 'status' | 'verified' | 'ai_summary' | 'handle_result' | 'pinned' | 'category_id' | 'parent_id' | 'color' | 'ai_state' | 'ai_state_at' | 'derived_from' | 'shelved' | 'archived' | 'dispatch_auto' | 'due_date'>> & {
+  /** T09225：处理结果写入类型——author（默认，质保项目需过三要素校验）/ system（系统追加/恢复/归并豁免） */
+  handleResultWriteKind?: 'author' | 'system';
+};
 
 /** T01072-FR1.9：旧结果留档（diff/回滚数据源）——每任务保留最近 10 条 */
 function recordResultHistory(db: ReturnType<typeof getDb>, taskId: string, prevResult: string | null): void {
@@ -977,7 +990,7 @@ export const TaskService = {
     if (!task) throw new Error(`任务「${taskNo}」不存在`);
     const h = db.prepare('SELECT prev_result FROM task_result_history WHERE id = ? AND task_id = ?').get(historyId, task.id) as { prev_result: string } | undefined;
     if (!h) throw new Error('历史版本不存在');
-    return this.update(task.id, { handle_result: h.prev_result });
+    return this.update(task.id, { handle_result: h.prev_result, handleResultWriteKind: 'system' });
   },
 
   /** T00566：AI 处理状态回写（running/failed/unread；'' = 已读清空）。非法值忽略。 */
@@ -1268,8 +1281,18 @@ export const TaskService = {
     }
     // 路由层会把未提供的字段用 undefined 塞进 patch，若全部纳入会把该列置为 NULL
     //（例如只 PATCH status 时 title 被清空，触发 NOT NULL）。因此过滤掉值为 undefined 的键。
-    const keys = (Object.keys(patch) as (keyof typeof patch)[]).filter((k) => patch[k] !== undefined);
+    // T09225：handleResultWriteKind 是控制位不是列，必须从 SQL 键中排除
+    const keys = (Object.keys(patch) as (keyof typeof patch)[])
+      .filter((k) => k !== 'handleResultWriteKind' && patch[k] !== undefined);
     if (keys.length === 0) return this.getById(id)!;
+    // T09225 FR-04：质保运维任务撰写/编辑处理结果时强制三要素校验（系统追加/恢复类写入豁免）
+    if (patch.handle_result !== undefined && patch.handleResultWriteKind !== 'system') {
+      const owner = db.prepare('SELECT project_id FROM tasks WHERE id = ?').get(id) as { project_id?: string } | undefined;
+      if (isMaintenanceProjectId(owner?.project_id)) {
+        const check = validateMaintenanceResult(patch.handle_result);
+        if (!check.ok) throw new MaintenanceResultValidationError(check);
+      }
+    }
     // T01064：事件埋点基线——变更前快照，写库后 diff 生成事件（仅记录有实际变化的字段）
     const before = db.prepare('SELECT status, verified, ai_state, handle_result FROM tasks WHERE id = ?').get(id) as
       | { status: string; verified: number; ai_state: string; handle_result: string | null }
@@ -1432,6 +1455,13 @@ export const TaskService = {
   /** FR1.3：批量移动项目 */
   moveProject(taskIds: string[], projectId: string): void {
     const db = getDb();
+    // T09225 AC-24：目标为质保项目且任务存在计划联动（plan_tasks.linked_task_id）→ 拒绝
+    if (isMaintenanceProjectId(projectId)) {
+      const linked = db.prepare(
+        `SELECT 1 FROM plan_tasks WHERE archived = 0 AND linked_task_id IN (${taskIds.map(() => '?').join(',') || "''"}) LIMIT 1`,
+      ).get(...taskIds);
+      if (linked) throw new PlanTaskMoveBlockedError();
+    }
     const stmt = db.prepare('UPDATE tasks SET project_id = ?, updated_at = ? WHERE id = ?');
     db.transaction(() => {
       for (const id of taskIds) stmt.run(projectId, now(), id);

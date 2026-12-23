@@ -291,6 +291,8 @@ export interface Project {
   timezone?: string;
   /** T04133（PRD MEM-101③）：产品标签（后端归一化，''＝未绑定产品）——产品维度记忆的唯一隔离边界 */
   product_key?: string;
+  /** T09225：项目类型（standard 普通 / maintenance 质保运维） */
+  project_type?: 'standard' | 'maintenance';
 }
 
 /** T08751：记录附件元信息（提示词 / 通用需求共用的图片元数据，不含二进制） */
@@ -613,6 +615,10 @@ export interface Task {
   /** 任务编号：全局唯一（T+5位数字），供 AI Agent 通过 MCP 按编号定位 */
   task_no: string | null;
   project_id: string;
+  /** T09225：所属项目类型（maintenance=质保运维，结果须含三要素） */
+  project_type?: 'standard' | 'maintenance';
+  /** T09225：质保项目任务必填结果章节标题 */
+  required_result_sections?: string[];
   title: string;
   description: string;
   priority: string;

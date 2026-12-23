@@ -164,7 +164,8 @@ function PrdDownloadButton({ doc, onError }: {
  * PRD 管理视图（T00770）：项目内 PRD 文档全生命周期（导入/新建/编辑/查看/删除/状态流转）
  * + 待确认问题记录（新增/编辑/确认/回写 PRD）。位于需求跟踪矩阵面板上方展开，与其同风格。
  */
-export function PrdPanel({ projectId, onClose }: {
+export function PrdPanel({ projectId, projectType, onClose }: {
+  readonly projectType?: string;
   readonly projectId: string;
   readonly onClose: () => void;
 }) {
@@ -766,12 +767,15 @@ export function PrdPanel({ projectId, onClose }: {
               </label>
             )}
             {/* T00824：跳转 AI 工作台导入入口——位于文档标题后、状态流转按钮前；T00907：带入该行文档，跳转后自动填充确认栏 */}
+            {/* T09225：质保运维项目不提供「从 PRD 导入项目计划」入口 */}
+            {projectType !== 'maintenance' && (
             <button onClick={() => goImportPrd(d.id)} className="tbtn-anim"
               title="从PRD导入项目计划 — 跳转 AI 工作台，AI 拆 WBS 并提取需求到需求跟踪矩阵与项目计划"
               aria-label="从PRD导入项目计划"
               style={{ ...opBtn, gap: 3 }}>
               <FileUp size={11} /> 从PRD导入项目计划
             </button>
+            )}
             <button onClick={() => { void toggleStatus(d); }} className="tbtn-anim" title={d.status === 'confirmed' ? '转回草稿（PRD）' : '确认为确认版 PRD'} aria-label={d.status === 'confirmed' ? '把该文档转回草稿' : '把该文档确认为正式版'} style={opBtn}>
               {d.status === 'confirmed' ? <Undo2 size={11} /> : <Check size={11} />}
             </button>
