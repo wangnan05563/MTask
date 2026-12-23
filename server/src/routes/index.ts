@@ -89,7 +89,7 @@ import { jenkinsSettingsApi } from './jenkinsSettings'; // T06676（十一期）
 import { jenkinsApi } from './jenkins'; // T06680~T06689：Jenkins 预览/Job/产品仓库采集
 import { attachGitLinks } from '../services/taskGitLinks'; // T03361：GET /tasks 行内加性字段 gitLinks/gitLinkCount
 import { listArtifacts } from '../services/aiArtifactService';
-import { generateReport, listTemplates, saveTemplate, deleteTemplate, aiGenerateReport, aiGenerateReportStream, isReportToken, readAndDeleteReport, readReportBuffer, discardReport, gatherReportData, validateProjectIds, aiReportPreflight, normalizeConfirmedEstimate, type ReportPeriod, type ReportFormat } from '../services/ReportService';
+import { generateReport, listTemplates, saveTemplate, deleteTemplate, updateTemplate, aiGenerateReport, aiGenerateReportStream, isReportToken, readAndDeleteReport, readReportBuffer, discardReport, gatherReportData, validateProjectIds, aiReportPreflight, normalizeConfirmedEstimate, type ReportPeriod, type ReportFormat } from '../services/ReportService';
 import { DOWNLOAD_NAME_RE } from '../util/export-name'; // T02104：下载文件名白名单单源（与生成侧清洗同源）
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
@@ -3527,6 +3527,25 @@ api.post('/report/templates', async (req, res) => {
     return res.status(400).json({ error: '模板文件校验失败，仅支持 .xlsx / .docx（≤10MB）' });
   }
   res.json({ ok: true });
+});
+
+api.patch('/report/templates/:id', (req, res) => {
+  const { filename, data } = req.body ?? {};
+  if (filename !== undefined && typeof filename !== 'string') {
+    return res.status(400).json({ error: 'filename 必须为字符串' });
+  }
+  if (data !== undefined && typeof data !== 'string') {
+    return res.status(400).json({ error: 'data 必须为 base64 字符串' });
+  }
+  if (filename === undefined && data === undefined) {
+    return res.status(400).json({ error: 'filename 与 data 至少提供一项' });
+  }
+  const result = updateTemplate(req.params.id, {
+    filename,
+    data: data === undefined ? undefined : Buffer.from(data, 'base64'),
+  });
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  res.json({ ok: true, template: result.template });
 });
 
 api.delete('/report/templates/:id', (req, res) => {

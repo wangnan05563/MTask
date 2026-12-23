@@ -37,7 +37,7 @@ import { useCodeReviewLecture } from '../stores/codeReviewLectureStore'; // T028
 import { aiImportStore } from '../stores/aiImportStore'; // T01038：项目计划/PRD 导入运行态
 import { RunStatusBadge, type RunStatus } from '../ui/runStatus'; // T01038：统一运行状态徽标
 import { FlowButton } from '../ui/FlowButton'; // T01068-FR4.4：流光按钮（loading 态）
-import { Download, Trash2, Upload, Sparkles, PanelRightOpen, Maximize, FileSpreadsheet, FileStack, Loader2, X, RotateCcw, Zap, FolderOpen, LayoutGrid, Star, GripVertical, ChevronDown } from 'lucide-react';
+import { Download, Trash2, Upload, Sparkles, PanelRightOpen, Maximize, FileSpreadsheet, FileStack, Loader2, X, RotateCcw, Zap, FolderOpen, LayoutGrid, Star, GripVertical, ChevronDown, Pencil } from 'lucide-react';
 import { ReportCardIcon } from '../ui/ReportCardIcon'; // T06016：能力卡片彩色图标（512 缩放版）
 import { resetWorkbenchArtifacts, RESET_CONFIRM_CARD } from '../ui/consoleReset'; // T01042：卡片侧重置入口（与控制台重置共用核心）
 import { askConfirm } from '../ui/dialogs'; // T01042 建议：重置二次确认统一走对话框（Electron 下原生 confirm 不可靠）
@@ -1009,8 +1009,8 @@ function PrdDocsActionButton({ hasScope, onOpen, onNoScope, disabled }: {
   );
 }
 
-/** 离线报表工作面板：本地聚合 + 模板管理（模板列表/导入整合于此） */
-function OfflineWorkPanel({ label, templates, templateId, onTemplateChange, format, periodLabel, scopeLabel, busy, onRequestUpload, onRemoveTemplate, onGenerate, onClose }: {
+/** 离线报表工作面板：本地聚合 + 模板管理（模板列表/导入/编辑整合于此） */
+function OfflineWorkPanel({ label, templates, templateId, onTemplateChange, format, periodLabel, scopeLabel, busy, onRequestUpload, onUpdateTemplate, onRemoveTemplate, onGenerate, onClose }: {
   readonly label: string;
   readonly templates: readonly ReportTemplate[];
   readonly templateId: string;
@@ -1020,10 +1020,47 @@ function OfflineWorkPanel({ label, templates, templateId, onTemplateChange, form
   readonly scopeLabel: string;
   readonly busy: boolean;
   readonly onRequestUpload: () => void;
+  readonly onUpdateTemplate: (id: string, patch: { filename: string; data?: string }) => Promise<void>;
   readonly onRemoveTemplate: (id: string, name: string) => void;
   readonly onGenerate: () => void;
   readonly onClose: () => void;
 }) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editFile, setEditFile] = useState<File | null>(null);
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+
+  function beginEdit(t: ReportTemplate) {
+    setEditingId(t.id);
+    setEditName(t.filename);
+    setEditFile(null);
+    setEditError('');
+  }
+
+  async function saveEdit(id: string) {
+    const name = editName.trim();
+    if (!name) { setEditError('模板文件名不能为空'); return; }
+    if (!/\.(xlsx|docx)$/i.test(name)) { setEditError('仅支持 .xlsx / .docx 模板文件'); return; }
+    if (editFile && !/\.(xlsx|docx)$/i.test(editFile.name)) { setEditError('仅支持 .xlsx / .docx 模板文件'); return; }
+    setEditSaving(true);
+    setEditError('');
+    try {
+      let data: string | undefined;
+      if (editFile) {
+        const buf = await editFile.arrayBuffer();
+        data = bytesToBase64(new Uint8Array(buf));
+      }
+      await onUpdateTemplate(id, data === undefined ? { filename: name } : { filename: name, data });
+      setEditingId(null);
+      setEditFile(null);
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
   return (
     <div style={{ flex: '1 1 320px', border: '1px solid var(--accent)', borderRadius: 10, padding: 14, background: 'var(--card-bg)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-l)', fontWeight: 600, marginBottom: 4 }}>
@@ -1061,14 +1098,44 @@ function OfflineWorkPanel({ label, templates, templateId, onTemplateChange, form
           : (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 120, overflowY: 'auto' }}>
               {templates.map((t) => (
-                <li key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-s)', padding: '2px 0', borderBottom: '1px solid var(--border)' }}>
-                  <FileSpreadsheet size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.filename}</span>
-                  <button type="button" onClick={() => onRemoveTemplate(t.id, t.filename)} className="tbtn-anim"
-                    title="删除该模板" aria-label={`删除模板 ${t.filename}`}
-                    style={{ border: 'none', background: 'transparent', color: 'var(--danger)', cursor: 'pointer', display: 'inline-flex', padding: 0 }}>
-                    <Trash2 size={12} />
-                  </button>
+                <li key={t.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--fs-s)', padding: '2px 0', borderBottom: '1px solid var(--border)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <FileSpreadsheet size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.filename}</span>
+                    <button type="button" onClick={() => beginEdit(t)} className="tbtn-anim"
+                      title="编辑该模板" aria-label={`编辑模板 ${t.filename}`} data-t07101="edit-template-btn"
+                      style={{ border: 'none', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', display: 'inline-flex', padding: 0 }}>
+                      <Pencil size={12} />
+                    </button>
+                    <button type="button" onClick={() => onRemoveTemplate(t.id, t.filename)} className="tbtn-anim"
+                      title="删除该模板" aria-label={`删除模板 ${t.filename}`}
+                      style={{ border: 'none', background: 'transparent', color: 'var(--danger)', cursor: 'pointer', display: 'inline-flex', padding: 0 }}>
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                  {editingId === t.id && (
+                    <div data-t07101="template-editor" style={{ display: 'flex', flexDirection: 'column', gap: 5, padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)' }}>
+                      <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)}
+                        aria-label="模板文件名" data-t07101="template-name-input" placeholder="模板文件名（.xlsx / .docx）"
+                        style={{ ...fieldStyle, width: '100%' }} />
+                      <input type="file" accept=".xlsx,.docx" aria-label="替换模板文件（可选）" data-t07101="template-file-input"
+                        onChange={(e) => setEditFile(e.target.files?.[0] ?? null)}
+                        style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }} />
+                      {editError && <div role="alert" data-t07101="template-edit-error" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{editError}</div>}
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button type="button" onClick={() => { void saveEdit(t.id); }} disabled={editSaving} className="tbtn-anim"
+                          aria-label="保存模板修改" data-t07101="save-template-btn"
+                          style={{ fontSize: 'var(--fs-xs)', padding: '2px 8px', borderRadius: 6, border: '1px solid var(--accent)', background: 'var(--accent)', color: '#fff', cursor: editSaving ? 'wait' : 'pointer' }}>
+                          {editSaving ? '保存中…' : '保存'}
+                        </button>
+                        <button type="button" onClick={() => { setEditingId(null); setEditFile(null); setEditError(''); }} disabled={editSaving}
+                          aria-label="取消编辑模板"
+                          style={{ fontSize: 'var(--fs-xs)', padding: '2px 8px', borderRadius: 6, border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' }}>
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -1855,6 +1922,14 @@ export function ReportPage() {
     }
   }
 
+  /** 编辑已导入模板（重命名与/或替换内容） */
+  async function updateReportTemplate(id: string, patch: { filename: string; data?: string }) {
+    const res = await api.patch<{ ok: boolean; template: ReportTemplate }>(`/report/templates/${encodeURIComponent(id)}`, patch);
+    if (templateId === id) setTemplateId(res.template.id);
+    await loadTemplates();
+    flash(`已更新模板「${res.template.filename}」`);
+  }
+
   /** 删除已导入模板 */
   async function removeTemplate(id: string, name: string) {
     try {
@@ -1995,7 +2070,7 @@ export function ReportPage() {
           {showOffline && (
             <OfflineWorkPanel label={offlineReportLabel} templates={templates} templateId={templateId}
               onTemplateChange={setTemplateId} format={format} periodLabel={periodLabel} scopeLabel={scopeLabel} busy={busy}
-              onRequestUpload={() => fileRef.current?.click()} onRemoveTemplate={(id, name) => { void removeTemplate(id, name); }}
+              onRequestUpload={() => fileRef.current?.click()} onUpdateTemplate={updateReportTemplate} onRemoveTemplate={(id, name) => { void removeTemplate(id, name); }}
               onGenerate={() => { void generate(); }} onClose={() => setShowOffline(false)} />
           )}
           {showAiLive && (

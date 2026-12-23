@@ -1,6 +1,6 @@
 import { getDb } from '../db/connection';
 import { join } from 'node:path';
-import { mkdirSync, readdirSync, writeFileSync, unlinkSync, statSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync, unlinkSync, statSync, readFileSync, existsSync, renameSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { AIService } from './AIService';
@@ -879,4 +879,52 @@ export function deleteTemplate(id: string): boolean {
   unlinkSync(join(dir, id));
   cacheClear('report-templates'); // 模板列表缓存失效
   return true;
+}
+
+/** 模板文件名校验（与 saveTemplate 同口径，仅允许 .xlsx/.docx 安全字符） */
+function isSafeTemplateName(name: string): boolean {
+  return /^[\w\-.()·\u4e00-\u9fa5 ]+\.(xlsx|docx)$/i.test(name);
+}
+
+export type UpdateTemplateResult =
+  | { ok: true; template: ReportTemplateMeta }
+  | { ok: false; status: number; error: string };
+
+/**
+ * 编辑已保存模板：支持重命名与/或替换文件内容（filename 可选、data 可选，至少一项）。
+ * 同名保存幂等；重命名目标已存在返回 409；非法文件名/格式/体积返回 400；模板不存在返回 404。
+ */
+export function updateTemplate(id: string, patch: { filename?: string; data?: Buffer }): UpdateTemplateResult {
+  const dir = templatesDir();
+  if (!isSafeTemplateName(id)) return { ok: false, status: 400, error: '模板名称非法' };
+  const oldPath = join(dir, id);
+  if (!existsSync(oldPath)) return { ok: false, status: 404, error: '模板不存在' };
+
+  const rawName = typeof patch.filename === 'string' ? patch.filename.trim() : id;
+  const base = rawName.replaceAll('\\', '/').split('/').pop() ?? rawName;
+  if (!isSafeTemplateName(base)) {
+    return { ok: false, status: 400, error: '模板文件名仅支持 .xlsx / .docx 且不能包含特殊字符' };
+  }
+  if (patch.data && patch.data.length > 10 * 1024 * 1024) {
+    return { ok: false, status: 400, error: '模板文件不能超过 10MB' };
+  }
+  if (base !== id && existsSync(join(dir, base))) {
+    return { ok: false, status: 409, error: `已存在同名模板「${base}」` };
+  }
+
+  const newPath = join(dir, base);
+  try {
+    if (patch.data) {
+      writeFileSync(newPath, patch.data);
+      if (newPath !== oldPath) unlinkSync(oldPath);
+    } else if (newPath !== oldPath) {
+      renameSync(oldPath, newPath);
+    }
+  } catch (e) {
+    return { ok: false, status: 500, error: e instanceof Error ? e.message : String(e) };
+  }
+  cacheClear('report-templates');
+  const st = statSync(newPath);
+  const ext = (base.split('.').pop() ?? '').toLowerCase() as ReportFormat;
+  return { ok: true, template: { id: base, filename: base, format: ext, size: st.size } };
 }
