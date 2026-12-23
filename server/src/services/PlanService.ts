@@ -3301,7 +3301,9 @@ export function extractPrdSourceRequirementsDetailed(docText: string): { require
     if (sec) section = sec;
     // 2026-12-04：编号族扩到 UX/UI。MorningBrief Android PRD 用 UX-01~UX-12 / UI-01~UI-06 + NFR-01，
     // 旧口径（FR|NFR|EX）只认出 1 条 NFR，26 条需求里 25 条从未被追溯校验。
-    const head = new RegExp(`^\\s*#{3,4}\\s+(${PRD_ID_SRC})\\s*(.*)$`, 'i').exec(line);
+    // 2026-12-23：兼容「### 6.1 FR-01 标题」这类带章节号的编号标题——T09225 PRD 的 5 条 FR 全部长这样，
+    // 旧正则要求编号紧跟 ###，5 条 FR 整段漏提（矩阵只剩 §10 的 34 条 AC，模型引用的 FR 编号被当不存在）。
+    const head = new RegExp(`^\\s*#{3,4}\\s+(?:§?\\d+(?:\\.\\d+)*\\s+)?(${PRD_ID_SRC})\\s*(.*)$`, 'i').exec(line);
     if (head) {
       flush();
       const rawId = normalizePrdId(head[1]);
@@ -3383,16 +3385,51 @@ export function extractPrdSourceRequirementsDetailed(docText: string): { require
     const nextIsSeparator = nextLine.trim().startsWith('|') && isSeparatorRow(splitPrdTableRow(nextLine));
     if (!header && nextIsSeparator) { header = cells; continue; }
     const idHeaderIdx = header ? header.findIndex((c) => /^(?:编号|需求编号|编号\s*ID|ID|ID\s*编号|Req\s*ID|需求\s*ID)$/i.test(c.trim())) : -1;
-    const titleHeaderIdx = header ? header.findIndex((c, i) => i !== idHeaderIdx && /(?:标题|需求描述|需求内容|需求名称|需求|描述|名称|title|description)/i.test(c)) : -1;
+    // 2026-12-23：AC 验收表常见列「编号 | 关联 | 前置/操作 | 期望结果」——「关联」只是 FR 编号引用列，
+    // 不能当标题（旧兜底取 idIdx+1，把 34 条 AC 的 title 全抽成「FR-01/FR-04」：同题误报 6 组、
+    // 阻断提示里《FR-04》不可读、语义匹配分恒 0）。先排除引用列，再决定标题列。
+    const linkColRe = /^(?:关联|关联需求|关联编号|关联需求编号|对应需求|对应编号|对应关系|所属需求|覆盖需求|来源需求|所属模块)$/;
+    const titleHeaderIdx = header ? header.findIndex((c, i) => i !== idHeaderIdx && !linkColRe.test(c.trim()) && /(?:标题|需求描述|需求内容|需求名称|需求|描述|名称|title|description)/i.test(c)) : -1;
     const priorityHeaderIdx = header ? header.findIndex((c) => /(?:优先级|priority|级别)/i.test(c)) : -1;
     let idIdx = -1;
     if (idHeaderIdx >= 0 && PRD_ID_LINE_RE.test(cells[idHeaderIdx] ?? '')) idIdx = idHeaderIdx;
     if (idIdx < 0) idIdx = cells.findIndex((c) => PRD_ID_LINE_RE.test(c));
     if (idIdx < 0) continue;
     const rawId = normalizePrdId(cells[idIdx]);
-    const titleIdx = titleHeaderIdx >= 0 && titleHeaderIdx !== idIdx ? titleHeaderIdx : idIdx + 1;
-    const title = cells[titleIdx] ?? '';
-    if (!title) continue;
+    const opColIdx = header ? header.findIndex((c) => /(?:前置|操作|步骤|场景|输入|触发|动作)/.test(c)) : -1;
+    const expectColIdx = header ? header.findIndex((c) => /(?:期望|预期|结果|输出|判定)/.test(c)) : -1;
+    let titleIdx = -1;
+    if (titleHeaderIdx >= 0 && titleHeaderIdx !== idIdx) titleIdx = titleHeaderIdx;
+    else {
+      const nextIdx = idIdx + 1;
+      const nextHeader = (header?.[nextIdx] ?? '').trim();
+      if (nextIdx < cells.length && !(nextHeader && linkColRe.test(nextHeader))) titleIdx = nextIdx;
+    }
+    let title = '';
+    if (titleIdx >= 0) {
+      title = cells[titleIdx] ?? '';
+    } else {
+      // 无独立标题列：用「操作/期望」两列拼出可读标题（如 AC-11 →「…写 result …→ 判定缺失并被拒」）。
+      const parts: string[] = [];
+      const picked = new Set<number>([idIdx]);
+      for (const idx of [opColIdx, expectColIdx]) {
+        if (idx < 0 || picked.has(idx) || !(cells[idx] ?? '').trim()) continue;
+        if (header && linkColRe.test((header[idx] ?? '').trim())) continue;
+        parts.push(cells[idx]);
+        picked.add(idx);
+      }
+      if (parts.length === 0) {
+        for (let i = 0; i < cells.length && parts.length < 2; i += 1) {
+          if (i === idIdx || !(cells[i] ?? '').trim()) continue;
+          if (header && linkColRe.test((header[i] ?? '').trim())) continue;
+          if (/^P[0-3]$/i.test(cells[i])) continue;
+          parts.push(cells[i]);
+        }
+      }
+      title = parts.join(' → ');
+    }
+    title = title.length > 60 ? `${title.slice(0, 60)}…` : title;
+    if (!title.trim()) continue;
     // 跳过路线图/引用表：首列 RN-* 或标题是版本号（v2.1 / v2.2 全量）时，不是需求定义行。
     if (idIdx > 0 && (/^RN[-_/]/i.test(cells[0] ?? '') || /^v\d+(?:\.\d+)*/i.test(title))) continue;
     const type = (/^(UX|UI|NFR|FR|AC|EX)/i.exec(rawId)?.[1] ?? (/^R[-_]/i.test(rawId) ? 'FR' : '')).toUpperCase();
@@ -4958,10 +4995,14 @@ function ensurePrdRequirementCoverage(
     /p[01]/i.test(r.priority ?? '')
     && !!r.reqNo
     && !linked.has(normalizedReqNoKey(r.reqNo)));
-  const pending: PrdRequirementLite[] = [
-    ...rebalanceOverloadedPrdPlans(requirements, drafts),
-    ...drainOverloadedPrdPlans(requirements, drafts),
-  ];
+  // 2026-12-23：重平衡/排水只在解析收口（autoFillGap=true）执行——那时抽出的低相关项会被
+  // autoFillGap 补成真实任务或归档。直接导入/预览（autoFillGap=false）再跑一次会把解析阶段已校验
+  // 通过的「执行验收/verify」卡按标题相似度=0 抽空成仅覆盖核对卡，而前端质量门按同一批行判定
+  // 「已覆盖」→ 前后端口径分叉：界面不给确认选项，接口却返回覆盖门阻断（T09225 实测 AC-11/11b/13）。
+  // 导入期超载行交给后置 splitOverloadedPrdPlans 拆成续卡（真实任务），不丢真实覆盖。
+  const pending: PrdRequirementLite[] = opts.autoFillGap
+    ? [...rebalanceOverloadedPrdPlans(requirements, drafts), ...drainOverloadedPrdPlans(requirements, drafts)]
+    : [];
   const seenPending = new Set(pending.map((r) => normalizedReqNoKey(r.reqNo ?? '')).filter(Boolean));
   /** 2026-11-22：P0 的唯一出路是真实现/验收任务。依次尝试同章节、语义、验收任务；
    *  都没有时新建一条实现/验收任务；真实任务配额已满则挂到最空的真实任务。 */
@@ -6443,7 +6484,19 @@ export const PlanService = {
       if (!explicitlyConfirmed || !confirmedBy) {
         const detail = importCoverageGate.uncovered.slice(0, 8)
           .map((x) => `${x.reqNo}《${x.title.slice(0, 16)}》${x.onlyCoverage ? '（仅覆盖核对卡）' : '（未覆盖）'}`).join('、');
-        throw new Error(`PRD 导入被未覆盖需求阻断：${importCoverageGate.message}。如确认放行请显式传 confirmCoverageGaps=true 并填写确认人 confirmedBy（${detail}${importCoverageGate.uncovered.length > 8 ? '…' : ''}）`);
+        // 2026-12-23：面向导入面板用户的文案——不再暴露 confirmCoverageGaps/confirmedBy 等接口参数名；
+        // 同时把结构化覆盖门挂到 error 上，路由透传给前端，界面据此渲染「导入阻断」区与勾选放行入口。
+        const err = new Error(
+          `PRD 导入被未覆盖需求阻断：${importCoverageGate.message}。`
+          + `请先补齐真实交付任务，或在导入面板「导入阻断」区勾选「确认放行导入」并填写确认人后重试（${detail}${importCoverageGate.uncovered.length > 8 ? '…' : ''}）`,
+        ) as Error & { code?: string; details?: Record<string, unknown> };
+        err.code = 'PRD_COVERAGE_BLOCKED';
+        err.details = {
+          coverageGate: importCoverageGate,
+          uncoveredReqNos: importCoverageGate.uncovered,
+          missedReqNos: importCoverageGate.blockingReqNos,
+        };
+        throw err;
       }
     }
     if (coverageApplicable && importCoverageGate.blocked && (input.allowQualityOverride || (explicitlyConfirmed && confirmedBy))) {

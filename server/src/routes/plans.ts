@@ -38,12 +38,16 @@ import { startSseKeepalive } from './sseKeepalive'; // T03959：SSE 静默期保
  */
 export const planApi = Router();
 
-/** 统一错误包装：业务错误 → 400 + { error } */
+/** 统一错误包装：业务错误 → 400 + { error }（T09225：带 code/details 的业务错误随包透传，供前端结构化展示覆盖门/缺口清单） */
 function wrap(res: import('express').Response, fn: () => unknown): void {
   try {
     res.json(fn());
   } catch (e) {
-    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    const err = e as Error & { code?: string; details?: Record<string, unknown> };
+    const body: Record<string, unknown> = { error: e instanceof Error ? e.message : String(e) };
+    if (typeof err?.code === 'string') body.code = err.code;
+    if (err?.details && typeof err.details === 'object') Object.assign(body, err.details);
+    res.status(400).json(body);
   }
 }
 

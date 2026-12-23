@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { Eye, FileCode2, FileUp, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useWorkspaceProject } from '../ui/activeProject';
 import { useSessionState } from '../ui/session';
@@ -265,6 +265,10 @@ function logImportResult(r: ImportPrdResult): void {
   // 与解析阶段的「反向覆盖告警」同源，故用 info 级：需求本就无对应计划是合法场景，不能变成狼来了
   if (r.orphanRequirements?.length) {
     aiImportStore.log(`零关联提醒：本次新建的 ${r.orphanRequirements.length} 条需求没有任何计划/待办关联（${r.orphanRequirements.slice(0, 12).map((x) => x.reqNo).join('、')}${r.orphanRequirements.length > 12 ? ' 等' : ''}）——若为多来源合并导入，请核对是否把关联挂到了别的来源的行上`, 'info');
+  }
+  // 2026-12-23：覆盖缺口放行留痕回显——用户勾选确认放行后明确告知确认人/时间/放行清单已入库
+  if (r.coverageConfirm) {
+    aiImportStore.log(`覆盖缺口放行已留痕：确认人「${r.coverageConfirm.confirmedBy}」于 ${r.coverageConfirm.confirmedAt} 放行 ${r.coverageConfirm.reqNos.length} 条未覆盖需求（${r.coverageConfirm.reqNos.join('、')}）`, 'info');
   }
 }
 
@@ -938,7 +942,15 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
     () => buildCoverageGate(reqs.filter((x) => x.include && x.title.trim()), plans.filter((x) => x.include && x.title.trim())),
     [reqs, plans],
   );
-  const coverageConfirmMissing = liveCoverageGate.blocked && (!confirmCoverageGaps || !confirmedBy.trim());
+  // 2026-12-23：服务端覆盖门回传（T09225）。导入接口在服务端归一化（拆卡/合并/覆盖核对卡重建）后才做最终判定，
+  // 可能与前端实时门存在时点差——旧表现是接口直接报「显式传 confirmCoverageGaps=true」，界面却没有勾选入口。
+  // 现在接口以 code=PRD_COVERAGE_BLOCKED 回传结构化 coverageGate：界面立即切到同一套「导入阻断」区并给出
+  // 勾选确认放行 + 确认人输入框，再次点导入即带确认参数重试。
+  const [serverCoverageGate, setServerCoverageGate] = useState<CoverageGate | null>(null);
+  // 行数据一变动（改勾选/改关联/重新解析）就丢弃旧的服务端门，避免拿陈旧的缺口清单放行新数据。
+  useEffect(() => { setServerCoverageGate(null); }, [reqs, plans]);
+  const effectiveCoverageGate = liveCoverageGate.blocked ? liveCoverageGate : (serverCoverageGate ?? liveCoverageGate);
+  const coverageConfirmMissing = effectiveCoverageGate.blocked && (!confirmCoverageGaps || !confirmedBy.trim());
   const acceptGap = (id: string) => setAcceptedGaps((prev) => (id in prev ? prev : { ...prev, [id]: '' }));
   const unacceptGap = (id: string) => setAcceptedGaps((prev) => {
     const next = { ...prev };
@@ -960,6 +972,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       setQualitySnapshot(null);
       setPreviewDocRefs([]);
       setAcceptedGaps({});
+      setServerCoverageGate(null);
     };
     globalThis.addEventListener(CONSOLE_RESET_EVENT, onConsoleReset);
     return () => globalThis.removeEventListener(CONSOLE_RESET_EVENT, onConsoleReset);
@@ -1445,9 +1458,18 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       aiImportStore.log(`导入已中止：覆盖质量门阻断——${coverageGate.message}`, 'error');
       return;
     }
+    // 2026-12-23：服务端回传的覆盖门（serverCoverageGate）与本地实时门同权——本地门没拦但服务端已回传阻断清单时，
+    // 也必须走「勾选确认 + 确认人」才带确认参数重试，否则用户会反复点到同一句看不懂的接口报错。
+    const effectiveGate = coverageGate.blocked ? coverageGate : (serverCoverageGate ?? coverageGate);
+    if (effectiveGate.blocked && (!confirmCoverageGaps || !confirmedBy.trim())) {
+      const msg = `存在 ${effectiveGate.uncovered.length} 条 P0/P1 需求未被真实任务承接（${effectiveGate.blockingReqNos.join('、')}）——请先补真实交付任务，或勾选确认放行并填写确认人`;
+      aiImportStore.patch({ error: msg });
+      aiImportStore.log(`导入已中止：覆盖质量门阻断——${effectiveGate.message}`, 'error');
+      return;
+    }
     if (gate.warnings.length > 0) aiImportStore.log(`质量门提醒（不阻断）：${gate.warnings.join('；')}`, 'info');
     const basePayload = composed.payload;
-    const payload = coverageGate.blocked
+    const payload = effectiveGate.blocked
       ? { ...basePayload, confirmCoverageGaps: true, confirmedBy: confirmedBy.trim() }
       : basePayload;
     const rqCount = ((payload.requirements as unknown[]) ?? []).length;
@@ -1474,6 +1496,7 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       setReqs(leftoverReqs); setPlans(leftovers); setPrdSources([]); setFailedShards([]);
       setQualitySnapshot(null); setPreviewDocRefs([]); // 快照/预演引用数随本批数据作废
       setConfirmCoverageGaps(false); setConfirmedBy(''); // T09175：放行确认随本批数据清空，下一批必须重新确认
+      setServerCoverageGate(null); // 2026-12-23：服务端覆盖门回传随本批导入成功一并清空
       setAcceptedGaps({}); // 2026-12-04：缺口接受留痕随本批数据一起清空
       setDemoDraft(null); // T06417：Demo 已随本批导入落库，清空避免下一批误带旧文件
       if (leftovers.length > 0) {
@@ -1487,6 +1510,23 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
       const msg = String((e as Error).message ?? e);
       aiImportStore.patch({ error: msg });
       aiImportStore.log(`导入失败：${msg}`, 'error');
+      // 2026-12-23：服务端覆盖门阻断（code=PRD_COVERAGE_BLOCKED）——把结构化缺口清单同步到界面阻断区，
+      // 用户可直接勾选确认放行 + 填写确认人后重试，不必再面对「显式传 confirmCoverageGaps=true」这类接口话术。
+      if (e instanceof ApiError && e.code === 'PRD_COVERAGE_BLOCKED') {
+        const body = (e.body ?? {}) as { coverageGate?: CoverageGate; uncoveredReqNos?: CoverageGate['uncovered'] };
+        const gateFromServer: CoverageGate | null = body.coverageGate && body.coverageGate.blocked
+          ? body.coverageGate
+          : (Array.isArray(body.uncoveredReqNos) && body.uncoveredReqNos.length > 0
+            ? {
+              ok: false, blocked: true, needsConfirm: true,
+              blockingReqNos: body.uncoveredReqNos.map((x) => x.reqNo),
+              onlyCoverageReqNos: body.uncoveredReqNos.filter((x) => x.onlyCoverage).map((x) => x.reqNo),
+              uncovered: body.uncoveredReqNos,
+              message: msg,
+            }
+            : null);
+        if (gateFromServer) setServerCoverageGate(gateFromServer);
+      }
     } finally {
       aiImportStore.patch({ busy: false });
     }
@@ -1748,25 +1788,25 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
         </div>
       )}
       {/* T09175：覆盖质量门阻断区——P0/P1 未被真实任务覆盖/仅被覆盖核对卡承接时，明确列出结构化清单并强制显式确认 */}
-      {liveCoverageGate.blocked && (
+      {effectiveCoverageGate.blocked && (
         <div role="alert" data-t09175="coverage-gate" style={{ marginBottom: 10, border: '2px solid var(--danger)', borderRadius: 8, padding: '10px 12px', background: 'var(--card-bg)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 'var(--fs-s)', color: 'var(--danger)' }}>
-              ⛔ 导入阻断：{liveCoverageGate.uncovered.length} 条 P0/P1 需求未被真实任务承接
+              ⛔ 导入阻断：{effectiveCoverageGate.uncovered.length} 条 P0/P1 需求未被真实任务承接
             </strong>
             <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
-              其中只被覆盖核对卡承接 {liveCoverageGate.onlyCoverageReqNos.length} 条；覆盖核对卡不能替代实现/验收任务
+              其中只被覆盖核对卡承接 {effectiveCoverageGate.onlyCoverageReqNos.length} 条；覆盖核对卡不能替代实现/验收任务
             </span>
           </div>
           <ul style={{ margin: '6px 0', paddingLeft: 18, fontSize: 'var(--fs-xs)', color: 'var(--text-secondary)' }}>
-            {liveCoverageGate.uncovered.slice(0, 20).map((g) => (
+            {effectiveCoverageGate.uncovered.slice(0, 20).map((g) => (
               <li key={g.reqNo}>
                 <strong>{g.reqNo}</strong>《{g.title}》 · {g.priority.toUpperCase()} · {g.onlyCoverage ? '仅覆盖核对卡承接' : '未被任何计划覆盖'}
               </li>
             ))}
-            {liveCoverageGate.uncovered.length > 20 && <li>… 另有 {liveCoverageGate.uncovered.length - 20} 条</li>}
+            {effectiveCoverageGate.uncovered.length > 20 && <li>… 另有 {effectiveCoverageGate.uncovered.length - 20} 条</li>}
           </ul>
-          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)', marginBottom: 6 }}>{liveCoverageGate.message}</div>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)', marginBottom: 6 }}>{effectiveCoverageGate.message}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--fs-xs)', color: 'var(--text)', cursor: 'pointer' }}>
               <input type="checkbox" data-t09175="confirm-coverage" checked={confirmCoverageGaps}
