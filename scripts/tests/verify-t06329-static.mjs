@@ -127,10 +127,11 @@ mustNot('需求页', req, "usePersistentState('tasks.activeProject'");
 must('队列页', queue, "from '../ui/activeProject'");
 must('队列页', queue, 'const projectId = globalProject');
 must('报表页', report, "from '../ui/activeProject'");
-must('报表页', report, 'const scopeWasStored = useMemo(');
-must('报表页', report, "sessionStorage.getItem('report.projects') !== null");
-must('报表页', report, 'if (scopeInitialized.current || scopeWasStored) return;');
-must('报表页', report, 'if (globalProject && projectIds.length === 0)');
+// T09234：报表页「范围」重新跟随顶栏工作区（顶栏切换 → 范围同步，保留同工作区手动多选）；
+// 原 T06329/M-4「仅首次进入兜底、之后与顶栏解耦」由 T09234 废止，不再要求旧标记。
+must('报表页', report, "const [projectIds, setProjectIds] = useWorkspaceProjectIds('report.projects', projects);");
+mustNot('报表页', report, 'scopeWasStored');
+mustNot('报表页', report, 'scopeInitialized');
 mustNot('报表页', report, 'setProjectIds(globalProject ? [globalProject] : [])');
 mustNot('报表页', report, 'lastGlobalProject');
 mustNot('报表页', report, 'mountedWithGlobalScope');

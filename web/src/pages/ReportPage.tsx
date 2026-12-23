@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { FIELD_XS } from '../ui/primitives'; // PM-302 ① 单源 ui/primitives.ts（取值与整改前逐字段相同）
 import { api, type Project, type AITool } from '../api/client';
 import { ProjectListHint, useProjectList } from '../ui/projectList'; // T02201：项目列表取数容错层
 import { WorkspaceFileInput } from '../ui/WorkspaceFileInput';
 import { projectWorkspacePath } from '../ui/workspaceForFile';
-import { useActiveProject, useWorkspaceProjectIds } from '../ui/activeProject'; // T06329/T06770：顶栏工作区 → 能力卡片默认范围
+import { useWorkspaceProjectIds } from '../ui/activeProject'; // T06329/T06770/T09234：顶栏工作区 → AI 工作台/控制台范围与能力卡片范围跟随
 import { scopeSummary } from '../ui/projectScopePicker'; // T02857：范围多选器提到 ui 层（总结汇表面板复用同一份）
 import { NoticeToast, useNotice } from '../ui/notice';
 import { ResourceHint, useResource, type ResourceHintView } from '../ui/resourceState'; // T02213：开关状态取数改走可见失败态层
@@ -346,21 +346,6 @@ function PrdDocsPopup({ open, projectId, onAssociate, onClose }: {
       </div>
     </div>
   );
-}
-
-/**
- * T02165：旧会话遗留的单选范围迁移——多选改造把存储键从 `report.project`（单串）换成
- * `report.projects`（数组），首次读取时把单值转成单元素数组，避免升级后范围被重置为「全部项目」。
- */
-function legacyProjectScope(): string[] {
-  try {
-    const raw = sessionStorage.getItem('report.project');
-    if (!raw) return [];
-    const v = JSON.parse(raw) as unknown;
-    return typeof v === 'string' && v ? [v] : [];
-  } catch {
-    return [];
-  }
 }
 
 /** 三块 AI 工作面板的条件渲染（S3776：条件块下沉为独立组件） */
@@ -1212,35 +1197,16 @@ export function ReportPage() {
   // T02201：项目列表走统一容错层（加载中/失败可见 + 重试；空范围仍是合法的「全部项目」口径，故只显式提示不锁死）
   const projectList = useProjectList();
   const { projects } = projectList;
-  // T02165：项目范围由单选升级为多选（sessionStorage 键 report.projects）；旧 report.project 单值自动迁移。
-  // 空数组 = 全部项目（与原单选「全部项目」口径一致），勾选顺序即报表与 AI 里的项目分块顺序。
-  const [projectIds, setProjectIds] = useSessionState<string[]>('report.projects', useMemo(legacyProjectScope, []));
-  // T06329 / M-4：报表范围独立于顶栏项目。
-  // 顶栏项目只在首次进入时作为默认值；用户后续改选或清空为“全部项目”后，
-  // 不再被顶栏切换覆盖，保留跨项目聚合报表能力。
-  const [globalProject] = useActiveProject();
+  // T02165：项目范围多选（sessionStorage 键 report.projects）；空数组 = 全部项目（与原单选「全部项目」口径一致），
+  // 勾选顺序即报表与 AI 里的项目分块顺序。
+  // T09234：AI 控制台「范围：」与顶栏项目脱节——改用工作区跟随状态：
+  // 顶栏切换项目 → 范围同步为新项目（顶栏「全部项目」→ 空数组）；同一工作区周期内仍保留用户在工具条「范围」里的手动多选。
+  const [projectIds, setProjectIds] = useWorkspaceProjectIds('report.projects', projects);
   // T06770：能力卡片有自己的范围状态——默认等于顶栏当前工作区，顶栏切换时自动跟随；
-  // 顶部「报表范围」仍保留跨项目聚合语义，不被卡片同步改写。
+  // 与顶部「范围」并存：卡片内改范围只写回能力卡片范围，不改写顶部报表范围。
   const [cardProjectIds, setCardProjectIds] = useWorkspaceProjectIds('report.cardProjects', projects);
   const cardProjectId = cardProjectIds[0] ?? '';
   const templateWorkspacePath = projectWorkspacePath(cardProjectId, projects);
-  // 进入页面渲染时就判定「本会话是否已有报表范围」：useSessionState 会在挂载 effect 里立刻写入当前值，
-  // 若放到 effect 里再看 storage，空数组也会被当成“已有值”，分不清首次进入与用户主动清空。
-  const scopeWasStored = useMemo(() => {
-    try {
-      return sessionStorage.getItem('report.projects') !== null || sessionStorage.getItem('report.project') !== null;
-    } catch {
-      return false;
-    }
-  }, []);
-  const scopeInitialized = useRef(false);
-  useEffect(() => {
-    // 只在“本会话第一次进入报表页、且此前没有任何范围记录”时用顶栏项目兜底。
-    // 用户改选或清空为全部项目后，report.projects 已落库（含 []），页面重挂载也不会再被顶栏覆盖。
-    if (scopeInitialized.current || scopeWasStored) return;
-    scopeInitialized.current = true;
-    if (globalProject && projectIds.length === 0) setProjectIds([globalProject]);
-  }, [globalProject, projectIds.length, scopeWasStored, setProjectIds]);
   // 顶部报表范围首项（projectId）仅服务就绪任务推荐与离线/AI 周报计时样本；
   // 能力卡片的单项目目标统一由 cardProjectId 驱动，两者不互相覆盖。
   const projectId = projectIds[0] ?? '';
