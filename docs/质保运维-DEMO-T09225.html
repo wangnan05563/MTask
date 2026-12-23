@@ -270,6 +270,7 @@
 
   /* ---------- 能力中心 ---------- */
   .cap-grid{display:grid;grid-template-columns:repeat(3,minmax(220px,1fr));gap:10px;}
+  .cap-subhead{margin:16px 0 8px;font-size:12px;font-weight:650;color:var(--muted);}
   .cap{
     position:relative;display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--card);
     cursor:pointer;text-align:left;min-height:112px;transition:all .15s;
@@ -446,23 +447,29 @@
   ];
   const MIN_BODY_CHARS = 10;
   const PLACEHOLDERS = new Set(['无', '暂无', '待补充', 'n/a', 'na', '-', 'todo', '略']);
-  // 模板与 PRD §6.4.1 逐字一致；按三要素 key 切块供「去补全 / 插入质保模板」在光标处插入缺失章节
+  // 完整模板（错误返回 / 展示用）：与 PRD §6.4.1 MAINTENANCE_TEMPLATE 逐字一致（六节，含「请补充」占位句）
   const TEMPLATE_BLOCKS = {
-    rootCause: '## 根因分析\n（说明触发问题的直接原因与根本原因；有证据链/日志/代码位置时写入）',
-    workaround: '## 临时解决方案\n（已采取的止血/绕过措施，以及恢复服务所需步骤）',
-    permanentFix: '## 彻底解决方案\n（根治措施；尚未完成时写成可执行、有边界、可判完成的行动项，并按需派生任务跟踪）',
+    rootCause: '## 根因分析\n（请补充：触发问题的直接原因与根本原因；有证据链/日志/代码位置时写入）',
+    workaround: '## 临时解决方案\n（请补充：已采取的止血/绕过措施，以及恢复服务所需步骤）',
+    permanentFix: '## 彻底解决方案\n（请补充：根治措施；尚未完成时写成可执行、有边界、可判完成的行动项，并按需派生任务跟踪）',
   };
   const MAINTENANCE_TEMPLATE = [
     TEMPLATE_BLOCKS.rootCause,
     TEMPLATE_BLOCKS.workaround,
     TEMPLATE_BLOCKS.permanentFix,
-    '## 影响范围\n…',
-    '## 修复\n…',
-    '## 验证\n…',
+    '## 影响范围\n（请补充：影响范围）',
+    '## 修复\n（请补充：代码/配置改动点）',
+    '## 验证\n（请补充：验证方式与结果）',
   ].join('\n\n');
-  /** 取某个三要素章节的标准模板块（与 PRD §6.4.1 逐字一致） */
+  // UI「去补全 / 插入质保模板」只插纯标题骨架（PRD §6.4.1 MAINTENANCE_TEMPLATE_SKELETON，不含占位句），光标落在标题下方空行
+  const TEMPLATE_SKELETONS = {
+    rootCause: '## 根因分析\n',
+    workaround: '## 临时解决方案\n',
+    permanentFix: '## 彻底解决方案\n',
+  };
+  /** 取某个三要素章节的纯标题骨架（供插入；完整模板见 MAINTENANCE_TEMPLATE） */
   function templateBlockFor(key) {
-    return TEMPLATE_BLOCKS[key] || '';
+    return TEMPLATE_SKELETONS[key] || '';
   }
 
   /** 解析 Markdown 中的标题章节（1-4 级 ATX 或加粗独占行），返回 [{title, body}] */
@@ -948,28 +955,45 @@
   }
 
   /* ================= 能力中心 ================= */
-  /* 卡片清单与 PRD §6.5.1a / web/src/pages/ReportPage.tsx 实际卡片 key 对齐（11 张真实卡片）+ estimates、test 两张代表性非 ReportPage 能力 */
-  const CAPABILITIES = [
+  /* ReportPage 真实 11 张卡片：key / 标题与 web/src/pages/ReportPage.tsx 对齐（§6.5.1a） */
+  const REPORT_CAPABILITIES = [
     { id: 'prd-import', feature: 'prd-import-plan', name: '从 PRD 导入项目计划', desc: '解析 PRD 文档并生成 WBS 与里程碑计划', icon: 'doc', tone: 'blue', api: 'POST /api/plans/import-prd' },
     { id: 'ai-import', feature: 'prd-import-plan', name: 'AI 项目计划导入', desc: '由 AI 解析文档输出带依赖关系的项目计划', icon: 'spark', tone: 'purple', api: 'POST /api/plans/ai-parse' },
     { id: 'prd-gen', feature: 'prd-matrix', name: '原始需求生成 PRD', desc: '从原始需求生成 PRD 文档并进入需求矩阵', icon: 'spark', tone: 'purple', api: 'POST /api/plans/prd-generate-stream' },
-    { id: 'tc-gen', feature: 'prd-matrix', name: '从 PRD 生成测试用例', desc: '依赖 PRD 文档与需求矩阵生成测试用例（测试用例库本身不拦截）', icon: 'matrix', tone: 'cyan', api: 'POST /api/plans/test-cases/generate' },
-    { id: 'prd-matrix', feature: 'prd-matrix', name: 'PRD 文档与需求矩阵', desc: 'PRD 文档库、需求拆解与需求跟踪矩阵', icon: 'matrix', tone: 'blue', api: 'GET /api/plans/prd-docs' },
-    { id: 'estimates', feature: 'estimates', name: '估算视图与工作量评估', desc: '按计划任务估算工作量并导出评估表', icon: 'calc', tone: 'cyan', api: 'GET /api/estimates' },
-    { id: 'kickoff', feature: 'ceremony-ppt', name: '项目启动会 PPT', desc: '基于计划与里程碑生成启动会演示文稿', icon: 'ppt', tone: 'purple', api: 'POST /api/plans/kickoff-stream' },
-    { id: 'summary', feature: 'ceremony-ppt', name: '阶段性项目总结汇报 PPT', desc: '按周期汇总项目进展并生成汇报 PPT', icon: 'ppt', tone: 'purple', api: 'POST /api/plans/summary-ppt' },
-    { id: 'lecture', feature: 'ceremony-ppt', name: '代码评审会议讲稿', desc: '基于提交记录生成代码评审会议讲稿', icon: 'mic', tone: 'purple', api: 'POST /api/plans/code-review-lecture' },
-    { id: 'git-extract', feature: null, name: 'Git 增量资产提取', desc: '按提交区间提取变更资产与提交记录（不拦截）', icon: 'git', tone: 'blue', api: 'GET /api/git/commits' },
-    { id: 'sonar-scan', feature: null, name: 'Sonar 质量扫描', desc: '代码质量扫描与问题清单（不拦截）', icon: 'scan', tone: 'cyan', api: 'GET /api/sonar/' },
-    { id: 'test', feature: null, name: '测试菜单', desc: 'AI 驱动 UI / 性能自动化测试闭环（不拦截）', icon: 'flask', tone: 'cyan', api: 'GET /api/test/' },
-    { id: 'jmeter', feature: null, name: 'JMeter 性能测试', desc: '性能基线、场景与执行报告（不拦截）', icon: 'gauge', tone: 'cyan', api: 'GET /api/perf/' },
-    { id: 'jenkins', feature: null, name: 'Jenkins 流程编排', desc: 'CI/CD 流水线编排与构建触发（不拦截）', icon: 'pipe', tone: 'amber', api: 'GET /api/jenkins/' },
+    { id: 'tc-gen', feature: 'prd-matrix', name: '从 PRD 生成测试用例', desc: '依赖 PRD 文档与需求矩阵生成测试用例（测试用例库本身不拦截）', icon: 'matrix', tone: 'cyan', api: 'POST /api/plans/testcase-generate-stream' },
+    { id: 'kickoff-ppt', feature: 'ceremony-ppt', name: '启动会 PPT 生成', desc: '基于计划与里程碑生成启动会演示文稿', icon: 'ppt', tone: 'purple', api: 'POST /api/plans/kickoff-ppt-stream' },
+    { id: 'summary-ppt', feature: 'ceremony-ppt', name: '阶段总结 PPT 生成', desc: '按周期汇总项目进展并生成汇报 PPT', icon: 'ppt', tone: 'purple', api: 'POST /api/plans/summary-ppt-stream' },
+    { id: 'review-lecture', feature: 'ceremony-ppt', name: '代码评审讲稿生成', desc: '基于提交记录生成代码评审会议讲稿', icon: 'mic', tone: 'purple', api: 'POST /api/plans/code-review-lecture-stream' },
+    { id: 'git-extract', feature: null, name: 'Git 增量资产提取', desc: '按提交区间提取变更资产与提交记录（不拦截）', icon: 'git', tone: 'blue', api: 'POST /api/git-extract' },
+    { id: 'sonar-scan', feature: null, name: 'Sonar 质量扫描', desc: '代码质量扫描与问题清单（不拦截）', icon: 'scan', tone: 'cyan', api: 'POST /api/sonar/scan' },
+    { id: 'jmeter-perf', feature: null, name: 'JMeter 性能测试', desc: '性能基线、场景与执行报告（不拦截）', icon: 'gauge', tone: 'cyan', api: 'GET /api/perf/runs' },
+    { id: 'jenkins-pipeline', feature: null, name: 'Jenkins 流程编排', desc: 'CI/CD 流水线编排与构建触发（不拦截）', icon: 'pipe', tone: 'amber', api: 'GET /api/jenkins/jobs' },
   ];
+  /* 非 ReportPage 能力（补充演示，不计入 ReportPage 卡片数）：estimates 在 PlanPage；prd-matrix 入口在 ReportPage 卡片角标 / 计划页 PRD 面板；test 为测试菜单 */
+  const EXTRA_CAPABILITIES = [
+    { id: 'estimates', feature: 'estimates', name: '估算视图与工作量评估', desc: 'PlanPage 右侧 EstimatePanel 估算面板（质保整页空态下不渲染；ReportPage 没有估算卡片）', icon: 'calc', tone: 'cyan', api: 'GET /api/estimates' },
+    { id: 'prd-matrix', feature: 'prd-matrix', name: 'PRD 文档与需求矩阵', desc: 'PRD 文档库 / 需求矩阵（入口：prd-import 卡片右上角 PRD 文档按钮 / 计划页 PRD 面板）', icon: 'matrix', tone: 'blue', api: 'GET /api/plans/prd-docs' },
+    { id: 'test', feature: null, name: '测试菜单', desc: 'AI 驱动 UI / 性能自动化测试闭环（不拦截）', icon: 'flask', tone: 'cyan', api: 'GET /api/test/' },
+  ];
+  const CAPABILITIES = REPORT_CAPABILITIES.concat(EXTRA_CAPABILITIES);
 
-  /** 质保项目下被禁的卡片数 / 去重 feature 数（供页头计数，口径与 §6.5.1a 一致） */
+  /** 质保项目下 ReportPage 被禁的卡片数 / 去重 feature 数（口径与 §6.5.1a 一致：11 张中 7 张置灰 / 3 类 feature） */
   function blockedCapabilitySummary() {
-    const blockedCards = CAPABILITIES.filter((c) => !!c.feature);
+    const blockedCards = REPORT_CAPABILITIES.filter((c) => !!c.feature);
     return { cards: blockedCards.length, features: new Set(blockedCards.map((c) => c.feature)).size };
+  }
+
+  function capabilityCardHtml(c, maint, noOrdinary) {
+    const ceremonyAllBlocked = noOrdinary && c.feature === 'ceremony-ppt';
+    const blocked = (maint && !!c.feature) || ceremonyAllBlocked;
+    const offLabel = ceremonyAllBlocked ? '不可聚合' : '质保不可用';
+    const reason = (maint && c.feature) ? `质保运维项目不可用：${c.name}` : (ceremonyAllBlocked ? '当前没有普通项目可聚合' : c.desc);
+    return `<button class="cap" data-cap="${c.id}" data-feature="${c.feature || ''}" data-blocked="${blocked}" ${blocked ? 'aria-disabled="true"' : ''} `
+      + `title="${blocked ? reason : c.desc}">`
+      + (blocked ? `<span class="cap-off">${offLabel}</span>` : '')
+      + `<span class="cap-ic" data-tone="${c.tone}">${IC[c.icon](15)}</span>`
+      + `<span class="cap-name">${esc(c.name)}</span><span class="cap-desc">${esc(c.desc)}</span>`
+      + `<span class="cap-foot">${blocked ? (ceremonyAllBlocked ? '当前无普通项目可聚合' : '质保运维项目不可用') : '点击运行（演示）'}</span></button>`;
   }
 
   function renderCapabilitiesView() {
@@ -982,7 +1006,7 @@
     const sum = blockedCapabilitySummary();
     const scopeName = isAll ? '全部项目（聚合视图）' : proj.name;
     const statusChip = maint
-      ? `<span class="m-chip" data-cap-count>${IC.shield(10)}${sum.cards} 张卡片 / ${sum.features} 类 feature 对质保项目不可用</span>`
+      ? `<span class="m-chip" data-cap-count>${IC.shield(10)}ReportPage ${sum.cards} 张卡片 / ${sum.features} 类 feature 不可用</span>`
       : (isAll
         ? `<span class="pill pill-todo" data-cap-excluded>已排除 ${excluded.length} 个质保运维项目</span>`
         : `<span class="pill pill-done">全部能力可用</span>`);
@@ -991,27 +1015,20 @@
       + `<span class="grow"></span>${statusChip}</div>`
       + `<div class="panel-body">`;
     if (maint) {
-      html += `<p class="cap-scope-note" data-cap-note>质保运维项目与标准化项目管理能力互斥：以下置灰卡片不可用（入口置灰 + 接口 403 拦截），共 ${sum.cards} 张卡片 / ${sum.features} 类 feature（prd-import-plan、prd-matrix、estimates、ceremony-ppt）。点击可查看拦截文案与接口响应。</p>`;
+      html += `<p class="cap-scope-note" data-cap-note>质保运维项目与标准化项目管理能力互斥：以下置灰卡片不可用（入口置灰 + 接口 403 拦截）；ReportPage 11 张卡片中 7 张置灰 / 3 类 feature（prd-import-plan、prd-matrix、ceremony-ppt）。点击可查看拦截文案与接口响应。</p>`;
     } else if (isAll) {
       const exclNames = excluded.map((p) => `「${p.name}」`).join('、');
       html += `<p class="cap-scope-note" data-cap-note>跨项目聚合视图按「普通项目」能力口径统计，已排除 ${excluded.length} 个质保运维项目${exclNames ? '（' + esc(exclNames) + '）' : ''}；质保项目专属限制仅在切入单个质保项目时生效。`
-        + (noOrdinary ? '当前所有项目均为质保运维项目，没有普通项目可聚合，卡片已禁用。' : '') + `</p>`;
+        + (noOrdinary ? '当前所有项目均为质保运维项目：仅多项目汇报卡片（启动会 PPT / 阶段总结 PPT / 代码评审讲稿）不可聚合，其它能力不受影响。' : '') + `</p>`;
     } else {
-      html += `<p class="cap-scope-note" data-cap-note>普通项目：全部能力可正常使用。切换到「核心账务系统质保」可查看质保项目的互斥拦截（${sum.cards} 张卡片 / ${sum.features} 类 feature 不可用）。</p>`;
+      html += `<p class="cap-scope-note" data-cap-note>普通项目：全部能力可正常使用。切换到「核心账务系统质保」可查看质保项目的互斥拦截（ReportPage 11 张卡片中 7 张不可用 / 3 类 feature）。</p>`;
     }
-    const allForcedBlocked = noOrdinary;
-    html += `<div class="cap-grid">`;
-    CAPABILITIES.forEach((c) => {
-      const blocked = (maint && !!c.feature) || allForcedBlocked;
-      const offLabel = c.feature ? '质保不可用' : '不可聚合';
-      const reason = (maint && c.feature) ? `质保运维项目不可用：${c.name}` : (allForcedBlocked ? '当前没有普通项目可聚合' : c.desc);
-      html += `<button class="cap" data-cap="${c.id}" data-feature="${c.feature || ''}" data-blocked="${blocked}" ${blocked ? 'aria-disabled="true"' : ''} `
-        + `title="${blocked ? reason : c.desc}">`
-        + (blocked ? `<span class="cap-off">${offLabel}</span>` : '')
-        + `<span class="cap-ic" data-tone="${c.tone}">${IC[c.icon](15)}</span>`
-        + `<span class="cap-name">${esc(c.name)}</span><span class="cap-desc">${esc(c.desc)}</span>`
-        + `<span class="cap-foot">${blocked ? (allForcedBlocked ? '当前无普通项目可聚合' : '质保运维项目不可用') : '点击运行（演示）'}</span></button>`;
-    });
+    html += `<div class="cap-grid" data-cap-group="report">`;
+    REPORT_CAPABILITIES.forEach((c) => { html += capabilityCardHtml(c, maint, noOrdinary); });
+    html += `</div>`
+      + `<div class="cap-subhead" data-cap-group-label>非 ReportPage 能力（补充演示，不计入 ReportPage 卡片数）</div>`
+      + `<div class="cap-grid" data-cap-group="extra">`;
+    EXTRA_CAPABILITIES.forEach((c) => { html += capabilityCardHtml(c, maint, noOrdinary); });
     html += `</div></div></section>`;
     return html;
   }
@@ -1140,7 +1157,7 @@
 
   /* ================= 处理结果：AI 回传 / 编辑保存 ================= */
   function maintenanceErrorText(missingLabels, template) {
-    return `质保运维任务的处理结果缺少必填字段：${missingLabels.join('、')}。请按以下模板补充后重试：${template ? '\n\n' + template : ''}`;
+    return `质保运维任务的处理结果缺少必填字段：${missingLabels.join('、')}。请按以下模板补充（将括号内提示替换为正文）后重试：${template ? '\n\n' + template : ''}`;
   }
 
   function submitAiResult(taskId, kind) {
@@ -1250,10 +1267,10 @@
   }
 
   /**
-   * 在编辑器当前光标处插入缺失三要素章节的标准模板块（与 PRD §6.4.1 逐字一致）：
+   * 在编辑器当前光标处插入缺失三要素章节的「纯标题骨架」（PRD §6.4.1 MAINTENANCE_TEMPLATE_SKELETON）：
    * - 已存在的章节不会重复插入（只按 validateMaintenanceResult 的 missing 列表插块）
    * - 三要素齐全时不动正文，仅提示「三要素已齐全，无需插入模板」
-   * - 插入后光标落在插入模板块末尾
+   * - 只插 `## 标题\n`，不含占位句；插入后光标落在最后一个标题下方空行，直接输入正文即可
    */
   function insertMissingTemplate(taskId) {
     const ta = $('#resultTextarea');
@@ -1276,12 +1293,14 @@
       if (ta) { try { ta.focus(); } catch (e) { /* noop */ } }
       return false;
     }
-    const tpl = toInsert.map((k) => templateBlockFor(k)).filter(Boolean).join('\n\n');
+    // 每个骨架为 "## 标题\n"；用空行连接多块得到 "## A\n\n## B\n"
+    const tpl = toInsert.map((k) => templateBlockFor(k)).filter(Boolean).join('\n');
     const pos = (ta && typeof ta.selectionStart === 'number') ? Math.max(0, Math.min(ta.selectionStart, cur.length)) : cur.length;
     const before = cur.slice(0, pos);
     const after = cur.slice(pos);
     const lead = before ? (/\n[ \t]*\n$/.test(before) ? '' : (/\n$/.test(before) ? '\n' : '\n\n')) : '';
-    const trail = after ? (/^\s*\n/.test(after) ? '' : '\n\n') : '\n';
+    // 与原后续内容至少隔一个空行；光标落在 tpl 末尾（最后一个标题的下一行行首），不落在 trail 之后
+    const trail = after && !/^\n/.test(after) ? '\n' : '';
     const next = before + lead + tpl + trail + after;
     const caret = (before + lead + tpl).length;
     state.draft = next;
@@ -1290,7 +1309,7 @@
     const ta2 = $('#resultTextarea');
     if (ta2) { try { ta2.focus(); ta2.setSelectionRange(caret, caret); } catch (e) { /* noop */ } }
     const tail = toInsert.map((k) => (SECTION_DEFS.find((d) => d.key === k) || {}).label || k).join('、');
-    toast(`已在光标处插入缺失章节模板（${tail}），请补充正文后保存`);
+    toast(`已在光标处插入缺失章节标题（${tail}），请在标题下方空行填写正文后保存`);
     return true;
   }
 
@@ -1308,6 +1327,11 @@
     return `该项目为「质保运维」类型，不适用「${FEATURE_LABEL[feature] || feature}」。如需使用，请新建普通项目。`;
   }
 
+  /** 卡片点击 toast 使用所点卡片标题（PRD §6.5.4 注）；后端 403 响应体的 feature / error 仍按 feature 归属 */
+  function blockedCardMessage(cap) {
+    return `该项目为「质保运维」类型，不适用「${cap.name}」。如需使用，请新建普通项目。`;
+  }
+
   function clickCapability(capId) {
     const cap = CAPABILITIES.find((c) => c.id === capId);
     if (!cap) return;
@@ -1316,8 +1340,8 @@
     if (state.activeProjectId === 'all') {
       const excluded = state.projects.filter((p) => isMaintenance(p));
       const ordinary = state.projects.filter((p) => !isMaintenance(p));
-      if (ordinary.length === 0) {
-        const msg = '当前所有项目均为质保运维项目，暂无可执行该能力的普通项目。如需使用，请新建普通项目。';
+      if (ordinary.length === 0 && cap.feature === 'ceremony-ppt') {
+        const msg = `选择范围包含质保运维项目，且没有普通项目可聚合，不适用「${cap.name}」。如需使用，请新建普通项目。`;
         toast(msg, 'warn');
         setInspector('403 Forbidden', 'err', `${cap.api}?scope=all\n响应：\n` + JSON.stringify({
           error: msg,
@@ -1339,7 +1363,7 @@
     }
     if (maint && cap.feature) {
       const msg = blockedMessage(cap.feature);
-      toast(msg, 'warn');
+      toast(blockedCardMessage(cap), 'warn');
       setInspector('403 Forbidden', 'err', `${cap.api}?projectId=${proj.id}\n响应：\n` + JSON.stringify({
         error: msg,
         code: 'PROJECT_TYPE_FEATURE_BLOCKED',
@@ -1442,7 +1466,7 @@
       if (a === 'close-modal') { closeModal(); return; }
       if (a === 'submit-project') { submitNewProject(); return; }
       if (a === 'open-new-modal') { openNewModal(); return; }
-      if (a === 'open-switcher') { state.switcherOpen = true; renderSwitcher(); return; }
+      if (a === 'open-switcher') { state.switcherOpen = true; renderSwitcher(); focusSwitcherOption('selected'); return; }
       if (a === 'toggle-task') {
         state.expandedTaskId = state.expandedTaskId === taskId ? null : taskId;
         if (state.editingTaskId && state.editingTaskId !== taskId) { state.editingTaskId = null; state.editError = null; }
