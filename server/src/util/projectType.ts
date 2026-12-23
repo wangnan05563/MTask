@@ -112,7 +112,8 @@ function stripAliasSpaces(s: string): string {
 }
 
 function matchRequiredHeading(line: string): RequiredSectionKey | null {
-  const cleaned = stripAliasSpaces(line.trim());
+  // 注意：先保留行内原始空白再做标题语法匹配；仅在别名比对时去空白。
+  const cleaned = line.trim();
   // 加粗独占行
   const bold = /^\*\*([^*]+)\*\*\s*[:：]?\s*$/.exec(cleaned);
   const heading = /^#{1,4}\s+([^#]+?)\s*[:：]?\s*$/.exec(cleaned);
