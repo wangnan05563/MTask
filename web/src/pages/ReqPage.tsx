@@ -102,6 +102,8 @@ function useOverlayDismiss(active: boolean, busy: boolean, close: () => void) {
 /** 通用需求仓库：按分类管理"通用优秀实现/解决方案"，支持增删改查与一键复制 */
 export function ReqPage() {
   const [categories, setCategories] = useState<ReqCategory[]>([]);
+  // T09233：分类加载态——加载完成前分组下拉框不展示分组名称（占位承接当前值），悬浮用统一 Tooltip 提示
+  const [categoriesPhase, setCategoriesPhase] = useState<'loading' | 'ready' | 'error'>('loading');
   // 当前分类：跨切换会话记忆用户选择，便于切回后继续操作
   const [activeCat, setActiveCat] = useSessionState('req.activeCat', ALL_FAV);
   const [entries, setEntries] = useState<ReqEntry[]>([]);
@@ -204,11 +206,18 @@ export function ReqPage() {
   const moveRef = useRef<HTMLDivElement | null>(null);
 
   const loadCategories = useCallback(async () => {
-    const cats = await api.get<ReqCategory[]>('/req-categories');
-    setCategories(cats);
-    // 保持当前选中；选中项被删除或首次加载时回落到第一个分类
-    setActiveCat((cur) => (isAllFav(cur) || cats.some((c) => c.id === cur) ? cur : ALL_FAV));
-  }, []);
+    try {
+      const cats = await api.get<ReqCategory[]>('/req-categories');
+      setCategories(cats);
+      setCategoriesPhase('ready');
+      // 保持当前选中；选中项被删除或首次加载时回落到第一个分类
+      setActiveCat((cur) => (isAllFav(cur) || cats.some((c) => c.id === cur) ? cur : ALL_FAV));
+    } catch (e) {
+      // T09233：分类取数失败显式化（此前静默为空，下拉恒空且无因由）
+      setCategoriesPhase('error');
+      flash(`通用需求分类加载失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  }, [flash]);
 
   const loadEntries = useCallback(async (categoryId: string, keyword: string) => {
     if (!categoryId) { setEntries([]); return; }
@@ -698,6 +707,14 @@ export function ReqPage() {
   const taskCopyOverlayRef = useOverlayDismiss(taskCopyEntry !== null, taskCopyBusy, () => setTaskCopyEntry(null));
   const planOverlayRef = useOverlayDismiss(planEntry !== null, planBusy, () => setPlanEntry(null));
 
+  /* T09233：分组下拉框的加载态与悬浮名称——首次加载完成前不展示分组名称（占位项承接当前选中值），
+     悬浮经 Design System Tooltip 提示；加载完成后名称常显，悬浮仍可看到当前分组名称。 */
+  const categoriesLoading = categoriesPhase === 'loading' && categories.length === 0;
+  const categoriesUnavailable = categoriesPhase === 'error' && categories.length === 0;
+  const activeCatLabel = isAllFav(activeCat) ? '全部收藏' : (categories.find((c) => c.id === activeCat)?.name ?? '');
+  const groupNameTip = categoriesLoading ? '分组加载中…' : (activeCatLabel ? `当前分组：${activeCatLabel}` : '分组加载失败');
+  const showPendingGroupOption = (categoriesLoading || categoriesUnavailable) && !isAllFav(activeCat);
+
   return (
     <PageShell className="mt-req-page">
       <PageHeader
@@ -737,26 +754,41 @@ export function ReqPage() {
       `}</style>
       {/* 工具栏：分类切换与管理 */}
       <FilterBar className="op-host" ariaLabel="通用需求筛选" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        <select value={activeCat} aria-label="需求分类筛选" onChange={(e) => setActiveCat(e.target.value)} style={{ padding: 6, fontSize: 'var(--fs-s)', minWidth: 180, border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)' }}>
-          {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
-          <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
-          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.reqCount ?? 0}）</option>)}
-        </select>
-        {/* T00510 调整：分类管理三按钮与任务菜单项目按钮组同款——纯图标+边框、同组紧跟下拉、悬浮显示 */}
+        {/* T09233：分组下拉框——加载完成前隐藏分组名称（占位承接当前值），悬浮经系统统一 Tooltip 展示当前分组名称 */}
+        <Tooltip portal placement="bottom" content={<span data-t09233="group-name-tooltip">{groupNameTip}</span>}>
+          <select
+            data-t09233="group-select"
+            value={activeCat}
+            aria-label="需求分类筛选"
+            aria-busy={categoriesLoading || undefined}
+            onChange={(e) => setActiveCat(e.target.value)}
+            style={{ padding: 6, fontSize: 'var(--fs-s)', minWidth: 180, border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)' }}
+          >
+            {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
+            <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
+            {showPendingGroupOption && (
+              <option data-t09233="group-name-pending" value={activeCat} disabled>{categoriesUnavailable ? '分组加载失败' : ' '}</option>
+            )}
+            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.reqCount ?? 0}）</option>)}
+          </select>
+        </Tooltip>
+        {/* T00510 调整：分类管理三按钮与任务菜单项目按钮组同款——纯图标+边框、同组紧跟下拉、悬浮显示。
+            T09233：无标题图标按钮统一复用 tbtn-anim 动效与任务菜单图标按钮基线（padding 6px 7px / 1px 边框）。 */}
         <span className="op-hidden" style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
         <button onClick={() => void addCategory()} title="新建分类 — 新增一个通用需求分类" aria-label="新建分类：新增一个通用需求分类"
-          style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 8px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
+          className="tbtn-anim"
+          style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
           <FolderPlus size={13} />
         </button>
         {activeCat && !isAllFav(activeCat) && (
           <>
-          <button onClick={() => { const c = categories.find((c) => c.id === activeCat); if (c) void renameCategory(c); }}
-            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 8px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}
+          <button onClick={() => { const c = categories.find((c) => c.id === activeCat); if (c) void renameCategory(c); }} className="tbtn-anim"
+            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}
             title="重命名 — 修改当前分类名称" aria-label="重命名：修改当前分类名称">
             <SquarePen size={13} />
           </button>
-          <button onClick={() => { const c = categories.find((c) => c.id === activeCat); if (c) void removeCategory(c); }}
-            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 8px', fontSize: 'var(--fs-s)', color: 'var(--danger)', background: 'transparent', border: '1px solid var(--danger)', borderRadius: 6, cursor: 'pointer' }}
+          <button onClick={() => { const c = categories.find((c) => c.id === activeCat); if (c) void removeCategory(c); }} className="tbtn-anim"
+            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', color: 'var(--danger)', background: 'transparent', border: '1px solid var(--danger)', borderRadius: 6, cursor: 'pointer' }}
             title="删除分类 — 删除当前分类及其下通用需求" aria-label="删除分类：删除当前分类及其下通用需求">
             <Trash2 size={13} />
           </button>
@@ -768,19 +800,19 @@ export function ReqPage() {
               const ids = entries.map((x) => x.id);
               setExpandedIds(allExpanded ? {} : Object.fromEntries(ids.map((id) => [id, true])));
             }} title={allExpanded ? '全部收起 — 收起全部通用需求内容' : '全部展开 — 展开全部通用需求内容'} aria-label="全部展开或收起通用需求内容"
-              style={{ display: 'inline-flex', alignItems: 'center', padding: '4px 8px', borderRadius: 6 }}>
+              style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', color: 'var(--text)', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
               {allExpanded ? <FoldVertical size={13} /> : <UnfoldVertical size={13} />}
             </button>
         )}
         <button
           onClick={() => { setCreating(!creating); setNewTitle(''); setNewContent(''); setNewImages([]); }}
           disabled={!activeCat || isAllFav(activeCat)}
-          // 无文字纯图标按钮：悬浮提示随状态切换（新建/收起），点击动画由全局 button:active 提供
+          // 无文字纯图标按钮：悬浮提示随状态切换（新建/收起）；T09233：统一复用 tbtn-anim 动效与图标按钮基线
           // T00760：默认隐藏悬浮显示
           title={isAllFav(activeCat) ? '请先切换到具体分类，再新建通用需求' : creating ? '收起 — 收起新建通用需求表单' : '新建通用需求 — 展开新建通用需求表单'}
           aria-label={creating ? '收起：收起新建通用需求表单' : '新建通用需求：展开新建通用需求表单'}
-          className="op-hidden"
-          style={{ marginLeft: 12, background: 'var(--accent)', color: 'var(--accent-text)', border: 'none', padding: '6px', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
+          className="op-hidden tbtn-anim"
+          style={{ marginLeft: 12, background: 'var(--accent)', color: 'var(--accent-text)', border: '1px solid var(--accent)', padding: '6px 7px', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
         >
           <Plus size={13} />
         </button>
@@ -793,7 +825,7 @@ export function ReqPage() {
             onClick={() => { focusSettingsTab('archive'); applyDeepLink({ projectId: '', tab: 'settings' }); }}
             title="归档管理 — 打开「设置 → 归档」查看并还原/彻底删除已归档的通用需求"
             aria-label="归档管理：打开归档管理页"
-            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 8px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
+            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
             <Archive size={13} />
           </button>
         </span>
@@ -885,11 +917,12 @@ export function ReqPage() {
               disabled={!newTitle.trim()}
               title="保存 — 创建这条通用需求"
               aria-label="保存：创建这条通用需求"
+              className="tbtn-anim"
               style={{ background: 'var(--success)', color: 'var(--on-solid)', border: 'none', padding: '6px', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
             >
               <Save size={13} />
             </button>
-            <button onClick={() => setCreating(false)} title="取消 — 放弃新建并收起表单" aria-label="取消：放弃新建并收起表单"
+            <button onClick={() => setCreating(false)} title="取消 — 放弃新建并收起表单" aria-label="取消：放弃新建并收起表单" className="tbtn-anim"
               style={{ display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}>
               <X size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
             </button>
@@ -1028,7 +1061,7 @@ export function ReqPage() {
                       storeKey={p.id}
                       flash={flash}
                     />
-                    <button onClick={() => void saveDraft(p)} disabled={!draft.title.trim()} style={{ fontSize: 'var(--fs-s)', color: 'var(--success)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
+                    <button onClick={() => void saveDraft(p)} disabled={!draft.title.trim()} className="tbtn-anim" style={{ fontSize: 'var(--fs-s)', color: 'var(--success)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
                       title="保存 — 保存对这条通用需求的修改" aria-label="保存：保存对这条通用需求的修改">
                       <Save size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
                     </button>
@@ -1036,7 +1069,7 @@ export function ReqPage() {
                       const next = { ...prev };
                       delete next[p.id];
                       return next;
-                    })} style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }} title="取消 — 放弃编辑修改"
+                    })} className="tbtn-anim" style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }} title="取消 — 放弃编辑修改"
                       aria-label="取消：放弃编辑修改">
                       <X size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
                     </button>

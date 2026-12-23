@@ -154,6 +154,7 @@ function NewPromptForm({ newTitle, setNewTitle, newContent, setNewContent, newIm
           disabled={!newTitle.trim()}
           title="保存 — 创建这条提示词"
           aria-label="保存：创建这条提示词"
+          className="tbtn-anim"
           style={{ background: 'var(--success)', color: 'var(--on-solid)', border: 'none', padding: '6px', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
         >
           <Save size={13} />
@@ -169,7 +170,7 @@ function NewPromptForm({ newTitle, setNewTitle, newContent, setNewContent, newIm
         >
           {busy ? <Loader2 size={13} className="aispin" /> : <Wand2 size={13} />} 提示词优化
         </button>
-        <button onClick={() => setCreating(false)} title="取消 — 放弃新建并收起表单" aria-label="取消：放弃新建并收起表单"
+        <button onClick={() => setCreating(false)} title="取消 — 放弃新建并收起表单" aria-label="取消：放弃新建并收起表单" className="tbtn-anim"
           style={{ display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}>
           <X size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
         </button>
@@ -991,6 +992,13 @@ export function PromptsPage() {
   }
 
   const activeCatObj = categories.find((c) => c.id === activeCat);
+  /* T09233：分组下拉框的加载态与悬浮名称——首次加载完成前不展示分组名称（占位项承接当前选中值），
+     悬浮经 Design System Tooltip 提示；加载完成后名称常显，悬浮仍可看到当前分组名称。 */
+  const categoriesLoading = categoriesView.phase === 'loading' && categories.length === 0;
+  const categoriesUnavailable = categoriesView.phase === 'error' && categories.length === 0;
+  const activeCatLabel = isAllFav(activeCat) ? '全部收藏' : (activeCatObj?.name ?? '');
+  const groupNameTip = categoriesLoading ? '分组加载中…' : (activeCatLabel ? `当前分组：${activeCatLabel}` : '分组加载失败');
+  const showPendingGroupOption = (categoriesLoading || categoriesUnavailable) && !isAllFav(activeCat);
 
   // ---- 行级交互回调（S3776/S2004：从 JSX 内联箭头下沉到组件级，降低嵌套与复杂度） ----
   /** 长按行按压反馈：按下 200ms 记为 pressing（行内按钮/输入框不触发；统一用 pointer 事件，兼容触屏长按） */
@@ -1140,31 +1148,44 @@ export function PromptsPage() {
             <LayoutGrid size={13} />卡片
           </button>
         </div>
-        <select value={activeCat} onChange={(e) => setActiveCat(e.target.value)}
-          aria-label="提示词分类：切换要查看的分类" title="分类切换 — 切换要查看的提示词分类"
-          style={{ padding: 6, fontSize: 'var(--fs-s)', minWidth: 180, border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)' }}>
-          {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
-          <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
-          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.promptCount ?? 0}）</option>)}
-        </select>
+        {/* T09233：分组下拉框——加载完成前隐藏分组名称（占位承接当前值），悬浮经系统统一 Tooltip 展示当前分组名称 */}
+        <Tooltip portal placement="bottom" content={<span data-t09233="group-name-tooltip">{groupNameTip}</span>}>
+          <select
+            data-t09233="group-select"
+            value={activeCat}
+            onChange={(e) => setActiveCat(e.target.value)}
+            aria-label="提示词分类：切换要查看的分类"
+            aria-busy={categoriesLoading || undefined}
+            style={{ padding: 6, fontSize: 'var(--fs-s)', minWidth: 180, border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)' }}
+          >
+            {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
+            <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
+            {showPendingGroupOption && (
+              <option data-t09233="group-name-pending" value={activeCat} disabled>{categoriesUnavailable ? '分组加载失败' : ' '}</option>
+            )}
+            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.promptCount ?? 0}）</option>)}
+          </select>
+        </Tooltip>
         {/* T02283：断供时给出原因与重试入口，而不是让下拉静默变空 */}
         <ResourceHint view={categoriesView} label="提示词分类" />
         {/* T00510 调整：分类管理三按钮与任务菜单项目按钮组同款——纯图标+边框、同组紧跟下拉、悬浮显示。
+            T09233：无标题图标按钮统一复用 tbtn-anim 动效与任务菜单图标按钮基线（padding 6px 7px / 1px 边框）。
             UX-04①：一个分类都没有时，「新建分类」是唯一出路，不能藏在悬浮之后——常驻可见。 */}
         <span className={categories.length === 0 ? '' : 'op-hidden'} style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
         <button onClick={() => void addCategory()} title="新建分类 — 新增一个提示词分类" aria-label="新建分类：新增一个提示词分类"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 8px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
+          className="tbtn-anim"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
           <FolderPlus size={13} />{categories.length === 0 ? <span>新建分类</span> : null}
         </button>
         {activeCatObj && (
           <>
-          <button onClick={() => void renameCategory(activeCatObj)}
-            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 8px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}
+          <button onClick={() => void renameCategory(activeCatObj)} className="tbtn-anim"
+            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}
             title="重命名 — 修改当前分类名称" aria-label="重命名：修改当前分类名称">
             <SquarePen size={13} />
           </button>
-          <button onClick={() => void removeCategory(activeCatObj)}
-            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 8px', fontSize: 'var(--fs-s)', color: 'var(--danger)', background: 'transparent', border: '1px solid var(--danger)', borderRadius: 6, cursor: 'pointer' }}
+          <button onClick={() => void removeCategory(activeCatObj)} className="tbtn-anim"
+            style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', color: 'var(--danger)', background: 'transparent', border: '1px solid var(--danger)', borderRadius: 6, cursor: 'pointer' }}
             title="删除分类 — 删除当前分类及其下提示词" aria-label="删除分类：删除当前分类及其下提示词">
             <Trash2 size={13} />
           </button>
@@ -1174,19 +1195,19 @@ export function PromptsPage() {
         {activeCatObj && (
             <button className="tbtn-anim op-hidden" onClick={toggleAllRows} // T00760：默认隐藏悬浮显示
               title={allRowsExpanded ? '全部收起 — 收起全部提示词内容' : '全部展开 — 展开全部提示词内容'} aria-label="全部展开或收起提示词内容"
-              style={{ display: 'inline-flex', alignItems: 'center', padding: '4px 8px', borderRadius: 6 }}>
+              style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 7px', fontSize: 'var(--fs-s)', background: 'transparent', color: 'var(--text)', border: '1px solid var(--border-strong)', borderRadius: 6, cursor: 'pointer' }}>
               {allRowsExpanded ? <FoldVertical size={13} /> : <UnfoldVertical size={13} />}
             </button>
         )}
         <button
           onClick={() => { setCreating(!creating); setNewTitle(''); setNewContent(''); setNewImages([]); }}
           disabled={!activeCat || isAllFav(activeCat)}
-          // 无文字纯图标按钮：悬浮提示随状态切换（新建/收起），点击动画由全局 button:active 提供
+          // 无文字纯图标按钮：悬浮提示随状态切换（新建/收起）；T09233：统一复用 tbtn-anim 动效与图标按钮基线
           // T00760：默认隐藏悬浮显示
           title={isAllFav(activeCat) ? '请先切换到具体分类，再新建提示词' : creating ? '收起 — 收起新建提示词表单' : '新建提示词 — 展开新建提示词表单'}
           aria-label={creating ? '收起：收起新建提示词表单' : '新建提示词：展开新建提示词表单'}
-          className="op-hidden"
-          style={{ marginLeft: 12, background: 'var(--accent)', color: 'var(--accent-text)', border: 'none', padding: '6px', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
+          className="op-hidden tbtn-anim"
+          style={{ marginLeft: 12, background: 'var(--accent)', color: 'var(--accent-text)', border: '1px solid var(--accent)', padding: '6px 7px', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
         >
           <Plus size={13} />
         </button>
@@ -1373,13 +1394,13 @@ export function PromptsPage() {
                   />
                   <RecordImageGallery images={p.images ?? []} onRemove={(id) => void removeSavedImage(p.id, id)} />
                   <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-                    <button onClick={() => void saveDraft(p)} disabled={!draft.title.trim()} style={{ fontSize: 'var(--fs-s)', color: 'var(--success)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
+                    <button onClick={() => void saveDraft(p)} disabled={!draft.title.trim()} className="tbtn-anim" style={{ fontSize: 'var(--fs-s)', color: 'var(--success)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
                       title="保存 — 保存对这条提示词的修改" aria-label="保存：保存对这条提示词的修改">
                       <Save size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
                     </button>
                     {/* T00636：提示词优化（与任务页同款）——置于保存按钮旁，结果回填当前编辑草稿 */}
                     <PromptOptimizeButton busy={Boolean(optimizing[p.id])} onClick={() => optimizeRow(p.id, draft)} />
-                    <button onClick={() => cancelEdit(p.id)} style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }} title="取消 — 放弃编辑修改"
+                    <button onClick={() => cancelEdit(p.id)} className="tbtn-anim" style={{ fontSize: 'var(--fs-s)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }} title="取消 — 放弃编辑修改"
                       aria-label="取消：放弃编辑修改">
                       <X size={13} style={{ display: 'inline-block', verticalAlign: '-2px' }} />
                     </button>
