@@ -54,12 +54,26 @@ function tunnelHost(): string {
   return host;
 }
 
-export function isAllowedOrigin(origin: string): boolean {
+export function isAllowedOrigin(origin: string, requestHost?: string): boolean {
   const o = origin.toLowerCase();
   // 本机回环（任意端口）
   if (/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(o)) return true;
   // Electron 自定义协议与本地文件（桌面 UI 由 app://ui 加载）
   if (o.startsWith('app://') || o.startsWith('api://') || o.startsWith('file://')) return true;
+  // 同源判定：Origin 的 host[:port] 与本次请求 Host 一致。
+  // 覆盖 tailscale 等运行期才拿到域名的隧道（tunnel-config.json 的 hostname 仅用于
+  // cloudflare named tunnel，Tailscale 下为空）以及反向代理/自定义域名场景。
+  // 浏览器跨站请求的 Origin 只能是攻击者站点，无法伪造为目标 Host；Host 相同的请求本属同源。
+  if (requestHost) {
+    try {
+      const u = new URL(origin);
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.host.toLowerCase() === requestHost.trim().toLowerCase()) {
+        return true;
+      }
+    } catch {
+      /* 非法 Origin（含 "null"）不参与同源判定 */
+    }
+  }
   // 隧道域名（自动）
   const th = tunnelHost();
   if (th && (o === `https://${th}` || o === `http://${th}`)) return true;
@@ -103,7 +117,7 @@ export function csrfGuard(req: Request, res: Response, next: NextFunction): void
   // 兜底各种协议序列化差异（如自定义 scheme 下 Origin 可能为 "null"）。
   const hasCookies = Boolean(req.get('cookie'));
   const origin = req.get('origin');
-  if (origin && hasCookies && !isAllowedOrigin(origin)) {
+  if (origin && hasCookies && !isAllowedOrigin(origin, req.get('host'))) {
     console.warn(`[csrf] 拒绝跨站请求 origin=${origin} ${req.method} ${p}`);
     res.status(403).json({ error: `CSRF：Origin 不在白名单（${origin}）`, code: 'CSRF_BAD_ORIGIN' });
     return;

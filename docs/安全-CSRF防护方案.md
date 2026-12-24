@@ -54,6 +54,7 @@ MTask 后端是 **本机回环服务**（`127.0.0.1:39877`）+ 可选 tunnel 公
 
 1. 中间件顺序：置于 `accessTokenGuard` **之后**、业务路由之前；先判豁免，再校验。
 2. 校验顺序：`Origin`（若在白名单内放行）→ 自定义头存在性 → （tunnel/Cookie 场景）双提交比对。
+   - Origin 判定补充（2026-12-24）：`Origin` 的 `host[:port]` 与本次请求 `Host` 一致（同源）即放行，用于覆盖 Tailscale 这类运行期才从 `tailscale status --json` 取得域名、`tunnel-config.json` 的 `hostname` 为空（该字段只服务 cloudflare named tunnel）的隧道；以及反向代理/自定义域名场景。浏览器跨站请求的 Origin 只能是攻击者站点，无法伪装成目标 Host，故同源放行不削弱防护。
 3. 失败响应：**403 + 明确错误码**，不要 401（避免与鉴权失败混淆），并记录审计日志（含 UA/Origin）。
 4. 隧道子路径：必须基于 **剥离前缀后的 `originalUrl`** 判定路径与豁免（沿用 T01420 已有修正，勿用 `req.url`）。
 5. 配置开关：提供 `MTASK_CSRF_MODE=off|header|double-submit`，默认 `header`，便于临时排障与灰度。
