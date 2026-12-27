@@ -262,8 +262,13 @@ export function resolveProjectIdForRequest(req: Request): string {
   const pick = (v: unknown): string => (typeof v === 'string' && v.trim() ? v.trim() : '');
   const direct = pick(q.projectId) || pick(b.projectId) || pick(p.projectId);
   if (direct) return direct;
-  if (p.id) {
-    const hit = lookupResourceProjectId(req.path, p.id);
+  // 路由级中间件早于 Express 路由参数绑定执行，req.params 此刻为空；优先从实际路径反查项目，避免漏拦无 projectId 的路径参数接口
+  const path = req.path || '';
+  const scopedProject = /^\/projects\/([^/]+)\/(?:iterations|burndown)(?:\/|$)/.exec(path);
+  if (scopedProject) return decodeURIComponent(scopedProject[1]);
+  const pathId = p.id || (/^\/(?:plans|estimates|iterations)\/([^/]+)(?:\/|$)/.exec(path)?.[1] ?? '');
+  if (pathId) {
+    const hit = lookupResourceProjectId(path, decodeURIComponent(pathId));
     if (hit) return hit;
   }
   const taskId = pick(b.taskId) || pick(q.taskId) || pick(p.taskId);
@@ -286,6 +291,7 @@ function lookupResourceProjectId(path: string, id: string): string {
   if (/^\/plans\/prd-requirements\//.test(path)) return tryTable('prd_requirements');
   if (/^\/plans\/prd-issues\//.test(path)) return tryTable('prd_issues');
   if (/^\/plans\//.test(path)) return tryTable('plan_tasks') || tryTable('prd_docs');
+  if (/^\/estimates\//.test(path)) return tryTable('plan_tasks');
   if (/^\/iterations\//.test(path)) return tryTable('iterations');
   return '';
 }

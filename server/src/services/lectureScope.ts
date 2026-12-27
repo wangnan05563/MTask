@@ -112,7 +112,7 @@ interface ProjectRow {
 
 export function listLectureProjects(): LectureProjectOption[] {
   const rows = getDb()
-    .prepare(`SELECT id, name, workspace_path FROM projects WHERE ${ACTIVE_PROJECT_WHERE} ORDER BY sort_weight, created_at`)
+    .prepare(`SELECT id, name, workspace_path FROM projects WHERE ${ACTIVE_PROJECT_WHERE} AND COALESCE(project_type, 'standard') <> 'maintenance' ORDER BY sort_weight, created_at`)
     .all() as ProjectRow[];
   return rows.map((r) => {
     const workspacePath = (r.workspace_path ?? '').trim();
