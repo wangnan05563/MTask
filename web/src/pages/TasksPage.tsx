@@ -3756,6 +3756,17 @@ export function TasksPage() {
     });
   }
 
+  /** T09290：标题编辑栏粘贴图片——立即上传为当前任务附件，不改动标题草稿，成功后刷新列表/详情附件 */
+  async function uploadTitlePastedImage(task: Task, url: string) {
+    try {
+      await api.post(`/tasks/${task.id}/images`, { data: url });
+      void loadTasks(task.project_id || activeProject);
+      flash('图片已作为任务附件上传');
+    } catch (e) {
+      flash(`图片上传失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  }
+
   /** 编辑态：移除尚未上传的粘贴截图（按稳定 id 而非下标定位，删除中间项不影响其余项身份） */
   function removeAddedImage(taskId: string, pasteId: string) {
     setImgDrafts((prev) => {
@@ -4287,6 +4298,7 @@ export function TasksPage() {
             value={titleDrafts[t.id]}
             onChange={(e) => beautifyStore.setDraft(t.id, e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void saveTitle(t)}
+            onPaste={(e) => readClipboardImages(e, (url) => void uploadTitlePastedImage(t, url), (message) => flash(`图片处理失败：${message}`, 'error'), { maxEdge: TASK_IMAGE_MAX_EDGE })}
             placeholder="任务标题"
             aria-label={titleEditLabel}
             autoFocus

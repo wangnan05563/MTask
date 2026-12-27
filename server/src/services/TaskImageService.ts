@@ -38,7 +38,11 @@ export const TaskImageService = {
   add(taskId: string, base64: string, mimeType?: string): TaskImageMeta {
     const db = getDb();
     if (!db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(taskId)) throw new Error('任务不存在');
-    const mime = mimeType && ALLOWED_MIME.has(mimeType) ? mimeType : 'image/png';
+    const normalizedMime = mimeType?.trim().toLowerCase();
+    if (normalizedMime && !ALLOWED_MIME.has(normalizedMime)) {
+      throw new Error('仅支持 PNG / JPEG / WebP / GIF / BMP 图片');
+    }
+    const mime = normalizedMime || 'image/png';
     const buf = Buffer.from(base64, 'base64');
     if (buf.length === 0) throw new Error('图片数据为空');
     if (buf.length > MAX_IMAGE_BYTES) throw new Error(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`);
