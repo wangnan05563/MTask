@@ -15,12 +15,13 @@ import { openTestDeepLink } from '../ui/testDeepLink'; // T06484（十一期 M2.
 import { useTestRefresh } from '../ui/testEvents'; // T06485：任务详情测试区块订阅 test:runs / test:archive
 import { ResultDiffPanel } from '../ui/ResultDiff'; // T01607：结果历史 diff/回滚——与行内共用同一组件
 import { MaintenanceMissingBar, MaintenanceResultCards } from '../ui/MaintenanceResultView'; // T09225：质保运维结果三要素展示
+import { ContentBlock, type ContentBlockType } from '../ui/ContentBlock'; // T09291：按 T09289 规范接入语义色彩内容区块
 import { isMaintenanceTask, validateMaintenanceResult, insertMissingSkeleton } from '../util/maintenanceResult'; // T09225
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
 import { SlideOver } from './SlideOver';
 import { Badge } from '../ui/Badge'; // PM-302 ①：徽标单源（原为抽屉私有 Badge，borderRadius/padding 与她处各异）
 import { priorityBadgeLabel, priorityTone } from '../ui/priority'; // PM-302 ③：优先级文案/色调单源
-import { Ban, ClipboardList, FileText, GitBranch, History, Link2, Loader2, Pencil, Pin, Save, Sparkles, Tag, X } from 'lucide-react'; // T03654：置顶徽标由字符改 lucide Pin 图标
+import { AlertTriangle, Ban, CheckCircle2, ClipboardList, FileText, GitBranch, History, Link2, Loader2, Pencil, Pin, Save, Sparkles, Tag, X, XCircle } from 'lucide-react'; // T03654：置顶徽标由字符改 lucide Pin 图标
 import { AiUnavailableHint, aiBlocked, aiBlockedTitle, useAiReadiness } from '../ui/aiReadiness'; // T03176（D-14）：AI 不可用入口可见但禁用 + 原因/修复动作
 import { FIELD_SM_BLOCK, SELECT_BLOCK } from '../ui/primitives'; // PM-302 ① 单源 ui/primitives.ts（T03231 字段表单复用同一形态）
 
@@ -377,11 +378,11 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
     setDispatchRefresh((v) => v + 1);
   }, [task.id, onChanged]);
 
-  const tabs: Array<{ key: TaskDetailTab; label: string; icon: React.ReactNode }> = [
-    { key: 'desc', label: '描述', icon: <FileText size={13} /> },
-    { key: 'result', label: '处理结果', icon: <ClipboardList size={13} /> },
-    { key: 'summary', label: 'AI 摘要', icon: <Sparkles size={13} /> },
-    { key: 'timeline', label: '时间线', icon: <History size={13} /> },
+  const tabs: Array<{ key: TaskDetailTab; label: string; icon: React.ReactNode; contentType?: ContentBlockType }> = [
+    { key: 'desc', label: '描述', icon: <FileText size={13} />, contentType: 'detail' },
+    { key: 'result', label: '处理结果', icon: <ClipboardList size={13} />, contentType: 'result' },
+    { key: 'summary', label: 'AI 摘要', icon: <Sparkles size={13} />, contentType: 'ai' },
+    { key: 'timeline', label: '时间线', icon: <History size={13} />, contentType: 'neutral' },
     { key: 'plans', label: '关联计划', icon: <Link2 size={13} /> },
     { key: 'git', label: 'Git', icon: <GitBranch size={13} /> },
     { key: 'blocks', label: '阻塞关系', icon: <Ban size={13} /> },
@@ -393,32 +394,44 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
   function renderDescTab() {
     return (
       <div>
-        {editing === 'desc' ? (
-          <div>
-            <textarea
-              value={descDraft}
-              onChange={(e) => setDescDraft(e.target.value)}
-              rows={10}
-              aria-label="编辑任务描述"
-              style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text)', fontSize: 'var(--fs-m)', resize: 'vertical' }}
-            />
-            <div style={{ display: 'flex', gap: 8, marginTop: 8, justifyContent: 'flex-end' }}>
-              <button onClick={() => { setDescDraft(desc); setEditing(null); }} disabled={busy} className="tbtn-anim" style={{ padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-s)' }}>
-                <X size={12} style={{ verticalAlign: '-2px' }} /> 取消
-              </button>
-              <button onClick={() => void save('desc')} disabled={busy} className="tbtn-anim" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 14px', borderRadius: 6, cursor: busy ? 'default' : 'pointer', border: 'none', background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)' }}>
-                {busy ? '保存中…' : <><Save size={12} /> 保存</>}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div>
-            {desc ? <MarkdownContent content={desc} /> : <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-m)' }}>（无描述）</div>}
-            <button onClick={() => { setDescDraft(desc); setEditing('desc'); }} className="tbtn-anim" style={{ marginTop: 10, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-s)' }}>
+        <ContentBlock
+          type="detail"
+          icon={<FileText size={15} />}
+          title="描述"
+          actions={editing === 'desc' ? undefined : (
+            <button
+              onClick={() => { setDescDraft(desc); setEditing('desc'); }}
+              className="tbtn-anim"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 6px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--mt-component-content-block-border)', background: 'transparent', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-xs)' }}
+            >
               <Pencil size={12} /> 编辑描述
             </button>
-          </div>
-        )}
+          )}
+        >
+          {editing === 'desc' ? (
+            <div>
+              <textarea
+                value={descDraft}
+                onChange={(e) => setDescDraft(e.target.value)}
+                rows={10}
+                aria-label="编辑任务描述"
+                style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--mt-component-content-block-border)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-semantic-text-primary)', fontSize: 'var(--fs-m)', resize: 'vertical' }}
+              />
+              <div style={{ display: 'flex', gap: 8, marginTop: 8, justifyContent: 'flex-end' }}>
+                <button onClick={() => { setDescDraft(desc); setEditing(null); }} disabled={busy} className="tbtn-anim" style={{ padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--mt-component-content-block-border)', background: 'transparent', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-s)' }}>
+                  <X size={12} style={{ verticalAlign: '-2px' }} /> 取消
+                </button>
+                <button onClick={() => void save('desc')} disabled={busy} className="tbtn-anim" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 14px', borderRadius: 6, cursor: busy ? 'default' : 'pointer', border: 'none', background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)' }}>
+                  {busy ? '保存中…' : <><Save size={12} /> 保存</>}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              {desc ? <MarkdownContent content={desc} /> : <div className="mt-content-block__muted">（无描述）</div>}
+            </div>
+          )}
+        </ContentBlock>
         {testMonitor && (
           <div data-t06484="test-block" style={{ marginTop: 14, padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--fs-s)' }}>
@@ -487,47 +500,73 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
 
   function renderResultTab() {
     return (
-      <div>
+      <ContentBlock
+        type="result"
+        icon={<CheckCircle2 size={15} />}
+        title="处理结果"
+        actions={editing === 'result' ? undefined : (
+          <button
+            onClick={() => { setResultDraft(result); setEditing('result'); }}
+            className="tbtn-anim"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 6px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--mt-component-content-block-border)', background: 'transparent', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-xs)' }}
+          >
+            <Pencil size={12} /> 编辑 / 回传结果
+          </button>
+        )}
+      >
         {editing === 'result' ? (
           <div>
             {isMaintenanceTask(task) && resultError && (
-              <div data-t09225="drawer-save-error" role="alert" style={{ marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--danger)', background: 'color-mix(in srgb, var(--danger) 8%, transparent)', color: 'var(--danger)', fontSize: 'var(--fs-s)' }}>{resultError}</div>
+              <ContentBlock
+                type="error"
+                role="alert"
+                icon={<AlertTriangle size={15} />}
+                title={resultError}
+                style={{ marginBottom: 6 }}
+                extraAttrs={{ 'data-t09225': 'drawer-save-error' }}
+              />
             )}
             {isMaintenanceTask(task) && !validateMaintenanceResult(resultDraft).ok && (
-              <div data-t09225="drawer-editor-missing" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
-                <span>处理结果缺少必填项：{validateMaintenanceResult(resultDraft).missingLabels.join('、')}</span>
-                <button
-                  type="button"
-                  data-t09225="insert-template"
-                  onClick={() => {
-                    const v = validateMaintenanceResult(resultDraft);
-                    const hasExisting = v.missing.some((k) => v.parsed.find((p) => p.key === k)?.hasHeading);
-                    if (hasExisting) {
+              <ContentBlock
+                type="warn"
+                icon={<AlertTriangle size={15} />}
+                title={`处理结果缺少必填项：${validateMaintenanceResult(resultDraft).missingLabels.join('、')}`}
+                style={{ marginBottom: 6 }}
+                extraAttrs={{ 'data-t09225': 'drawer-editor-missing' }}
+                actions={(
+                  <button
+                    type="button"
+                    data-t09225="insert-template"
+                    onClick={() => {
+                      const v = validateMaintenanceResult(resultDraft);
+                      const hasExisting = v.missing.some((k) => v.parsed.find((p) => p.key === k)?.hasHeading);
+                      if (hasExisting) {
+                        const next = insertMissingSkeleton(resultDraft, v.missing);
+                        if (next !== resultDraft) setResultDraft(next);
+                        return;
+                      }
                       const next = insertMissingSkeleton(resultDraft, v.missing);
-                      if (next !== resultDraft) setResultDraft(next);
-                      return;
-                    }
-                    const next = insertMissingSkeleton(resultDraft, v.missing);
-                    if (!next || next === resultDraft) return;
-                    setResultDraft(next);
-                    setTimeout(() => {
-                      const el = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑处理结果"]');
-                      if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
-                    }, 0);
-                  }}
-                  style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid #f59e0b', background: '#fff', color: '#92400e', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
-                >插入质保模板</button>
-              </div>
+                      if (!next || next === resultDraft) return;
+                      setResultDraft(next);
+                      setTimeout(() => {
+                        const el = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑处理结果"]');
+                        if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
+                      }, 0);
+                    }}
+                    style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid var(--mt-component-content-block-border)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
+                  >插入质保模板</button>
+                )}
+              />
             )}
             <textarea
               value={resultDraft}
               onChange={(e) => setResultDraft(e.target.value)}
               rows={10}
               aria-label="编辑处理结果"
-              style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text)', fontSize: 'var(--fs-m)', resize: 'vertical' }}
+              style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--mt-component-content-block-border)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-semantic-text-primary)', fontSize: 'var(--fs-m)', resize: 'vertical' }}
             />
             <div style={{ display: 'flex', gap: 8, marginTop: 8, justifyContent: 'flex-end' }}>
-              <button onClick={() => { setResultDraft(result); setEditing(null); }} disabled={busy} className="tbtn-anim" style={{ padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-s)' }}>
+              <button onClick={() => { setResultDraft(result); setEditing(null); }} disabled={busy} className="tbtn-anim" style={{ padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--mt-component-content-block-border)', background: 'transparent', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-s)' }}>
                 <X size={12} style={{ verticalAlign: '-2px' }} /> 取消
               </button>
               <button onClick={() => void save('result')} disabled={busy} className="tbtn-anim" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 14px', borderRadius: 6, cursor: busy ? 'default' : 'pointer', border: 'none', background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)' }}>
@@ -557,10 +596,7 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
                 <MaintenanceResultCards markdown={result} />
               </>
             )}
-            {result ? <MarkdownContent content={result} /> : <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-m)' }}>（暂无处理结果，AI 分析结论将回写于此）</div>}
-            <button onClick={() => { setResultDraft(result); setEditing('result'); }} className="tbtn-anim" style={{ marginTop: 10, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)', fontSize: 'var(--fs-s)' }}>
-              <Pencil size={12} /> 编辑 / 回传结果
-            </button>
+            {result ? <MarkdownContent content={result} /> : <div className="mt-content-block__muted">（暂无处理结果，AI 分析结论将回写于此）</div>}
             {/* T01607：结果历史 diff/回滚——与行内区块同一组件、同一数据源（task_result_history）。
                 回滚成功走 T01570 定点补丁通道：抽屉正文与行内结果区同时回到旧文本，无需收起抽屉回列表。
                 渲染条件只看 task_no 不看正文：回滚到「空正文」那一版时面板必须仍在，否则失去再滚回来的入口
@@ -581,7 +617,7 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
             )}
           </div>
         )}
-      </div>
+      </ContentBlock>
     );
   }
 
@@ -731,12 +767,11 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
     const actionLabel = summary ? '重新生成总结摘要' : '生成总结摘要';
     const emptyHint = '（暂无摘要——点击下方按钮，按该任务的全部信息生成全面总结）';
     return (
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
-            更新时间：{fmtSummaryTime(summaryAt)}
-            {stale && <span style={{ color: 'var(--warn)', marginLeft: 6 }}>· 摘要生成后任务又有更新，建议重新生成</span>}
-          </span>
+      <ContentBlock
+        type="ai"
+        icon={<Sparkles size={15} />}
+        title="AI 摘要"
+        actions={(
           <button
             onClick={() => { void generateSummary(); }}
             disabled={summaryBusy || aiDown}
@@ -745,22 +780,34 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
             className="tbtn-anim"
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 6,
-              cursor: summaryBusy ? 'default' : 'pointer', border: 'none',
-              background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)', opacity: summaryBusy ? 0.7 : 1,
+              cursor: summaryBusy ? 'default' : 'pointer', border: '1px solid var(--mt-component-content-block-border)',
+              background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-component-content-block-fg)',
+              fontSize: 'var(--fs-xs)', opacity: summaryBusy ? 0.7 : 1,
             }}
           >
             {summaryBusy && <Loader2 size={12} className="aispin" />}
             {summaryBusy ? '生成中…' : <><Sparkles size={12} /> {actionLabel}</>}
           </button>
+        )}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+          <span className="mt-content-block__muted">
+            更新时间：{fmtSummaryTime(summaryAt)}
+            {stale && <span style={{ color: 'var(--mt-component-content-block-fg-muted)', marginLeft: 6 }}>· 摘要生成后任务又有更新，建议重新生成</span>}
+          </span>
         </div>
         {aiDown && readiness && <AiUnavailableHint r={readiness} compact style={{ marginBottom: 10 }} />}
         {summaryErr && (
-          <div style={{ fontSize: 'var(--fs-s)', color: 'var(--danger)', border: '1px solid var(--danger)', borderRadius: 6, padding: '6px 8px', marginBottom: 10 }}>
-            生成失败：{summaryErr}
-          </div>
+          <ContentBlock
+            type="error"
+            role="alert"
+            icon={<AlertTriangle size={15} />}
+            title={`生成失败：${summaryErr}`}
+            style={{ marginBottom: 10 }}
+          />
         )}
-        {summary ? <MarkdownContent content={summary} /> : <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-m)' }}>{emptyHint}</div>}
-      </div>
+        {summary ? <MarkdownContent content={summary} /> : <div className="mt-content-block__muted">{emptyHint}</div>}
+      </ContentBlock>
     );
   }
 
@@ -772,7 +819,9 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
         <Badge tone={priorityTone(task.priority)}>{priorityBadgeLabel(task.priority)}</Badge>
         {task.verified && <Badge tone="success">已验证</Badge>}
         {task.pinned && <Badge tone="accent"><Pin size={12} aria-hidden /> 置顶</Badge>}
-        {task.task_no && <Badge>{task.task_no}</Badge>}
+        {task.task_no && (
+          <Badge style={{ color: 'var(--mt-semantic-content-neutral-fg)', background: 'var(--mt-semantic-content-neutral-bg)', borderColor: 'var(--mt-semantic-content-neutral-border)' }}>{task.task_no}</Badge>
+        )}
         <span style={{ flex: 1 }} />
         <DispatchMenu task={task} onDispatched={() => void refreshAfterDispatch()} />
       </div>
@@ -784,14 +833,15 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
             key={t.key}
             onClick={() => setTab(t.key)}
             aria-label={t.label}
+            data-content-type={t.contentType}
             className="tbtn-anim"
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 9px', fontSize: 'var(--fs-s)', cursor: 'pointer',
               border: 'none', borderBottom: tab === t.key ? '2px solid var(--accent)' : '2px solid transparent',
-              background: 'transparent', color: tab === t.key ? 'var(--accent)' : 'var(--text)', fontWeight: tab === t.key ? 600 : 400,
+              background: 'transparent', color: tab === t.key ? 'var(--accent)' : 'var(--mt-semantic-text-primary)', fontWeight: tab === t.key ? 600 : 400,
             }}
           >
-            {t.icon}{t.label}
+            <span style={{ display: 'inline-flex', color: tab === t.key ? 'currentColor' : (t.contentType ? `var(--mt-semantic-content-${t.contentType}-icon-fg)` : 'currentColor') }}>{t.icon}</span>{t.label}
           </button>
         ))}
       </div>

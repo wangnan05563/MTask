@@ -14,6 +14,7 @@ import { askConfirm, askInput, askProductTag } from '../ui/dialogs';
 import { NewProjectDialog, type NewProjectInput } from '../ui/NewProjectDialog'; // T06415：新建项目必填表单（名称/工作空间/产品标签）
 import { MarkdownContent } from '../ui/Markdown';
 import { MaintenanceBadge, MaintenanceMissingBar, MaintenanceResultCards } from '../ui/MaintenanceResultView'; // T09225：质保运维任务徽标与三要素结果
+import { ContentBlock } from '../ui/ContentBlock'; // T09291：按 T09289 规范接入语义色彩内容区块
 import { isMaintenanceTask, validateMaintenanceResult, insertMissingSkeleton, type MaintenanceSectionKey } from '../util/maintenanceResult'; // T09225：质保三要素预校验与补全骨架
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
 import { TaskDetailDrawer, type TaskDetailTab, type TaskPatch } from '../components/TaskDetailDrawer'; // T01562：真抽屉详情
@@ -44,7 +45,7 @@ import { arrangeTaskTree, makeTaskMatcher, matchVerified, sortOptions, sortTasks
 import { useTaskListWindow } from '../utils/taskListWindow'; // T03215（PM-304）：文档滚动 + 变高行的窗口化
 import { toggleProjectPin as togglePinShared } from '../ui/projectOrder'; // T00663：置顶逻辑复用共享模块；T06408：排序入口迁至框架顶栏
 import { useBusy, setBusy } from '../ui/busy';
-import { AlertTriangle, AlignLeft, Archive, ArrowRightLeft, CalendarDays, Check, CheckCheck, ChevronDown, ChevronUp, Circle, CirclePause, ClipboardEdit, ClipboardList, Copy, CopyPlus, Download, FolderPlus, GitBranch, ImagePlus, LayoutGrid, ListChecks, ListTodo, Loader2, Minimize2, MoreHorizontal, Palette, PanelRightOpen, Plus, Save, ScanSearch, MessageSquareText, Sparkle, Sparkles, SquarePen, Table2, Tags, Trash2, Wand2, X, UnfoldVertical, FoldVertical, RotateCcw, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, AlignLeft, Archive, ArrowRightLeft, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronUp, Circle, CirclePause, ClipboardEdit, ClipboardList, Copy, CopyPlus, Download, FolderPlus, GitBranch, ImagePlus, LayoutGrid, ListChecks, ListTodo, Loader2, Minimize2, MoreHorizontal, Palette, PanelRightOpen, Plus, Save, ScanSearch, MessageSquareText, Sparkle, Sparkles, SquarePen, Table2, Tags, Trash2, Wand2, X, XCircle, UnfoldVertical, FoldVertical, RotateCcw, ShieldAlert } from 'lucide-react';
 import { FontColorButton } from '../ui/FontColorButton';
 import { TaskMoreMenu, type TaskMoreMenuItem } from '../ui/TaskMoreMenu'; // T05712：低频功能「...」下拉
 import { CopyButton } from '../ui/CopyButton'; // T04544：项目下拉条右缘的项目名复制按钮（复用全站统一按钮，动画/交互一致）
@@ -3825,7 +3826,7 @@ export function TasksPage() {
             title="AI 回写待审核 — 点击展开该任务的描述与处理结果；审核通过后编辑标题移除前缀即可恢复正常展示"
             aria-label="AI 回写待审核：展开描述与处理结果供人工审核"
             className="verify-icon"
-            style={{ cursor: 'pointer', fontSize: 'var(--fs-2xl)', lineHeight: 1, border: 'none', background: 'transparent', color: 'var(--accent)' }}
+            style={{ cursor: 'pointer', fontSize: 'var(--fs-2xl)', lineHeight: 1, border: 'none', background: 'transparent', color: 'var(--mt-semantic-content-ai-icon-fg)' }}
           >
             <ScanSearch size={13} style={{ verticalAlign: '-2px' }} />
           </button>
@@ -3836,13 +3837,13 @@ export function TasksPage() {
         </span>
         {/* T00566：AI 处理状态动画（编号前）——running 转圈 / failed 红色警示脉动 / unread 未读圆点呼吸 / 已读或无状态不渲染 */}
         {t.ai_state === 'running' && (
-          <span title="AI 正在处理此任务" role="img" aria-label="AI 处理中" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--accent)' }}>
-            <Loader2 size={13} className="aispin" />
+          <span title="AI 正在处理此任务" role="img" aria-label="AI 处理中" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-2xs)', padding: '0 5px', borderRadius: 4, background: 'var(--mt-semantic-content-running-bg)', border: '1px solid var(--mt-semantic-content-running-border)', color: 'var(--mt-semantic-content-running-fg)', lineHeight: '16px', whiteSpace: 'nowrap' }}>
+            <Loader2 size={12} className="aispin" aria-hidden="true" /> AI 处理中
           </span>
         )}
         {t.ai_state === 'failed' && !isVerificationPassed(t) && (
-          <span className="ai-failed-pulse" role="img" title="AI 处理中断/失败 — 可重新处理或查看处理结果" aria-label="AI 处理失败" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--danger)' }}>
-            <AlertTriangle size={13} />
+          <span role="img" title="AI 处理中断/失败 — 可重新处理或查看处理结果" aria-label="AI 处理失败" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-2xs)', padding: '0 5px', borderRadius: 4, background: 'var(--mt-semantic-content-error-bg)', border: '1px solid var(--mt-semantic-content-error-border)', color: 'var(--mt-semantic-content-error-fg)', lineHeight: '16px', whiteSpace: 'nowrap' }}>
+            <AlertTriangle size={12} aria-hidden="true" /> AI 失败
           </span>
         )}
         {/* T01057-FR1.2：失败一键重试——回待办等待 AI 重新领取，历次结果保留；重试过显示次数徽标
@@ -3853,19 +3854,19 @@ export function TasksPage() {
             disabled={retryingNo === t.task_no}
             title={retryingNo === t.task_no ? '重试中…' : '重试 — 回到待办，等待 AI 重新领取执行（历次结果保留）'}
             aria-label={`重试任务 ${t.task_no ?? ''}`}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-xs)', padding: '1px 6px', borderRadius: 5, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text-secondary)', cursor: retryingNo === t.task_no ? 'wait' : 'pointer' }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-xs)', padding: '1px 6px', borderRadius: 5, border: '1px solid var(--mt-semantic-border-strong)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-semantic-text-secondary)', cursor: retryingNo === t.task_no ? 'wait' : 'pointer' }}
           >
             {retryingNo === t.task_no ? <Loader2 size={11} className="aispin" /> : <RotateCcw size={11} />} 重试
           </button>
         )}
         {(t.retry_count ?? 0) > 0 && !isVerificationPassed(t) && (
-          <span title={`该任务已手动重试 ${t.retry_count} 次（历次结果见处理结果）`} aria-label={`已重试 ${t.retry_count} 次`} style={{ display: 'inline-flex', alignItems: 'center', fontSize: 'var(--fs-2xs)', padding: '0 5px', borderRadius: 4, background: 'var(--surface-2)', color: 'var(--text-muted)' }}>
+          <span title={`该任务已手动重试 ${t.retry_count} 次（历次结果见处理结果）`} aria-label={`已重试 ${t.retry_count} 次`} style={{ display: 'inline-flex', alignItems: 'center', fontSize: 'var(--fs-2xs)', padding: '0 5px', borderRadius: 4, border: '1px solid var(--mt-semantic-content-neutral-border)', background: 'var(--mt-semantic-content-neutral-bg)', color: 'var(--mt-semantic-content-neutral-fg-muted)' }}>
             重试×{t.retry_count}
           </span>
         )}
         {t.ai_state === 'unread' && (
           <span className="ai-unread-breathe" title="AI 处理完成 — 点击展开任务详情查看结果" aria-label="AI 处理完成未读" style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }} />
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--mt-semantic-content-result-bar)', display: 'inline-block' }} />
           </span>
         )}
         {/* 任务编号徽标：全局唯一，供 AI Agent 通过 MCP 按编号定位任务（titletip 说明可复制）。
@@ -3875,7 +3876,7 @@ export function TasksPage() {
             title={`任务编号 ${t.task_no} — 供 MCP 按编号定位任务；双击复制`}
             aria-label={`任务编号 ${t.task_no}：双击复制`}
             onDoubleClick={() => void navigator.clipboard.writeText(t.task_no!).then(() => flash(`已复制任务编号 ${t.task_no}`))}
-            style={{ fontSize: 'var(--fs-xs)', color: 'var(--accent)', background: 'var(--accent-soft)', padding: '0 5px', borderRadius: 4, lineHeight: '18px', whiteSpace: 'nowrap', cursor: 'default', userSelect: 'text', border: 'none', fontFamily: 'inherit' }}
+            style={{ fontSize: 'var(--fs-xs)', color: 'var(--mt-semantic-content-neutral-fg)', background: 'var(--mt-semantic-content-neutral-bg)', border: '1px solid var(--mt-semantic-content-neutral-border)', padding: '0 5px', borderRadius: 4, lineHeight: '18px', whiteSpace: 'nowrap', cursor: 'default', userSelect: 'text', fontFamily: 'inherit' }}
           >
             {t.task_no}
           </button>
@@ -3889,7 +3890,8 @@ export function TasksPage() {
         {t.handle_result?.includes('【验证失败') && !isVerificationPassed(t) && (
           <button type="button" title="验证失败 — 点击查看/修改失败反馈" aria-label="验证失败"
             onClick={() => setFailbackOpen((p) => ({ ...p, [t.id]: true }))}
-            style={{ fontSize: 'var(--fs-2xs)', color: 'var(--danger)', border: '1px solid var(--danger)', padding: '0 4px', borderRadius: 4, lineHeight: '16px', whiteSpace: 'nowrap', cursor: 'pointer', background: 'transparent', fontFamily: 'inherit' }}>
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-2xs)', color: 'var(--mt-semantic-content-error-fg)', border: '1px solid var(--mt-semantic-content-error-border)', background: 'var(--mt-semantic-content-error-bg)', padding: '0 4px', borderRadius: 4, lineHeight: '16px', whiteSpace: 'nowrap', cursor: 'pointer', fontFamily: 'inherit' }}>
+            <AlertTriangle size={12} aria-hidden="true" />
             验证失败
           </button>
         )}
@@ -4555,11 +4557,13 @@ export function TasksPage() {
     const editing = resultDrafts[t.id] !== undefined;
     const resultEditLabel = t.task_no ? `编辑处理结果（${t.task_no}）` : '编辑处理结果';
     return (
-      <div style={{ marginLeft: 32, marginTop: 4, border: '1px solid var(--border)', borderRadius: 6 }}>
-        {/* 标题栏：左「处理结果」，右编辑/关闭图标（纯图标 + 悬浮提示） */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 6px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', borderTopLeftRadius: 6, borderTopRightRadius: 6 }}>
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>处理结果</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <ContentBlock
+        type="result"
+        icon={<CheckCircle2 size={15} />}
+        title="处理结果"
+        style={{ marginLeft: 32, marginTop: 4 }}
+        actions={(
+          <>
             {!editing && (
               <button
                 onClick={() => startEditResult(t)}
@@ -4588,46 +4592,58 @@ export function TasksPage() {
             >
               <ChevronUp size={12} />
             </button>
-          </span>
-        </div>
+          </>
+        )}
+      >
         {editing ? (
-          <div style={{ padding: 6 }}>
+          <div>
             {isMaintenanceTask(t) && resultSaveErrors[t.id] && (
-              <div data-t09225="save-error" role="alert" style={{ marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--danger)', background: 'color-mix(in srgb, var(--danger) 8%, transparent)', color: 'var(--danger)', fontSize: 'var(--fs-s)' }}>
-                {resultSaveErrors[t.id]}
-              </div>
+              <ContentBlock
+                type="error"
+                role="alert"
+                icon={<AlertTriangle size={15} />}
+                title={resultSaveErrors[t.id]}
+                style={{ marginBottom: 6 }}
+                extraAttrs={{ 'data-t09225': 'save-error' }}
+              />
             )}
             {isMaintenanceTask(t) && !validateMaintenanceResult(resultDrafts[t.id] ?? '').ok && (
-              <div data-t09225="editor-missing" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6, padding: '6px 8px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
-                <span>处理结果缺少必填项：{validateMaintenanceResult(resultDrafts[t.id] ?? '').missingLabels.join('、')}</span>
-                <button
-                  type="button"
-                  data-t09225="insert-template"
-                  onClick={() => {
-                    const draft = resultDrafts[t.id] ?? '';
-                    const v = validateMaintenanceResult(draft);
-                    const parsed = v.parsed;
-                    const hasExistingHeading = v.missing.some((k) => parsed.find((p) => p.key === k)?.hasHeading);
-                    const next = insertMissingSkeleton(draft, v.missing);
-                    if (!next || next === draft) {
-                      flash('三要素已齐全，无需插入模板');
-                    } else if (v.missing.some((k) => parsed.find((p) => p.key === k)?.hasHeading)) {
-                      flash('缺失章节标题已存在，请直接补充章节正文后保存');
-                      if (next !== draft) setResultDrafts((prev) => ({ ...prev, [t.id]: next }));
-                    } else {
-                      setResultDrafts((prev) => ({ ...prev, [t.id]: next }));
-                      setTimeout(() => {
-                        const el = document.getElementById(`result-editor-${t.id}`) as HTMLTextAreaElement | null;
-                        if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
-                      }, 0);
-                    }
-                    void hasExistingHeading;
-                  }}
-                  style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid #f59e0b', background: '#fff', color: '#92400e', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
-                >
-                  插入质保模板
-                </button>
-              </div>
+              <ContentBlock
+                type="warn"
+                icon={<AlertTriangle size={15} />}
+                title={`处理结果缺少必填项：${validateMaintenanceResult(resultDrafts[t.id] ?? '').missingLabels.join('、')}`}
+                style={{ marginBottom: 6 }}
+                extraAttrs={{ 'data-t09225': 'editor-missing' }}
+                actions={(
+                  <button
+                    type="button"
+                    data-t09225="insert-template"
+                    onClick={() => {
+                      const draft = resultDrafts[t.id] ?? '';
+                      const v = validateMaintenanceResult(draft);
+                      const parsed = v.parsed;
+                      const hasExistingHeading = v.missing.some((k) => parsed.find((p) => p.key === k)?.hasHeading);
+                      const next = insertMissingSkeleton(draft, v.missing);
+                      if (!next || next === draft) {
+                        flash('三要素已齐全，无需插入模板');
+                      } else if (v.missing.some((k) => parsed.find((p) => p.key === k)?.hasHeading)) {
+                        flash('缺失章节标题已存在，请直接补充章节正文后保存');
+                        if (next !== draft) setResultDrafts((prev) => ({ ...prev, [t.id]: next }));
+                      } else {
+                        setResultDrafts((prev) => ({ ...prev, [t.id]: next }));
+                        setTimeout(() => {
+                          const el = document.getElementById(`result-editor-${t.id}`) as HTMLTextAreaElement | null;
+                          if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
+                        }, 0);
+                      }
+                      void hasExistingHeading;
+                    }}
+                    style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid var(--mt-component-content-block-border)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    插入质保模板
+                  </button>
+                )}
+              />
             )}
             <textarea
               id={`result-editor-${t.id}`}
@@ -4639,7 +4655,7 @@ export function TasksPage() {
                 ? '处理结果：请包含 ## 根因分析、## 临时解决方案、## 彻底解决方案 三节（支持 Markdown）'
                 : '处理结果：记录根因分析、解决方案或结论（支持 Markdown）'}
               aria-label={resultEditLabel}
-              style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', boxSizing: 'border-box' }}
+              style={{ width: '100%', padding: 8, border: '1px solid var(--mt-component-content-block-border)', borderRadius: 6, fontSize: 'var(--fs-s)', boxSizing: 'border-box', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-semantic-text-primary)' }}
             />
             <div style={{ marginTop: 4, display: 'flex', gap: 4, alignItems: 'center' }}>
               {/* T00796 二轮：处理结果正文同样接入 AI 美化（AI 回写的根因/方案常口语化），
@@ -4656,7 +4672,7 @@ export function TasksPage() {
                 title="保存处理结果 — 保存修改后的处理结果"
                 aria-label="保存处理结果：保存修改后的处理结果"
                 className="task-op"
-                style={{ fontSize: 'var(--fs-s)', color: 'var(--success)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
+                style={{ fontSize: 'var(--fs-s)', color: 'var(--mt-component-content-block-fg)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
               >
                 <Save size={13} />
               </button>
@@ -4681,7 +4697,7 @@ export function TasksPage() {
           </div>
         ) : (
           // 有值展示 Markdown；无值且展开（理论上按钮点击即进入编辑，此处为收起按钮单独状态兜底）
-          <div style={{ padding: 6 }}>
+          <div>
             {isMaintenanceTask(t) && (
               <>
                 <MaintenanceMissingBar
@@ -4713,7 +4729,7 @@ export function TasksPage() {
                 showCopy
               />
             ) : (
-              <span style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>暂无处理结果</span>
+              <span className="mt-content-block__muted">暂无处理结果</span>
             )}
           </div>
         )}
@@ -4726,7 +4742,7 @@ export function TasksPage() {
             onRollback={() => { void loadTasks(activeProject); }}
           />
         )}
-      </div>
+      </ContentBlock>
     );
   }
 
@@ -4769,12 +4785,14 @@ export function TasksPage() {
     const fbText = getFailbackText(t);
     const fbEditLabel = t.task_no ? `编辑处理结果全文（${t.task_no}）` : '编辑处理结果全文';
     return (
-      // T01385：修「窗口边缘过窄/内容截断」——右侧留出与左缩进对称的边距、min-width:0 允许收缩、
-      // 内容区 overflowX:auto + overflowWrap:anywhere，长代码块/长 URL 横向滚动而非溢出截断
-      <div style={{ marginLeft: 32, marginRight: 8, marginTop: 4, border: '1px solid var(--danger)', borderRadius: 6, minWidth: 0, overflow: 'hidden', boxSizing: 'border-box' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 6px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', borderTopLeftRadius: 6, borderTopRightRadius: 6 }}>
-          <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>验证失败反馈</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      // T09291：整块接入 content-error 语义区块（浅红底 + 4px 红竖条 + 图标），T01385 边距/收缩约束保留
+      <ContentBlock
+        type="error"
+        icon={<XCircle size={15} />}
+        title="验证失败反馈"
+        style={{ marginLeft: 32, marginRight: 8, marginTop: 4, minWidth: 0, overflow: 'hidden', boxSizing: 'border-box' }}
+        actions={(
+          <>
             {!editing && (
               <button
                 onClick={() => setFbDrafts((prev) => ({ ...prev, [t.id]: t.handle_result ?? '' }))}
@@ -4802,17 +4820,18 @@ export function TasksPage() {
             >
               <ChevronUp size={12} />
             </button>
-          </span>
-        </div>
+          </>
+        )}
+      >
         {editing ? (
-          <div style={{ padding: 6, overflowX: 'auto' }}>
+          <div style={{ overflowX: 'auto' }}>
             <textarea
               value={fbDrafts[t.id]}
               onChange={(e) => setFbDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))}
               rows={6}
               placeholder="处理结果全文（含【验证失败】反馈段，支持 Markdown）"
               aria-label={fbEditLabel}
-              style={{ width: '100%', padding: 8, border: '1px solid var(--border-strong)', borderRadius: 6, fontSize: 'var(--fs-s)', boxSizing: 'border-box' }}
+              style={{ width: '100%', padding: 8, border: '1px solid var(--mt-component-content-block-border)', borderRadius: 6, fontSize: 'var(--fs-s)', boxSizing: 'border-box', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-semantic-text-primary)' }}
             />
             <div style={{ marginTop: 4, display: 'flex', gap: 4, alignItems: 'center' }}>
               {/* T00796 二轮补：反馈「修改」入口同样要有 AI 美化（与录入弹窗/处理结果/通用需求同一组件），
@@ -4829,7 +4848,7 @@ export function TasksPage() {
                 title="保存 — 保存修改后的处理结果（含验证失败反馈）"
                 aria-label="保存验证失败反馈"
                 className="task-op"
-                style={{ fontSize: 'var(--fs-s)', color: 'var(--success)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
+                style={{ fontSize: 'var(--fs-s)', color: 'var(--mt-component-content-block-fg)', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }}
               >
                 <Save size={13} />
               </button>
@@ -4849,22 +4868,22 @@ export function TasksPage() {
             </div>
           </div>
         ) : (
-          <div style={{ padding: 6, overflowX: 'auto', overflowWrap: 'anywhere' }}>
+          <div style={{ overflowX: 'auto', overflowWrap: 'anywhere' }}>
             {fbText ? (
               <MarkdownContent content={fbText} showCopy />
             ) : (
-              <span style={{ fontSize: 'var(--fs-s)', color: 'var(--text-muted)' }}>未找到验证失败反馈段</span>
+              <span className="mt-content-block__muted">未找到验证失败反馈段</span>
             )}
             {/* T00610：反馈窗口内直接查看随反馈提交的截图（点击放大） */}
             {t.images.length > 0 && (
-              <div style={{ marginTop: 8, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
-                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginBottom: 4 }}>反馈截图（{t.images.length}）— 点击放大；AI 可经 MCP 读取识别</div>
+              <div style={{ marginTop: 8, borderTop: '1px solid var(--mt-component-content-block-border)', paddingTop: 6 }}>
+                <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--mt-component-content-block-fg-muted)', marginBottom: 4 }}>反馈截图（{t.images.length}）— 点击放大；AI 可经 MCP 读取识别</div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {t.images.map((img) => (
                     <button key={img.id} type="button"
                       onClick={() => { setPreviewId(previewId === img.id ? '' : img.id); setPreviewSrc('failback'); }}
                       title="放大预览该反馈截图 — 再次点击收起" aria-label="放大预览反馈截图"
-                      style={{ padding: 0, background: 'none', border: previewId === img.id ? '2px solid var(--accent)' : '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', lineHeight: 0 }}>
+                      style={{ padding: 0, background: 'none', border: previewId === img.id ? '2px solid var(--accent)' : '1px solid var(--mt-component-content-block-border)', borderRadius: 4, cursor: 'pointer', lineHeight: 0 }}>
                       <img src={imageUrl(img.id)} alt="反馈截图" style={{ height: 64, borderRadius: 3, display: 'block' }} />
                     </button>
                   ))}
@@ -4875,7 +4894,7 @@ export function TasksPage() {
             )}
           </div>
         )}
-      </div>
+      </ContentBlock>
     );
   }
   function renderTaskDraft(t: Task, draft: string) {
@@ -6468,10 +6487,14 @@ export function TasksPage() {
       />
       {/* T09225：当前作用域为质保运维项目时的常驻提示条（全部项目视图不显示） */}
       {projects.find((p) => p.id === activeProject)?.project_type === 'maintenance' && (
-        <div data-t09225="maintenance-scope-hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px', margin: '6px 0', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
-          <ShieldAlert size={14} aria-hidden="true" />
-          <span>质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」</span>
-        </div>
+        <ContentBlock
+          type="warn"
+          role="status"
+          icon={<ShieldAlert size={15} />}
+          title="质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」"
+          style={{ margin: '6px 0' }}
+          extraAttrs={{ 'data-t09225': 'maintenance-scope-hint' }}
+        />
       )}
       {renderToolbar()}
       {/* T06415：新建项目必填表单——名称/工作空间/产品标签在创建前统一校验，取消不产生半成品项目 */}

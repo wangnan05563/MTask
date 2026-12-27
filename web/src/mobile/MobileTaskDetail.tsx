@@ -6,10 +6,11 @@
  * 基于 ui.tsx 的 HalfSheet 基元（T01422 组件规范化基础层）。
  */
 import { useEffect, useState } from 'react';
-import { ChevronRight, Pin } from 'lucide-react'; // T03654：折叠箭头/置顶徽标统一 lucide（.hs-caret 旋转 90° 后即为下箭头）
+import { ChevronRight, ClipboardList, FileText, Pin } from 'lucide-react'; // T03654：折叠箭头/置顶徽标统一 lucide（.hs-caret 旋转 90° 后即为下箭头）
 import { api, imageUrl, type Task, type TaskCategory, type TaskImage } from '../api/client';
 import { MarkdownContent } from '../ui/Markdown';
 import { ResultDiffPanel } from '../ui/ResultDiff'; // T01698：结果历史 diff/回滚——与桌面抽屉/行内同一组件
+import { ContentBlock } from '../ui/ContentBlock'; // T09291：移动端描述/处理结果接入语义色彩内容区块
 import { Badge, HalfSheet } from './ui';
 import { priorityBadgeLabel, priorityTone } from '../ui/priority';
 import { TaskEventTimeline } from '../components/TaskEventTimeline';
@@ -22,11 +23,10 @@ const labelStyle: React.CSSProperties = { fontSize: 'var(--fs-s)', color: 'var(-
 const summaryStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, cursor: 'pointer', listStyle: 'none', fontSize: labelStyle.fontSize, color: labelStyle.color, padding: '2px 0' };
 const opBtn: React.CSSProperties = { flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '10px 0', borderRadius: 10, fontSize: 'var(--fs-l)', border: '1px solid var(--border-strong)' };
 const sectionEditBtn: React.CSSProperties = { fontSize: 'var(--fs-s)', color: 'var(--accent)', background: 'transparent', border: 'none', cursor: 'pointer' };
-const textareaStyle: React.CSSProperties = { width: '100%', padding: 8, borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text)', fontSize: 'var(--fs-m)', resize: 'vertical' };
+const textareaStyle: React.CSSProperties = { width: '100%', padding: 8, borderRadius: 8, border: '1px solid var(--mt-semantic-border-strong)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-semantic-text-primary)', fontSize: 'var(--fs-m)', resize: 'vertical' };
 const fieldBtnBase: React.CSSProperties = { flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 'var(--fs-m)' };
-const cancelBtnStyle: React.CSSProperties = { ...fieldBtnBase, border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text)' };
-const saveBtnStyle: React.CSSProperties = { ...fieldBtnBase, border: 'none', background: 'var(--accent)', color: 'var(--accent-text)' };
-const emptyNoteStyle: React.CSSProperties = { color: 'var(--text-muted)', fontSize: 'var(--fs-m)', marginTop: 2 };
+const cancelBtnStyle: React.CSSProperties = { ...fieldBtnBase, border: '1px solid var(--mt-semantic-border-strong)', background: 'transparent', color: 'var(--mt-semantic-text-primary)' };
+const saveBtnStyle: React.CSSProperties = { ...fieldBtnBase, border: 'none', background: 'var(--mt-semantic-accent-primary)', color: 'var(--mt-semantic-accent-on)' };
 const thumbBtnStyle: React.CSSProperties = { padding: 0, background: 'none', border: 'none', cursor: 'pointer', display: 'block', lineHeight: 0, maxWidth: '100%' };
 const zoomedImgStyle: React.CSSProperties = { width: '100%', height: 'auto', maxWidth: '100%', objectFit: 'contain' };
 const thumbImgStyle: React.CSSProperties = { height: 88, width: 'auto', maxWidth: '100%', objectFit: 'contain' };
@@ -78,19 +78,25 @@ function DescSection({ description, editing, draft, busy, saveBusy, onStart, onD
   } else if (description) {
     body = <MarkdownContent content={description} />;
   } else {
-    body = <div style={emptyNoteStyle}>（无描述）</div>;
+    body = <div className="mt-content-block__muted">（无描述）</div>;
   }
   return (
-    <details open style={{ marginTop: 10 }}>
-      <summary style={summaryStyle}>
-        <span>{caret}描述</span>
-        {!editing && (
-          <button onClick={(e) => { e.preventDefault(); onStart(); }} disabled={busy || saveBusy}
-            style={sectionEditBtn}>编辑</button>
-        )}
-      </summary>
-      {body}
-    </details>
+    <ContentBlock type="detail" style={{ marginTop: 10 }}>
+      <details open>
+        <summary style={{ ...summaryStyle, color: 'var(--mt-component-content-block-fg)' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            {caret}
+            <FileText size={14} aria-hidden="true" style={{ color: 'var(--mt-component-content-block-icon-fg)', flexShrink: 0 }} />
+            <span className="mt-content-block__title">描述</span>
+          </span>
+          {!editing && (
+            <button onClick={(e) => { e.preventDefault(); onStart(); }} disabled={busy || saveBusy}
+              style={{ ...sectionEditBtn, color: 'var(--mt-component-content-block-fg)' }}>编辑</button>
+          )}
+        </summary>
+        <div style={{ marginTop: 4 }}>{body}</div>
+      </details>
+    </ContentBlock>
   );
 }
 
@@ -114,7 +120,7 @@ function ResultSection({ taskNo, handleResult, editing, draft, busy, saveBusy, o
   } else {
     body = (
       <div>
-        {handleResult ? <MarkdownContent content={handleResult} /> : <div style={emptyNoteStyle}>（暂无处理结果，AI 分析结论将回写于此）</div>}
+        {handleResult ? <MarkdownContent content={handleResult} /> : <div className="mt-content-block__muted">（暂无处理结果，AI 分析结论将回写于此）</div>}
         {/* T01698：结果历史 diff/回滚——与桌面抽屉/行内同一组件（T01607）；渲染只看 task_no 不看正文
             （回滚到「空正文」版本时面板仍在，否则失去再滚回来的入口）。半屏无缩进 indent=0。 */}
         {taskNo && (
@@ -129,16 +135,22 @@ function ResultSection({ taskNo, handleResult, editing, draft, busy, saveBusy, o
     );
   }
   return (
-    <details open style={{ marginTop: 12 }}>
-      <summary style={summaryStyle}>
-        <span>{caret}处理结果</span>
-        {!editing && (
-          <button onClick={(e) => { e.preventDefault(); onStart(); }} disabled={busy || saveBusy}
-            style={sectionEditBtn}>{handleResult ? '编辑' : '回传'}</button>
-        )}
-      </summary>
-      {body}
-    </details>
+    <ContentBlock type="result" style={{ marginTop: 12 }}>
+      <details open>
+        <summary style={{ ...summaryStyle, color: 'var(--mt-component-content-block-fg)' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            {caret}
+            <ClipboardList size={14} aria-hidden="true" style={{ color: 'var(--mt-component-content-block-icon-fg)', flexShrink: 0 }} />
+            <span className="mt-content-block__title">处理结果</span>
+          </span>
+          {!editing && (
+            <button onClick={(e) => { e.preventDefault(); onStart(); }} disabled={busy || saveBusy}
+              style={{ ...sectionEditBtn, color: 'var(--mt-component-content-block-fg)' }}>{handleResult ? '编辑' : '回传'}</button>
+          )}
+        </summary>
+        <div style={{ marginTop: 4 }}>{body}</div>
+      </details>
+    </ContentBlock>
   );
 }
 

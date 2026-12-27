@@ -1544,6 +1544,93 @@
   border-top: 1px solid var(--border);
 }
 
+/* ---------- T09291 内容区块 ContentBlock ---------- */
+.mt-content-block {
+  position: relative;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--mt-component-content-block-bg);
+  border: var(--mt-component-content-block-border-width) solid var(--mt-component-content-block-border);
+  border-radius: var(--mt-component-content-block-radius);
+  padding: var(--mt-component-content-block-padding-y) var(--mt-component-content-block-padding-x);
+  color: var(--mt-component-content-block-fg);
+  overflow-wrap: anywhere;
+}
+
+.mt-content-block::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--mt-component-content-block-bar-width);
+  background: var(--mt-component-content-block-bar);
+  border-radius: var(--mt-component-content-block-radius) 0 0 var(--mt-component-content-block-radius);
+  pointer-events: none;
+}
+
+.mt-content-block__header {
+  display: flex;
+  align-items: center;
+  gap: var(--mt-component-content-block-gap);
+  min-width: 0;
+}
+
+.mt-content-block__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--mt-component-content-block-icon-bg);
+  color: var(--mt-component-content-block-icon-fg);
+}
+
+.mt-content-block__title {
+  min-width: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--mt-component-content-block-fg);
+  overflow-wrap: anywhere;
+}
+
+.mt-content-block__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.mt-content-block__body {
+  min-width: 0;
+  margin-top: 8px;
+  color: var(--mt-component-content-block-fg);
+  font-size: var(--fs-m);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.mt-content-block__muted {
+  color: var(--mt-component-content-block-fg-muted);
+  font-size: var(--fs-s);
+}
+
+.mt-content-block .mt-content-block__actions button {
+  color: var(--mt-component-content-block-fg);
+}
+
+@media (max-width: 767px) {
+  .mt-content-block {
+    --mt-component-content-block-bar-width: 3px;
+    --mt-component-content-block-padding-y: 8px;
+    --mt-component-content-block-padding-x: 10px;
+    --mt-component-content-block-gap: 6px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mt-btn,
   .mt-field__control,
@@ -1559,5 +1646,11 @@
   .mt-dialog,
   .mt-drawer {
     animation: none;
+  }
+
+  .aispin,
+  .ai-failed-pulse,
+  .ai-unread-breathe {
+    animation: none !important;
   }
 }
