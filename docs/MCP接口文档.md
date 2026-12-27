@@ -1,6 +1,6 @@
 # MTask MCP 接口文档
 
-> 版本：v1.0 · 日期：2026-08-28
+> 版本：v1.1 · 日期：2026-12-27（v1.1 同步 T09225 质保运维项目类型：project_type / required_result_sections / 结构化三字段入参 / 403·400 错误码 / 13 个被禁 MCP 工具）
 > 定位：把现有 MTask 后端（Express + SQLite）的**任务管理 / 提示词管理 / 周报生成 / 数据迁移**能力，以 MCP（Model Context Protocol）工具的形式暴露给外部 AI agent，实现「AI 分析结果转任务录入 / 定时触发周报 / 批量任务整理、迁移」。
 > 适用：streamable HTTP 传输（内嵌于 MTask 后端，同现有 accessToken 鉴权体系）。
 
@@ -65,14 +65,15 @@ Headers: X-Access-Token: <访问令牌>   # 已配置令牌时必填，否则请
 
 | 工具                         | 方法语义     | 关键入参                                                                                                        | 返回要点                        | 注解       |
 | -------------------------- | -------- | ----------------------------------------------------------------------------------------------------------- | --------------------------- | -------- |
-| `mtask_list_projects`      | 列项目      | -                                                                                                           | projects                    | readOnly |
-| `mtask_create_task`        | 建任务      | projectId, title(必,去空白校验), description, priority(`low/normal/high/urgent`), status(`todo/done`), categoryId | task                        | <br />   |
+| `mtask_list_projects`      | 列项目      | 可选 `projectType`（`standard` / `maintenance`，按项目类型过滤；缺省全部）                                                           | projects（每项含 `project_type`） | readOnly |
+| `mtask_create_task`        | 建任务      | projectId, title(必,去空白校验), description, priority(`low/normal/high/urgent`), status(`todo/done`), categoryId | task（含 `project_type`，由项目派生） | <br />   |
 | `mtask_update_task`        | 更新任务     | id 或 taskNo(二选一), 可选 title/description/priority/status/verified/pinned/categoryId(null 清分类)                 | task                        | <br />   |
-| `mtask_list_tasks`         | 列任务      | projectId 或 projectName 二选一, archived(默认 false)                                                             | tasks(含 task\_no)           | readOnly |
-| `mtask_get_task`           | 查任务      | id 或 taskNo(二选一)                                                                                            | task(含 task\_no、images 元信息) | readOnly |
-| `mtask_update_task_result` | 同步任务处理结果 | id 或 taskNo(二选一), result(Markdown：根因分析/解决方案/结论)                                                             | task(含 handle\_result)      | <br />   |
+| `mtask_list_tasks`         | 列任务      | projectId 或 projectName 二选一, archived(默认 false)，可选 `projectType`（`standard` / `maintenance`） | tasks(含 task\_no、`project_type`；质保任务含 `required_result_sections`) | readOnly |
+| `mtask_get_task`           | 查任务      | id 或 taskNo(二选一)                                                                                            | task(含 task\_no、images 元信息、`project_type`；质保任务附 `required_result_sections`) | readOnly |
+| `mtask_update_task_result` | 同步任务处理结果 | id 或 taskNo(二选一), `result`(Markdown，可选；与三字段至少一组), 可选 `project_type`(断言), `root_cause`, `workaround`, `permanent_fix` | task(含 handle\_result)      | <br />   |
+| `mtask_list_ready_tasks` / `mtask_claim_task` | 领取待办池 / 领取任务 | 见工具定义 | 任务含 `project_type`；质保任务附 `required_result_sections` | <br />   |
 | `mtask_summarize_task`     | 生成任务全量总结摘要（T02168） | id 或 taskNo(二选一), toolId(可选，缺省回落「默认整理工具」)                       | task\_no、ai\_summary、ai\_summary\_at、task | <br />   |
-| `mtask_move_tasks`         | 批量移项目    | taskIds\[], projectId                                                                                       | -                           | <br />   |
+| `mtask_move_tasks`         | 批量移项目    | taskIds\[], projectId                                                                                       | -（目标为质保项目且任务有计划联动时 `PLAN_TASK_MOVE_BLOCKED`） | <br />   |
 | `mtask_set_tasks_archived` | 归档/还原    | taskIds\[], archived                                                                                        | tasks                       | <br />   |
 
 > 入参与现有 REST 完全同构，服务层校验一致（不存在项目、空标题、外键冲突均返回错误）。
@@ -171,6 +172,119 @@ linked=2 skipped=0 resolved=2
 
 > CLI/脚本通道：会话未注册 mtask 工具时用 `python <skills>/mtask/scripts/mcp-direct-call.py raw mtask_link_git_commit '<json>'`。
 
+### 3.7 质保运维项目契约（T09225）
+
+质保运维项目（`project_type = 'maintenance'`）与普通项目（`standard`，默认值）共享任务数据，但项目管理治理类能力互斥，且任务处理结果强制包含三要素。
+
+#### 3.7.1 字段与返回增补
+
+| 位置 | 字段/行为 |
+| --- | --- |
+| `projects.project_type` | 枚举 `standard \| maintenance`，默认 `standard`；创建时可由 `projectType` 或 `project_type` 指定，**创建后只读** |
+| `mtask_list_projects` | 每项返回 `project_type`；支持可选入参 `projectType` 过滤（缺省全部） |
+| `mtask_create_task` | 返回任务对象带 `project_type`（由所属项目派生） |
+| `mtask_list_tasks` | 每项返回 `project_type`；支持可选入参 `projectType`（`maintenance` 只看质保任务，`standard` 只看普通任务） |
+| `mtask_get_task` / `mtask_list_ready_tasks` / `mtask_claim_task` | 返回 `project_type`；当任务属于质保项目时追加 `required_result_sections: ['根因分析','临时解决方案','彻底解决方案']`（普通任务无该字段） |
+| `mtask_update_task_result` | 见 3.7.2（`result` 改为可选，新增断言与三字段入参） |
+
+#### 3.7.2 `mtask_update_task_result` 入参
+
+| 入参 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` / `taskNo` | string（二选一） | 定位任务 |
+| `result` | string，可选 | 完整 Markdown 处理结果；与三字段至少提供一组 |
+| `project_type` | `standard \| maintenance`，可选 | **仅作断言**：与库中 `projects.project_type` 不一致即返回 `isError=true`，文本含 `PROJECT_TYPE_ASSERT_MISMATCH`；服务端始终以库中实际类型为准，不能靠入参改判 |
+| `root_cause` | string，可选 | 根因分析 |
+| `workaround` | string，可选 | 临时解决方案 |
+| `permanent_fix` | string，可选 | 彻底解决方案 |
+
+行为：
+1. 传 `result`：按 3.7.3 校验（仅质保任务强制）；若同时传三字段，以 `result` 为准。
+2. 不传 `result` 但提供 `root_cause`/`workaround`/`permanent_fix`：服务端拼装 `## 根因分析` / `## 临时解决方案` / `## 彻底解决方案` 三节正文 + `## 本次回写`（说明由结构化字段合成）作为 `finalResult`，质保任务同样过三要素校验后落库。
+3. 质保任务缺任意章节、正文不足 10 字或为占位句 → `isError=true`，不落库，返回缺失字段与 3.7.3 完整模板。
+4. 普通任务不校验三要素；`project_type` 断言不一致（如对 `standard` 任务传 `maintenance`）同样返回 `PROJECT_TYPE_ASSERT_MISMATCH`。
+5. `finalResult` 同时用于落库与派生单归并母单，避免只传三字段时母单写入字面 `undefined`；派生单归并母单失败降级为警告文本，不推翻已成功的子单回写。
+6. 实际落库代码契约补充：未传 `result` 时三字段合成逻辑不区分项目类型，普通任务只传三字段也会合成并落库（仅不校验三要素）；这是相对 PRD「普通任务忽略三字段」的落地差异，属 additive 行为。
+
+**结构化写法示例（质保任务）**
+
+```json
+{
+  "taskNo": "T09301",
+  "project_type": "maintenance",
+  "root_cause": "连接池未设置最大空闲时间，长连接被中间设备静默断开后复用失败。",
+  "workaround": "重启应用节点并临时调小连接最大存活时间，已恢复交易。",
+  "permanent_fix": "升级连接池组件并增加空闲连接探活，已建派生单跟踪回归验证。"
+}
+```
+
+**断言不一致错误文本**
+
+```
+project_type 入参为 maintenance，但任务所属项目类型为 standard（PROJECT_TYPE_ASSERT_MISMATCH）。请移除 project_type 或核对任务归属。
+```
+
+#### 3.7.3 三要素校验规则与错误返回
+
+- 规范章节：`## 根因分析`、`## 临时解决方案`、`## 彻底解决方案`；别名仅容错识别（根因分析/根因；临时解决方案/临时方案/止血方案/临时措施；彻底解决方案/彻底方案/根治方案/永久解决方案/长期解决方案；匹配时忽略别名内空白）。
+- 标题识别：逐行匹配 1–4 级 ATX 标题或加粗独占行，允许最多 3 个前导空格、标题后可带冒号；忽略 fenced code block（``` / ~~~）内示例文字。任意 1–6 级标题或加粗独占行都是章节边界（子标题会截断上一节正文）。
+- 正文判定：去空白后长度 ≥ 10 字；去首尾标点并小写后不得命中占位词（`无`、`暂无`、`待补充`、`N/A`、`NA`、`-`、`TODO`、`略`）；不得整体被中/英文括号包裹；不得含 `请补充`、`请填写`、`待补充`、`占位`。
+- MCP 缺项返回（`isError=true`）：`质保运维任务的处理结果缺少必填字段：临时解决方案、彻底解决方案。请按以下模板补充（将括号内提示替换为正文）后重试：` + 完整六节模板：
+
+```markdown
+## 根因分析
+（请补充：触发问题的直接原因与根本原因；有证据链/日志/代码位置时写入）
+
+## 临时解决方案
+（请补充：已采取的止血/绕过措施，以及恢复服务所需步骤）
+
+## 彻底解决方案
+（请补充：根治措施；尚未完成时写成可执行、有边界、可判完成的行动项，并按需派生任务跟踪）
+
+## 影响范围
+（请补充：影响范围）
+
+## 修复
+（请补充：代码/配置改动点）
+
+## 验证
+（请补充：验证方式与结果）
+```
+
+- REST `PATCH /api/tasks/:id`（带 `handleResult`）缺项返回 `400`：
+  `{ code:'MAINTENANCE_RESULT_INVALID', error:'质保运维任务的处理结果缺少必填字段：…', missing:['workaround',...], missingLabels:['临时解决方案',...], template:'<上述完整六段模板>' }`，不落库。
+- 系统写豁免：历史版本回滚、重试标记、验证失败反馈追加、重复任务合并备注、派生单归并母单、队列撤回采纳快照恢复不因旧结果缺项被拒。
+
+#### 3.7.4 被禁 MCP 工具（13 个）
+
+质保项目调用下列工具返回 `isError=true`，文本：`该项目为「质保运维」类型，不适用「{能力名}」。如需使用，请新建普通项目。`
+
+| feature | 能力名 | 被禁工具 |
+| --- | --- | --- |
+| `plans` | 项目计划 | `mtask_list_plans`、`mtask_create_plans`、`mtask_update_plan`、`mtask_delete_plan` |
+| `prd-import-plan` | 从 PRD 导入项目计划 | `mtask_import_prd` |
+| `prd-matrix` | PRD 文档与需求矩阵 | `mtask_list_matrix`、`mtask_update_matrix`、`mtask_get_prd`、`mtask_get_prd_demo`、`mtask_update_prd` |
+| `estimates` | 估算视图与工作量评估 | `mtask_get_estimates`、`mtask_update_estimates`、`mtask_export_estimate_workload` |
+
+- `mtask_move_tasks` 不整体拦截；目标项目为质保项目且任一任务存在计划联动（`plan_tasks.linked_task_id` 命中）时返回 `isError=true`：`PLAN_TASK_MOVE_BLOCKED：任务已关联项目计划，不可移入质保运维项目，请先解除计划联动`。
+- 其余任务类工具、测试用例/测试菜单工具、记忆/提示词、周期报表、性能工具、导入导出均放行。
+
+#### 3.7.5 REST 契约与错误码（与 MCP 同源）
+
+| 接口/场景 | 契约 |
+| --- | --- |
+| `POST /api/projects` | 可选 `projectType` 或 `project_type`（`standard \| maintenance`，缺省 `standard`）；非法值 `400 { code:'INVALID_PROJECT_TYPE', error:'项目类型仅支持 standard / maintenance' }`；成功 `201`，响应含 `project_type`；`productTag`/`productKey`/`product_key` 均可作为产品标签入参 |
+| `GET /api/projects` / `GET /api/projects/:id` | 响应项含 `project_type`；任务接口 `GET /api/tasks*` 每条任务附 `project_type`，质保任务附 `required_result_sections` |
+| `PATCH /api/projects/:id` | `projectType`/`project_type` 只读：传不同值 `400 { code:'PROJECT_TYPE_IMMUTABLE', error:'项目类型创建后不可修改' }`；同值幂等忽略；非法值 `400 INVALID_PROJECT_TYPE` |
+| `PATCH /api/tasks/:id`（带 `handleResult`） | 质保任务校验三要素，缺项 `400 MAINTENANCE_RESULT_INVALID`（见 3.7.3） |
+| `POST /api/tasks/move` | 目标为质保项目且任务有计划联动 → `400 { code:'PLAN_TASK_MOVE_BLOCKED', error:'任务已关联项目计划，不可移入质保运维项目，请先解除计划联动' }` |
+| 被禁 REST 路径（中间件按 `/plans`、`/estimates`、`/iterations`、`/projects/:id/iterations|burndown` 匹配） | `403 { error:'该项目为「质保运维」类型，不适用「{能力名}」。如需使用，请新建普通项目。', code:'PROJECT_TYPE_FEATURE_BLOCKED', feature:'<feature>', projectType:'maintenance' }`；覆盖注册在 `index.ts` 的 `POST /api/plans/prd-generate-stream`、`POST /api/plans/testcase-generate-stream`；`:id` 资源路由按表反查 `project_id` |
+| 放行例外 | `GET /api/plans/holidays`、`GET /api/plans/template`、`GET /api/estimates/meta`、`/api/plans/test-cases*`（含写接口）；`GET /api/plans/code-review-lecture/projects` 返回列表自动剔除质保项目；`POST /api/iterations/backfill-weekly-cards` 跳过质保项目 |
+| 多项目范围（`projectIds`） | 任一项为质保项目 → `403 PROJECT_TYPE_FEATURE_BLOCKED`，`error` 列出项目名：`选择范围包含质保运维项目「{项目名}」，不适用「{能力名}」。请移除后重试。` |
+| 迁移/旧库 | 启动自动 `ensureColumn('projects','project_type', "project_type TEXT NOT NULL DEFAULT 'standard'")`；旧项目/旧备份缺列按 `standard`，旧客户端不传 `projectType` 默认 `standard`；导出任务数据含 `project_type` |
+
+`feature` 取值与能力名：`plans`→项目计划、`prd-import-plan`→从 PRD 导入项目计划、`prd-matrix`→PRD 文档与需求矩阵、`estimates`→估算视图与工作量评估、`ceremony-ppt`→项目启动会 / 总结汇报材料、`iterations`→迭代与燃尽。
+
 ***
 
 ## 4. 权限控制方案
@@ -204,6 +318,13 @@ linked=2 skipped=0 resolved=2
 | 参数校验失败（如缺 title、非法 period/format、非法枚举） | MCP 工具 | 返回 `content[].text="错误：…"` 且 `isError=true`，或协议层 `-32602` |
 | 业务规则失败（项目不存在、同名冲突、采纳内容为空）              | MCP 工具 | 同上，`isError=true` 携带具体中文文案                                |
 | 服务端异常                                  | MCP    | `-32603 Internal server error`                            |
+| 项目类型入参非法（`projectType`/`project_type`） | REST   | `400` `{ code:'INVALID_PROJECT_TYPE', error:'项目类型仅支持 standard / maintenance' }` |
+| 修改项目类型（`PATCH /api/projects/:id` 传不同值） | REST   | `400` `{ code:'PROJECT_TYPE_IMMUTABLE', error:'项目类型创建后不可修改' }` |
+| 质保任务处理结果缺三要素/正文不达标 | REST / MCP | REST `400` `{ code:'MAINTENANCE_RESULT_INVALID', error, missing, missingLabels, template }`；MCP `isError=true`，文本列缺失字段并附完整六节模板 |
+| `mtask_update_task_result` 的 `project_type` 断言与库中不一致 | MCP 工具 | `isError=true`，文本含 `PROJECT_TYPE_ASSERT_MISMATCH` |
+| 质保项目访问被禁能力（REST） | REST   | `403` `{ error, code:'PROJECT_TYPE_FEATURE_BLOCKED', feature, projectType:'maintenance' }` |
+| 质保项目调用被禁 MCP 工具（13 个） | MCP 工具 | `isError=true`，文本：`该项目为「质保运维」类型，不适用「{能力名}」。如需使用，请新建普通项目。` |
+| 计划联动任务移入质保项目 | REST / MCP | REST `400` `{ code:'PLAN_TASK_MOVE_BLOCKED', error:'任务已关联项目计划，不可移入质保运维项目，请先解除计划联动' }`；MCP `isError=true` 带 `PLAN_TASK_MOVE_BLOCKED：…` |
 
 **调用示例（程序化，SDK Client）**：
 

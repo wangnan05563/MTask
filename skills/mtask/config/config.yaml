@@ -524,3 +524,58 @@ token-efficiency:
   no-reread-returned-results: true
   # 工具结果>2000 字符时改用 grep/sed 按需提取，不全量回显
   grep-extract-over-echo: true
+
+# ---------- 质保运维项目（T09225，project_type = maintenance） ----------
+# 口径与 server/src/util/projectType.ts 的 validateMaintenanceResult / MAINTENANCE_BLOCKED_TOOLS 保持同源；
+# min-body-chars 改值时必须与服务端 MIN_BODY_CHARS 同步。
+maintenance-project:
+  project-type-field: project_type
+  project-type-values: [standard, maintenance]
+  required-sections:
+    - key: rootCause
+      label: 根因分析
+      aliases: [根因分析, 根因]
+      structured-field: root_cause
+    - key: workaround
+      label: 临时解决方案
+      aliases: [临时解决方案, 临时方案, 止血方案, 临时措施]
+      structured-field: workaround
+    - key: permanentFix
+      label: 彻底解决方案
+      aliases: [彻底解决方案, 彻底方案, 根治方案, 永久解决方案, 长期解决方案]
+      structured-field: permanent_fix
+  min-body-chars: 10
+  # 占位判定顺序：去空白长度 → 去首尾标点后的占位词精确匹配（小写）→ 括号整体包裹 → 含占位提示短语
+  placeholder-texts: [无, 暂无, 待补充, N/A, NA, "-", TODO, 略]
+  placeholder-patterns:
+    - '^[（(].*[）)]$'              # 完整模板占位句/整段括号包裹
+    - '(请补充|请填写|待补充|占位)'  # 含占位提示短语
+  # 任意 1~6 级 ATX 标题或加粗独占行均作为章节边界；fenced code（``` / ~~~）内文字不参与识别
+  section-terminators: '^\s{0,3}(#{1,6}\s+|\*\*[^*]+\*\*\s*[:：]?\s*$)'
+  result-headings:
+    required: [根因分析, 临时解决方案, 彻底解决方案]
+    optional: [修复]                # 省略时须在「彻底解决方案」写明改动点与文件路径
+    standard: [影响范围, 修复, 验证]
+  structured-fields: [root_cause, workaround, permanent_fix]
+  blocked-tools:
+    - mtask_list_plans
+    - mtask_create_plans
+    - mtask_update_plan
+    - mtask_delete_plan
+    - mtask_import_prd
+    - mtask_list_matrix
+    - mtask_update_matrix
+    - mtask_get_prd
+    - mtask_get_prd_demo
+    - mtask_update_prd
+    - mtask_get_estimates
+    - mtask_update_estimates
+    - mtask_export_estimate_workload
+  blocked-tool-hint: "该项目为「质保运维」类型，不适用「{feature}」。如需使用，请新建普通项目。"
+  # PRD §13 决策点默认值（T09225 评审确认）
+  decision-defaults:
+    control: checkbox                  # D1：新建项目弹窗使用「是否质保运维」复选框，默认否
+    validate-manual-edit: true         # D2：AI 回写与人工编辑保存统一拦截三要素
+    block-test-and-cicd: false         # D3：测试用例/CI-CD/JMeter/Jenkins/Sonar/Git 不拦
+    project-type-immutable: true       # D4：创建后 project_type 只读
+    min-body-chars: 10                 # D5：最小正文 10 字（可配，两端同步）

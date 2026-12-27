@@ -27,6 +27,14 @@
 - 一致 → 进入可落地判定。
 - 不一致 → 该任务属于**其它项目**：在当前工作区无对应代码/环境，标记「跨项目，本环境不可落地」，**跳过**，并在最终汇报中列出。不要尝试在错误项目里硬改代码。
 
+### ②b 项目类型判定（T09225，质保运维 project_type='maintenance'）
+- 取服务端返回的 `project_type`（`mtask_get_task` / `mtask_list_tasks` / `mtask_list_ready_tasks` / `mtask_claim_task`）；质保任务还会返回 `required_result_sections: ['根因分析', '临时解决方案', '彻底解决方案']`。`project_type='standard'` → 沿用既有流程，零变化。
+- `project_type='maintenance'` 时：
+  - 跳过计划/PRD/估算类加分动作：**不要调用** `mtask_get_prd`、`mtask_get_prd_demo`、`mtask_update_prd`、`mtask_list_matrix`、`mtask_update_matrix`、`mtask_import_prd`、`mtask_list_plans`、`mtask_create_plans`、`mtask_update_plan`、`mtask_delete_plan`、`mtask_get_estimates`、`mtask_update_estimates`、`mtask_export_estimate_workload`（共 13 个被禁工具；调用会 `isError=true`，REST 对应路径返回 403 `PROJECT_TYPE_FEATURE_BLOCKED`）。
+  - 不因项目上下文缺失 PRD 而阻塞，直接基于任务描述、截图、日志与仓库证据排查；`mtask_move_tasks` 本身可用，但目标为质保项目且任务有计划联动时会被 `PLAN_TASK_MOVE_BLOCKED` 拒绝。
+  - 需要 PRD/计划/估算类能力时，不试图绕过：说明质保项目互斥规则，建议新建普通项目或切换项目。
+  - 处理结果按三要素模板产出与校验（见 `references/3-output-standard.md` 质保变体与 `config/config.yaml` 的 `maintenance-project` 块）。
+
 ### ③ 可落地判定（再判能否真做）
 依据任务内容与当前环境判断属于下列哪类：
 
@@ -87,6 +95,14 @@
 **回传通道（强制）**：结果与状态一律经 `scripts/mcp-direct-call.py`（`result`/`status`/`done`/`raw`）或 REST 回写，**严禁 sqlite 直写**——直写会绕过接口层的状态自动驱动与 TaskService 钩子，任务不会显示 running/unread/failed（2026-09-15 T00589 实测踩坑）。
 
 **状态自动驱动（2026-09-15 起）**：状态标记无需任何手工调用——服务端按接口语义自动置位（读取详情→running / 回传结果→unread / 验证失败→failed / 标记完成→unread），MCP 与 REST 同规则。
+
+### ⑥b 质保运维任务回传与校验失败处置（T09225）
+1. 以服务端返回的 `project_type` 为准；仅 `maintenance` 触发以下步骤，`standard` 项目按原四段 result 零变化。
+2. 按 `references/3-output-standard.md` 的质保变体生成完整六节 result（`## 根因分析 / ## 临时解决方案 / ## 彻底解决方案 / ## 影响范围 / ## 修复 / ## 验证` + `## 本次回写`）；`## 修复` 可省略，但须在 `## 彻底解决方案` 写明代码/配置改动点与文件路径。每节保持「做什么 — 落点 — 完成判据」，每节正文去空白 ≥10 字且不得照抄占位句。
+3. 调 `mtask_update_task_result({ taskNo, result, project_type: 'maintenance' })`（`project_type` 仅断言；与库中类型不一致会返回 `PROJECT_TYPE_ASSERT_MISMATCH`，此时移除该入参、按服务端类型处理）；也可不传 `result`，改传 `root_cause` / `workaround` / `permanent_fix` 三字段由服务端合成三节 + `## 本次回写`，两者同传时以 `result` 为准。
+4. 若返回 `isError=true` 且提示「质保运维任务的处理结果缺少必填字段：…」：从错误文本读取 `missingLabels` 与完整模板，只补齐缺失/占位章节的标题与正文（≥10 字、可执行、有边界、可判完成），**重试一次**；被拒写入不会落库。
+5. 重试仍失败：保持任务未完成，在最终汇报中写明失败原因与缺失章节，不标 done；不要把缺项文本硬写成成功结论。
+6. 彻底解决方案尚未落地时，按派生单规则建 `【AI回写待审核】` 任务并在 `## 彻底解决方案` 行末标注派生单编号；不要调用 13 个被禁工具（见 ②b）。
 
 ### ⑦c 剩余工作梳理与回写（步骤 5b，2026-09-14 规则升级）
 回传 result 之后、标注 done 之前，按 `config.writeback` 逐项自问五类来源（未落地修复建议 / 验证缺口 / 被阻断项 / 发现的问题 / 可选优化），过滤掉无交付物的结论陈述后，用 `mtask_create_task` 建 `【AI回写待审核】` 前缀待办——**必带项目**（默认原任务所属项目，跨项目发现落其 owner 项目；同项目时传 **`derivedFrom={原任务编号}`** 建立派生溯源，由 MTask 自动回流结论），**不设上限（剩余工作全部建单）**，建单前按 `dedupe-precheck` 查同项目同源待办——**注意 `dedupe` 不跨归档单**，同源单已归档时需人工确认而非盲目重建。新建/复用的编号记入 result 的「本次回写」小节。

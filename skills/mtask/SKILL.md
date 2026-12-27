@@ -104,14 +104,23 @@ description: 通过 `mtask` MCP 服务器，把外部任务系统（MTask）中�
 - **里程碑工作流**：`references/8-milestone-workflow.md`（识别 / 先子后父 / 进度回写命令 / 避坑）
 - 结果模板：`assets/result-template.md`
 
-## 质保运维项目约定（T09225）
-- 项目类型 maintenance（质保运维）：处理结果必须包含三要素：## 根因分析、## 临时解决方案、## 彻底解决方案，每节正文去空白不少于 10 字且非占位文本。
-- 质保项目的处理结果请使用 mtask_update_task_result 的结构化字段 oot_cause / workaround / permanent_fix 回传，勿只传缺少三要素的自由文本 result。
-- 质保项目不适用：项目计划/里程碑/PRD 导入计划/需求矩阵/估算/启动会与总结汇报材料/迭代与燃尽；相关 MCP 工具会被拦截并返回能力禁用说明。
-- 质保项目任务应围绕生产问题响应与长期治理：定位根因 → 给出临时止血方案 → 给出根治方案并沉淀复盘。
+## 质保运维项目约定（T09225，project_type = maintenance）
 
-## 质保运维项目约定（T09225）
-- 项目类型 maintenance（质保运维）：处理结果必须包含三要素：## 根因分析、## 临时解决方案、## 彻底解决方案，每节正文去空白不少于 10 字且非占位文本。
-- 质保项目的处理结果请使用 mtask_update_task_result 的结构化字段 oot_cause / workaround / permanent_fix 回传，勿只传缺少三要素的自由文本 result。
-- 质保项目不适用：项目计划/里程碑/PRD 导入计划/需求矩阵/估算/启动会与总结汇报材料/迭代与燃尽；相关 MCP 工具会被拦截并返回能力禁用说明。
-- 质保项目任务应围绕生产问题响应与长期治理：定位根因 → 给出临时止血方案 → 给出根治方案并沉淀复盘。
+### 项目类型判定与入参
+- 读取任务时以服务端返回的 `project_type` / `required_result_sections` 为准（`mtask_get_task`、`mtask_list_tasks`、`mtask_list_ready_tasks`、`mtask_claim_task` 均返回 `project_type`；质保任务额外返回 `required_result_sections: ['根因分析', '临时解决方案', '彻底解决方案']`）。标准项目 `project_type = standard`，流程零变化。
+- `mtask_update_task_result` 的 `project_type` 是**可选断言入参**（`standard | maintenance`）：仅用于校验与提示，服务端始终以数据库 `projects.project_type` 为准；若与任务实际类型不一致，会返回 `PROJECT_TYPE_ASSERT_MISMATCH`，此时移除该入参并以服务端类型为准，不能靠传参改判。离线/测试场景可在 Skill 上下文显式声明 `project_type: maintenance` 以启用本模板。
+
+### 处理结果强制三要素
+- 质保运维任务的处理结果必须包含三个独立章节：`## 根因分析`、`## 临时解决方案`、`## 彻底解决方案`；每节去空白正文不少于 10 字，且不得是占位内容（`无`/`暂无`/`待补充`/`N/A`/`NA`/`-`/`TODO`/`略`，整体括号包裹的模板提示句，或含 `请补充`/`请填写`/`待补充`/`占位` 的提示短语）。章节别名仅用于容错识别，展示和写入一律使用规范标题（详见 `config/config.yaml` 的 `maintenance-project` 块）。
+- 标准 result 仍按完整六节输出：`## 根因分析 / ## 临时解决方案 / ## 彻底解决方案 / ## 影响范围 / ## 修复 / ## 验证` + `## 本次回写`；其中 `## 修复` 允许省略，但须在 `## 彻底解决方案` 写明代码/配置改动点与文件路径。完整模板见 `assets/result-template.md` 的质保版本（与 `MAINTENANCE_TEMPLATE` 逐字一致，括号内 `（请补充：…）` 为占位句，照抄会被拒）。
+- 调 `mtask_update_task_result` 时推荐传完整 `result`（可同时带 `project_type: 'maintenance'` 作断言）；也可不传 `result`，改传结构化字段 `root_cause` / `workaround` / `permanent_fix`，服务端会合成规范三节 + `## 本次回写` 说明并同样过校验；两者同传时以 `result` 为准。`result` 与三字段至少提供一组。
+- 校验失败（`isError=true`，列出缺失字段并附完整模板）时：按返回的 `missing` / 模板补齐后重试一次；仍失败则任务保持未完成并回传失败原因。被拒时库中 `handle_result` 不变。
+- 彻底解决方案尚未落地时：按既有派生单规则建 `【AI回写待审核】` 任务（`derivedFrom` 指向最初原单），并在 `## 彻底解决方案` 末尾标注派生单编号。
+
+### 被禁能力（13 个 MCP 工具，勿调用）
+质保运维项目与标准化项目管理能力互斥，以下工具会返回 `isError=true`（`该项目为「质保运维」类型，不适用「{能力名}」。如需使用，请新建普通项目。`）：
+- 项目计划：`mtask_list_plans`、`mtask_create_plans`、`mtask_update_plan`、`mtask_delete_plan`
+- PRD 与需求矩阵：`mtask_import_prd`、`mtask_list_matrix`、`mtask_update_matrix`、`mtask_get_prd`、`mtask_get_prd_demo`、`mtask_update_prd`（质保项目跳过 `mtask_get_prd` 等 PRD 上下文加分动作）
+- 估算：`mtask_get_estimates`、`mtask_update_estimates`、`mtask_export_estimate_workload`
+- 被禁能力对应 REST 接口返回 403 `PROJECT_TYPE_FEATURE_BLOCKED`（项目计划、PRD 导入、需求矩阵、估算、汇报材料、迭代与燃尽）；`mtask_move_tasks` 工具本身不拦截，但目标为质保项目且任务含计划联动时返回 `PLAN_TASK_MOVE_BLOCKED`。
+- 质保项目照常可用：任务增删改查/状态切换/截图/Git 关联/派生单/归档、收件箱、提示词、记忆、产品标签、测试菜单与测试用例库、JMeter/Jenkins/Sonar/Git 卡片、周期报表、导入导出；任务应围绕生产问题响应与长期治理：定位根因 → 临时止血 → 根治方案并沉淀复盘。
