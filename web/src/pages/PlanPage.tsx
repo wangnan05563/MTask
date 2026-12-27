@@ -3145,7 +3145,7 @@ ${p.start_date} ~ ${p.end_date}（${p.duration_days} 工作日）· 进度 ${p.p
     return (
       <PageShell className="mt-plan-page">
         <div data-t09225="plan-maintenance-empty" style={{ padding: '40px 16px', maxWidth: 640, margin: '0 auto', textAlign: 'center' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 54, height: 54, borderRadius: 14, border: '1px solid #f59e0b', background: '#fffbeb', color: '#b45309', marginBottom: 14 }}>
+          <div className="mt-maint-info-box" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 54, height: 54, borderRadius: 14, marginBottom: 14 }}>
             <ShieldAlert size={26} aria-hidden="true" />
           </div>
           <h2 style={{ fontSize: 'var(--fs-xl)', fontWeight: 700, margin: '0 0 8px' }}>质保运维项目不适用「项目计划」</h2>

@@ -11,9 +11,9 @@ import { activeProjectLabel, useActiveProject } from '../activeProject';
 
 function isMaintenanceProject(p?: { project_type?: string }): boolean { return p?.project_type === 'maintenance'; }
 
-const maintenanceCapsuleStyle = { display: 'inline-flex', alignItems: 'center', padding: '1px 6px', borderRadius: 999, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 11, fontWeight: 600, lineHeight: 1.4, whiteSpace: 'nowrap' as const };
+const maintenanceCapsuleStyle = { display: 'inline-flex', alignItems: 'center', padding: '1px 6px', borderRadius: 999, fontSize: 11, fontWeight: 600, lineHeight: 1.4, whiteSpace: 'nowrap' as const };
 function MaintenanceBadge({ small }: { small?: boolean }) {
-  return <span data-t09225="maintenance-badge" style={{ ...maintenanceCapsuleStyle, fontSize: small ? 10 : 11 }}>质保运维</span>;
+  return <span data-t09225="maintenance-badge" className="mt-maint-capsule" style={{ ...maintenanceCapsuleStyle, fontSize: small ? 10 : 11 }}>质保运维</span>;
 }
 
 function FolderIcon() {
@@ -187,7 +187,7 @@ export function ProjectSwitcher() {
         }}
       >
         {currentIsMaintenance ? (
-          <span data-t09225="maintenance-shield" title="质保运维项目" style={{ display: 'inline-flex', color: '#f59e0b', flexShrink: 0 }}>
+          <span data-t09225="maintenance-shield" className="mt-maint-shield" title="质保运维项目" style={{ display: 'inline-flex', flexShrink: 0 }}>
             <ShieldAlert size={14} aria-hidden="true" />
           </span>
         ) : <FolderIcon />}
@@ -242,7 +242,7 @@ export function ProjectSwitcher() {
                 title={`${o.name}：待办 ${optionTodo} 条，未验证 ${optionUnverified} 条`}
               >
                 <span className="mt-project-option-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  {optionIsMaintenance && <span data-t09225="maintenance-shield" style={{ display: 'inline-flex', color: '#f59e0b', flexShrink: 0 }}><ShieldAlert size={14} aria-hidden="true" /></span>}
+                  {optionIsMaintenance && <span data-t09225="maintenance-shield" className="mt-maint-shield" style={{ display: 'inline-flex', flexShrink: 0 }}><ShieldAlert size={14} aria-hidden="true" /></span>}
                   {o.name}
                   {optionIsMaintenance && <MaintenanceBadge small />}
                 </span>

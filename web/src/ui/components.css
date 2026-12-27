@@ -1654,3 +1654,36 @@
     animation: none !important;
   }
 }
+
+/* T09227 质保运维标识与说明：按 PRD §6.2 三主题色值，保证浅色/深色/高对比下文字 ≥ 4.5:1 */
+.mt-maint-capsule {
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+}
+.mt-maint-shield {
+  color: #b45309;
+}
+.mt-maint-info-box {
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+}
+[data-theme='dark'] .mt-maint-capsule,
+[data-theme='dark'] .mt-maint-info-box {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+[data-theme='dark'] .mt-maint-shield {
+  color: #fbbf24;
+}
+[data-theme='high-contrast'] .mt-maint-capsule,
+[data-theme='high-contrast'] .mt-maint-info-box {
+  border-color: #ffff00;
+  background: #000000;
+  color: #ffff00;
+}
+[data-theme='high-contrast'] .mt-maint-shield {
+  color: #ffff00;
+}

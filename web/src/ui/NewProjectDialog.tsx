@@ -8,7 +8,7 @@
  * - 工作空间仍复用 WorkspaceSelect（历史/新建/打开本地文件夹），产品标签复用 ProductTagCombobox；
  * - 创建成功后由调用方刷新项目列表并关闭本弹窗。
  */
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { ProductTagCombobox } from './ProductTagCombobox';
 import { WorkspaceSelect } from './WorkspaceSelect';
@@ -41,14 +41,50 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
   const [isMaintenance, setIsMaintenance] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  // T09227：在首次渲染（autoFocus 生效前）记录触发元素，关闭卸载后把焦点归还给它
+  const previousFocusRef = useRef<HTMLElement | null>(
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
 
-  /** T06415：字段级错误提示只在三项都补齐后清掉；只填一项时错误清单继续可见。 */
-  const clearErrorIfComplete = (nextName: string, nextWorkspace: string, nextProductKey: string) => {
-    if (nextName.trim() && nextWorkspace.trim() && nextProductKey.trim()) setError('');
-  };
+  // T09227：关闭后焦点归还触发按钮，弹窗期间 Tab/Shift+Tab 在可聚焦控件间循环
+  useEffect(() => {
+    return () => {
+      const target = previousFocusRef.current;
+      if (target && document.contains(target)) target.focus();
+    };
+  }, []);
+
+  function onDialogKeyDown(event: ReactKeyboardEvent<HTMLDialogElement>) {
+    if (event.key === 'Escape') {
+      if (busy) return;
+      event.preventDefault();
+      onCancel();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = dialogRef.current;
+    if (!root) return;
+    const focusables = Array.from(root.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+    )).filter((el) => el.getAttribute('aria-hidden') !== 'true');
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !root.contains(document.activeElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if ((event.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return;
     const trimmedName = name.trim();
     const trimmedWorkspace = workspacePath.trim();
     const trimmedProductKey = productKey.trim();
@@ -73,14 +109,21 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
 
   return (
     <dialog
+      ref={dialogRef}
       open
+      role="dialog"
+      aria-modal="true"
       aria-label="新建项目"
       data-t06415="new-project-dialog"
       onCancel={(event) => event.preventDefault()}
+      onKeyDown={onDialogKeyDown}
       style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--overlay)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '9vh 16px 24px', width: '100vw', height: '100vh', maxWidth: 'none', maxHeight: 'none', margin: 0, border: 0, boxSizing: 'border-box', overflowY: 'auto' }}
     >
       <form
         onSubmit={(event) => void submit(event)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault();
+        }}
         aria-label="新建项目表单"
         style={{ width: 380, maxWidth: 'calc(100vw - 32px)', background: 'var(--card-bg)', color: 'var(--text)', border: '1px solid var(--border-strong)', borderRadius: 10, boxShadow: '0 12px 40px rgba(0,0,0,.25)', padding: 16, boxSizing: 'border-box' }}
       >
@@ -121,7 +164,7 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
             id="new-project-name"
             data-t06415="project-name"
             value={name}
-            onChange={(event) => { setName(event.target.value); clearErrorIfComplete(event.target.value, workspacePath, productKey); }}
+            onChange={(event) => { setName(event.target.value); setError(''); }}
             placeholder="请输入项目名称"
             aria-label="项目名称（必填）"
             aria-required="true"
@@ -145,7 +188,7 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
           >
             <WorkspaceSelect
               project={{ id: 'new-project-draft', workspace_path: workspacePath }}
-              onBind={async (path) => { setWorkspacePath(path); clearErrorIfComplete(name, path, productKey); }}
+              onBind={async (path) => { setWorkspacePath(path); setError(''); }}
               flash={flash}
             />
           </div>
@@ -166,8 +209,8 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
             inputId="new-project-product-key"
             value={productKey}
             options={productKeyOptions}
-            onChange={(value) => { setProductKey(value); clearErrorIfComplete(name, workspacePath, value); }}
-            onCreate={(value) => { setProductKey(value); clearErrorIfComplete(name, workspacePath, value); return true; }}
+            onChange={(value) => { setProductKey(value); setError(''); }}
+            onCreate={(value) => { setProductKey(value); setError(''); return true; }}
             placeholder="如：wiki / mtask"
             ariaLabel="产品标签（必填）"
             required
@@ -202,7 +245,8 @@ export function NewProjectDialog({ productKeyOptions, onSubmit, onCancel, flash 
             <div
               id="new-project-maintenance-desc"
               data-t09225="maintenance-desc"
-              style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)', lineHeight: 1.55 }}
+              className="mt-maint-info-box"
+              style={{ marginTop: 8, padding: '8px 10px', borderRadius: 6, fontSize: 'var(--fs-s)', lineHeight: 1.55 }}
             >
               质保运维项目用于生产问题的响应与长期治理：任务处理结果必须包含「根因分析 / 临时解决方案 / 彻底解决方案」；不支持项目计划、里程碑、PRD 导入计划等项目管理能力。创建后类型不可修改。
             </div>

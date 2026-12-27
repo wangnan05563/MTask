@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SetStateAction } from 'react';
 import { ProjectSortButton } from './ui/nav/ProjectSortButton'; // T06408：项目排序入口迁到框架顶栏
 import { ProjectSwitcher } from './ui/nav/ProjectSwitcher'; // 非测试菜单保留全局项目/工作区切换
 import { TasksPage } from './pages/TasksPage';
@@ -326,6 +326,22 @@ function Shell() {
   const aiImp = useSyncExternalStore(aiImportStore.subscribe, aiImportStore.getSnapshot);
   const workbenchRunning = rs.streaming || pg.streaming || aiImp.busy;
   const activeGroup = navGroupForTab(tab); // T06289：顶栏只展示当前一级入口下的二级页签
+  const topTabs = visibleNavTabs(activeGroup);
+  const onTopTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const nextIndex = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? topTabs.length - 1
+        : event.key === 'ArrowRight'
+          ? (index + 1) % topTabs.length
+          : (index - 1 + topTabs.length) % topTabs.length;
+    const next = topTabs[nextIndex];
+    if (!next) return;
+    setTab(next.key);
+    globalThis.requestAnimationFrame(() => document.getElementById(`mt-top-tab-${next.key}`)?.focus());
+  };
 
   // T06480（AC-34）：产品维度仅作用于测试 group；离开测试页自动收敛回项目维度并提示
   useEffect(() => {
@@ -541,16 +557,20 @@ function Shell() {
             {/* 测试菜单保留「项目/产品」维度切换；其余菜单只保留全局项目/工作区切换 */}
             {activeGroup.key === 'test' ? <ScopeSwitcher /> : <ProjectSwitcher />}
             <ProjectSortButton />{/* T06408：项目排序紧随当前项目/工作区切换器 */}
-            {visibleNavTabs(activeGroup).length > 1 && (
+            {topTabs.length > 1 && (
               <div className="mt-top-tabs" role="tablist" aria-label={`${activeGroup.label}子页面`}>
-                {visibleNavTabs(activeGroup).map((item) => (
+                {topTabs.map((item, index) => (
                   <button
                     key={item.key}
+                    id={`mt-top-tab-${item.key}`}
                     type="button"
                     className="mt-top-tab"
                     role="tab"
                     aria-selected={tab === item.key}
+                    aria-controls="app"
+                    tabIndex={tab === item.key ? 0 : -1}
                     onClick={() => setTab(item.key)}
+                    onKeyDown={(event) => onTopTabKeyDown(event, index)}
                   >
                     {item.label}
                     {item.key === 'report' && workbenchRunning && (
@@ -677,7 +697,12 @@ function Shell() {
         </output>
       )}
 
-          <div className="mt-page-host">
+          <div
+            id="app"
+            className="mt-page-host"
+            role="tabpanel"
+            aria-labelledby={topTabs.length > 1 ? `mt-top-tab-${tab}` : undefined}
+          >
             {tab === 'dashboard' && <DashboardPage />}
             {tab === 'inbox' && <InboxPage />}
             {tab === 'tasks' && <TasksPage />}

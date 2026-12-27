@@ -201,7 +201,7 @@ function ReportCard({ icon, title, hint, aria, open, onToggle, onOpen, action, s
       style={cardFrameStyle(open, effectivelyBlocked, dimmed)}
     >
       {maintenanceDisabled && (
-        <span data-t09225="maintenance-unavailable-badge" style={{ position: 'absolute', top: 6, right: 8, zIndex: 3, padding: '1px 6px', borderRadius: 999, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-2xs)', fontWeight: 600, pointerEvents: 'none' }}>质保不可用</span>
+        <span data-t09225="maintenance-unavailable-badge" className="mt-maint-capsule" style={{ position: 'absolute', top: 6, right: 8, zIndex: 3, padding: '1px 6px', borderRadius: 999, fontSize: 'var(--fs-2xs)', fontWeight: 600, pointerEvents: 'none' }}>质保不可用</span>
       )}
       <button
         type="button"
@@ -2098,7 +2098,7 @@ export function ReportPage() {
         hidden={workbenchSheet !== 'functions'}
       >
         {excludedMaintCount > 0 && (
-          <div data-t09225="excluded-maint-note" role="status" style={{ margin: '10px 0 0', padding: '6px 10px', borderRadius: 6, border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontSize: 'var(--fs-s)' }}>
+          <div data-t09225="excluded-maint-note" role="status" className="mt-maint-info-box" style={{ margin: '10px 0 0', padding: '6px 10px', borderRadius: 6, fontSize: 'var(--fs-s)' }}>
             已排除 {excludedMaintCount} 个质保运维项目
           </div>
         )}
