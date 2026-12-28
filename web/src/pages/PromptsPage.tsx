@@ -824,13 +824,16 @@ export function PromptsPage() {
   }
 
   async function saveDraft(p: Prompt) {
-    const validation = buildDraftSavePayload(drafts[p.id], p);
+    const savedDraft = drafts[p.id];
+    const validation = buildDraftSavePayload(savedDraft, p);
     if (!validation.ok) { flash(validation.error, 'error'); return; }
     if (savingRef.current.has(p.id)) return;
     savingRef.current.add(p.id);
     try {
       await api.patch(`/prompts/${p.id}`, validation.payload);
       setDrafts((prev) => {
+        // 请求期间用户取消后又进入编辑生成的新草稿不能被旧响应删掉。
+        if (!prev[p.id] || prev[p.id] !== savedDraft) return prev;
         const next = { ...prev };
         delete next[p.id];
         return next;

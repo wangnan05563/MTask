@@ -78,6 +78,8 @@ export interface PlanTaskRow {
   kind: string;
   /** 归档标记（T00442 扩展）：1=已归档（时间线移除，归档菜单可恢复/彻底删除） */
   archived: number;
+  /** T09173：审计/覆盖核对卡标记（1=只做核对，不驱动需求/待办状态派生） */
+  audit_only?: number;
   archived_at: string | null;
   /** T03186（PRD PM-201③）：所属迭代 id（project_iterations.id）；NULL=未规划。单列即单归属约束。 */
   iteration_id?: string | null;
@@ -702,7 +704,9 @@ function taskStatusForPlan(ps: PlanStatus): 'todo' | 'done' {
 function syncReqLinkedTasks(db: ReturnType<typeof getDb>, projectId: string, planReqIds: string[], planStatus: PlanStatus): void {
   if (planReqIds.length === 0) return;
   const tasks = db.prepare(
-    `SELECT id, req_ids FROM tasks WHERE project_id = ? AND archived = 0 AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+    `SELECT id, req_ids FROM tasks
+      WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+        AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
   ).all(projectId) as Array<{ id: string; req_ids: string | null }>;
   if (tasks.length === 0) return;
   const ts = taskStatusForPlan(planStatus);
@@ -710,6 +714,35 @@ function syncReqLinkedTasks(db: ReturnType<typeof getDb>, projectId: string, pla
   for (const tk of tasks) {
     const tIds = parseLinkIds(tk.req_ids);
     if (tIds.some((x) => planReqIds.includes(x))) upd.run(ts, now(), tk.id);
+  }
+}
+
+/**
+ * 计划解除旧需求关联后，重算与该需求共享关联的真实待办：
+ * 仍有已完成真实计划覆盖其任一需求 → done，否则回到 todo（避免旧计划完成态永久滞留在待办上）。
+ * 审计计划/审计待办不参与推导。
+ */
+function rederiveReqLinkedTasks(db: ReturnType<typeof getDb>, projectId: string, reqIds: string[]): void {
+  if (reqIds.length === 0) return;
+  const tasks = db.prepare(
+    `SELECT id, req_ids FROM tasks
+      WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
+        AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+  ).all(projectId) as Array<{ id: string; req_ids: string | null }>;
+  if (tasks.length === 0) return;
+  const donePlans = db.prepare(
+    `SELECT req_ids FROM plan_tasks
+      WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0 AND status = 'done'
+        AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
+  ).all(projectId) as Array<{ req_ids: string }>;
+  const doneReqIds = new Set(donePlans.flatMap((p) => parseLinkIds(p.req_ids)));
+  const removed = new Set(reqIds);
+  const setStatus = db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?');
+  for (const tk of tasks) {
+    const tIds = parseLinkIds(tk.req_ids);
+    if (!tIds.some((id) => removed.has(id))) continue;
+    const next = tIds.some((id) => doneReqIds.has(id)) ? 'done' : 'todo';
+    setStatus.run(next, now(), tk.id);
   }
 }
 
@@ -940,10 +973,12 @@ function applyLinkToggle(ids: string[], reqId: string, linked: boolean): { ids: 
  */
 function syncTaskCoveredDone(db: ReturnType<typeof getDb>, projectId: string, taskId: string, reqId: string): void {
   const donePlans = db.prepare(
-    `SELECT req_ids FROM plan_tasks WHERE project_id = ? AND archived = 0 AND status = 'done' AND req_ids IS NOT NULL AND req_ids != ''`,
+    `SELECT req_ids FROM plan_tasks
+      WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0 AND status = 'done'
+        AND req_ids IS NOT NULL AND req_ids != ''`,
   ).all(projectId) as Array<{ req_ids: string }>;
   if (!donePlans.some((p) => parseLinkIds(p.req_ids).includes(reqId))) return;
-  db.prepare("UPDATE tasks SET status = 'done', updated_at = ? WHERE id = ?").run(now(), taskId);
+  db.prepare("UPDATE tasks SET status = 'done', updated_at = ? WHERE id = ? AND COALESCE(audit_only, 0) = 0").run(now(), taskId);
 }
 
 /**
@@ -1781,8 +1816,9 @@ function normalizePrdPlans(raw: unknown[]): PrdPlanDraft[] {
  *  实现/测试类零关联仍按孤儿阻断。 */
 function isPrdEnablerPlan(p: PrdImportPlanItem): boolean {
   const type = (p.taskType ?? '').toLowerCase();
-  // 与前端 prdQuality.isEnablerPlan 同口径：测试/验证类带章节溯源可零直接关联，实现类仍阻断。
-  const explicitSupport = type === 'design' || type === 'ops' || type === 'enabler' || type === 'test' || type === 'verify';
+  // 与前端 prdQuality.isEnablerPlan 同口径：仅设计/运维/支撑类带章节溯源可零直接关联；
+  // 测试/验证类零关联仍按孤儿阻断（C-05：单模块压测不能靠 enabler 放行）。
+  const explicitSupport = type === 'design' || type === 'ops' || type === 'enabler';
   const sourced = /§\s*\d+(?:\.\d+)*/.test(p.sourceSection ?? '');
   const descOk = (p.description ?? '').replaceAll(/\s/g, '').length >= 50;
   if (explicitSupport) return sourced && descOk;
@@ -5279,6 +5315,8 @@ export const PlanService = {
     if (!row) return null;
     const title = patch.title === undefined ? row.title : String(patch.title).trim();
     if (!title) throw new Error('标题必填');
+    const auditPlan = row.audit_only === 1 || isAuditPlanTitle(row.title);
+    const oldReqIds = parseLinkIds(row.req_ids);
     const duration = patch.durationDays === undefined ? row.duration_days : Math.max(1, Math.floor(Number(patch.durationDays) || 1));
     let status = row.status;
     let linkedTaskId = row.linked_task_id;
@@ -5351,20 +5389,28 @@ export const PlanService = {
       if (patch.status !== undefined || patch.progress !== undefined || patch.deps !== undefined) {
         for (const msId of affectedMilestones(row, patch)) recalcMilestoneProgress(db, msId);
       }
-      if (linkedTaskId) {
-        db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run(taskStatusForPlan(status), now(), linkedTaskId);
+      // 审计/覆盖核对计划不向待办传播状态（T09173）；
+      // 非审计计划兼容 linked_task_id 同步，且只同步真实待办（不驱动审计待办）。
+      if (linkedTaskId && !auditPlan) {
+        db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND COALESCE(audit_only, 0) = 0').run(taskStatusForPlan(status), now(), linkedTaskId);
       }
-      // T01266：需求追溯维度（req_ids）关联待办的同步（矩阵关联场景）。
-      // 仅当本次确实变更了计划状态才传播，避免普通字段编辑（标题/工期等）误触待办回退。
-      if (patch.status !== undefined && PLAN_STATUSES.has(patch.status)) {
-        const planReqIds = nextReqIds ?? parseLinkIds(row.req_ids);
-        if (planReqIds.length > 0) syncReqLinkedTasks(db, row.project_id, planReqIds, status);
-        // T02087：需求状态随计划完成度派生；被移除的旧关联也要重算，否则状态可能停留在 doing。
-        const affectedReqIds = [...new Set([...parseLinkIds(row.req_ids), ...planReqIds])];
-        syncReqStatuses(db, row.project_id, affectedReqIds);
-      } else if (nextReqIds !== undefined) {
-        // 仅调整关联也要重算旧/新需求：移除最后一个关联后状态可能回落，新增关联后可能由人工态转为派生口径。
-        syncReqStatuses(db, row.project_id, [...parseLinkIds(row.req_ids), ...nextReqIds]);
+      if (!auditPlan) {
+        // T01266：需求追溯维度（req_ids）关联待办的同步（矩阵关联场景）。
+        // 仅当本次确实变更了计划状态才传播，避免普通字段编辑（标题/工期等）误触待办回退。
+        if (patch.status !== undefined && PLAN_STATUSES.has(patch.status)) {
+          const planReqIds = nextReqIds ?? oldReqIds;
+          if (planReqIds.length > 0) syncReqLinkedTasks(db, row.project_id, planReqIds, status);
+        }
+        // T09173 走查：reqIds 全量替换时，被移除旧需求共享的待办要按剩余覆盖关系重算，
+        // 否则旧需求已无完成计划承接，其待办却永久停在 done。
+        const removedReqIds = nextReqIds === undefined ? [] : oldReqIds.filter((x) => !nextReqIds.includes(x));
+        if (removedReqIds.length > 0) rederiveReqLinkedTasks(db, row.project_id, removedReqIds);
+      }
+      // T02087：需求状态随计划完成度派生；被移除的旧关联也要重算，否则状态可能停留在 doing。
+      if (nextReqIds !== undefined) {
+        syncReqStatuses(db, row.project_id, [...new Set([...oldReqIds, ...nextReqIds])]);
+      } else if (patch.status !== undefined && PLAN_STATUSES.has(patch.status)) {
+        syncReqStatuses(db, row.project_id, oldReqIds);
       }
     })();
     const updated = this.get(id);
@@ -6461,9 +6507,14 @@ export const PlanService = {
     const emptyCoverageGate: PrdCoverageGate = { ok: true, blocked: false, needsConfirm: false, blockingReqNos: [], onlyCoverageReqNos: [], uncovered: [], message: '' };
     let importCoverageGate: PrdCoverageGate = qualitySignal ? emptyCoverageGate : buildPrdCoverageGate(reqs, planItems);
     let coverageConfirm: { confirmedBy: string; confirmedAt: string; reqNos: string[] } | undefined;
-    const gateDocText = (input.prdMd ?? '').trim()
-      || (input.prdDocs ?? []).map((d) => d.contentMd ?? '').find((x) => x.trim())?.trim()
-      || '';
+    const prdDocsText = (input.prdDocs ?? [])
+      .filter((d) => !d.docKind || d.docKind === 'prd')
+      .map((d) => (d.contentMd ?? '').trim())
+      .filter(Boolean);
+    // T09171 走查：多文件 PRD 必须合并全部主 PRD 正文做追溯校验；仅取第一份会放过后续文件中被删改的需求。
+    const gateDocText = prdDocsText.length > 0
+      ? prdDocsText.join('\n\n---\n\n')
+      : (input.prdMd ?? '').trim();
     if (qualitySignal) {
       // 2026-11-27 P0：把本次导入的 PRD 原文交给质量门，校验原文编号是否完整进入矩阵、
       // 计划引用是否与 req_ids 同源；旧签名（无原文）保持兼容。
@@ -7438,12 +7489,12 @@ export const PlanService = {
     // T00710（D-2 修复）：校验需求与目标同项目（对齐 linkTodo 的同项目约束），防矩阵跨项目混入脏关联
     const req = db.prepare('SELECT project_id FROM prd_requirements WHERE id = ?').get(reqId) as { project_id: string } | undefined;
     if (!req) throw new Error('需求不存在');
-    const row = db.prepare(`SELECT req_ids, project_id FROM ${table} WHERE id = ?`).get(target.targetId) as { req_ids: string | null; project_id: string } | undefined;
+    const row = db.prepare(`SELECT req_ids, project_id, audit_only FROM ${table} WHERE id = ?`).get(target.targetId) as { req_ids: string | null; project_id: string; audit_only?: number } | undefined;
     if (!row) throw new Error(`${label}不存在`);
     if (req.project_id !== row.project_id) throw new Error(`仅可关联同项目的${label}`);
     const { ids, added } = applyLinkToggle(parseLinkIds(row.req_ids), reqId, target.linked);
     db.prepare(`UPDATE ${table} SET req_ids = ?, updated_at = ? WHERE id = ?`).run(ids.length > 0 ? JSON.stringify(ids) : null, now(), target.targetId);
-    if (target.kind === 'task' && added) syncTaskCoveredDone(db, row.project_id, target.targetId, reqId);
+    if (target.kind === 'task' && added && row.audit_only !== 1) syncTaskCoveredDone(db, row.project_id, target.targetId, reqId);
     // T02087：关联建立/解除都改变该需求的完成度读数（解除后可能从全 done 退回 doing），
     // 与上一行的待办反向同步同一时机重算；无关联项时派生自动跳过（保持人工状态）。
     syncReqStatuses(db, row.project_id, [reqId]);

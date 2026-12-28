@@ -130,14 +130,18 @@ export function repairAuditOnlyReqStatuses(
         WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 0
           AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
     ).all(p.id) as Array<{ req_ids: string }>;
+    // 仅把仍处于已完成/进行中的审计卡视为“可能驱动过需求状态”的证据；
+    // 审计卡仍是 todo 时，需求上的 done/doing 属于人工状态，修复扫描不得覆盖。
     const auditPlans = db.prepare(
       `SELECT req_ids FROM plan_tasks
         WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 1
+          AND status IN ('done', 'doing')
           AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
     ).all(p.id) as Array<{ req_ids: string }>;
     const auditTasks = db.prepare(
       `SELECT req_ids FROM tasks
         WHERE project_id = ? AND archived = 0 AND COALESCE(audit_only, 0) = 1
+          AND status IN ('done', 'doing')
           AND req_ids IS NOT NULL AND req_ids != '' AND req_ids != '[]'`,
     ).all(p.id) as Array<{ req_ids: string }>;
     const realIds = new Set([...nonAuditPlans, ...nonAuditTasks].flatMap((r) => parseReqIds(r.req_ids)));

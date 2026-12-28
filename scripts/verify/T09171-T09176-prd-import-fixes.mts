@@ -279,6 +279,80 @@ try {
     && panelSrc.includes('data-t09175="coverage-gate"') && panelSrc.includes('data-t09175="confirm-coverage"')
     && panelSrc.includes('coverageConfirmMissing'));
 
+  // -------- 走查全量修复回归：状态传播 / 审计修复 / 计划关联 / 双端口径 --------
+  const { TaskService } = await import('../../server/src/services/TaskService.ts');
+  const auditPlanRow = db.prepare('SELECT id FROM plan_tasks WHERE project_id=? AND audit_only=1 ORDER BY sort_order LIMIT 1').get(projectAudit) as { id: string };
+  PlanService.update(auditPlanRow.id, { status: 'todo' });
+  const normalT1 = TaskService.create({ projectId: projectAudit, title: '审计回归普通任务一' });
+  PlanService.linkRequirement(auditReq!.id, { kind: 'task', targetId: normalT1.id, linked: true });
+  PlanService.update(auditPlanRow.id, { status: 'done' });
+  const t1AfterAuditDone = (db.prepare('SELECT status FROM tasks WHERE id=?').get(normalT1.id) as { status: string }).status;
+  const reqAfterAuditDone = (db.prepare('SELECT status FROM prd_requirements WHERE id=?').get(auditReq!.id) as { status: string }).status;
+  const auditPlanStatus = (db.prepare('SELECT status, audit_only FROM plan_tasks WHERE id=?').get(auditPlanRow.id) as { status: string; audit_only: number });
+  ok('R-AUDIT-01 审计计划 done 不向普通待办/需求传播 done，审计卡自身状态可正常更新',
+    auditPlanStatus.status === 'done' && auditPlanStatus.audit_only === 1 && t1AfterAuditDone === 'todo' && reqAfterAuditDone === 'todo',
+    JSON.stringify({ auditPlanStatus, t1AfterAuditDone, reqAfterAuditDone }));
+
+  const normalT2 = TaskService.create({ projectId: projectAudit, title: '审计回归普通任务二' });
+  PlanService.linkRequirement(auditReq!.id, { kind: 'task', targetId: normalT2.id, linked: true });
+  const t2AfterLink = (db.prepare('SELECT status FROM tasks WHERE id=?').get(normalT2.id) as { status: string }).status;
+  const reqAfterLink2 = (db.prepare('SELECT status FROM prd_requirements WHERE id=?').get(auditReq!.id) as { status: string }).status;
+  ok('R-AUDIT-02 审计卡已完成时关联普通待办不会被 syncTaskCoveredDone 反推 done',
+    t2AfterLink === 'todo' && reqAfterLink2 === 'todo', JSON.stringify({ t2AfterLink, reqAfterLink2 }));
+
+  const insertReq = (projectId: string, reqNo: string, title: string, status = 'todo'): string => {
+    const rid = randomUUID();
+    db.prepare(`INSERT INTO prd_requirements (id, project_id, req_no, title, content, source_ref, priority, status, sort_order, created_at, updated_at)
+      VALUES (?, ?, ?, ?, '', '', 'P0', ?, 0, ?, ?)`).run(rid, projectId, reqNo, title, status, now(), now());
+    return rid;
+  };
+  const manualReqId = insertReq(projectAudit, 'MANUAL-1', '人工完成需求', 'done');
+  const manualAuditPlan = PlanService.create({ projectId: projectAudit, title: '需求追溯与覆盖核对：人工完成留存', kind: 'normal' });
+  db.prepare('UPDATE plan_tasks SET audit_only=1, req_ids=? WHERE id=?').run(JSON.stringify([manualReqId]), manualAuditPlan.id);
+  const repairDry = reqStatusSync.repairAuditOnlyReqStatuses(db, { projectId: projectAudit, dryRun: true });
+  const manualReqStatus = (db.prepare('SELECT status FROM prd_requirements WHERE id=?').get(manualReqId) as { status: string }).status;
+  ok('R-AUDIT-03 审计卡仍为 todo 时，存量修复不覆盖人工置 done 的需求',
+    !repairDry.some((r) => r.requirementId === manualReqId) && manualReqStatus === 'done',
+    JSON.stringify({ repair: repairDry.map((r) => r.requirementId), manualReqStatus }));
+
+  const projectLink = createProject('走查计划关联项目');
+  const r1 = insertReq(projectLink, 'LINK-01', '关联需求一');
+  const r2 = insertReq(projectLink, 'LINK-02', '关联需求二');
+  const linkPlan = PlanService.create({ projectId: projectLink, title: '走查计划关联联动', kind: 'normal' });
+  PlanService.update(linkPlan.id, { reqIds: [r1] });
+  const linkTask = TaskService.create({ projectId: projectLink, title: '走查联动普通待办' });
+  PlanService.linkRequirement(r1, { kind: 'task', targetId: linkTask.id, linked: true });
+  PlanService.update(linkPlan.id, { reqIds: [r1], status: 'done' });
+  const linkedTaskDone = (db.prepare('SELECT status FROM tasks WHERE id=?').get(linkTask.id) as { status: string }).status;
+  const r1Done = (db.prepare('SELECT status FROM prd_requirements WHERE id=?').get(r1) as { status: string }).status;
+  PlanService.update(linkPlan.id, { reqIds: [r2], status: 'done' });
+  const linkedTaskAfterMove = (db.prepare('SELECT status FROM tasks WHERE id=?').get(linkTask.id) as { status: string }).status;
+  const r1AfterMove = (db.prepare('SELECT status FROM prd_requirements WHERE id=?').get(r1) as { status: string }).status;
+  ok('R-LINK-01 reqIds 全量替换后旧需求共享待办/需求状态按剩余覆盖重算',
+    linkedTaskDone === 'done' && r1Done === 'done' && linkedTaskAfterMove === 'todo' && r1AfterMove === 'todo',
+    JSON.stringify({ linkedTaskDone, r1Done, linkedTaskAfterMove, r1AfterMove }));
+
+  const enablerDesc = '按 PRD 范围完成该模块实现、联调与自测，明确边界：不包含本期范围外的 P2/P3 内容；完成定义：代码合入且自测通过并可验收。';
+  const verifyPlan = {
+    title: '验证：跨模块压测', description: enablerDesc, durationDays: 2, wbsCode: 'M6.4', parentCode: 'M6',
+    kind: 'normal', priority: 'P0', sourceSection: '§4', reqNos: [], taskType: 'verify', complexity: 2,
+  };
+  const designPlan = { ...verifyPlan, title: '设计：接口规范评审', taskType: 'design', wbsCode: 'M6.5' };
+  const verifyDraft = validatePrdImportDraft([...(plansReal as unknown as Array<Record<string, unknown>>), verifyPlan], reqs58);
+  const designDraft = validatePrdImportDraft([...(plansReal as unknown as Array<Record<string, unknown>>), designPlan], reqs58);
+  ok('R-ENABLER-01 服务端与前端同口径：测试/验证零关联仍阻断，设计类可凭章节零关联',
+    verifyDraft.errors.some((e) => e.includes('验证：跨模块压测'))
+    && !designDraft.errors.some((e) => e.includes('设计：接口规范评审'))
+    && prdQuality.isEnablerPlan(verifyPlan as never) === false && prdQuality.isEnablerPlan(designPlan as never) === true,
+    JSON.stringify({ ve: verifyDraft.errors.filter((e) => e.includes('验证：跨模块压测')), de: designDraft.errors.filter((e) => e.includes('设计：接口规范评审')) }));
+
+  const dailyGateReq = [{ reqNo: 'FR-DAILY', title: '巡检覆盖需求', priority: 'P0', include: true }];
+  const dailyGatePlan = [{ title: '每日巡检', description: '每日例行巡检任务', durationDays: 1, kind: 'daily', include: true, reqNos: ['FR-DAILY'], wbsCode: 'M1.1', parentCode: 'M1' }];
+  const feDailyGate = prdQuality.buildCoverageGate(dailyGateReq, dailyGatePlan as never);
+  const seDailyGate = PlanServiceMod.buildPrdCoverageGate(dailyGateReq as never, dailyGatePlan as never);
+  ok('R-COVERAGE-01 daily 计划两侧均不计入需求覆盖',
+    feDailyGate.blocked && seDailyGate.blocked, JSON.stringify({ fe: feDailyGate.blocked, se: seDailyGate.blocked }));
+
   // ---------------- T09176 需求菜单批量复制待办 ----------------
   const expressMod = await import('express');
   const express = expressMod.default;
@@ -287,6 +361,7 @@ try {
   app.use(express.json());
   app.use((req, _res, next) => {
     if (req.headers['x-test-no-perm']) (req as unknown as { auth: Record<string, unknown> }).auth = { canCreateTask: false };
+    if (req.headers['x-test-empty-auth']) (req as unknown as { auth: Record<string, unknown> }).auth = {};
     next();
   });
   app.use('/api', api);
@@ -325,7 +400,7 @@ try {
       empty.status === 400 && noPerm.status === 403, JSON.stringify({ empty: empty.status, noPerm: noPerm.status }));
 
     const batch1 = await postJson('/req-entries/batch-to-task', { ids: [id1, id2], projectId: projectT, onDuplicate: 'skip' });
-    const b1 = batch1.json as { created: number; skipped: number; failed: number; projectName: string; items: Array<{ taskId: string }> };
+    const b1 = batch1.json as { created: number; skipped: number; failed: number; projectName: string; items: Array<{ id: string; taskId: string }> };
     const taskRows = db.prepare('SELECT * FROM tasks WHERE project_id=? ORDER BY created_at').all(projectT) as Array<Record<string, unknown>>;
     const t1 = taskRows.find((t) => String(t.description).includes('来源需求：ACME-01'));
     const t2 = taskRows.find((t) => String(t.description).includes('来源需求：REQ-'));
@@ -333,6 +408,7 @@ try {
       batch1.status === 201 && b1.created === 2 && b1.failed === 0 && b1.projectName === 'T09176 批量项目'
       && t1?.priority === 'urgent' && t1?.start_date === '2026-12-20' && t1?.due_date === '2026-12-25'
       && t1?.assignee === '张三' && String(t1?.title).includes('需求甲') && Boolean(t1?.created_by)
+      && String(t1?.description).endsWith(`来源需求ID：${id1}`) && String(t2?.description).endsWith(`来源需求ID：${id2}`)
       && t2?.priority === 'normal' && String(t2?.description).includes('来源需求：REQ-'),
       JSON.stringify({ b1, taskRows: taskRows.map((t) => ({ title: t.title, priority: t.priority, start: t.start_date, due: t.due_date, assignee: t.assignee, desc: String(t.description).slice(-40) })) }).slice(0, 900));
 
@@ -344,12 +420,15 @@ try {
       JSON.stringify({ b2, countAfterSkip }));
 
     await fetch(`${base}/req-entries/${id1}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: '需求甲-更新', priority: '低' }) });
+    const item1 = b1.items.find((x) => x.id === id1);
+    db.prepare("UPDATE tasks SET status = 'done', verified = 1 WHERE id = ?").run(item1?.taskId);
     const batch3 = await postJson('/req-entries/batch-to-task', { ids: [id1], projectId: projectT, onDuplicate: 'overwrite' });
     const b3 = batch3.json as { overwritten: number; created: number };
-    const updatedTask = db.prepare('SELECT * FROM tasks WHERE project_id=? AND id=?').get(projectT, b1.items[0]?.taskId) as Record<string, unknown> | undefined;
-    ok('T09176-05 overwrite 覆盖既有待办且不修改来源需求',
+    const updatedTask = db.prepare('SELECT * FROM tasks WHERE project_id=? AND id=?').get(projectT, item1?.taskId) as Record<string, unknown> | undefined;
+    ok('T09176-05 overwrite 覆盖既有待办且重置完成/验证态、不修改来源需求',
       batch3.status === 201 && b3.overwritten === 1 && b3.created === 0
       && String(updatedTask?.title).includes('需求甲-更新') && updatedTask?.priority === 'low'
+      && updatedTask?.status === 'todo' && Number(updatedTask?.verified) === 0
       && (db.prepare('SELECT title FROM req_entries WHERE id=?').get(id1) as { title: string }).title === '需求甲-更新',
       JSON.stringify({ b3, updatedTask }));
     const batch4 = await postJson('/req-entries/batch-to-task', { ids: ['not-exist-id', id2], projectId: projectT });
@@ -368,7 +447,77 @@ try {
     ok('T09176-08 后端批量路由与 req_entries 元数据列已落库',
       src('server/src/routes/index.ts').includes("api.post('/req-entries/batch-to-task'")
       && src('server/src/db/schema.ts').includes("ensureColumn('req_entries', 'req_no'"));
+  // -------- 走查全量修复回归（批量复制部分） --------
+    const emptyAuth = await postJson('/req-entries/batch-to-task', { ids: [id1], projectId: projectT }, { 'x-test-empty-auth': '1' });
+    ok('R-BATCH-01 有权限上下文但无可识别权限字段时 fail-closed 403', emptyAuth.status === 403, JSON.stringify(emptyAuth));
+
+    const dupA = await postJson('/req-entries', { categoryId: catId, title: '重号需求甲', reqNo: 'DUP-01' });
+    const dupB = await postJson('/req-entries', { categoryId: catId, title: '重号需求乙', reqNo: 'DUP-01' });
+    const dupIdA = String(dupA.json.id ?? ''); const dupIdB = String(dupB.json.id ?? '');
+    const projectDup = createProject('T09176 重号项目');
+    const dupBatch = await postJson('/req-entries/batch-to-task', { ids: [dupIdA, dupIdB], projectId: projectDup, onDuplicate: 'skip' });
+    const dupRows = db.prepare('SELECT description FROM tasks WHERE project_id=? ORDER BY created_at').all(projectDup) as Array<{ description: string }>;
+    ok('R-BATCH-02 同 req_no 不同需求按需求 id 幂等键区分，两条都创建',
+      dupBatch.status === 201 && Number(dupBatch.json.created) === 2 && dupRows.length === 2
+      && dupRows.some((t) => t.description.endsWith(`来源需求ID：${dupIdA}`))
+      && dupRows.some((t) => t.description.endsWith(`来源需求ID：${dupIdB}`)),
+      JSON.stringify({ dupBatch: dupBatch.json, rows: dupRows.map((t) => t.description.slice(-30)) }));
+
+    const cArch = await postJson('/req-entries', { categoryId: catId, title: '归档需求', reqNo: 'ARCH-01' });
+    const archId = String(cArch.json.id ?? '');
+    const archRes = await fetch(`${base}/req-entries/${archId}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ archived: true }),
+    });
+    const archBatch = await postJson('/req-entries/batch-to-task', { ids: [archId], projectId: projectT });
+    const archFail = (archBatch.json.failures as Array<{ error: string }> | undefined)?.[0]?.error ?? '';
+    ok('R-BATCH-03 已归档需求不允许复制为待办',
+      archRes.status === 200 && Number(archBatch.json.failed) === 1 && /已归档/.test(archFail),
+      JSON.stringify({ archStatus: archRes.status, archBatch: archBatch.json }));
+
+    const badCreate = await postJson('/req-entries', { categoryId: catId, title: '非法日期需求', planEndDate: '2026-02-30' });
+    const badPatchRes = await fetch(`${base}/req-entries/${id2}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ planStartDate: '2026/12/01' }),
+    });
+    const badPatchJson = await badPatchRes.json() as { error?: string };
+    ok('R-BATCH-04 需求元数据非法计划日期 POST/PATCH 均 400',
+      badCreate.status === 400 && /计划结束日期/.test(String(badCreate.json.error ?? ''))
+      && badPatchRes.status === 400 && /计划开始日期/.test(String(badPatchJson.error ?? '')),
+      JSON.stringify({ badCreate, badPatchStatus: badPatchRes.status, badPatchJson }));
+
+    const cLegacyBad = await postJson('/req-entries', { categoryId: catId, title: '历史脏日期需求', reqNo: 'LEGACY-DATE' });
+    const legacyId = String(cLegacyBad.json.id ?? '');
+    db.prepare("UPDATE req_entries SET plan_start_date = '2026-02-30' WHERE id = ?").run(legacyId);
+    const legacyBatch = await postJson('/req-entries/batch-to-task', { ids: [legacyId], projectId: projectT });
+    const legacyErr = (legacyBatch.json.failures as Array<{ error: string }> | undefined)?.[0]?.error ?? '';
+    ok('R-BATCH-05 历史脏日期在复制前拦截并返回明确错误',
+      Number(legacyBatch.json.failed) === 1 && /计划开始日期/.test(legacyErr) && /日期不存在/.test(legacyErr),
+      JSON.stringify(legacyBatch.json));
+
+    const { normalizeDueDateInput } = await import('../../server/src/util/taskDueDate.ts');
+    ok('R-DATE-01 纯空白按清空处理且日历校验不受本地时区影响',
+      normalizeDueDateInput('   ').value === null
+      && normalizeDueDateInput('2024-02-29', '计划日期').value === '2024-02-29'
+      && /日期不存在/.test(normalizeDueDateInput('2025-02-29', '计划日期').error ?? ''),
+      JSON.stringify({ leap: normalizeDueDateInput('2024-02-29'), invalid: normalizeDueDateInput('2025-02-29') }));
+
+    // 走查源码接线校验：确认状态指纹、MCP 兼容字段、多 PRD 追溯合并
+    const pageSrcAfter = src('web/src/pages/ReqPage.tsx');
+    const reviewMcpSrc = src('server/src/mcp/server.ts');
+    const reviewPrdSrc = src('server/src/services/PlanService.ts');
+    ok('R-UI-01 批量目标收件箱哨兵与隐藏勾选清理已接线',
+      pageSrcAfter.includes("BATCH_INBOX = '__default__'") && pageSrcAfter.includes('visibleIdKey')
+      && pageSrcAfter.includes('默认记事项目（收集箱）') && !pageSrcAfter.includes("batchProjectId || currentProject ? { projectId: batchProjectId || currentProject }"),
+      'ReqPage 批量目标/勾选清理接线缺失');
+    ok('R-MCP-01 MCP uncoveredReqNos 兼容 string[] 并新增结构化明细，确认参数说明含 confirmedBy',
+      reviewMcpSrc.includes('uncoveredRequirementDetails') && reviewMcpSrc.includes('uncoveredReqNos: uncoveredNoList')
+      && reviewMcpSrc.includes('uncoveredReqNos: importedUncoveredNos')
+      && reviewMcpSrc.includes('必须同时传非空 confirmedBy'));
+    ok('R-PRDSRC-01 多 PRD 文档合并追溯且追溯校验忽略设计来源角色',
+      reviewPrdSrc.includes("prdDocsText.join('\\n\\n---\\n\\n')") && reviewPrdSrc.includes("d.docKind === 'prd'")
+      && src('web/src/utils/prdQuality.ts').includes("if (s.role && s.role !== 'prd') continue;")
+      && src('web/src/pages/PrdImportPanel.tsx').includes('confirmedGateKeyRef'));
   } finally {
+    server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 } catch (e) {

@@ -811,7 +811,7 @@ function isRouteLikePath(candidate: string): boolean {
   if (segments.length < 2) return false;
   return segments.every((seg) => {
     const lower = seg.toLowerCase();
-    if (/^[qrcn]\d{1,2}$/.test(lower)) return false;
+    if (/^[pmqrcnt]\d{1,2}$/.test(lower)) return false; // 排除 P0/P1、M1/M2、Q20/R5/N11 等编号段；保留 v1/api 等真实路由段
     return /^\d+$/.test(seg) || (ROUTE_PATH_SEGMENT.test(seg) && seg.length >= 2);
   });
 }

@@ -97,7 +97,8 @@ export const WorkspaceFileInput = forwardRef<HTMLInputElement, WorkspaceFileInpu
       }).then((res) => {
         if (!res) { onPickError?.('打开文件选择窗口未返回结果'); return; }
         if (res.cancelled) return;
-        if (res.error) onPickError?.(res.error);
+        // 部分成功（仍有可读取文件）时只回传成功结果，避免 onPickError 让调用方清空已选文件。
+        if (res.error && !(res.files?.length)) { onPickError?.(res.error); return; }
         let files: File[];
         try {
           files = (res.files ?? []).map(fileFromDesktopPicked);

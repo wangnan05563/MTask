@@ -39,9 +39,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
-  analyzeImportQuality, appendCoverageGapPlans, buildSourceCoverage, detectConstraintReqs, detectVersionConflicts,
-  detectWbsGroups, disableConstraintReqs, evaluateContentCompleteness, evaluateImportReadiness, evaluateSectionRelevance, evaluateSourceTraceability,
-  findDuplicatePlanGroups, findDuplicateReqTitleGroups, isCriticalDeferredItem, isSameSourceAcceptanceReq,
+  analyzeImportQuality, appendCoverageGapPlans, buildCoverageGate, buildSourceCoverage, detectConstraintReqs, detectVersionConflicts,
+  detectWbsGroups, disableConstraintReqs, evaluateContentCompleteness, evaluateImportReadiness, evaluateSectionRelevance, evaluateSourceTraceability, extractSourceReqRefs,
+  findDuplicatePlanGroups, findDuplicateReqTitleGroups, isCriticalDeferredItem, isEnablerPlan, isSameSourceAcceptanceReq,
   findMilestoneDurationIssues,
   findMilestoneScheduleGaps,
   formatQualitySummary, isConstraintReq, isGapFillPlan, normalizePlanTitle, normalizeWbs,
@@ -358,7 +358,8 @@ check('A', 'A-17 两套无前缀里程碑按 wbsCode 判出 2 套 WBS（前后�
 
 // A-18：原文没有 FR 编号体系时，REQ-### 是解析器补的派生需求（告警）；原文有 FR 时才是改写（阻断）。
 check('A', 'A-18 原文无FR时派生REQ只告警、原文有FR时改写REQ才阻断', (() => {
-  const noFrSources: QualitySource[] = [{ name: 'design.md', role: 'design', text: '### AC-01 客户合并校验\n### AC-02 重复通知拦截' }];
+  // 需求编号追溯只针对主 PRD（design/test 文档的需求不进入矩阵，不能按原文需求比对）。
+  const noFrSources: QualitySource[] = [{ name: 'prd.md', role: 'prd', text: '### AC-01 客户合并校验\n### AC-02 重复通知拦截' }];
   const noFr = evaluateSourceTraceability(noFrSources, [
     { reqNo: 'AC-01', title: '客户合并校验', type: 'AC', include: true },
     { reqNo: 'AC-02', title: '重复通知拦截', type: 'AC', include: true },
@@ -483,6 +484,70 @@ check('A', 'A-22 功能点清单按语义核对承接，缺失项告警不阻断
   }];
   const r = evaluateContentCompleteness(src, [{ reqNo: 'FR-01', title: '客户合并校验', include: true }], []);
   return r.warnings.length === 1 && r.warnings[0].includes('功能点 2 个中 1 个未在矩阵');
+})());
+
+// A-25：设计/测试文档的 AC/FR 编号不参与 PRD 需求编号追溯（否则会报“原文需求未进入矩阵”必然误阻断）。
+check('A', 'A-25 设计来源需求编号不参与追溯、daily 不计入覆盖', (() => {
+  const designSrc: QualitySource[] = [{
+    name: '设计.md', role: 'design',
+    text: '### AC-01 设计验收标准\n| FR-01 | 设计侧需求 |\n|---|---|',
+  }];
+  const refs = extractSourceReqRefs(designSrc);
+  const trace = evaluateSourceTraceability(designSrc, [{ reqNo: 'FR-01', title: '业务需求', include: true }], []);
+  const gate = buildCoverageGate(
+    [{ reqNo: 'FR-01', title: '业务需求', priority: 'P0', include: true }],
+    [{ title: '每日巡检', kind: 'daily', include: true, reqNos: ['FR-01'], description: '重复日常任务', durationDays: 1, wbsCode: 'M1.1', parentCode: 'M1' }],
+  );
+  return refs.length === 0 && trace.errors.length === 0 && gate.blocked;
+})());
+
+// A-26：多份 design 文档同号 REQ-001 各自映射到对应 PRD 需求，不能跨文件串号；设计任务也参与后续去重。
+check('A', 'A-26 多设计文档需求编号隔离、设计任务参与去重', (() => {
+  const prd: PrdParseResult = {
+    requirements: [
+      { reqNo: 'FR-01', title: '登录功能', content: '', sourceRef: '§1', priority: 'P0' },
+      { reqNo: 'FR-02', title: '支付功能', content: '', sourceRef: '§2', priority: 'P0' },
+    ],
+    drafts: [],
+  };
+  const designA: PrdParseResult = {
+    requirements: [{ reqNo: 'REQ-001', title: '登录功能', content: '', sourceRef: '§1', priority: 'P0' }],
+    drafts: [
+      { title: '实现登录页面设计', description: '', durationDays: 2, reqNos: ['REQ-001'], kind: 'normal', wbsCode: 'M1.1', priority: 'P0' },
+      { title: '实现统一审计日志', description: '', durationDays: 2, reqNos: ['REQ-001'], kind: 'normal', wbsCode: 'M1.2', priority: 'P0' },
+    ],
+  };
+  const designB: PrdParseResult = {
+    requirements: [{ reqNo: 'REQ-001', title: '支付功能', content: '', sourceRef: '§2', priority: 'P0' }],
+    drafts: [
+      { title: '实现支付页面设计', description: '', durationDays: 2, reqNos: ['REQ-001'], kind: 'normal', wbsCode: 'M1.1', priority: 'P0' },
+      { title: '实现统一审计日志', description: '', durationDays: 2, reqNos: ['REQ-001'], kind: 'normal', wbsCode: 'M1.2', priority: 'P0' },
+    ],
+  };
+  const merged = mergePrdResults([prd, designA, designB], ['prd', 'design', 'design']);
+  const login = merged.drafts.find((d) => d.title === '实现登录页面设计');
+  const pay = merged.drafts.find((d) => d.title === '实现支付页面设计');
+  const auditRows = merged.drafts.filter((d) => d.title === '实现统一审计日志');
+  return merged.requirements.length === 2
+    && (login?.reqNos ?? []).includes('FR-01') && !(login?.reqNos ?? []).includes('FR-02')
+    && (pay?.reqNos ?? []).includes('FR-02') && !(pay?.reqNos ?? []).includes('FR-01')
+    && auditRows.length === 1;
+})());
+
+// A-27：enabler 口径——设计/运维可凭章节零关联，测试/验证零关联仍阻断。
+check('A', 'A-27 测试/验证类零关联不放行、设计类按章节放行', (() => {
+  const desc = '按 PRD 范围完成该模块实现、联调与自测，明确边界：不包含本期范围外的 P2/P3 内容；完成定义：代码合入且自测通过并可验收。';
+  const verifyPlan: QualityPlan = {
+    title: '验证：跨模块压测', description: desc, durationDays: 2, kind: 'normal', priority: 'P0',
+    sourceSection: '§4', taskType: 'verify', complexity: 2, wbsCode: 'M1.9', parentCode: 'M1', include: true, reqNos: [],
+  };
+  const designPlan: QualityPlan = { ...verifyPlan, title: '设计：接口规范评审', taskType: 'design', wbsCode: 'M1.10' };
+  const reqs: QualityReq[] = [{ reqNo: 'FR-01', title: '业务需求', priority: 'P0', include: true }];
+  const verifyReadiness = evaluateImportReadiness(reqs, [verifyPlan]);
+  const designReadiness = evaluateImportReadiness(reqs, [designPlan]);
+  return !isEnablerPlan(verifyPlan) && isEnablerPlan(designPlan)
+    && verifyReadiness.errors.some((e) => e.includes('验证：跨模块压测'))
+    && !designReadiness.errors.some((e) => e.includes('设计：接口规范评审'));
 })());
 
 

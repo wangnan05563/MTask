@@ -950,6 +950,18 @@ export function PrdImportPanel({ toolId, initialProjectId, onClose, onSaved }: {
   // 行数据一变动（改勾选/改关联/重新解析）就丢弃旧的服务端门，避免拿陈旧的缺口清单放行新数据。
   useEffect(() => { setServerCoverageGate(null); }, [reqs, plans]);
   const effectiveCoverageGate = liveCoverageGate.blocked ? liveCoverageGate : (serverCoverageGate ?? liveCoverageGate);
+  // 放行确认必须绑定到具体缺口集合：行勾选/关联/服务端门变化导致缺口集合改变时，
+  // 旧的“已确认”失效，必须对新缺口重新显式勾选并填写确认人。
+  const coverageGateKey = effectiveCoverageGate.blocked
+    ? [...effectiveCoverageGate.blockingReqNos].sort().join('|')
+    : '';
+  const confirmedGateKeyRef = useRef(coverageGateKey);
+  useEffect(() => {
+    if (confirmedGateKeyRef.current === coverageGateKey) return;
+    confirmedGateKeyRef.current = coverageGateKey;
+    setConfirmCoverageGaps(false);
+    setConfirmedBy('');
+  }, [coverageGateKey, setConfirmCoverageGaps, setConfirmedBy]);
   const coverageConfirmMissing = effectiveCoverageGate.blocked && (!confirmCoverageGaps || !confirmedBy.trim());
   const acceptGap = (id: string) => setAcceptedGaps((prev) => (id in prev ? prev : { ...prev, [id]: '' }));
   const unacceptGap = (id: string) => setAcceptedGaps((prev) => {

@@ -4096,7 +4096,18 @@ function canBatchCopyReqToTask(req: import('express').Request): boolean {
     const list = perms.map((x) => String(x).toLowerCase());
     return list.includes('*') || list.some((x) => /(task|todo).*(create|write)|req.*(operate|write|create)/.test(x));
   }
-  return true;
+  // 有权限上下文但没有任何可识别的权限字段时 fail-closed，避免接入账号体系后默认越权。
+  return false;
+}
+
+/** T09176：需求元数据中的计划起止日期校验（与任务截止日期共用日历校验，避免脏值落库后被批量复制绕过）。 */
+function reqDateError(fields: Array<[unknown, string]>): string | null {
+  for (const [raw, label] of fields) {
+    if (raw === undefined) continue;
+    const checked = normalizeDueDateInput(raw, label);
+    if (checked.error) return checked.error;
+  }
+  return null;
 }
 
 api.get('/req-entries', (req, res) => {
@@ -4130,6 +4141,15 @@ api.post('/req-entries/batch-to-task', (req, res) => {
   if (!project) return res.status(400).json({ error: '目标项目不存在' });
   const operator = inboxActor(req);
   const selectReq = db.prepare('SELECT * FROM req_entries WHERE id = ?');
+  // 新任务使用需求 id marker（放描述末尾）做幂等键，避免 req_no 重复/正文伪造文本；
+  // 兼容旧任务只看旧「来源需求：编号」marker。
+  const findExistingById = db.prepare(
+    `SELECT id FROM tasks
+     WHERE project_id = ? AND archived = 0
+       AND length(COALESCE(description, '')) >= length(?)
+       AND substr(COALESCE(description, ''), -length(?)) = ?
+     LIMIT 1`,
+  );
   const findExisting = db.prepare(
     `SELECT id FROM tasks
      WHERE project_id = ? AND archived = 0
@@ -4143,10 +4163,11 @@ api.post('/req-entries/batch-to-task', (req, res) => {
   );
   const updTask = db.prepare(
     `UPDATE tasks SET title = ?, description = ?, priority = ?, start_date = ?, due_date = ?, assignee = ?,
+       status = 'todo', verified = 0,
        created_by = CASE WHEN COALESCE(created_by, '') = '' THEN ? ELSE created_by END, updated_at = ?
      WHERE id = ?`,
   );
-  const items: Array<{ id: string; reqNo: string; title: string; taskId: string; action: 'created' | 'skipped' | 'overwritten' }> = [];
+  const items: Array<{ id: string; reqNo: string; title: string; taskId: string; action: 'created' | 'skipped' | 'overwritten'; message?: string }> = [];
   const failures: Array<{ id: string; title: string; error: string }> = [];
   let created = 0;
   let skipped = 0;
@@ -4155,26 +4176,34 @@ api.post('/req-entries/batch-to-task', (req, res) => {
     try {
       const row = selectReq.get(id) as BatchCopyReqRow | undefined;
       if (!row) throw new Error('来源需求不存在');
+      if (row.archived) throw new Error('来源需求已归档，不能复制为待办');
       const reqNo = (row.req_no ?? '').trim() || `REQ-${row.id.slice(0, 8).toUpperCase()}`;
       const marker = `来源需求：${reqNo}`;
+      const idMarker = `来源需求ID：${row.id}`;
       const mapped = mapReqPriorityToTask(row.priority);
       const title = `[通用需求] ${row.title}`.trim();
       const descParts = [(row.content ?? '').trim(), marker].filter(Boolean);
       if (mapped.note) descParts.push(mapped.note);
+      descParts.push(idMarker); // 稳定幂等键放描述末尾
       const description = descParts.join('\n\n');
-      const startDate = (row.plan_start_date ?? '').trim() || null;
-      const dueDate = (row.plan_end_date ?? '').trim() || null;
+      const startCheck = normalizeDueDateInput(row.plan_start_date ?? '', '计划开始日期');
+      const dueCheck = normalizeDueDateInput(row.plan_end_date ?? '', '计划结束日期');
+      if (startCheck.error) throw new Error(startCheck.error);
+      if (dueCheck.error) throw new Error(dueCheck.error);
+      const startDate = startCheck.value ?? null;
+      const dueDate = dueCheck.value ?? null;
       const assignee = (row.owner ?? '').trim() || operator;
-      const existing = findExisting.get(projectId, marker, marker) as { id: string } | undefined;
+      const existing = (findExistingById.get(projectId, idMarker, idMarker, idMarker)
+        ?? findExisting.get(projectId, marker, marker)) as { id: string } | undefined;
       if (existing && onDuplicate === 'skip') {
         skipped += 1;
-        items.push({ id, reqNo, title, taskId: existing.id, action: 'skipped' });
+        items.push({ id, reqNo, title, taskId: existing.id, action: 'skipped', message: '已存在，跳过' });
         continue;
       }
       if (existing) {
         updTask.run(title, description, mapped.priority, startDate, dueDate, assignee, operator, now(), existing.id);
         overwritten += 1;
-        items.push({ id, reqNo, title, taskId: existing.id, action: 'overwritten' });
+        items.push({ id, reqNo, title, taskId: existing.id, action: 'overwritten', message: '已覆盖更新' });
         continue;
       }
       const taskId = uuid();
@@ -4488,6 +4517,11 @@ api.post('/req-entries', (req, res) => {
     reqNo, req_no, priority, planStartDate, planEndDate, plan_start_date, plan_end_date, owner,
   } = req.body ?? {};
   if (!categoryId || !title || typeof title !== 'string') return res.status(400).json({ error: 'categoryId 与 title 必填' });
+  const dateErr = reqDateError([
+    [planStartDate, '计划开始日期'], [plan_start_date, '计划开始日期'],
+    [planEndDate, '计划结束日期'], [plan_end_date, '计划结束日期'],
+  ]);
+  if (dateErr) return res.status(400).json({ error: dateErr });
   // 分类不存在直接映射 400，避免写入悬空外键
   const catExists = getDb().prepare('SELECT 1 FROM req_categories WHERE id = ?').get(categoryId);
   if (!catExists) return res.status(400).json({ error: '归属分类不存在' });
@@ -4520,6 +4554,11 @@ api.patch('/req-entries/:id', (req, res) => {
     title, content, categoryId, pinned, color, isFavorited, archived,
     reqNo, req_no, priority, planStartDate, planEndDate, plan_start_date, plan_end_date, owner,
   } = req.body ?? {}; // T00490：color；T09176：需求元数据字段
+  const dateErr = reqDateError([
+    [planStartDate, '计划开始日期'], [plan_start_date, '计划开始日期'],
+    [planEndDate, '计划结束日期'], [plan_end_date, '计划结束日期'],
+  ]);
+  if (dateErr) return res.status(400).json({ error: dateErr });
   // 移动分组时校验目标分类存在，避免写入悬空外键
   if (categoryId !== undefined && !getDb().prepare('SELECT 1 FROM req_categories WHERE id = ?').get(categoryId)) {
     return res.status(400).json({ error: '归属分类不存在' });

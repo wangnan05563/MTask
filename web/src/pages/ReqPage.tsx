@@ -117,6 +117,8 @@ export function ReqPage() {
   const [taskCopyProjectId, setTaskCopyProjectId] = useState('');
   const [taskCopyBusy, setTaskCopyBusy] = useState(false);
   // T09176：需求菜单批量复制为待办任务——勾选集、批量队列进度与结果统计
+  // 用哨兵值区分“默认记事项目（收集箱）”与“跟随当前项目”，否则有 currentProject 时收件箱选项永远被覆盖。
+  const BATCH_INBOX = '__default__';
   const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
@@ -336,13 +338,16 @@ export function ReqPage() {
   }
 
   async function saveDraft(p: ReqEntry) {
-    const validation = buildDraftSavePayload(drafts[p.id], p);
+    const savedDraft = drafts[p.id];
+    const validation = buildDraftSavePayload(savedDraft, p);
     if (!validation.ok) { flash(validation.error, 'error'); return; }
     if (savingRef.current.has(p.id)) return;
     savingRef.current.add(p.id);
     try {
       await api.patch(`/req-entries/${p.id}`, validation.payload);
       setDrafts((prev) => {
+        // 请求期间用户取消后又进入编辑生成的新草稿不能被旧响应删掉。
+        if (!prev[p.id] || prev[p.id] !== savedDraft) return prev;
         const next = { ...prev };
         delete next[p.id];
         return next;
@@ -610,6 +615,17 @@ export function ReqPage() {
   const visibleEntries = viewScope === 'fav' ? sortedEntries.filter((p) => Boolean(p.is_favorited)) : sortedEntries;
   // T09176：批量复制待办——勾选当前列表条目，分片队列提交避免大数量卡死界面；网络失败保留勾选
   const visibleIds = useMemo(() => visibleEntries.map((p) => p.id), [visibleEntries]);
+  const visibleIdKey = visibleIds.join('\u0001');
+  // 切换分类/搜索/收藏视图后清理不可见条目的勾选，避免“已选 N 条”统计/批量复制到隐藏行。
+  useEffect(() => {
+    setBatchSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const visible = new Set(visibleIds);
+      const next = new Set(Array.from(prev).filter((id) => visible.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleIdKey]);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => batchSelected.has(id));
   function toggleBatchSelect(id: string, checked: boolean) {
     setBatchSelected((prev) => {
@@ -638,6 +654,7 @@ export function ReqPage() {
     let projectName: string | undefined;
     let transportError: string | undefined;
     const CHUNK_SIZE = 20;
+    const batchTargetProjectId = batchProjectId === BATCH_INBOX ? '' : (batchProjectId || currentProject || '');
     try {
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
         const chunk = ids.slice(i, i + CHUNK_SIZE);
@@ -648,7 +665,7 @@ export function ReqPage() {
             failures?: Array<{ id: string; title: string; error: string }>;
           }>('/req-entries/batch-to-task', {
             ids: chunk,
-            ...(batchProjectId || currentProject ? { projectId: batchProjectId || currentProject } : {}),
+            ...(batchTargetProjectId ? { projectId: batchTargetProjectId } : {}),
             onDuplicate: 'skip',
           });
           created += r.created ?? 0;
@@ -945,11 +962,12 @@ export function ReqPage() {
           全选当前页
         </label>
         <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>已选 {batchSelected.size} 条</span>
-        <select value={batchProjectId || currentProject || ''} onChange={(e) => setBatchProjectId(e.target.value)}
+        <select value={batchProjectId === '' ? (currentProject || BATCH_INBOX) : batchProjectId}
+          onChange={(e) => setBatchProjectId(e.target.value)}
           disabled={batchBusy} aria-label="批量复制待办目标项目"
           title="目标项目 — 批量生成的待办任务落到该项目（缺省当前项目/默认收集箱）"
           style={{ padding: '4px 6px', fontSize: 'var(--fs-xs)', border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)', maxWidth: 180 }}>
-          <option value="">默认记事项目（收集箱）</option>
+          <option value={BATCH_INBOX}>默认记事项目（收集箱）</option>
           {projects.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
         </select>
         <button data-t09176="batch-copy-btn" className="tbtn-anim"

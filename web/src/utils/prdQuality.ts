@@ -216,8 +216,10 @@ export function buildCoverageGate(
   plans: ReadonlyArray<QualityPlan>,
 ): CoverageGate {
   const empty: CoverageGate = { ok: true, blocked: false, needsConfirm: false, blockingReqNos: [], onlyCoverageReqNos: [], uncovered: [], message: '' };
-  const normals = plans.filter((p) => p.kind !== 'milestone');
-  if (normals.length === 0) return empty;
+  // 与服务端 buildPrdCoverageGate 对齐：只有 normal 计划承接需求，milestone 与 daily 不计入覆盖；
+  // 仅当完全没有任何计划时覆盖门才不适用（只有 daily/milestone 时需求仍是缺口，应阻断）。
+  if (plans.length === 0) return empty;
+  const normals = plans.filter((p) => (p.kind ?? 'normal') !== 'milestone' && (p.kind ?? 'normal') !== 'daily');
   const realRefs = new Set<string>();
   const auditRefs = new Set<string>();
   for (const p of normals) {
@@ -259,12 +261,9 @@ export function buildCoverageGate(
 
 /** 设计/运维/工程治理类支撑任务（enabler）：架构评审、风险登记册、环境准备、代码审查与清理等。
  *  它们可以是合法交付物，但必须有足够描述；带章节溯源时优先放行，工程治理类标题可在无章节时按标题识别。
- *  实现/测试类零关联仍按孤儿阻断。 */
+ *  测试/验证类零关联仍按孤儿阻断（C-05：单模块压测不能靠 enabler 放行）；仅设计/运维/支撑类可按章节放行。 */
 export function isEnablerPlan(p: Pick<QualityPlan, 'title' | 'taskType' | 'sourceSection' | 'description'>): boolean {
   const type = (p.taskType ?? '').toLowerCase();
-  // 测试/验证类任务本身是跨需求的验证动作，带章节溯源且描述充分时可以零直接关联；
-  // 实现类（backend/frontend）零关联仍按孤儿阻断。
-  // 测试/验证类零关联仍按孤儿阻断（C-05：单模块压测不能靠 enabler 放行）；仅设计/运维/支撑类可按章节放行。
   const explicitSupport = type === 'design' || type === 'ops' || type === 'enabler';
   const sourced = /§\s*\d+(?:\.\d+)*/.test(p.sourceSection ?? '');
   const descOk = (p.description ?? '').replaceAll(/\s/g, '').length >= 50;
@@ -691,6 +690,9 @@ export function extractSourceReqRefs(sources: ReadonlyArray<QualitySource>): Sou
     out.push({ id: id.replaceAll(/\s+/g, ''), title, type });
   };
   for (const s of sources) {
+    // 需求编号追溯只针对主 PRD：设计/测试文档的需求不进入矩阵（mergePrdResults 只取任务），
+    // 若把其 REQ/AC 编号当原文需求比对，会制造“原文需求未进入矩阵/同号不同题”的必然误阻断。
+    if (s.role && s.role !== 'prd') continue;
     let inFence = false;
     for (const raw of (s.text ?? '').split(/\r?\n/)) {
       if (/^\s*```/.test(raw)) { inFence = !inFence; continue; }

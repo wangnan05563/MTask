@@ -369,10 +369,12 @@ export function mergePrdResults(
   const prdReqKeys = new Set(prdReqs.map((r) => keyOf(r.reqNo)));
   // 设计自己的编号（REQ-001）和 PRD 编号体系对不上，编号本身没有语义；
   // 只有借它对应的设计需求标题才能判断这条任务承接的是哪条 PRD 需求。
-  const designReqTitle = new Map<string, string>();
-  list.forEach((r, fileIdx) => {
-    if (!isDesignSource(fileIdx)) return;
-    for (const x of r.requirements) designReqTitle.set(keyOf(x.reqNo ?? ''), x.title);
+  // 按文档隔离：多份设计/测试文档都从 REQ-001 起编号，不能用同一个全局 Map 互相覆盖。
+  const designReqTitles = list.map((r, fileIdx) => {
+    const map = new Map<string, string>();
+    if (!isDesignSource(fileIdx)) return map;
+    for (const x of r.requirements) map.set(keyOf(x.reqNo ?? ''), x.title);
+    return map;
   });
   const prdMilestones = drafts.filter((d) => d.kind === 'milestone' && (d.wbsCode ?? '').trim());
   // 每个 PRD 阶段已占用的子序号，设计任务续编，避免 M1.1 两套重号。
@@ -411,10 +413,15 @@ export function mergePrdResults(
   // 设计正文里的编号属于设计自己的体系（AC-01 与 PRD 的 AC-01 同号异义），
   // 原样留在描述里会被追溯校验当成「描述引用了 PRD 编号却没写进 req_ids」而整批阻断。
   const stripDesignRefs = (text: string): string => text.replaceAll(PRD_REF_RE, '（设计编号）');
+  // 去重时忽略“实现/开发/页面/设计”等通用交付动词与名词，只比较业务核心词，
+  // 避免“实现登录页面设计”和“实现支付页面设计”因共同后缀“页面设计”被误合并。
+  const GENERIC_PLAN_TITLE_RE = /实现|开发|完成|搭建|新增|接入|支持|页面|界面|接口|模块|功能|设计|测试|验证|任务|处理|逻辑|优化|改造/g;
+  const corePlanTitle = (text: string): string => (text ?? '').replaceAll(GENERIC_PLAN_TITLE_RE, '');
   const prdTasks = drafts.filter((d) => d.kind !== 'milestone');
   list.forEach((r, fileIdx) => {
     if (!isDesignSource(fileIdx)) return;
     const msMap = designMilestoneMaps[fileIdx];
+    const designReqTitle = designReqTitles[fileIdx];
     for (const d of r.drafts) {
       if (d.kind === 'milestone') continue;
       const text = `${d.description ?? ''}\n${d.deliverable ?? ''}`;
@@ -443,7 +450,7 @@ export function mergePrdResults(
       // 同一交付物被两套文档各拆一遍时不再新增行（50 条超限的根源），把设计编号并进 PRD 任务便于回溯。
       const myRefs = new Set([...reqNos, ...acceptanceRefs]);
       const isAcceptanceTask = /验收|测试|回归/.test(d.title);
-      const dup = prdTasks.find((t) => longestCommonSubstring(d.title, t.title) >= 4
+      const dup = prdTasks.find((t) => longestCommonSubstring(corePlanTitle(d.title), corePlanTitle(t.title)) >= 4
         || titleMatchScore(d.title, t.title) >= 2
         || (isAcceptanceTask && /验收|测试|回归/.test(t.title)
           && [...(t.reqNos ?? []), ...(t.acceptanceRefs ?? [])].some((x) => myRefs.has(x))));
@@ -464,8 +471,7 @@ export function mergePrdResults(
         childSeq.set(parentCode, next);
         wbsCode = `${parentCode}.${next}`;
       }
-      const idx = drafts.length;
-      drafts.push({
+      const pushed = {
         ...d,
         wbsCode,
         parentCode,
@@ -475,7 +481,10 @@ export function mergePrdResults(
         // 以脱敏后的设计任务标题留痕，原文仍可按标题回溯。
         description: stripDesignRefs(d.description)
           + `\n（设计来源任务：「${stripDesignRefs(d.title)}」）`,
-      });
+      };
+      drafts.push(pushed);
+      // 后续设计任务也必须与刚追加的设计任务去重（同文档内/跨设计文档重复交付物）。
+      prdTasks.push(pushed);
     }
   });
   const dedupedDrafts = mergeSplitShards(drafts);
