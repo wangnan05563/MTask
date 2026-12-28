@@ -4286,7 +4286,8 @@ export function TasksPage() {
     // T03666：行内输入件带行标识，读屏时能分清改的是哪条任务（同名输入件光靠 placeholder 无法区分）
     const titleEditLabel = t.task_no ? `编辑任务标题（${t.task_no}）` : '编辑任务标题';
     // T01384：点标题切换描述展开/收起（与箭头按钮同口径）；markTitleRead 顺路执行
-    const descToggleable = Boolean(t.description) && !titleEditing;
+    // T09297：无描述但已有粘贴截图的任务同样可展开，避免图片附件在列表行不可见
+    const descToggleable = Boolean(t.description || t.images.length > 0) && !titleEditing;
     const toggleDesc = () => {
       setDescExpanded((p) => ({ ...p, [t.id]: !p[t.id] }));
       setDescVis((p) => ({ ...p, [t.id]: true }));
@@ -4312,7 +4313,7 @@ export function TasksPage() {
         {/* T06334：AI 梳理摘要图标入口，固定在描述展开按钮之前；仅非编辑态且有摘要时显示 */}
         {t.ai_summary && !titleEditing && renderTaskSummaryToggle(t)}
         {/* 展开/收起按钮紧跟标题：有描述才显示，点击展开完整描述（默认收起不展示摘要，保持简洁）——T01384 与标题点击同口径 */}
-        {t.description && renderDescToggleButton(t, toggleDesc)}
+        {(t.description || t.images.length > 0) && renderDescToggleButton(t, toggleDesc)}
         {/* 处理结果展开图标：紧随任务详情（描述）展开图标之后，作为第二个交互图标。
             有已录入结果才显示；仅切换 resultOpen 的查看态（不进入编辑），与描述展开相互独立，
             两个面板可分别展开/收起，也可同时展开/收起。收起态用上箭头以区分展开态 */}

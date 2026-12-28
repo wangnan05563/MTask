@@ -6,7 +6,8 @@
  * 标签页：描述 / 处理结果 / AI 摘要 / 时间线 / 关联计划 / 阻塞关系 / 自定义字段。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { api, imageUrl, type CustomField, type Project, type Task, type TaskFieldValuesPayload } from '../api/client';
+import { api, imageUrl, type CustomField, type Project, type Task, type TaskFieldValuesPayload, type TaskImage } from '../api/client';
+import { PendingImageStrip, appendPastedImage, readClipboardImages, type PastedImage } from '../ui/imageAttachments'; // T09297：描述编辑区支持粘贴图片附件
 import { GitCommitTab } from '../components/GitCommitTab'; // 八期 §3.2：任务详情抽屉「Git」页
 import { DispatchMenu } from './DispatchMenu'; // T06252：任务详情手动派发入口
 import { DispatchRecent } from './DispatchRecent'; // T06267：最近派发审计回显
@@ -47,7 +48,7 @@ type BlockerRow = {
  */
 export type TaskPatch = Partial<Pick<Task,
   'description' | 'handle_result' | 'dispatch_last_at' | 'dispatch_last_state' | 'dispatch_auto' |
-  'ai_state' | 'status'
+  'ai_state' | 'status' | 'images'
 >>;
 
 const STATUS_LABEL: Record<string, string> = { todo: '待办', done: '已完成' };
@@ -156,6 +157,9 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
   // 本地镜像可编辑字段，避免父级刷新覆盖未保存草稿（抽屉按 task.id 作 key，切换任务即重挂载）
   const [desc, setDesc] = useState(task.description);
   const [descDraft, setDescDraft] = useState(task.description);
+  // T09297：描述编辑区粘贴的图片先挂草稿，保存时上传并绑定到任务附件
+  const [descImages, setDescImages] = useState<PastedImage[]>([]);
+  const [descError, setDescError] = useState('');
   const [result, setResult] = useState(task.handle_result ?? '');
   const [resultDraft, setResultDraft] = useState(task.handle_result ?? '');
   const [resultError, setResultError] = useState(''); // T09225：质保三要素保存失败提示
@@ -318,9 +322,22 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
       // T01570：回报本次改写的字段（定点补丁），父页据此即时同步行内对应区块
       let patch: TaskPatch;
       if (kind === 'desc') {
-        await api.patch(`/tasks/${task.id}`, { description: descDraft });
+        setDescError('');
+        const added: TaskImage[] = [];
+        try {
+          await api.patch(`/tasks/${task.id}`, { description: descDraft });
+          for (const img of descImages) {
+            added.push(await api.post<TaskImage>(`/tasks/${task.id}/images`, { data: img.url }));
+          }
+        } catch (e) {
+          setDescError(e instanceof Error ? e.message : String(e));
+          return;
+        }
         setDesc(descDraft);
-        patch = { description: descDraft };
+        setDescImages([]);
+        patch = added.length > 0
+          ? { description: descDraft, images: [...task.images, ...added] }
+          : { description: descDraft };
       } else {
         // T09225：质保任务保存前本地预校验，缺项不提交（服务端仍兜底校验）
         if (isMaintenanceTask(task)) {
@@ -400,7 +417,7 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
           title="描述"
           actions={editing === 'desc' ? undefined : (
             <button
-              onClick={() => { setDescDraft(desc); setEditing('desc'); }}
+              onClick={() => { setDescDraft(desc); setDescImages([]); setDescError(''); setEditing('desc'); }}
               className="tbtn-anim"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 6px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--mt-component-content-block-border)', background: 'transparent', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-xs)' }}
             >
@@ -410,15 +427,30 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
         >
           {editing === 'desc' ? (
             <div>
+              <PendingImageStrip
+                images={descImages}
+                onRemove={(id) => setDescImages((prev) => prev.filter((img) => img.id !== id))}
+                onAdd={(url) => setDescImages((prev) => appendPastedImage(prev, url, (m) => setDescError(m)))}
+                onError={(m) => setDescError(m)}
+              />
               <textarea
                 value={descDraft}
                 onChange={(e) => setDescDraft(e.target.value)}
+                onPaste={(e) => readClipboardImages(
+                  e,
+                  (url) => setDescImages((prev) => appendPastedImage(prev, url, (m) => setDescError(m))),
+                  (m) => setDescError(m),
+                  { maxEdge: 4096 },
+                )}
                 rows={10}
                 aria-label="编辑任务描述"
                 style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid var(--mt-component-content-block-border)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-semantic-text-primary)', fontSize: 'var(--fs-m)', resize: 'vertical' }}
               />
+              {descError && (
+                <div role="alert" style={{ marginTop: 6, fontSize: 'var(--fs-s)', color: 'var(--danger)' }}>保存失败：{descError}</div>
+              )}
               <div style={{ display: 'flex', gap: 8, marginTop: 8, justifyContent: 'flex-end' }}>
-                <button onClick={() => { setDescDraft(desc); setEditing(null); }} disabled={busy} className="tbtn-anim" style={{ padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--mt-component-content-block-border)', background: 'transparent', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-s)' }}>
+                <button onClick={() => { setDescDraft(desc); setDescImages([]); setDescError(''); setEditing(null); }} disabled={busy} className="tbtn-anim" style={{ padding: '5px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid var(--mt-component-content-block-border)', background: 'transparent', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-s)' }}>
                   <X size={12} style={{ verticalAlign: '-2px' }} /> 取消
                 </button>
                 <button onClick={() => void save('desc')} disabled={busy} className="tbtn-anim" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 14px', borderRadius: 6, cursor: busy ? 'default' : 'pointer', border: 'none', background: 'var(--accent)', color: 'var(--accent-text)', fontSize: 'var(--fs-s)' }}>

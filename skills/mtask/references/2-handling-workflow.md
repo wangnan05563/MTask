@@ -13,6 +13,7 @@
 ### ① 读取详情
 `mtask_get_task({ taskNo })`（或 `{ id }`）。
 关注：`title`、`description`、`project_id`、`status`、`images`（可能有截图）。
+**图片必带（T09297）**：只要 `images` 非空，必须立即调用 `mtask_get_task_images {taskNo, includeData: true}` 读取 base64 并纳入任务上下文；即使 `description` 为空（无详情任务）也不得跳过图片，不能只读取图片元信息就结束。
 
 ### ①b 验证失败反馈读取（2026-09-14 复盘新增，重处理任务必做）
 任务 handle_result 含【验证失败】段（config.yaml failure-feedback.marker）时：
@@ -20,7 +21,7 @@
 2. 反馈逐条列出 → 修复方案逐条对应 → result 逐条引用反馈并说明处置（respond-required，闭环证据）；
 3. 反馈为空（用户未填）→ 回退 description 需求逐项对照排查（empty-fallback）；
 4. 验证不通过复现时，先按 env-precheck.release-freshness 判定「验证环境是否包含改动」（包 mtime vs 修复 commit 时间）——包旧先重新打包，不做无效代码修改。
-5. **截图识别（T00610）**：任务含截图（反馈常附报错/异常界面截图）时，调 `mtask_get_task_images {taskNo, includeData: true}` 读取图片 **base64** 并**直接识别内容**——截图信息往往是根因的直接证据（报错文本、异常界面、错位布局），优先于文字描述的推断。单图 >3MB 时工具只返回元信息（可提示用户重新提供较小截图）。
+5. **截图识别（T00610）**：任务含截图（反馈或粘贴附件，`mtask_get_task` 返回的 `images` 非空）时，调 `mtask_get_task_images {taskNo, includeData: true}` 读取图片 **base64** 并**直接识别内容**——截图信息往往是根因的直接证据（报错文本、异常界面、错位布局），优先于文字描述的推断。单图 >3MB 时工具只返回元信息（可提示用户重新提供较小截图）。**无详情任务（description 为空）只要有图片同样必须执行本步**，不得因正文为空漏带图片。
 
 ### ② 归属判定（先判项目）
 - 看 `project_id` 是否 == 当前工作区所属项目 id。

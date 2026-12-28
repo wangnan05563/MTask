@@ -52,7 +52,7 @@ description: 通过 `mtask` MCP 服务器，把外部任务系统（MTask）中�
        内容
      </memory-context>
      ```
-1. **清单**：默认范围=待处理+未验证；按 task_no 升序；识别派生单（`【AI回写待审核】`前缀 / description 首行 `来源：Txxxx` / derived_from）。用户指令让处理某审核单 = 批准：移除标题前缀（转正）后再实施。
+1. **清单**：默认范围=待处理+未验证；按 task_no 升序；识别派生单（`【AI回写待审核】`前缀 / description 首行 `来源：Txxxx` / derived_from）。用户指令让处理某审核单 = 批准：移除标题前缀（转正）后再实施。读取任务详情后，只要返回的 `images` 非空，必须调用 `mtask_get_task_images` 读取 base64 图片内容并纳入上下文（无论 `description` 是否为空，T09297 无详情粘贴图片场景不得漏带）。
 2. **范围**：已定位项目直接处理不弹确认；跨项目/缺环境 → 标注不可落地，问题落到 owner 项目。
 3. **模式与验证预判**：「全站/所有/统一」类先 grep 枚举完整改动点矩阵再动手；「基准对齐」先通读基准实现；验证等级见 `config/config.yaml` validation（style-only→dist 特征 grep；data-write→API 冒烟；interaction→UI 实测；default→构建）。等级未达禁止 verified:true。
 4. **逐单闭环（loop，严禁并行铺开）**：running + `progress start` → 修改 → 验证 → 独立 commit（先 `git diff` 分类 hunk，勿裹挟并发会话 WIP；0 字节 stale `index.lock` 确认无 git 进程后删）→ `mtask_link_git_commit` 回写该 commit（规则 10；派生单须在归并归档前）→ 回传 → `progress done`（异常中断则 `progress fail <原因>`，T01358）→ 标注 done（服务端自动归档已归并的派生单；见规则 4，未自动归档才手工 `merge`）→ 日志。

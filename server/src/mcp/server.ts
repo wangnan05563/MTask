@@ -802,6 +802,7 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
   server.registerTool('mtask_get_task', {
     title: '查询任务',
     description: '按 id 或任务编号 taskNo 返回单个任务详情（含 task_no、截图元信息与关联 PRD 的 HTML Demo 元信息 demos[]）。不存在返回错误。'
+      + '【T09297 图片必带】返回的 images 只要非空，必须继续调用 mtask_get_task_images 读取图片 base64 内容并纳入上下文；即使 description 为空（无详情任务）也不得跳过图片。'
       + '【状态不再自动驱动】T00620：读取详情**不会**自动置 running（原行为导致"仅查看也转圈、处理完仍转圈"）；'
       + 'Agent 确实开始处理时请显式调用 mtask_write_task_status({state:"running"})，或本次读取传 markRunning:true。'
       + '【T06417】demos[] 给出 Demo 文件名、稳定预览 URL、本地路径与大小；要看 HTML 正文请再调 mtask_get_prd_demo。',
@@ -837,7 +838,7 @@ export async function createMCPServer(accessToken?: string): Promise<McpServer> 
   // T00610：读取任务截图（含 base64 dataURL）——供 AI 识别验证失败反馈中的截图内容
   server.registerTool('mtask_get_task_images', {
     title: '读取任务截图',
-    description: '按 id 或任务编号 taskNo 读取该任务的全部截图（含验证失败反馈随附的截图）。默认返回 base64 dataURL，AI 可直接识别图片内容（如报错弹窗、异常界面）。单张超过 3MB 时仅返回元信息（避免超出上下文）。',
+    description: '按 id 或任务编号 taskNo 读取该任务的全部截图（含验证失败反馈随附、标题/描述区粘贴的图片附件）。默认返回 base64 dataURL，AI 可直接识别图片内容（如报错弹窗、异常界面）。单张超过 3MB 时仅返回元信息（避免超出上下文）。无详情任务（description 为空）只要 mtask_get_task 返回 images 非空也必须调用本工具携带图片。',
     inputSchema: {
       id: z.string().optional().describe('任务内部 id（与 taskNo 二选一）'),
       taskNo: z.string().optional().describe('任务编号（如 T00001，与 id 二选一）'),
