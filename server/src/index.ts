@@ -1,6 +1,7 @@
 import express from 'express';
 import zlib from 'node:zlib';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { initSchema } from './db/schema';
 import { backfillPrdDocLinks } from './util/prdDocLink'; // T05208：存量主 PRD ↔ 设计文档（SDD）关联回填
@@ -233,24 +234,55 @@ const webDist = process.env.MTASK_STATIC_DIR
   ? path.resolve(process.env.MTASK_STATIC_DIR)
   : path.resolve(__dirname, '..', '..', 'web', 'dist');
 if (existsSync(path.join(webDist, 'index.html'))) {
-  // H5（压测优化）：Vite 产物带内容哈希，assets/ 可长缓存；入口文档与 Service Worker 必须每次回源自检更新。
-  // 只影响浏览器/隧道访问；Electron 壳走 file:// 读同一份 dist，不受响应头影响。
-  app.use(express.static(webDist, {
-    setHeaders(res, filePath) {
-      const posix = filePath.replaceAll('\\', '/');
-      if (/\/assets\//.test(posix)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      else if (/\/(index\.html|sw\.js)$/.test(posix)) res.setHeader('Cache-Control', 'no-cache');
-    },
-  }));
+  // T09296：打包态 web/dist 位于 app.asar 内。express.static / res.sendFile 走 fs.createReadStream 时，
+  // Electron 的 asar 桥接会先把文件解压到系统临时目录再读；临时文件一旦被清理，后续入口/静态资源请求会
+  // 永久 ENOENT，落入全局错误兜底返回 500 FILE_READ_FAILED。asar 内改为 fs.promises.readFile 直读
+  // （不落临时文件），普通磁盘目录仍保留 express.static 的完整能力。
+  const isAsarDist = /\.asar(?:[\\/]|$)/i.test(webDist);
+  const webHeaders = (res: express.Response, filePath: string) => {
+    const posix = filePath.replaceAll('\\', '/');
+    if (/\/assets\//.test(posix)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    else if (/\/(index\.html|sw\.js)$/.test(posix)) res.setHeader('Cache-Control', 'no-cache');
+  };
+  if (isAsarDist) {
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      let rel: string;
+      try {
+        rel = decodeURIComponent(req.path);
+      } catch {
+        return next();
+      }
+      if (rel.includes('\0')) return next();
+      const filePath = path.resolve(webDist, rel.replace(/^[/\\]+/, ''));
+      const relative = path.relative(webDist, filePath);
+      if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return next();
+      readFile(filePath).then((buf) => {
+        webHeaders(res, filePath);
+        res.type(filePath);
+        res.send(buf);
+      }).catch(() => next());
+    });
+  } else {
+    // H5（压测优化）：Vite 产物带内容哈希，assets/ 可长缓存；入口文档与 Service Worker 必须每次回源自检更新。
+    // 只影响浏览器/隧道访问；Electron 壳走 file:// 读同一份 dist，不受响应头影响。
+    app.use(express.static(webDist, {
+      setHeaders(res, filePath) {
+        webHeaders(res, filePath);
+      },
+    }));
+  }
   // SPA 兜底：非 /api、未命中静态文件的 GET 回显 index.html。
   // T07153-followup：缺失的 .js/.css/图片等静态资源不能也回 200 HTML，否则浏览器只报 MIME 错误、页面白屏。
   const staticAssetPath = /\.(?:js|mjs|css|map|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|wasm|pdf|txt|xml)$/i;
   app.get(/^\/(?!api(?:\/|$)).*/, (req, res, next) => {
     if (staticAssetPath.test(req.path)) return next();
     res.setHeader('Cache-Control', 'no-cache');
-    // T07153：补齐 sendFile 回调——入口文档缺失时回 503 可读提示，不再冒 500 + 本机绝对路径
-    res.sendFile(path.join(webDist, 'index.html'), (err) => {
-      if (!err) return;
+    // T07153/T09296：入口文档用 readFile 读取（asar 下不依赖临时解压文件），缺失时回 503 可读提示。
+    readFile(path.join(webDist, 'index.html')).then((buf) => {
+      res.type('html');
+      res.send(buf);
+    }).catch(() => {
       if (res.headersSent) { res.destroy(); return; }
       res.status(503).json({ error: '前端资源缺失，请重新安装或重新构建 web/dist' });
     });
