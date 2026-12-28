@@ -2929,6 +2929,7 @@ export function TasksPage() {
         }}
         title={`${t.title}（${priorityLabel(t.priority)}）——拖到另一列，或聚焦后按回车流转状态`}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {t.project_type === 'maintenance' && <MaintenanceBadge />}
           <span style={{ fontSize: 'var(--fs-s)', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{t.title}</span>
           <GitBoardBadge task={t} summaries={gitSummaries} gitOn={gitOn} />
         </div>
@@ -4645,6 +4646,17 @@ export function TasksPage() {
                   </button>
                 )}
               />
+            )}
+            {isMaintenanceTask(t) && validateMaintenanceResult(resultDrafts[t.id] ?? '').ok && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+                <button
+                  type="button"
+                  data-t09225="insert-template"
+                  onClick={() => flash('三要素已齐全，无需插入模板')}
+                  title="插入质保模板 — 当前三要素已齐全，点击仅提示无需插入"
+                  style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid var(--mt-component-content-block-border)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
+                >插入质保模板</button>
+              </div>
             )}
             <textarea
               id={`result-editor-${t.id}`}

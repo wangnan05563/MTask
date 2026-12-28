@@ -1,9 +1,9 @@
 # T09229 质保运维验收报告（AC-01 ~ AC-33）
 
-- 运行时间：2026-12-28T04:47:38.528Z（runId=20261228044335）
+- 运行时间：2026-12-28T07:23:34.787Z（runId=20261228071927）
 - 复跑命令：`node node_modules/tsx/dist/cli.mjs scripts/verify/T09229-maintenance-acceptance.mts`
-- 隔离方式：临时端口 + MTask_DATA_DIR 临时目录（C:\PYFIX_~4\mtask-t09229-i6T3mC）；不触碰生产实例/PID 与生产库
-- 结果：总计 63 项，通过 60，失败 3
+- 隔离方式：临时端口 + MTask_DATA_DIR 临时目录（C:\PYFIX_~4\mtask-t09229-CrjGpD）；不触碰生产实例/PID 与生产库
+- 结果：总计 63 项，通过 63，失败 0
 
 | AC | 检查项 | 结论 | 证据 |
 |---|---|---|---|
@@ -15,12 +15,12 @@
 | AC-26 | Skill 文档含质保完整流程约定（静态走查） | PASS | SKILL 三要素章节=true; SKILL 13 个被禁 MCP 工具=true; SKILL 结构化三字段与 project_type 断言=true; 工作流质保约定=true; 输出标准质保模板=true; 结果模板资产含三要素与本次回写=true |
 | AC-25 | 可构造旧版 schema（projects 无 project_type 列） | PASS | ALTER TABLE DROP COLUMN project_type OK |
 | AC-25 | 旧库启动自动补 project_type 列且默认 standard | PASS | col={"name":"project_type","dflt":"'standard'","notnull":1} project_type=standard tasks=["standard"] |
-| AC-01 | POST /api/projects 不传 projectType 默认落 standard | PASS | status=201 body={"id":"7bf2b713-1d67-4d38-8950-78e7b9d7e011","name":"标准项目A","description":"","sort_weight":0,"wip_limit":10,"project_type":"standard","created_at":"2026-12-28T04:46:44.726Z","updated_at":"2026-12-28T0 |
-| AC-02 | POST /api/projects projectType=maintenance 落 maintenance | PASS | status=201 body={"id":"df16edd8-33d7-4e24-aff2-fa0427e746b5","name":"质保项目A","description":"","sort_weight":0,"wip_limit":10,"project_type":"maintenance","created_at":"2026-12-28T04:46:44.732Z","updated_at":"2026-12-2 |
+| AC-01 | POST /api/projects 不传 projectType 默认落 standard | PASS | status=201 body={"id":"84d7f608-9127-4602-be4b-ae20f3b3913d","name":"标准项目A","description":"","sort_weight":0,"wip_limit":10,"project_type":"standard","created_at":"2026-12-28T07:22:39.928Z","updated_at":"2026-12-28T0 |
+| AC-02 | POST /api/projects projectType=maintenance 落 maintenance | PASS | status=201 body={"id":"940ec302-c150-44a7-b7e8-4c9c300a28e7","name":"质保项目A","description":"","sort_weight":0,"wip_limit":10,"project_type":"maintenance","created_at":"2026-12-28T07:22:39.945Z","updated_at":"2026-12-2 |
 | AC-01 | GET /api/projects 返回 project_type 字段（standard/maintenance） | PASS | standard=standard maintenance=maintenance |
 | AC-04 | 非法 projectType 返回 400 INVALID_PROJECT_TYPE 且不落库 | PASS | status=400 body={"code":"INVALID_PROJECT_TYPE","error":"项目类型仅支持 standard / maintenance"} |
 | AC-05 | PATCH 异值 400 PROJECT_TYPE_IMMUTABLE 且原值不变；同值 200 幂等 | PASS | maintDiff=400/PROJECT_TYPE_IMMUTABLE; maintSame=200/maintenance; stdDiff=400/PROJECT_TYPE_IMMUTABLE; stdSame=200; 库值未变 |
-| AC-24 | setup：标准计划已创建并关联任务（供迁移拦截测试） | PASS | plan=200/d5c7d42e-4044-4320-adc4-004e4528585c; link=200 |
+| AC-24 | setup：标准计划已创建并关联任务（供迁移拦截测试） | PASS | plan=200/515372cf-bec9-499d-bf31-ce790004b81d; link=200 |
 | AC-09 | 完整三要素结果保存成功且落库原文逐字一致 | PASS | PATCH=200; GET handle_result 长度=175; 原文等值=true |
 | AC-10 | 仅填根因分析被拒，列缺项+模板且库中结果不变 | PASS | status=400 code=MAINTENANCE_RESULT_INVALID missing=["workaround","permanentFix"] labels=["临时解决方案","彻底解决方案"] 库不变=true |
 | AC-11 | 正文「无」与不足 10 字均被拒（missing 列临时解决方案） | PASS | 无=400/["workaround"]; 短=400/["workaround"] |
@@ -48,20 +48,20 @@
 | AC-02 | UI 勾选「是否质保运维」：琥珀说明块文案逐字一致，请求/响应 maintenance，toast 含「质保运维项目」 | PASS | descEqual=true descLen=94 hint=默认否（普通项目）；勾选后项目类型标记为质保运维 style=rgb(255, 251, 235)\|rgb(245, 158, 11) body.projectType=maintenance status=201 saved=maintenance toast=true |
 | AC-01 | 新建项目空名称提交报错「请填写必填项：项目名称」且不清空工作空间/产品标签 | PASS | keep={"error":"请填写必填项：项目名称","ws":"workspace","product":"ui-keep-product","open":true} |
 | AC-03 | 关闭重开「是否质保运维」恢复未勾选；输入法组合 Enter 不误提交；取消后焦点归还触发按钮 | PASS | reopen={"checked":false,"hasDesc":false,"name":""} imeStillOpen=true noPost=true focusBack=true |
-| AC-06 | 切换器触发按钮与菜单项显示盾牌图标+「质保运维」徽标及计数徽标，普通项目无徽标；菜单项 aria-label 含「质保运维项目」；三主题对比度≥4.5 | PASS | trigger={"text":"验收质保项目\n质保运维\n0\n0","label":"当前项目/工作区：验收质保项目，待办 0 条，未验证 0 条","shield":true,"badge":true,"badgeTitle":"质保运维项目"} menu={"maintLabel":"验收质保项目（质保运维项目），待办 0 条，未验证 0 条","maintShield":true,"maintBadge":true,"stdLabel":"验收普通项目，待办 0 条，未验证 0 条","stdBadge":false,"stdShield":false} themes=[{"theme":"light","shield":5.02,"badge":6.84},{"theme":"dark","shield":9.96,"badge":7.39},{"theme":"high-contrast","shield":19.56,"badge":19.56}] |
-| AC-06 | 切换器触发按钮 aria-label 含「质保运维项目」 | FAIL | triggerAriaLabel=当前项目/工作区：验收质保项目，待办 0 条，未验证 0 条 |
+| AC-06 | 切换器触发按钮与菜单项显示盾牌图标+「质保运维」徽标及计数徽标，普通项目无徽标；菜单项 aria-label 含「质保运维项目」；三主题对比度≥4.5 | PASS | trigger={"text":"验收质保项目\n质保运维\n0\n0","label":"当前项目/工作区：验收质保项目（质保运维项目），待办 0 条，未验证 0 条","shield":true,"badge":true,"badgeTitle":"质保运维项目"} menu={"maintLabel":"验收质保项目（质保运维项目），待办 0 条，未验证 0 条","maintShield":true,"maintBadge":true,"stdLabel":"验收普通项目，待办 0 条，未验证 0 条","stdBadge":false,"stdShield":false} themes=[{"theme":"light","shield":5.02,"badge":6.84},{"theme":"dark","shield":9.96,"badge":7.39},{"theme":"high-contrast","shield":19.56,"badge":19.56}] |
+| AC-06 | 切换器触发按钮 aria-label 含「质保运维项目」 | PASS | triggerAriaLabel=当前项目/工作区：验收质保项目（质保运维项目），待办 0 条，未验证 0 条 |
 | AC-08 | 质保项目任务页出现常驻提示条（文案与 §6.4 一致），全部项目视图不出现 | PASS | hint={"text":"质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」","title":"","visible":true} |
 | AC-08 | 全部项目视图不出现质保提示条 | PASS | hint=false |
 | AC-07 | 质保任务行在编号与标题之间显示「质保」徽标（title/aria-label 规范），普通任务不显示；全部项目视图一致 | PASS | list={"row":true,"badge":true,"text":"质保","title":"质保运维任务 — 所属项目为质保运维类型，处理结果须包含根因分析 / 临时解决方案 / 彻底解决方案","label":"质保运维任务","between":true} all={"maintBadge":true,"stdBadge":false,"hasMaintRow":true,"hasStdRow":true,"hint":false} |
-| AC-07 | 看板任务卡片与列表一致显示「质保」徽标 | FAIL | board={"found":true,"badge":false,"badgeText":"","cardText":"M-TASK-UI-1"} |
+| AC-07 | 看板任务卡片与列表一致显示「质保」徽标 | PASS | board={"found":true,"badge":true,"badgeText":"质保","cardText":"质保\nM-TASK-UI-1"} |
 | AC-15 | 处理结果顶部三卡按根因分析/临时解决方案/彻底解决方案呈现，含语义图标与副标签，其余 Markdown 照常渲染 | PASS | root=true work=true perm=true otherMd=true; workText=临时解决方案 临时 · 止血 已临时关闭退款回调自动重试并在入口增加人工核对开关，恢复对账秩序并止血。 |
 | AC-16 | 旧数据缺项历史质保结果打开详情：顶部缺项提示条+去补全，页面不报错不阻塞查看 | PASS | legacy={"hasDrawer":true,"bar":true,"barText":"处理结果缺少必填项：临时解决方案、彻底解决方案（共缺 2 项）\n去补全","barTitle":"","completeBtn":"去补全","cards":true,"legacyVisible":true,"saveError":false,"bodyLen":342} |
 | AC-14 | 删除缺失章节标题后保存被拦（不发写请求）顶部错误条+缺项清单+唯一插入模板按钮，正文保留 | PASS | bar={"text":"处理结果缺少必填项：临时解决方案（共缺 1 项）\n去补全","title":""} draft={focused:true,cursor:114,len:114,counts:1/1/1,endsWithHeading:true} err={"text":"保存失败：处理结果缺少必填项「临时解决方案」","insertCount":1,"kept":true} writeReqs=0 |
 | AC-14 | 仅插入纯标题骨架未填正文保存仍被拦 | PASS | stillBlocked={"err":true,"cards":false} |
 | AC-14 | 空行填入正文后保存成功并回写 handle_result | PASS | saved=true |
 | AC-14 | 标题已存在仅正文为空：提示「缺失章节标题已存在，请直接补充章节正文后保存」且不重复插入、保存仍被拦 | PASS | emptyBody={"text":"缺失章节标题已存在，请直接补充章节正文后保存","workCount":1,"valueLen":113} blocked={"err":true,"cards":false} |
-| AC-14 | PRD §6.4.2：三要素齐全时点击「插入质保模板」提示「三要素已齐全，无需插入模板」（按钮存在可点） | FAIL | editEntered={"ok":true,"label":"编辑 / 回传结果"} full={"editor":true,"insertCount":0,"toast":"质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」","bodyHasToast":false,"insertDisabled":null} toastNow=质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」 \|\| false |
-| AC-17 | 质保项目进入 PlanPage：整页空态标题+两个出口按钮，Network 无计划域请求（仅 AC-28 白名单 holidays 元数据放行） | PASS | text=质保运维项目不适用「项目计划」  质保运维项目仅承载生产问题的处理与结论沉淀，不提供甘特图、里程碑、WBS 等项目管理能力。  切换到其他项目 新建普通项目 btns=["切换到其他项目","新建普通项目"] planReqs=[] whitelist=["GET http://127.0.0.1:52004/api/plans/holidays"] |
+| AC-14 | PRD §6.4.2：三要素齐全时点击「插入质保模板」提示「三要素已齐全，无需插入模板」（按钮存在可点） | PASS | editEntered={"ok":true,"label":"编辑 / 回传结果"} full={"editor":true,"insertCount":1,"toast":"质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」","bodyHasToast":false,"insertDisabled":false} toastNow=质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」 \| 三要素已齐全，无需插入模板 \|\| true |
+| AC-17 | 质保项目进入 PlanPage：整页空态标题+两个出口按钮，Network 无计划域请求（仅 AC-28 白名单 holidays 元数据放行） | PASS | text=质保运维项目不适用「项目计划」  质保运维项目仅承载生产问题的处理与结论沉淀，不提供甘特图、里程碑、WBS 等项目管理能力。  切换到其他项目 新建普通项目 btns=["切换到其他项目","新建普通项目"] planReqs=[] whitelist=["GET http://127.0.0.1:63310/api/plans/holidays"] |
 | AC-30 | 质保项目打开 ReportPage：11 卡中 7 张置灰带「质保不可用」角标与 aria-disabled/title、4 张可用；PrdDocsActionButton 禁用；不请求 /api/plans/ready | PASS | cards=11 disabled=["AI 项目计划导入","原始需求生成 PRD","从 PRD 导入项目计划","从 PRD 生成测试用例","启动会 PPT 生成","阶段总结 PPT 生成","代码评审讲稿生成"] enabled=["Git 增量资产提取","Sonar 质量扫描","JMeter 性能测试","Jenkins 流程编排"] badges=true prdDisabled=true readyReqs=0 fnTab="功能卡片\n11 项" |
 | AC-30 | 计数口径与 PRD/DEMO 一致：7 张卡片 / 3 类 feature（按真实 ReportPage 置灰卡片与 feature 映射统计） | PASS | disabledCards=7; featureClasses=["prd-import-plan","prd-matrix","ceremony-ppt"]; 真实页签="功能卡片\n11 项"; 独立 7/3 文案在真实 ReportPage 中未单独渲染=false |
 | AC-18 | 点击置灰卡片「从 PRD 导入项目计划」：不触发被禁能力/写请求，toast 使用所点卡片标题「在质保运维项目中不可用」 | PASS | toast=已排除 1 个质保运维项目 \| 「从 PRD 导入项目计划」在质保运维项目中不可用 \| 当前能力：待命 \|\| true blockedDomainReqs=[] allReqsAfterClear=[] |
@@ -71,16 +71,10 @@
 | AC-25 | 旧库升级后页面无任何质保标识：旧任务可见、切换器/列表/提示条无盾牌徽标，旧项目选项为普通项目 | PASS | legacyUi={"taskVisible":true,"badges":0,"shields":0,"hints":0,"switcherLabel":"当前项目/工作区：全部项目，待办 1 条，未验证 0 条"} option={"label":"旧库存量项目，待办 1 条，未验证 0 条","badge":false,"shield":false} |
 | AC-26 | 按 Skill 流程：读取任务（含 project_type/required_result_sections）→ 按模板回传 → 落库成功 | PASS | task=T00020 get=true result=true persisted=true |
 
-## 失败项
-
-- [AC-06] 切换器触发按钮 aria-label 含「质保运维项目」 :: triggerAriaLabel=当前项目/工作区：验收质保项目，待办 0 条，未验证 0 条
-- [AC-07] 看板任务卡片与列表一致显示「质保」徽标 :: board={"found":true,"badge":false,"badgeText":"","cardText":"M-TASK-UI-1"}
-- [AC-14] PRD §6.4.2：三要素齐全时点击「插入质保模板」提示「三要素已齐全，无需插入模板」（按钮存在可点） :: editEntered={"ok":true,"label":"编辑 / 回传结果"} full={"editor":true,"insertCount":0,"toast":"质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」","bodyHasToast":false,"insertDisabled":null} toastNow=质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」 || false
-
 ## 说明
 
-- 旧库升级实例：http://127.0.0.1:51774 项目=aba9164c-e6b6-4f67-b448-74214b86d59f 任务=T00001
-- UI Chrome PID=23024，CDP 端口=52129
+- 旧库升级实例：http://127.0.0.1:62977 项目=80efd914-c3b7-4254-9f63-4b9ab3e72c8f 任务=T00001
+- UI Chrome PID=17496，CDP 端口=63490
 - AC-30：PRD AC-30 所述计数文案「7 张卡片 / 3 类 feature」未在真实 ReportPage 中单独渲染（仅按卡片与 feature 映射统计一致；DEMO 中展示该计数 chip），记为观察项，不阻塞验收。
 
 ## 截图清单

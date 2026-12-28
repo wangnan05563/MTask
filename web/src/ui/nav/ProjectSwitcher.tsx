@@ -176,8 +176,8 @@ export function ProjectSwitcher() {
         className="mt-project-switcher-button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`当前项目/工作区：${label}${counts ? `，待办 ${counts.todo} 条，未验证 ${counts.unverified} 条` : ''}`}
-        title={`当前项目/工作区：${label}${counts ? `；待办 ${counts.todo} 条，未验证 ${counts.unverified} 条` : ''}；点击切换`}
+        aria-label={`当前项目/工作区：${label}${currentIsMaintenance ? '（质保运维项目）' : ''}${counts ? `，待办 ${counts.todo} 条，未验证 ${counts.unverified} 条` : ''}`}
+        title={`当前项目/工作区：${label}${currentIsMaintenance ? '（质保运维项目）' : ''}${counts ? `；待办 ${counts.todo} 条，未验证 ${counts.unverified} 条` : ''}；点击切换`}
         onClick={toggleMenu}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && !open) {

@@ -1,9 +1,9 @@
 {
-  "runId": "20261228044335",
-  "finishedAt": "2026-12-28T04:47:38.561Z",
+  "runId": "20261228071927",
+  "finishedAt": "2026-12-28T07:23:34.789Z",
   "total": 63,
-  "passed": 60,
-  "failed": 3,
+  "passed": 63,
+  "failed": 0,
   "checks": [
     {
       "ac": "AC-27",
@@ -57,13 +57,13 @@
       "ac": "AC-01",
       "name": "POST /api/projects 不传 projectType 默认落 standard",
       "pass": true,
-      "evidence": "status=201 body={\"id\":\"7bf2b713-1d67-4d38-8950-78e7b9d7e011\",\"name\":\"标准项目A\",\"description\":\"\",\"sort_weight\":0,\"wip_limit\":10,\"project_type\":\"standard\",\"created_at\":\"2026-12-28T04:46:44.726Z\",\"updated_at\":\"2026-12-28T0"
+      "evidence": "status=201 body={\"id\":\"84d7f608-9127-4602-be4b-ae20f3b3913d\",\"name\":\"标准项目A\",\"description\":\"\",\"sort_weight\":0,\"wip_limit\":10,\"project_type\":\"standard\",\"created_at\":\"2026-12-28T07:22:39.928Z\",\"updated_at\":\"2026-12-28T0"
     },
     {
       "ac": "AC-02",
       "name": "POST /api/projects projectType=maintenance 落 maintenance",
       "pass": true,
-      "evidence": "status=201 body={\"id\":\"df16edd8-33d7-4e24-aff2-fa0427e746b5\",\"name\":\"质保项目A\",\"description\":\"\",\"sort_weight\":0,\"wip_limit\":10,\"project_type\":\"maintenance\",\"created_at\":\"2026-12-28T04:46:44.732Z\",\"updated_at\":\"2026-12-2"
+      "evidence": "status=201 body={\"id\":\"940ec302-c150-44a7-b7e8-4c9c300a28e7\",\"name\":\"质保项目A\",\"description\":\"\",\"sort_weight\":0,\"wip_limit\":10,\"project_type\":\"maintenance\",\"created_at\":\"2026-12-28T07:22:39.945Z\",\"updated_at\":\"2026-12-2"
     },
     {
       "ac": "AC-01",
@@ -87,7 +87,7 @@
       "ac": "AC-24",
       "name": "setup：标准计划已创建并关联任务（供迁移拦截测试）",
       "pass": true,
-      "evidence": "plan=200/d5c7d42e-4044-4320-adc4-004e4528585c; link=200"
+      "evidence": "plan=200/515372cf-bec9-499d-bf31-ce790004b81d; link=200"
     },
     {
       "ac": "AC-09",
@@ -255,13 +255,13 @@
       "ac": "AC-06",
       "name": "切换器触发按钮与菜单项显示盾牌图标+「质保运维」徽标及计数徽标，普通项目无徽标；菜单项 aria-label 含「质保运维项目」；三主题对比度≥4.5",
       "pass": true,
-      "evidence": "trigger={\"text\":\"验收质保项目\\n质保运维\\n0\\n0\",\"label\":\"当前项目/工作区：验收质保项目，待办 0 条，未验证 0 条\",\"shield\":true,\"badge\":true,\"badgeTitle\":\"质保运维项目\"} menu={\"maintLabel\":\"验收质保项目（质保运维项目），待办 0 条，未验证 0 条\",\"maintShield\":true,\"maintBadge\":true,\"stdLabel\":\"验收普通项目，待办 0 条，未验证 0 条\",\"stdBadge\":false,\"stdShield\":false} themes=[{\"theme\":\"light\",\"shield\":5.02,\"badge\":6.84},{\"theme\":\"dark\",\"shield\":9.96,\"badge\":7.39},{\"theme\":\"high-contrast\",\"shield\":19.56,\"badge\":19.56}]"
+      "evidence": "trigger={\"text\":\"验收质保项目\\n质保运维\\n0\\n0\",\"label\":\"当前项目/工作区：验收质保项目（质保运维项目），待办 0 条，未验证 0 条\",\"shield\":true,\"badge\":true,\"badgeTitle\":\"质保运维项目\"} menu={\"maintLabel\":\"验收质保项目（质保运维项目），待办 0 条，未验证 0 条\",\"maintShield\":true,\"maintBadge\":true,\"stdLabel\":\"验收普通项目，待办 0 条，未验证 0 条\",\"stdBadge\":false,\"stdShield\":false} themes=[{\"theme\":\"light\",\"shield\":5.02,\"badge\":6.84},{\"theme\":\"dark\",\"shield\":9.96,\"badge\":7.39},{\"theme\":\"high-contrast\",\"shield\":19.56,\"badge\":19.56}]"
     },
     {
       "ac": "AC-06",
       "name": "切换器触发按钮 aria-label 含「质保运维项目」",
-      "pass": false,
-      "evidence": "triggerAriaLabel=当前项目/工作区：验收质保项目，待办 0 条，未验证 0 条"
+      "pass": true,
+      "evidence": "triggerAriaLabel=当前项目/工作区：验收质保项目（质保运维项目），待办 0 条，未验证 0 条"
     },
     {
       "ac": "AC-08",
@@ -284,8 +284,8 @@
     {
       "ac": "AC-07",
       "name": "看板任务卡片与列表一致显示「质保」徽标",
-      "pass": false,
-      "evidence": "board={\"found\":true,\"badge\":false,\"badgeText\":\"\",\"cardText\":\"M-TASK-UI-1\"}"
+      "pass": true,
+      "evidence": "board={\"found\":true,\"badge\":true,\"badgeText\":\"质保\",\"cardText\":\"质保\\nM-TASK-UI-1\"}"
     },
     {
       "ac": "AC-15",
@@ -326,14 +326,14 @@
     {
       "ac": "AC-14",
       "name": "PRD §6.4.2：三要素齐全时点击「插入质保模板」提示「三要素已齐全，无需插入模板」（按钮存在可点）",
-      "pass": false,
-      "evidence": "editEntered={\"ok\":true,\"label\":\"编辑 / 回传结果\"} full={\"editor\":true,\"insertCount\":0,\"toast\":\"质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」\",\"bodyHasToast\":false,\"insertDisabled\":null} toastNow=质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」 || false"
+      "pass": true,
+      "evidence": "editEntered={\"ok\":true,\"label\":\"编辑 / 回传结果\"} full={\"editor\":true,\"insertCount\":1,\"toast\":\"质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」\",\"bodyHasToast\":false,\"insertDisabled\":false} toastNow=质保运维项目：AI 处理结果须包含「根因分析 / 临时解决方案 / 彻底解决方案」 | 三要素已齐全，无需插入模板 || true"
     },
     {
       "ac": "AC-17",
       "name": "质保项目进入 PlanPage：整页空态标题+两个出口按钮，Network 无计划域请求（仅 AC-28 白名单 holidays 元数据放行）",
       "pass": true,
-      "evidence": "text=质保运维项目不适用「项目计划」\n\n质保运维项目仅承载生产问题的处理与结论沉淀，不提供甘特图、里程碑、WBS 等项目管理能力。\n\n切换到其他项目\n新建普通项目 btns=[\"切换到其他项目\",\"新建普通项目\"] planReqs=[] whitelist=[\"GET http://127.0.0.1:52004/api/plans/holidays\"]"
+      "evidence": "text=质保运维项目不适用「项目计划」\n\n质保运维项目仅承载生产问题的处理与结论沉淀，不提供甘特图、里程碑、WBS 等项目管理能力。\n\n切换到其他项目\n新建普通项目 btns=[\"切换到其他项目\",\"新建普通项目\"] planReqs=[] whitelist=[\"GET http://127.0.0.1:63310/api/plans/holidays\"]"
     },
     {
       "ac": "AC-30",
@@ -385,8 +385,8 @@
     }
   ],
   "notes": [
-    "旧库升级实例：http://127.0.0.1:51774 项目=aba9164c-e6b6-4f67-b448-74214b86d59f 任务=T00001",
-    "UI Chrome PID=23024，CDP 端口=52129",
+    "旧库升级实例：http://127.0.0.1:62977 项目=80efd914-c3b7-4254-9f63-4b9ab3e72c8f 任务=T00001",
+    "UI Chrome PID=17496，CDP 端口=63490",
     "AC-30：PRD AC-30 所述计数文案「7 张卡片 / 3 类 feature」未在真实 ReportPage 中单独渲染（仅按卡片与 feature 映射统计一致；DEMO 中展示该计数 chip），记为观察项，不阻塞验收。"
   ]
 }

@@ -590,6 +590,17 @@ export function TaskDetailDrawer({ task, projectId, initialTab, onClose, onChang
                 )}
               />
             )}
+            {isMaintenanceTask(task) && validateMaintenanceResult(resultDraft).ok && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+                <button
+                  type="button"
+                  data-t09225="insert-template"
+                  onClick={() => flash?.('三要素已齐全，无需插入模板')}
+                  title="插入质保模板 — 当前三要素已齐全，点击仅提示无需插入"
+                  style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid var(--mt-component-content-block-border)', background: 'var(--mt-semantic-bg-elevated)', color: 'var(--mt-component-content-block-fg)', fontSize: 'var(--fs-xs)', cursor: 'pointer', flexShrink: 0 }}
+                >插入质保模板</button>
+              </div>
+            )}
             <textarea
               value={resultDraft}
               onChange={(e) => setResultDraft(e.target.value)}
