@@ -154,10 +154,12 @@ await page.waitForTimeout(900);
 await page.evaluate((kv: any) => {
   for (const k of Object.keys(kv)) sessionStorage.setItem(k, JSON.stringify(kv[k]));
 }, {
-  'req.activeCat': reqCat.id,
-  'prompts.activeCat': promptCat.id,
   'report.showGitExtract': true,
 });
+// T09300：当前分组改为 localStorage 持久化——单独播种
+await page.evaluate((kv: any) => {
+  for (const k of Object.keys(kv)) localStorage.setItem(k, JSON.stringify(kv[k]));
+}, { 'req.activeCat': reqCat.id, 'prompts.activeCat': promptCat.id });
 await page.evaluate((id: string) => localStorage.setItem('tasks.activeProject', JSON.stringify(id)), project.id);
 await page.evaluate((keys: string[]) => {
   for (let i = 0; i < keys.length; i += 1) localStorage.setItem(keys[i], '1');

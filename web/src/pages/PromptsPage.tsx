@@ -4,7 +4,7 @@ import { CopyButton } from '../ui/CopyButton';
 import { FontColorButton } from '../ui/FontColorButton';
 import { api, type AITool, type Project, type Prompt, type PromptCategory, type ReqCategory } from '../api/client';
 import { askConfirm, askInput } from '../ui/dialogs';
-import { clearSessionState, useSessionState } from '../ui/session';
+import { clearSessionState, usePersistentState, useSessionState } from '../ui/session';
 import { ProjectListHint, loadProjectList, useProjectList, type ProjectListView } from '../ui/projectList'; // T02201：项目列表取数容错层
 import { ResourceHint, useResource } from '../ui/resourceState'; // T02213：AI 整理工具取数改走可见失败态层
 import { MarkdownContent } from '../ui/Markdown';
@@ -12,11 +12,11 @@ import { PinToggle } from '../ui/PinToggle';
 import { GroupSelect } from '../ui/GroupSelect'; // T09299：当前分组下拉选择器（Label 前内置置顶按钮）
 import { FavoriteToggle } from '../ui/FavoriteToggle'; // T03683：收藏切换（与置顶正交，两页共用同一组件）
 import { TaskMoreMenu } from '../ui/TaskMoreMenu'; // T05812：低频操作收进与任务菜单同款的「更多操作」
-import { ALL_FAV, isAllFav } from '../ui/favScope'; // T05687：分类下拉「全部收藏」哨兵
+import { ALL_FAV, isAllFav, isViewScope } from '../ui/favScope'; // T05687：分类下拉「全部收藏」哨兵；T09300：显示范围校验
 import { OPTIMIZE_SCOPE_PROMPTS, busyScope, runOptimize, useOptimizeStore } from '../stores/optimizeStore'; // T03684：提示词优化运行态切页保持
 import { relTime } from '../ui/format';
 import { OPTIMIZE_EMPTY_MESSAGE, resolveOptimizeInput } from '../ui/optimizeInput'; // T04808：与通用需求菜单共用输入源判定
-import { comparePrompts, type PromptSortKey } from '../ui/promptSort'; // T03248（AI-104④）：排序单源（含使用次数）
+import { comparePrompts, isPromptSortKey, type PromptSortKey } from '../ui/promptSort'; // T03248（AI-104④）：排序单源（含使用次数）；T09300：排序字段取值校验
 import { missingPromptVars, parsePromptVars } from '../ui/promptTemplate'; // T03247（AI-104①②）：{{变量}} 解析（与服务端同口径）
 import { FilterBar, PageHeader, PageShell } from '../ui/layout'; // T06288：核心页统一页面壳、页头与吸顶筛选条
 import { Tooltip } from '../ui/components'; // T09078：截断标题悬浮显示全量文本
@@ -399,22 +399,26 @@ export function PromptsPage() {
   // T00873 四轮：按「通用需求分类」过滤列表——归入某分类后要能在该维度检索到（T00837「组织与检索效率」）；
   // '' = 全部，'__none__' = 未归属，其余为具体分类 id
   // T03684：列表视图轴（筛选/排序/展开）改会话级持久化——切一级菜单再回来不再被重置
-  const [reqFilter, setReqFilter] = useSessionState<string>('prompts.reqFilter', '');
-  // T03683：显示范围（'all' 全部显示 | 'fav' 只看收藏）。与 reqFilter 同属「列表视图轴」，
-  // 但走会话持久化——切菜单再回来不该被重置成全部（T03684 通查里同类失守点之一）
-  const [viewScope, setViewScope] = useSessionState<'all' | 'fav'>('prompts.viewScope', 'all');
-  // T08765：展示模式（列表/卡片）。与筛选、排序同属视图轴，切页后保持用户选择。
+  // T09300：列表视图轴五项偏好改为 localStorage 持久化（重启/覆盖重装后保留；逐项独立存储），
+  // 读取时做值域校验，非法/过期值回退默认；reqFilter 的分类 id 合法性在 reqCats 加载后校验
+  const [reqFilter, setReqFilter] = usePersistentState<string>('prompts.reqFilter', '');
+  // T03683：显示范围（'all' 全部显示 | 'fav' 只看收藏）。与 reqFilter 同属「列表视图轴」；
+  // T09300：持久化并校验取值（非法值回退 'all'）
+  const [viewScope, setViewScope] = usePersistentState<'all' | 'fav'>('prompts.viewScope', 'all', isViewScope);
+  // T08765：展示模式（列表/卡片）。仍为会话级（T09300 未列入需持久化字段）
   const [viewMode, setViewMode] = useSessionState<'list' | 'card'>('prompts.viewMode', 'list');
   // T00837：撤销快照——最近一次分组/通用需求分类调整前的归属，用于一键还原
   const [lastMove, setLastMove] = useState<{ id: string; prevCategoryId: string; prevReqCategoryId: string } | null>(null);
   // 当前分类：跨切换会话记忆用户选择，便于切回后继续操作
-  const [activeCat, setActiveCat] = useSessionState('prompts.activeCat', ALL_FAV);
+  // T09300：改为持久化偏好（重启后仍停留在上次查看的分组）；分类被删除时由 loadCategories 回落到「全部收藏」
+  const [activeCat, setActiveCat] = usePersistentState('prompts.activeCat', ALL_FAV);
   const [search, setSearch] = useSessionState<string>('prompts.search', ''); // T00560：命令面板跳转写入搜索词
   const { notice, flash, dismiss: dismissNotice } = useNotice();
   // 排序条件：sortKey 排序字段，sortDir 升降序（默认时间降序，与后端默认一致）
   // T03248（AI-104④）：可选字段含 usage（按累计使用次数），比较逻辑统一在 ui/promptSort
-  const [sortKey, setSortKey] = useSessionState<PromptSortKey>('prompts.sortKey', 'updated_at');
-  const [sortDir, setSortDir] = useSessionState<'asc' | 'desc'>('prompts.sortDir', 'desc');
+  // T09300：持久化 + 值域校验（排序字段必须是当前下拉可选值，否则回退 updated_at；方向非法回退 desc）
+  const [sortKey, setSortKey] = usePersistentState<PromptSortKey>('prompts.sortKey', 'updated_at', isPromptSortKey);
+  const [sortDir, setSortDir] = usePersistentState<'asc' | 'desc'>('prompts.sortDir', 'desc', (v) => v === 'asc' || v === 'desc');
   // 新建提示词表单：录入状态跨会话持久化，切页后可续写
   const [creating, setCreating] = useSessionState('prompts.new.creating', false);
   const [newTitle, setNewTitle] = useSessionState('prompts.new.title', '');
@@ -661,10 +665,23 @@ export function PromptsPage() {
   });
   const categories = categoriesView.data ?? [];
 
+  // T09300：reqCats 是否已加载成功——仅此时校验持久化的「通用需求分类筛选」是否仍指向存在的分类
+  // （加载中/加载失败不误删用户偏好）
+  const [reqCatsLoaded, setReqCatsLoaded] = useState(false);
   // T00837：拉取通用需求分类，供「调整分组」第二区选择（通用需求菜单分类变更后输入此处同步）
   const loadReqCats = useCallback(async () => {
-    try { setReqCats(await api.get<ReqCategory[]>('/req-categories')); } catch { /* 忽略 */ }
+    try {
+      setReqCats(await api.get<ReqCategory[]>('/req-categories'));
+      setReqCatsLoaded(true);
+    } catch { /* 忽略 */ }
   }, []);
+  // T09300：通用需求分类筛选取值校验——已存分类被删除/值非法时回退「全部通用需求分类」（''），
+  // 并把回退值写回持久化存储（其余偏好项不受影响）
+  const reqFilterLegal = reqFilter === '' || reqFilter === '__none__' || reqCats.some((c) => c.id === reqFilter);
+  const effectiveReqFilter = reqCatsLoaded && !reqFilterLegal ? '' : reqFilter;
+  useEffect(() => {
+    if (reqCatsLoaded && !reqFilterLegal) setReqFilter('');
+  }, [reqCatsLoaded, reqFilterLegal, setReqFilter]);
 
   // enabled:false 关掉 hook 的挂载自跑，取数统一由下方 [activeCat, debouncedSearch] effect 触发（与原 L386
   // 语义一致，避免挂载时重复请求）；关键词取实时 search，防抖只推迟触发时机
@@ -1090,7 +1107,7 @@ export function PromptsPage() {
    * 依据当前排序条件对提示词排序（不改变原始 state）；置顶项始终排在最前。
    * T00873 四轮：先按「通用需求分类」过滤——让「归入通用需求分类」有可检索的落点。
    */
-  const reqScopedPrompts = scopeByReqCategory(prompts, reqFilter);
+  const reqScopedPrompts = scopeByReqCategory(prompts, effectiveReqFilter);
   // T03683：「显示范围=收藏」在通用需求分类筛选之后叠加——两轴是 AND 关系（归属 × 收藏）
   const scopePrompts = viewScope === 'fav' ? reqScopedPrompts.filter((p) => Boolean(p.is_favorited)) : reqScopedPrompts;
   const sortedPrompts = [...scopePrompts].sort((a, b) => comparePrompts(a, b, sortKey, sortDir));
@@ -1113,7 +1130,7 @@ export function PromptsPage() {
   }
   const listFailed = categoriesView.phase === 'error' || promptsView.phase === 'error';
   const emptyListHint = describeEmptyList({
-    categoryCount: categories.length, search, reqFilter, viewScope, allFav: isAllFav(activeCat),
+    categoryCount: categories.length, search, reqFilter: effectiveReqFilter, viewScope, allFav: isAllFav(activeCat),
   });
   return (
     <PageShell>
@@ -1250,7 +1267,7 @@ export function PromptsPage() {
         {reqCats.length > 0 && (
           <span className="op-hidden" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
             <select
-              value={reqFilter}
+              value={effectiveReqFilter}
               onChange={(e) => setReqFilter(e.target.value)}
               title="通用需求分类筛选 — 按提示词归属的通用需求分类过滤列表"
               aria-label="通用需求分类筛选：按通用需求归属过滤提示词列表"

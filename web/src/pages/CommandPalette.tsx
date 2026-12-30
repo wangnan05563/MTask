@@ -17,6 +17,10 @@ import { applyDeepLink, PLAN_ANCHORS } from '../ui/deepLink'; // PRD 文档命�
 function setSessionState(key: string, value: unknown): void {
   try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* 配额异常静默 */ }
 }
+/** T09300：与 usePersistentState 同格式写入本地存储（JSON）——供目标页持久化偏好读取初始值 */
+function setPersistentState(key: string, value: unknown): void {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 配额异常静默 */ }
+}
 /** T02201：项目条目改用统一容错层的 Project（原本地 ProjectLite 已冗余） */
 // T02213：空列表用常驻引用，避免每次渲染现造新数组让 items 的 useMemo 依赖整表变化。
 const NO_PROMPTS: Prompt[] = [];
@@ -200,7 +204,8 @@ function buildPromptItems(kwLower: string, prompts: readonly Prompt[], onNavigat
 /** T03184：提示词命中——写会话键（供目标页挂载时读取）+ 派发事件（供已挂载页面即时定位） */
 function focusPrompt(prompt: Prompt): void {
   setSessionState('prompts.search', '');
-  if (prompt.category_id) setSessionState('prompts.activeCat', prompt.category_id);
+  // T09300：当前分组改为 localStorage 持久化（提示词页已不再读取会话键）
+  if (prompt.category_id) setPersistentState('prompts.activeCat', prompt.category_id);
   setSessionState('prompts.focusId', { promptId: prompt.id, categoryId: prompt.category_id, at: Date.now() });
   globalThis.dispatchEvent(new CustomEvent('mtaskPromptFocus', {
     detail: { promptId: prompt.id, categoryId: prompt.category_id },

@@ -293,7 +293,7 @@ try {
 
   /* ---------- 提示词页 ---------- */
   await evl(`(() => {
-    sessionStorage.setItem('prompts.activeCat', JSON.stringify(${JSON.stringify(promptB)}));
+    localStorage.setItem('prompts.activeCat', JSON.stringify(${JSON.stringify(promptB)}));
     window.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'prompts' } }));
     return true;
   })()`);
@@ -396,7 +396,7 @@ try {
 
   /* ---------- 通用需求页 ---------- */
   await evl(`(() => {
-    sessionStorage.setItem('req.activeCat', JSON.stringify(${JSON.stringify(reqB)}));
+    localStorage.setItem('req.activeCat', JSON.stringify(${JSON.stringify(reqB)}));
     window.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'req' } }));
     return true;
   })()`);

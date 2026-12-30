@@ -4,14 +4,14 @@ import { CopyButton } from '../ui/CopyButton';
 import { FontColorButton } from '../ui/FontColorButton';
 import { api, type ReqCategory, type ReqEntry } from '../api/client';
 import { askConfirm, askInput } from '../ui/dialogs';
-import { clearSessionState, useSessionState } from '../ui/session';
+import { clearSessionState, usePersistentState, useSessionState } from '../ui/session';
 import { ProjectListHint, loadProjectList, projectListPlaceholder, useProjectList } from '../ui/projectList'; // T02201
 import { MarkdownContent } from '../ui/Markdown';
 import { PinToggle } from '../ui/PinToggle';
 import { GroupSelect } from '../ui/GroupSelect'; // T09299：当前分组下拉选择器（Label 前内置置顶按钮）
 import { FavoriteToggle } from '../ui/FavoriteToggle'; // T03683：收藏切换（与提示词页共用同一组件）
 import { TaskMoreMenu } from '../ui/TaskMoreMenu'; // T05810：低频操作收进与任务菜单同款的「更多操作」
-import { ALL_FAV, isAllFav } from '../ui/favScope'; // T05687：分类下拉「全部收藏」哨兵
+import { ALL_FAV, isAllFav, isViewScope } from '../ui/favScope'; // T05687：分类下拉「全部收藏」哨兵；T09300：显示范围校验
 import { focusSettingsTab } from '../ui/settingsTabs'; // T03685：工具条「归档」直达归档管理页
 import { applyDeepLink } from '../ui/deepLink'; // T03685：focusSettingsTab 只落页签，切一级菜单要靠 deepLink（与 SonarScanPanel.goSettings 同口径）
 import { AiPolishButton, resolveAiToolId } from '../ui/AiPolishButton'; // T00796 二轮：通用需求正文 AI 美化
@@ -27,6 +27,12 @@ import { PendingImageStrip, RecordImageGallery, appendPastedImage, buildImageThu
 import { buildDraftSavePayload, handleEnterSaveKey } from '../ui/enterSave'; // T09170：标题 Enter / 内容 Ctrl(Cmd)+Enter 保存
 
 type ReqSortKey = 'updated_at' | 'created_at' | 'title' | 'manual';
+
+/** T09300：持久化偏好的排序字段合法性校验（与下拉可选项同集合；非法值回退默认 updated_at） */
+const REQ_SORT_KEYS: readonly ReqSortKey[] = ['manual', 'updated_at', 'created_at', 'title'];
+function isReqSortKey(value: unknown): value is ReqSortKey {
+  return typeof value === 'string' && (REQ_SORT_KEYS as readonly string[]).includes(value);
+}
 
 /** 手动排序：权重升序（0 视为未排过、排在已排序行之后）；权重相同回落更新时间降序 */
 function compareManualWeight(a: ReqEntry, b: ReqEntry): number {
@@ -108,7 +114,8 @@ export function ReqPage() {
   // T09299：分组置顶请求进行中——禁用置顶按钮，防止连点产生冗余请求或状态错乱
   const [catPinBusy, setCatPinBusy] = useState(false);
   // 当前分类：跨切换会话记忆用户选择，便于切回后继续操作
-  const [activeCat, setActiveCat] = useSessionState('req.activeCat', ALL_FAV);
+  // T09300：改为 localStorage 持久化偏好（重启/覆盖重装保留）；分类被删除时由 loadCategories 回落「全部收藏」
+  const [activeCat, setActiveCat] = usePersistentState('req.activeCat', ALL_FAV);
   const [entries, setEntries] = useState<ReqEntry[]>([]);
   // T03684：搜索词/排序条件/显示范围跨页面切换保持——此前是组件级 useState，
   // App.tsx 切 tab 会卸载整页，回到本页即被重置（用户报「切页面后筛选/排序全丢」）
@@ -142,10 +149,12 @@ export function ReqPage() {
   const { projects } = projectList;
   // 排序条件：sortKey 排序字段，sortDir 升降序（默认时间降序，与后端默认一致）
   // T03684：同 search，升为会话级持久（切菜单回来保持上次的排序选择）
-  const [sortKey, setSortKey] = useSessionState<ReqSortKey>('req.sortKey', 'updated_at');
-  const [sortDir, setSortDir] = useSessionState<'asc' | 'desc'>('req.sortDir', 'desc');
+  // T09300：排序字段/顺序改为 localStorage 持久化并做值域校验（非法值回退 updated_at / desc）
+  const [sortKey, setSortKey] = usePersistentState<ReqSortKey>('req.sortKey', 'updated_at', isReqSortKey);
+  const [sortDir, setSortDir] = usePersistentState<'asc' | 'desc'>('req.sortDir', 'desc', (v) => v === 'asc' || v === 'desc');
   // T03683：显示范围（'all' 全部显示 | 'fav' 只看收藏），与提示词页同键格式、同语义
-  const [viewScope, setViewScope] = useSessionState<'all' | 'fav'>('req.viewScope', 'all');
+  // T09300：改为持久化偏好 + 取值校验（非法值回退 all）
+  const [viewScope, setViewScope] = usePersistentState<'all' | 'fav'>('req.viewScope', 'all', isViewScope);
   // 新建条目表单：录入状态跨会话持久化，切页后可续写
   const [creating, setCreating] = useSessionState('req.new.creating', false);
   const [newTitle, setNewTitle] = useSessionState('req.new.title', '');
@@ -887,7 +896,7 @@ export function ReqPage() {
           <span className="op-hidden" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
           <select
           value={sortKey}
-          onChange={(e) => setSortKey(e.target.value as 'updated_at' | 'created_at' | 'title')}
+          onChange={(e) => setSortKey(e.target.value as ReqSortKey)}
           title="排序字段" aria-label="排序字段"
           style={{ padding: 6, fontSize: 'var(--fs-s)' }}
         >

@@ -6,7 +6,13 @@
  */
 import type { Prompt } from '../api/client';
 
-export type PromptSortKey = 'updated_at' | 'created_at' | 'title' | 'manual' | 'usage';
+export const PROMPT_SORT_KEYS = ['manual', 'updated_at', 'created_at', 'title', 'usage'] as const;
+export type PromptSortKey = (typeof PROMPT_SORT_KEYS)[number];
+
+/** T09300：持久化偏好的排序字段合法性校验（老版本/已下线的取值回退默认，避免下拉与排序行为空转） */
+export function isPromptSortKey(value: unknown): value is PromptSortKey {
+  return typeof value === 'string' && (PROMPT_SORT_KEYS as readonly string[]).includes(value);
+}
 
 /** 手动排序权重比较（0/空=默认序排最后） */
 function cmpSortWeight(wa: number, wb: number): number {

@@ -335,8 +335,6 @@ await page.waitForTimeout(900);
 await page.evaluate((kv: any) => {
   for (const k of Object.keys(kv)) sessionStorage.setItem(k, JSON.stringify(kv[k]));
 }, {
-  'req.activeCat': reqCat.id,
-  'prompts.activeCat': promptCat.id,
   'plan.projectId': project.id,
   'plan.showSprint': true,
   'report.projects': [project.id],
@@ -350,6 +348,10 @@ await page.evaluate((kv: any) => {
     text: 'T04547 分片原文', file: 'T04547-prd.md', uid: 'local:t04547',
   }],
 });
+// T09300：当前分组改为 localStorage 持久化——单独播种
+await page.evaluate((kv: any) => {
+  for (const k of Object.keys(kv)) localStorage.setItem(k, JSON.stringify(kv[k]));
+}, { 'req.activeCat': reqCat.id, 'prompts.activeCat': promptCat.id });
 await page.evaluate((id: string) => localStorage.setItem('tasks.activeProject', JSON.stringify(id)), project.id);
 // T00706 使用向导：每个菜单首次进入自动弹出全屏弹窗（position:fixed / z-index:1200），
 // 命中测试全被它吃掉——探针实测 elementFromPoint 只回这层遮罩，:hover/:active 一律不匹配，

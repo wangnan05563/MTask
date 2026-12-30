@@ -11,6 +11,7 @@ function useStorageState<T>(
   storage: Storage,
   key: string,
   initial: T,
+  validate?: (value: T) => boolean,
 ): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(() => {
     try {
@@ -18,7 +19,10 @@ function useStorageState<T>(
       if (raw == null) return initial;
       const parsed = JSON.parse(raw);
       // 仅信任与初始值同类型的数据，结构不匹配时静默回退
-      return isCompatible(parsed, initial) ? parsed : initial;
+      if (!isCompatible(parsed, initial)) return initial;
+      // T09300：值域校验（如排序字段是否仍是当前可选值）——无效值回退默认，随即由下方 effect 写回默认值修复存储
+      if (validate && !validate(parsed as T)) return initial;
+      return parsed;
     } catch {
       return initial;
     }
@@ -59,9 +63,14 @@ export function useSessionState<T>(key: string, initial: T): [T, Dispatch<SetSta
 
 /**
  * 持久化偏好（localStorage）：适用于项目、模型等"用户长期选择"，刷新、切页、跨标签页、关闭浏览器重开均保留。
+ * T09300：`validate` 可选，用于值域校验（如排序字段/显示范围的合法取值）；不传时仅做类型兼容校验。
  */
-export function usePersistentState<T>(key: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
-  return useStorageState(localStorage, key, initial);
+export function usePersistentState<T>(
+  key: string,
+  initial: T,
+  validate?: (value: T) => boolean,
+): [T, Dispatch<SetStateAction<T>>] {
+  return useStorageState(localStorage, key, initial, validate);
 }
 
 /** 清除指定键的会话缓存（通常在表单提交成功后调用）。

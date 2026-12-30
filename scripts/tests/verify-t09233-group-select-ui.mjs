@@ -258,7 +258,7 @@ try {
   fetchState.paused = [];
   await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/prompt-categories*', requestStage: 'Request' }] });
   await evl(`(() => {
-    sessionStorage.setItem('prompts.activeCat', JSON.stringify(${JSON.stringify(promptCatId)}));
+    localStorage.setItem('prompts.activeCat', JSON.stringify(${JSON.stringify(promptCatId)}));
     window.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'prompts' } }));
     return true;
   })()`);
@@ -374,7 +374,7 @@ try {
   fetchState.paused = [];
   await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/req-categories*', requestStage: 'Request' }] });
   await evl(`(() => {
-    sessionStorage.setItem('req.activeCat', JSON.stringify(${JSON.stringify(reqCatId)}));
+    localStorage.setItem('req.activeCat', JSON.stringify(${JSON.stringify(reqCatId)}));
     window.dispatchEvent(new CustomEvent('mtaskNavigate', { detail: { tab: 'req' } }));
     return true;
   })()`);
