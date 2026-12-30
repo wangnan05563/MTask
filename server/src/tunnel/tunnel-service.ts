@@ -451,6 +451,10 @@ class CpolarProvider extends TunnelProvider {
   }
 }
 
+// T09309：funnel status 连续失败达到该次数才判定为 stopped。
+// 单次 CLI 超时/守护进程瞬时抖动不应把运行中的隧道误报为停机（5s 一轮，最迟约 15s 收敛）。
+const TAILSCALE_STATUS_FAILURE_THRESHOLD = 3;
+
 // Tailscale Funnel：免费固定 ts.net 地址，不下载二进制而是检测系统安装。
 // 与其他 provider 根本不同：CLI 是配置工具（--bg 后台模式），命令返回后系统服务接管，
 // 因此 status 必须主动查询 funnel status --json，而非靠子进程存活判断。
@@ -459,6 +463,12 @@ class TailscaleProvider extends TunnelProvider {
   // status 缓存：getter 同步返回，后台异步刷新避免 execFileSync 阻塞事件循环
   private cachedStatus: 'running' | 'stopped' = 'stopped';
   private statusTimer: NodeJS.Timeout | null = null;
+  // 状态刷新串行化：上一轮 CLI 未返回时跳过本轮，避免超时请求堆积
+  private refreshInFlight = false;
+  // 连续失败计数：仅连续失败达到阈值才判停（见 TAILSCALE_STATUS_FAILURE_THRESHOLD）
+  private consecutiveStatusFailures = 0;
+  // 生命周期代数：stop/restart 后递增，使仍在途的旧刷新结果失效，避免停止后又被写回 running
+  private lifecycle = 0;
   // 路径前缀（规范化后 /xxx/ 形式，空串表示根路径模式-旧行为）
   private readonly pathPrefix: string;
 
@@ -551,6 +561,14 @@ class TailscaleProvider extends TunnelProvider {
     }
     const dnsName = verdict.dnsName;
 
+    // T09309：Funnel 配置由 tailscaled 持久化。若上次运行/开机后配置仍生效（路径前缀存在且反代目标
+    // 就是当前后端端口），直接接管为运行中并开始状态轮询——既不重复 spawn funnel --bg，
+    // 也修复「实际可访问但 MTask 状态一直是未运行」的假停机。目标端口不一致时仍走下方启动流程更新配置。
+    if (await this.tryAdoptExistingFunnel()) {
+      this.enterRunningState(dnsName);
+      return;
+    }
+
     // Popen 非阻塞读取：首次启用会输出授权链接后不退出，等待用户浏览器授权
     const binary = this.detectedBinary!;
     // 构造 funnel 命令：路径区分模式用 --set-path，根路径模式用默认行为
@@ -569,9 +587,48 @@ class TailscaleProvider extends TunnelProvider {
     await this.waitForTailscaleFunnel(dnsName);
 
     // 启动成功后初始化缓存并定期异步刷新，避免 status getter 阻塞事件循环
+    this.enterRunningState(dnsName);
+  }
+
+  // T09309：进入运行态并启动 5s 周期状态刷新（start 成功与「接管已有 Funnel 配置」共用）
+  private enterRunningState(dnsName: string): void {
+    this.publicUrl = `https://${dnsName}${this.pathPrefix}`;
     this.cachedStatus = 'running';
+    this.lifecycle += 1;
+    this.consecutiveStatusFailures = 0;
+    if (this.statusTimer) clearInterval(this.statusTimer);
     this.refreshStatus();
-    this.statusTimer = setInterval(() => this.refreshStatus(), 5000);
+    this.statusTimer = setInterval(() => {
+      void this.refreshStatus();
+    }, 5000);
+  }
+
+  // T09309：尝试接管 tailscaled 中已持久生效的本应用 Funnel 配置（只读查询，不修改任何配置）。
+  // 仅路径模式可精确匹配；根路径模式 Handler 为 "/"，无法确认归属，返回 false 走原启动流程。
+  private async tryAdoptExistingFunnel(): Promise<boolean> {
+    if (!this.pathPrefix) return false;
+    try {
+      const result = await this.runCliAsync(['funnel', 'status', '--json']);
+      const data = JSON.parse(result) as Record<string, unknown>;
+      const allowFunnel = data.AllowFunnel as Record<string, boolean> | undefined;
+      if (!allowFunnel || !this.findTsNetHost(allowFunnel)) return false;
+      const web = data.Web as Record<string, unknown> | undefined;
+      if (!web || typeof web !== 'object') return false;
+      const expectedTargets = [`http://127.0.0.1:${this.localPort}`, `http://localhost:${this.localPort}`];
+      for (const cfg of Object.values(web)) {
+        if (!cfg || typeof cfg !== 'object') continue;
+        const handlers = (cfg as Record<string, unknown>).Handlers as Record<string, unknown> | undefined;
+        if (!handlers || typeof handlers !== 'object') continue;
+        const handler = handlers[this.pathPrefix];
+        if (!handler || typeof handler !== 'object') continue;
+        const proxy = (handler as Record<string, unknown>).Proxy;
+        if (typeof proxy === 'string' && expectedTargets.includes(proxy.replace(/\/$/, ''))) return true;
+      }
+      return false;
+    } catch {
+      // 查询失败不阻断启动：按原流程执行 funnel --bg，由 CLI 自己给出结果
+      return false;
+    }
   }
 
   // Tailscale 专用等待逻辑：检测成功标志或一次性授权链接
@@ -670,16 +727,19 @@ class TailscaleProvider extends TunnelProvider {
   // 根路径模式（旧行为）：异步执行 tailscale funnel off，不等待结果避免阻塞事件循环
   // 为什么用 spawn fire-and-forget：stop 在 SIGINT 钩子中调用，阻塞会导致退出延迟
   stop(): void {
+    // T09309：停止即让在途刷新失效，并清掉失败计数，避免残留的异步结果把状态写回 running
+    this.lifecycle += 1;
+    this.consecutiveStatusFailures = 0;
+    if (this.statusTimer) {
+      clearInterval(this.statusTimer);
+      this.statusTimer = null;
+    }
+    this.cachedStatus = 'stopped';
+    this.publicUrl = null;
+    this.exited = true;
     if (this.pathPrefix) {
       // 路径区分模式：Tailscale 无移除单个路径的命令，停止后路径配置保留
       // 重新启动应用后 --set-path 幂等更新配置自动恢复
-      if (this.statusTimer) {
-        clearInterval(this.statusTimer);
-        this.statusTimer = null;
-      }
-      this.cachedStatus = 'stopped';
-      this.publicUrl = null;
-      this.exited = true;
       return;
     }
     if (this.detectedBinary) {
@@ -689,15 +749,7 @@ class TailscaleProvider extends TunnelProvider {
         stdio: 'ignore',
       }).unref();
     }
-    // 清除状态刷新定时器
-    if (this.statusTimer) {
-      clearInterval(this.statusTimer);
-      this.statusTimer = null;
-    }
-    this.cachedStatus = 'stopped';
     this.detectedBinary = null;
-    this.publicUrl = null;
-    this.exited = true;
   }
 
   // 覆写 status：返回缓存值，后台定时器异步刷新（避免 execFileSync 阻塞事件循环）
@@ -720,54 +772,63 @@ class TailscaleProvider extends TunnelProvider {
 
   // 路径区分模式：检查 Web.Handlers 中是否存在自己的路径前缀。
   // 提取为独立方法降低 refreshStatus 认知复杂度（S3776）。
+  // T09309：Web 下可能有多个主机条目，需遍历全部查找，不能看第一个不匹配就返回 false。
   private checkPathPrefixInHandlers(data: Record<string, unknown>): boolean {
     const web = data.Web as Record<string, unknown> | undefined;
     if (!web || typeof web !== 'object') return false;
     for (const cfg of Object.values(web)) {
-      if (cfg && typeof cfg === 'object' && 'Handlers' in (cfg as Record<string, unknown>)) {
-        const handlers = (cfg as Record<string, unknown>).Handlers as Record<string, unknown>;
-        return handlers !== undefined && (this.pathPrefix in handlers);
-      }
+      if (!cfg || typeof cfg !== 'object') continue;
+      const handlers = (cfg as Record<string, unknown>).Handlers as Record<string, unknown> | undefined;
+      if (handlers && typeof handlers === 'object' && this.pathPrefix in handlers) return true;
     }
     return false;
   }
 
-  // 异步刷新 status 缓存：用 execAsync 非阻塞查询 funnel status --json
-  // 路径区分模式：通过检查 Handlers 中是否存在自己的路径前缀确认当前应用 Funnel 配置
-  private async refreshStatus(): Promise<void> {
-    if (!this.detectedBinary) {
-      this.cachedStatus = 'stopped';
+  // 判定「未运行」时一并清掉 publicUrl，避免停机后界面仍展示旧公网地址
+  private markStopped(): void {
+    this.cachedStatus = 'stopped';
+    this.publicUrl = null;
+  }
+
+  // 按 funnel status --json 的有效输出刷新缓存
+  private applyFunnelStatus(data: Record<string, unknown>): void {
+    const allowFunnel = data.AllowFunnel as Record<string, boolean> | undefined;
+    const host = allowFunnel ? this.findTsNetHost(allowFunnel) : null;
+    // 路径区分模式：检查 Handlers 中是否存在自己的路径前缀；根路径模式不校验 Handler
+    if (!host || (this.pathPrefix && !this.checkPathPrefixInHandlers(data))) {
+      this.markStopped();
       return;
     }
+    // 根路径模式（旧行为）URL 不含路径前缀；路径模式带前缀
+    this.publicUrl = `https://${host}${this.pathPrefix}`;
+    this.cachedStatus = 'running';
+  }
+
+  // 异步刷新 status 缓存：用 execAsync 非阻塞查询 funnel status --json
+  // 路径区分模式：通过检查 Handlers 中是否存在自己的路径前缀确认当前应用 Funnel 配置
+  // T09309：单次 CLI 失败不立即判停，连续失败达到阈值才置 stopped；同一时刻只跑一轮刷新
+  private async refreshStatus(): Promise<void> {
+    if (this.refreshInFlight) return;
+    this.refreshInFlight = true;
+    const gen = this.lifecycle;
     try {
+      if (!this.detectedBinary) {
+        if (gen === this.lifecycle) this.markStopped();
+        return;
+      }
       const result = await this.runCliAsync(['funnel', 'status', '--json']);
+      if (gen !== this.lifecycle) return;
       const data = JSON.parse(result) as Record<string, unknown>;
-      const allowFunnel = data.AllowFunnel as Record<string, boolean> | undefined;
-      if (!allowFunnel) {
-        this.cachedStatus = 'stopped';
-        return;
-      }
-      const host = this.findTsNetHost(allowFunnel);
-      if (!host) {
-        this.cachedStatus = 'stopped';
-        return;
-      }
-      // 路径区分模式：检查 Handlers 中是否存在自己的路径前缀
-      if (this.pathPrefix) {
-        if (!this.checkPathPrefixInHandlers(data)) {
-          this.cachedStatus = 'stopped';
-          return;
-        }
-        this.publicUrl = `https://${host}${this.pathPrefix}`;
-        this.cachedStatus = 'running';
-        return;
-      }
-      // 根路径模式（旧行为）：URL 不含路径前缀
-      this.publicUrl = `https://${host}`;
-      this.cachedStatus = 'running';
+      this.consecutiveStatusFailures = 0;
+      this.applyFunnelStatus(data);
     } catch {
-      this.publicUrl = null;
-      this.cachedStatus = 'stopped';
+      if (gen !== this.lifecycle) return;
+      this.consecutiveStatusFailures += 1;
+      if (this.consecutiveStatusFailures >= TAILSCALE_STATUS_FAILURE_THRESHOLD) {
+        this.markStopped();
+      }
+    } finally {
+      this.refreshInFlight = false;
     }
   }
 

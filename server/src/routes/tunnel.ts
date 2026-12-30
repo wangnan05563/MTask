@@ -60,26 +60,64 @@ function getLoginService(): CloudflareLoginService {
 /**
  * T03312：最近一次「自动启动」尝试的结果。null = 本次进程尚未尝试（手动启动不影响此字段）。
  * 存在的意义是让「勾了却没起来」有迹可查：此前失败只剩一条无人看的 console，界面无一字。
+ * T09309：增加 attempt（第几次尝试，首次=1，重试递增），便于排查启动期竞态。
  */
 export interface TunnelAutoStartResult {
   at: string;
   started: boolean;
   reason: string;
+  attempt?: number;
 }
 let autoStartResult: TunnelAutoStartResult | null = null;
 
 /**
- * T03312：后端就绪后的自动启动入口——与 `POST /start` 共用同一套门禁与同一个服务单例，
- * 只把「拒绝」从 400 降级为「跳过并留痕」。**绝不抛出**：隧道起不来不能拖垮后端。
- *
- * 门禁顺序即优先级：逃生舱 → 开关 → 幂等 → T01341 令牌闸 → 启动。
- * 幂等判在启动前：`TunnelService.start` 在配置变更时会重建 provider 并重启子进程，
- * 手动启动后再跑一次自动路径会变成隧道闪烁重启。
+ * T09309：自动启动失败后的重试节奏（毫秒）。Windows 开机登录阶段 Tailscale 常先处于
+ * NeedsLogin/Starting（用户会话拉起 tailscale-ipn 后才切到 Running）；MTask 若先于它就绪，
+ * 单次 autoStart 会永远错过。短暂密集重试后按 60s 周期持续探测，直到成功、用户手动停止或配置变更。
+ * 环境变量 MTASK_TUNNEL_AUTO_START_RETRY_DELAYS（逗号分隔毫秒）可覆盖，便于测试缩短等待。
  */
-export async function tryAutoStartTunnel(): Promise<TunnelAutoStartResult> {
+const AUTO_START_RETRY_DELAYS_MS = [3000, 5000, 10000, 15000, 30000, 60000];
+let autoStartRetryTimer: NodeJS.Timeout | null = null;
+let autoStartAttemptSeq = 0;
+
+function autoStartRetryDelayMs(attempt: number): number {
+  let delays = AUTO_START_RETRY_DELAYS_MS;
+  const rawOverride = process.env.MTASK_TUNNEL_AUTO_START_RETRY_DELAYS?.trim();
+  if (rawOverride) {
+    const parsed = rawOverride.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
+    if (parsed.length > 0) delays = parsed;
+  }
+  return delays[Math.min(Math.max(attempt - 1, 0), delays.length - 1)];
+}
+
+/** 取消待执行的自动启动重试（手动启停、配置关闭或新一轮 autoStart 时调用） */
+function cancelAutoStartRetry(): void {
+  if (autoStartRetryTimer) {
+    clearTimeout(autoStartRetryTimer);
+    autoStartRetryTimer = null;
+  }
+}
+
+/** 仅「Tailscale 尚未就绪」类瞬时失败可重试；未安装/未开 MagicDNS/需人工授权等确定性失败不空转 */
+function isAutoStartRetryable(err: unknown): boolean {
+  return err instanceof TailscaleNotReadyError
+    && (err.reason === 'not_logged_in' || err.reason === 'status_unavailable');
+}
+
+/** 影响自动开启语义的配置快照：重试期间配置被改动则停止重试，避免把旧启动意图套到新配置上 */
+function autoStartConfigKey(config: TunnelConfig): string {
+  return JSON.stringify([
+    config.provider, config.localPort, config.binaryPath, config.autoStart,
+    config.tunnelMode, config.tunnelId, config.hostname, config.pathPrefix,
+  ]);
+}
+
+async function runAutoStartAttempt(scheduleRetry: boolean, snapshotKey?: string): Promise<TunnelAutoStartResult> {
   const at = new Date().toISOString();
+  const attempt = ++autoStartAttemptSeq;
+  let configKey = snapshotKey;
   const record = (started: boolean, reason: string): TunnelAutoStartResult => {
-    autoStartResult = { at, started, reason };
+    autoStartResult = { at, started, reason, attempt };
     return autoStartResult;
   };
   try {
@@ -88,6 +126,11 @@ export async function tryAutoStartTunnel(): Promise<TunnelAutoStartResult> {
       return record(false, '已由环境变量 MTASK_TUNNEL_AUTO_START 关闭');
     }
     const config = loadTunnelConfig();
+    configKey = autoStartConfigKey(config);
+    if (snapshotKey !== undefined && configKey !== snapshotKey) {
+      console.log('[mtask] tunnel auto-start retry cancelled: config changed');
+      return autoStartResult ?? record(false, '配置已变更，自动重试已停止');
+    }
     if (!config.autoStart) return record(false, '未勾选「后端启动时自动开启隧道」');
     if (tunnel.status !== 'stopped') return record(false, `隧道已在运行（${tunnel.status}），无需重复启动`);
     // T01341 同一条硬门禁：自动路径同样拒绝无令牌启动，否则等于把 /api 无鉴权裸奔到公网
@@ -95,9 +138,30 @@ export async function tryAutoStartTunnel(): Promise<TunnelAutoStartResult> {
     await tunnel.start(config, backendPort());
     return record(true, `已自动开启（${tunnel.providerName || config.provider}）`);
   } catch (err) {
-    // TailscaleNotReadyError 等前置失败只记一次、保持 stopped——不重试，用户下次点「启动」仍能拿到可操作文案
-    return record(false, err instanceof Error ? err.message : String(err));
+    // TailscaleNotReadyError 等前置失败先留痕；可重试的瞬时失败按退避节奏再探测，
+    // 用户下次点「启动」仍能拿到同样的可操作文案
+    const reason = err instanceof Error ? err.message : String(err);
+    if (scheduleRetry && isAutoStartRetryable(err)) {
+      const delay = autoStartRetryDelayMs(attempt);
+      const retrySnapshot = configKey ?? autoStartConfigKey(loadTunnelConfig());
+      autoStartRetryTimer = setTimeout(() => {
+        autoStartRetryTimer = null;
+        void runAutoStartAttempt(true, retrySnapshot).then((r) => {
+          if (r.started) console.log(`[mtask] tunnel auto-start retry #${r.attempt} succeeded: ${r.reason}`);
+        });
+      }, delay);
+      // 不阻止进程退出（Electron 后端常驻，但在测试/退出场景不留悬挂句柄）
+      autoStartRetryTimer.unref?.();
+    }
+    return record(false, reason);
   }
+}
+
+export async function tryAutoStartTunnel(): Promise<TunnelAutoStartResult> {
+  // 新一轮自动启动：重置计数并取消上次遗留的定时器
+  cancelAutoStartRetry();
+  autoStartAttemptSeq = 0;
+  return runAutoStartAttempt(true);
 }
 
 function statusBody() {
@@ -114,6 +178,8 @@ router.get('/status', (_req, res) => {
 });
 
 router.post('/start', async (_req, res) => {
+  // T09309：用户手动启动接管，取消待执行的自动重试，避免两条启动路径并发
+  cancelAutoStartRetry();
   try {
     const config = loadTunnelConfig();
     // T01341：未配置访问令牌时拒绝启动公网穿透。
@@ -166,6 +232,8 @@ router.post('/start', async (_req, res) => {
 });
 
 router.post('/stop', (_req, res) => {
+  // T09309：用户主动停止后不得被自动重试再次拉起
+  cancelAutoStartRetry();
   tunnel.stop();
   res.json(statusBody());
 });
@@ -215,6 +283,8 @@ router.post('/config', (req, res) => {
   }
   try {
     saveTunnelConfig(body);
+    // T09309：关闭自动开启时立即取消待执行重试；其他字段改动由重试前的配置快照比对拦截
+    if (body.autoStart === false) cancelAutoStartRetry();
     res.json({ ok: true, message: '配置已保存，下次启动隧道时生效' });
   } catch (err) {
     res.status(500).json({ detail: `配置保存失败: ${err instanceof Error ? err.message : String(err)}` });

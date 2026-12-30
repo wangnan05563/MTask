@@ -48,7 +48,7 @@ function reportStartError(
 }
 
 /** T03312：后端就绪时自动启动隧道的结果（null=本次后端尚未尝试，例如尚未重启） */
-type TunnelAutoStartResult = { at: string; started: boolean; reason: string };
+type TunnelAutoStartResult = { at: string; started: boolean; reason: string; attempt?: number };
 type TunnelStatus = { status: string; publicUrl: string | null; provider: string; autoStartResult?: TunnelAutoStartResult | null };
 
 export function TunnelPanel() {
@@ -107,6 +107,15 @@ export function TunnelPanel() {
   useEffect(() => () => {
     if (pollRef.current) clearInterval(pollRef.current);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+  // T09309：后端自动重试/周期检测后状态会变化，定时拉取 /tunnel/status 让页面无需刷新即可同步；
+  // 轮询失败保持上次已知状态（不 flash，避免偶发网络抖动打断页面）
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      api.get<TunnelStatus>('/tunnel/status').then(setStatus).catch(() => { /* 保留上次状态 */ });
+    }, 3000);
+    return () => clearInterval(timer);
   }, []);
 
   // T01386：配置载荷统一构造——保存与启动共用，保证「启动的就是界面所见」
