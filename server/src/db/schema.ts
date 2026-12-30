@@ -133,6 +133,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
       description TEXT DEFAULT '',
       sort_weight INTEGER DEFAULT 0,
       builtin     INTEGER NOT NULL DEFAULT 0,
+      -- T09299：分组置顶（0/1）——置顶分组在「当前分组」下拉中排到最前
+      pinned      INTEGER NOT NULL DEFAULT 0,
       created_at  TEXT NOT NULL,
       updated_at  TEXT NOT NULL
     );
@@ -157,6 +159,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
       id          TEXT PRIMARY KEY,
       name        TEXT NOT NULL,
       sort_weight INTEGER DEFAULT 0,
+      -- T09299：分组置顶（0/1）——与 prompt_categories.pinned 同口径
+      pinned      INTEGER NOT NULL DEFAULT 0,
       created_at  TEXT NOT NULL,
       updated_at  TEXT NOT NULL
     );
@@ -1244,6 +1248,9 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project_archived_pinned_created ON tasks(pr
   // 默认 0，存量数据不因为上线新功能被凭空标成收藏
   ensureColumn('prompts', 'is_favorited', 'is_favorited INTEGER NOT NULL DEFAULT 0');
   ensureColumn('req_entries', 'is_favorited', 'is_favorited INTEGER NOT NULL DEFAULT 0');
+  // T09299：提示词 / 通用需求「分组」置顶位——存量库幂等补列，默认 0 不改变原排序
+  ensureColumn('prompt_categories', 'pinned', 'pinned INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('req_categories', 'pinned', 'pinned INTEGER NOT NULL DEFAULT 0');
   // T03685：通用需求条目归档——补齐与 prompts / plan_tasks 同构的归档模型（删除改归档），
   // 使此前「需求侧无归档列」而置灰的归档入口可以真正落地；archived_at 供归档页展示「归档于」
   ensureColumn('req_entries', 'archived', 'archived INTEGER NOT NULL DEFAULT 0');

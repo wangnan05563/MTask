@@ -214,7 +214,8 @@ try {
   const measureToolbar = (barLabel) => `(() => {
     const fb = document.querySelector('div[role="search"][aria-label="${barLabel}"]');
     if (!fb) return null;
-    const btns = [...fb.querySelectorAll('button')].filter((b) => (b.textContent || '').trim() === '' && b.querySelector('svg'));
+    // T09299：分组选择器 Label 前的置顶按钮复用 PinToggle（置顶按钮家族，不属于 tbtn-anim 图标按钮基线），排除之
+    const btns = [...fb.querySelectorAll('button')].filter((b) => (b.textContent || '').trim() === '' && b.querySelector('svg') && !b.closest('[data-t09299="group-pin"]'));
     return btns.map((b) => {
       const cs = getComputedStyle(b);
       const svg = b.querySelector('svg');

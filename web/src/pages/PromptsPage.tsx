@@ -9,6 +9,7 @@ import { ProjectListHint, loadProjectList, useProjectList, type ProjectListView 
 import { ResourceHint, useResource } from '../ui/resourceState'; // T02213：AI 整理工具取数改走可见失败态层
 import { MarkdownContent } from '../ui/Markdown';
 import { PinToggle } from '../ui/PinToggle';
+import { GroupSelect } from '../ui/GroupSelect'; // T09299：当前分组下拉选择器（Label 前内置置顶按钮）
 import { FavoriteToggle } from '../ui/FavoriteToggle'; // T03683：收藏切换（与置顶正交，两页共用同一组件）
 import { TaskMoreMenu } from '../ui/TaskMoreMenu'; // T05812：低频操作收进与任务菜单同款的「更多操作」
 import { ALL_FAV, isAllFav } from '../ui/favScope'; // T05687：分类下拉「全部收藏」哨兵
@@ -393,6 +394,8 @@ function promptRowClass(
 export function PromptsPage() {
   // T00837：通用需求分类列表（调整分组浮层第二区数据源，实时同步 req_categories）
   const [reqCats, setReqCats] = useState<ReqCategory[]>([]);
+  // T09299：分组置顶请求进行中——禁用置顶按钮，防止连点产生冗余请求或状态错乱
+  const [catPinBusy, setCatPinBusy] = useState(false);
   // T00873 四轮：按「通用需求分类」过滤列表——归入某分类后要能在该维度检索到（T00837「组织与检索效率」）；
   // '' = 全部，'__none__' = 未归属，其余为具体分类 id
   // T03684：列表视图轴（筛选/排序/展开）改会话级持久化——切一级菜单再回来不再被重置
@@ -761,6 +764,25 @@ export function PromptsPage() {
       void loadCategories();
     } catch (e) {
       flash(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** T09299：分组置顶/取消置顶——PATCH /prompt-categories/:id { pinned }，成功后用最新列表（置顶优先）刷新本地数据 */
+  async function toggleCategoryPin(cat: PromptCategory) {
+    if (catPinBusy) return;
+    const next = !cat.pinned;
+    setCatPinBusy(true);
+    try {
+      await api.patch(`/prompt-categories/${cat.id}`, { pinned: next });
+      const cats = await api.get<PromptCategory[]>('/prompt-categories');
+      categoriesView.setData(cats);
+      // 保持当前选中；选中项被删除或首次加载时回落到「全部收藏」（与 categoriesView 取数同口径）
+      setActiveCat((cur) => (isAllFav(cur) || cats.some((c) => c.id === cur) ? cur : ALL_FAV));
+      flash(next ? `已置顶分组「${cat.name}」` : `已取消置顶分组「${cat.name}」`);
+    } catch (e) {
+      flash(`分组置顶操作失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setCatPinBusy(false);
     }
   }
 
@@ -1151,24 +1173,26 @@ export function PromptsPage() {
             <LayoutGrid size={13} />卡片
           </button>
         </div>
-        {/* T09233：分组下拉框——加载完成前隐藏分组名称（占位承接当前值），悬浮经系统统一 Tooltip 展示当前分组名称 */}
-        <Tooltip portal placement="bottom" content={<span data-t09233="group-name-tooltip">{groupNameTip}</span>}>
-          <select
-            data-t09233="group-select"
-            value={activeCat}
-            onChange={(e) => setActiveCat(e.target.value)}
-            aria-label="提示词分类：切换要查看的分类"
-            aria-busy={categoriesLoading || undefined}
-            style={{ padding: 6, fontSize: 'var(--fs-s)', minWidth: 180, border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)' }}
-          >
-            {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
-            <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
-            {showPendingGroupOption && (
-              <option data-t09233="group-name-pending" value={activeCat} disabled>{categoriesUnavailable ? '分组加载失败' : ' '}</option>
-            )}
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.promptCount ?? 0}）</option>)}
-          </select>
-        </Tooltip>
+        {/* T09299：分组下拉选择器——Label（分组名称）前内置统一置顶按钮；T09233 的加载态与悬浮名称口径不变 */}
+        <GroupSelect
+          value={activeCat}
+          onChange={setActiveCat}
+          ariaLabel="提示词分类：切换要查看的分类"
+          busy={categoriesLoading}
+          tip={groupNameTip}
+          pin={activeCatObj ? {
+            pinned: Boolean(activeCatObj.pinned),
+            busy: catPinBusy,
+            onToggle: () => void toggleCategoryPin(activeCatObj),
+          } : null}
+        >
+          {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
+          <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
+          {showPendingGroupOption && (
+            <option data-t09233="group-name-pending" value={activeCat} disabled>{categoriesUnavailable ? '分组加载失败' : ' '}</option>
+          )}
+          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.promptCount ?? 0}）</option>)}
+        </GroupSelect>
         {/* T02283：断供时给出原因与重试入口，而不是让下拉静默变空 */}
         <ResourceHint view={categoriesView} label="提示词分类" />
         {/* T00510 调整：分类管理三按钮与任务菜单项目按钮组同款——纯图标+边框、同组紧跟下拉、悬浮显示。

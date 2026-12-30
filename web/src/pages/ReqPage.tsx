@@ -8,6 +8,7 @@ import { clearSessionState, useSessionState } from '../ui/session';
 import { ProjectListHint, loadProjectList, projectListPlaceholder, useProjectList } from '../ui/projectList'; // T02201
 import { MarkdownContent } from '../ui/Markdown';
 import { PinToggle } from '../ui/PinToggle';
+import { GroupSelect } from '../ui/GroupSelect'; // T09299：当前分组下拉选择器（Label 前内置置顶按钮）
 import { FavoriteToggle } from '../ui/FavoriteToggle'; // T03683：收藏切换（与提示词页共用同一组件）
 import { TaskMoreMenu } from '../ui/TaskMoreMenu'; // T05810：低频操作收进与任务菜单同款的「更多操作」
 import { ALL_FAV, isAllFav } from '../ui/favScope'; // T05687：分类下拉「全部收藏」哨兵
@@ -104,6 +105,8 @@ export function ReqPage() {
   const [categories, setCategories] = useState<ReqCategory[]>([]);
   // T09233：分类加载态——加载完成前分组下拉框不展示分组名称（占位承接当前值），悬浮用统一 Tooltip 提示
   const [categoriesPhase, setCategoriesPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  // T09299：分组置顶请求进行中——禁用置顶按钮，防止连点产生冗余请求或状态错乱
+  const [catPinBusy, setCatPinBusy] = useState(false);
   // 当前分类：跨切换会话记忆用户选择，便于切回后继续操作
   const [activeCat, setActiveCat] = useSessionState('req.activeCat', ALL_FAV);
   const [entries, setEntries] = useState<ReqEntry[]>([]);
@@ -274,6 +277,22 @@ export function ReqPage() {
       void loadCategories();
     } catch (e) {
       flash(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** T09299：分组置顶/取消置顶——PATCH /req-categories/:id { pinned }，成功后重拉分类（后端按置顶优先排序） */
+  async function toggleCategoryPin(cat: ReqCategory) {
+    if (catPinBusy) return;
+    const next = !cat.pinned;
+    setCatPinBusy(true);
+    try {
+      await api.patch(`/req-categories/${cat.id}`, { pinned: next });
+      await loadCategories();
+      flash(next ? `已置顶分组「${cat.name}」` : `已取消置顶分组「${cat.name}」`);
+    } catch (e) {
+      flash(`分组置顶操作失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setCatPinBusy(false);
     }
   }
 
@@ -728,7 +747,9 @@ export function ReqPage() {
      悬浮经 Design System Tooltip 提示；加载完成后名称常显，悬浮仍可看到当前分组名称。 */
   const categoriesLoading = categoriesPhase === 'loading' && categories.length === 0;
   const categoriesUnavailable = categoriesPhase === 'error' && categories.length === 0;
-  const activeCatLabel = isAllFav(activeCat) ? '全部收藏' : (categories.find((c) => c.id === activeCat)?.name ?? '');
+  // T09299：当前选中的具体分组（「全部收藏」/ 分类尚未加载到时为 undefined，不渲染置顶按钮）
+  const activeReqCat = isAllFav(activeCat) ? undefined : categories.find((c) => c.id === activeCat);
+  const activeCatLabel = isAllFav(activeCat) ? '全部收藏' : (activeReqCat?.name ?? '');
   const groupNameTip = categoriesLoading ? '分组加载中…' : (activeCatLabel ? `当前分组：${activeCatLabel}` : '分组加载失败');
   const showPendingGroupOption = (categoriesLoading || categoriesUnavailable) && !isAllFav(activeCat);
 
@@ -771,24 +792,26 @@ export function ReqPage() {
       `}</style>
       {/* 工具栏：分类切换与管理 */}
       <FilterBar className="op-host" ariaLabel="通用需求筛选" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        {/* T09233：分组下拉框——加载完成前隐藏分组名称（占位承接当前值），悬浮经系统统一 Tooltip 展示当前分组名称 */}
-        <Tooltip portal placement="bottom" content={<span data-t09233="group-name-tooltip">{groupNameTip}</span>}>
-          <select
-            data-t09233="group-select"
-            value={activeCat}
-            aria-label="需求分类筛选"
-            aria-busy={categoriesLoading || undefined}
-            onChange={(e) => setActiveCat(e.target.value)}
-            style={{ padding: 6, fontSize: 'var(--fs-s)', minWidth: 180, border: '1px solid var(--border-strong)', borderRadius: 6, background: 'var(--card-bg)', color: 'var(--text)' }}
-          >
-            {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
-            <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
-            {showPendingGroupOption && (
-              <option data-t09233="group-name-pending" value={activeCat} disabled>{categoriesUnavailable ? '分组加载失败' : ' '}</option>
-            )}
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.reqCount ?? 0}）</option>)}
-          </select>
-        </Tooltip>
+        {/* T09299：分组下拉选择器——Label（分组名称）前内置统一置顶按钮；T09233 的加载态与悬浮名称口径不变 */}
+        <GroupSelect
+          value={activeCat}
+          onChange={setActiveCat}
+          ariaLabel="需求分类筛选"
+          busy={categoriesLoading}
+          tip={groupNameTip}
+          pin={activeReqCat ? {
+            pinned: Boolean(activeReqCat.pinned),
+            busy: catPinBusy,
+            onToggle: () => void toggleCategoryPin(activeReqCat),
+          } : null}
+        >
+          {/* T05687：首项固定「全部收藏」，跨分组聚合；主题色底与普通分类区分 */}
+          <option value={ALL_FAV} style={{ background: 'var(--accent)', color: 'var(--accent-text)', fontWeight: 600 }}>★ 全部收藏</option>
+          {showPendingGroupOption && (
+            <option data-t09233="group-name-pending" value={activeCat} disabled>{categoriesUnavailable ? '分组加载失败' : ' '}</option>
+          )}
+          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.reqCount ?? 0}）</option>)}
+        </GroupSelect>
         {/* T00510 调整：分类管理三按钮与任务菜单项目按钮组同款——纯图标+边框、同组紧跟下拉、悬浮显示。
             T09233：无标题图标按钮统一复用 tbtn-anim 动效与任务菜单图标按钮基线（padding 6px 7px / 1px 边框）。 */}
         <span className="op-hidden" style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>

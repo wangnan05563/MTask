@@ -10,6 +10,8 @@ export interface ReqCategoryRow {
   id: string;
   name: string;
   sort_weight: number;
+  /** T09299：分组置顶位（DB 存 0/1）——置顶分组排在普通分组之前 */
+  pinned?: number;
   created_at: string;
   updated_at: string;
   /** 分类列表接口附带的条目数量（未归档） */
@@ -109,9 +111,9 @@ function entryAssignments(input: ReqEntryUpdate): EntryAssignment[] {
 }
 
 export const ReqCategoryService = {
-  /** 分类列表：按排序权重/创建时间，附带各分类条目计数 */
+  /** 分类列表：置顶优先，其次按排序权重/创建时间，附带各分类条目计数 */
   list(): ReqCategoryRow[] {
-    const cats = getDb().prepare('SELECT * FROM req_categories ORDER BY sort_weight, created_at').all() as ReqCategoryRow[];
+    const cats = getDb().prepare('SELECT * FROM req_categories ORDER BY pinned DESC, sort_weight, created_at').all() as ReqCategoryRow[];
     // T03685：分类计数排除已归档条目——口径与提示词分类（prompts WHERE archived = 0）一致，
     // 否则归档一条后侧栏计数仍含它，与列表可见条数不符
     // 但删除分类是级联物理删除，已归档条目也会一起消失：另带 archivedCount 供确认文案提示影响面
@@ -138,9 +140,23 @@ export const ReqCategoryService = {
   },
 
   rename(id: string, name: string): ReqCategoryRow | null {
+    return ReqCategoryService.update(id, { name });
+  },
+
+  /**
+   * T09299：部分更新分类（name / pinned 二选一或同时）。
+   * pinned 落库归一为 0/1；无有效字段时原样返回当前行（调用方负责 400 校验）。
+   */
+  update(id: string, input: { name?: string; pinned?: boolean }): ReqCategoryRow | null {
     const db = getDb();
     if (!db.prepare('SELECT id FROM req_categories WHERE id = ?').get(id)) return null;
-    db.prepare('UPDATE req_categories SET name = ?, updated_at = ? WHERE id = ?').run(name.trim(), now(), id);
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    if (input.name !== undefined) { sets.push('name = ?'); values.push(input.name.trim()); }
+    if (input.pinned !== undefined) { sets.push('pinned = ?'); values.push(input.pinned ? 1 : 0); }
+    if (sets.length === 0) return db.prepare('SELECT * FROM req_categories WHERE id = ?').get(id) as ReqCategoryRow;
+    sets.push('updated_at = ?'); values.push(now());
+    db.prepare(`UPDATE req_categories SET ${sets.join(', ')} WHERE id = ?`).run(...values, id);
     return db.prepare('SELECT * FROM req_categories WHERE id = ?').get(id) as ReqCategoryRow;
   },
 

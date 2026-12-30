@@ -1641,7 +1641,8 @@ ${finalResult}`;
     description: '返回全部提示词分类及其下提示词数量。',
   }, async () => {
     try {
-      const cats = getDb().prepare('SELECT * FROM prompt_categories ORDER BY sort_weight, created_at').all() as { id: string }[];
+      // T09299：与 GET /prompt-categories 同口径——置顶分组排最前
+      const cats = getDb().prepare('SELECT * FROM prompt_categories ORDER BY pinned DESC, sort_weight, created_at').all() as { id: string }[];
       const counts = getDb().prepare('SELECT category_id, COUNT(*) AS c FROM prompts GROUP BY category_id').all() as { category_id: string; c: number }[];
       const countMap = new Map(counts.map((r) => [r.category_id, r.c]));
       const rows = cats.map((c) => ({ ...c, promptCount: countMap.get(c.id) ?? 0 }));

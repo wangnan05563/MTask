@@ -1027,6 +1027,43 @@
 .mt-tooltip[data-placement='left'] .mt-tooltip__bubble { right: calc(100% + 6px); top: 50%; transform: translateY(-50%); }
 .mt-tooltip[data-placement='right'] .mt-tooltip__bubble { left: calc(100% + 6px); top: 50%; transform: translateY(-50%); }
 
+/* ---------- T09299：当前分组下拉选择器（Label 前内置统一置顶按钮） ---------- */
+
+/* 外框承接原 select 的边框/圆角/底色，置顶按钮与原生 select 同框并排在分组名称之前 */
+.mt-group-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--text);
+}
+
+/* 键盘聚焦：焦点环落在整个选择器外框上（内部 select 去掉默认 outline，避免双重焦点框） */
+.mt-group-select:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.mt-group-select__pin {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-left: 5px;
+}
+
+.mt-group-select__native {
+  padding: 6px 6px 6px 8px;
+  font-size: var(--fs-s);
+  min-width: 180px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  outline: none;
+}
+
 /* ---------- Tabs ---------- */
 
 .mt-tabs {

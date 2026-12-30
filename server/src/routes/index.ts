@@ -4257,7 +4257,8 @@ api.delete('/archive', (req, res) => {
 api.get('/prompt-categories', (_req, res) => {
   const cached = cacheGet<unknown[]>('prompt-categories');
   if (cached) return res.json(cached);
-  const cats = getDb().prepare('SELECT * FROM prompt_categories ORDER BY sort_weight, created_at').all() as { id: string }[];
+  // T09299：置顶分组排最前，其余仍按 sort_weight / created_at（存量数据 pinned 默认 0，顺序不变）
+  const cats = getDb().prepare('SELECT * FROM prompt_categories ORDER BY pinned DESC, sort_weight, created_at').all() as { id: string }[];
   const counts = getDb().prepare("SELECT category_id, COUNT(*) AS c FROM prompts WHERE archived = 0 AND COALESCE(merged_into, '') = '' GROUP BY category_id").all() as { category_id: string; c: number }[];
   const countMap = new Map(counts.map((r) => [r.category_id, r.c]));
   const out = cats.map((c) => ({ ...c, promptCount: countMap.get(c.id) ?? 0 }));
@@ -4276,12 +4277,14 @@ api.post('/prompt-categories', (req, res) => {
 });
 
 api.patch('/prompt-categories/:id', (req, res) => {
-  const { name, description } = req.body ?? {};
+  const { name, description, pinned } = req.body ?? {};
   const db = getDb();
   const sets: string[] = [];
   const values: unknown[] = [];
   if (name !== undefined) { sets.push('name = ?'); values.push(name); }
   if (description !== undefined) { sets.push('description = ?'); values.push(description); }
+  // T09299：分组置顶开关——布尔/0-1 归一落库，供「当前分组」下拉置顶按钮调用
+  if (pinned !== undefined) { sets.push('pinned = ?'); values.push(pinned ? 1 : 0); }
   if (sets.length === 0) return res.status(400).json({ error: '无更新字段' });
   sets.push('updated_at = ?'); values.push(now());
   db.prepare(`UPDATE prompt_categories SET ${sets.join(', ')} WHERE id = ?`).run(...values, req.params.id);
@@ -4496,9 +4499,18 @@ api.post('/req-categories', (req, res) => {
 });
 
 api.patch('/req-categories/:id', (req, res) => {
-  const { name } = req.body ?? {};
-  if (!name || typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name 必填' });
-  const cat = ReqCategoryService.rename(req.params.id, name);
+  // T09299：PATCH 同时承接「重命名（name）」与「置顶开关（pinned）」，至少传一项
+  const { name, pinned } = req.body ?? {};
+  const hasName = name !== undefined;
+  if (hasName && (typeof name !== 'string' || !name.trim())) return res.status(400).json({ error: 'name 必填' });
+  if (pinned !== undefined && typeof pinned !== 'boolean' && pinned !== 0 && pinned !== 1) {
+    return res.status(400).json({ error: 'pinned 需为布尔值' });
+  }
+  if (!hasName && pinned === undefined) return res.status(400).json({ error: '无更新字段' });
+  const cat = ReqCategoryService.update(req.params.id, {
+    name: hasName ? name : undefined,
+    pinned: pinned === undefined ? undefined : Boolean(pinned),
+  });
   if (!cat) return res.status(404).json({ error: '分类不存在' });
   cacheClear('req-categories');
   res.json(cat);

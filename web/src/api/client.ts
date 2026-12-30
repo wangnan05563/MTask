@@ -1452,6 +1452,8 @@ export interface PromptCategory {
   description: string;
   sort_weight: number;
   builtin: boolean;
+  /** T09299：分组置顶（后端返回 0/1，前端按布尔使用）——置顶分组在分组下拉中排最前 */
+  pinned?: boolean | number;
   /** 分类列表接口附带的提示词数量 */
   promptCount?: number;
 }
@@ -1488,6 +1490,8 @@ export interface ReqCategory {
   id: string;
   name: string;
   sort_weight: number;
+  /** T09299：分组置顶（后端返回 0/1，前端按布尔使用）——与 PromptCategory.pinned 同口径 */
+  pinned?: boolean | number;
   created_at: string;
   updated_at: string;
   /** 分类列表接口附带的条目数量（未归档） */
